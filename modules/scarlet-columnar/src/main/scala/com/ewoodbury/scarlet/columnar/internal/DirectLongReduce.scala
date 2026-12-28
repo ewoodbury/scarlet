@@ -105,7 +105,9 @@ private[scarlet] object DirectLongReduce:
               valueKeep,
             )
           cursor += 1
-        if (ok) then buffer.compact() else null
+        val result = if (ok) then buffer.compact() else null
+        releaseOversized()
+        result
 
   private def reduceOne(
       batch: ColumnBatch,
@@ -139,7 +141,9 @@ private[scarlet] object DirectLongReduce:
               keep,
             )
           cursor += 1
-        if (ok) then buffer.compact() else null
+        val result = if (ok) then buffer.compact() else null
+        releaseOversized()
+        result
 
   private def reduceTwo(
       batch: ColumnBatch,
@@ -178,7 +182,9 @@ private[scarlet] object DirectLongReduce:
               rightKeep,
             )
           cursor += 1
-        if (ok) then buffer.compact() else null
+        val result = if (ok) then buffer.compact() else null
+        releaseOversized()
+        result
 
   private def rowCount(lengths: Array[Int]): Int =
     var cursor = 0
@@ -229,6 +235,33 @@ private[scarlet] object DirectLongReduce:
     while (slots > prev && !peakSlots.compareAndSet(prev, slots)) do prev = peakSlots.get
 
   private val locals: ThreadLocal[Buffer | Null] = new ThreadLocal[Buffer | Null]()
+
+  /**
+   * Slots a worker may keep. A buffer at most this large is a few tens of KiB and the next segment
+   * with the same operator clears it instead of allocating. Past this, the segment just finished
+   * used a wide key span and the buffer is dropped after the segment.
+   */
+  private val retainSlots: Int = 1024
+
+  /**
+   * Drops this thread's buffer when it is larger than [[retainSlots]]. Each [[reduce]] call drops
+   * its own thread's oversized buffer before returning, so a pool thread does not keep a wide-span
+   * buffer after its segment. [[FoldedLongReduce.reduce]] also calls this on the caller thread
+   * when the scheduler runs there.
+   */
+  private[columnar] def releaseOversized(): Unit =
+    locals.get() match
+      case current: Buffer if current.slotCount > retainSlots => locals.remove()
+      case _ => ()
+
+  /** Drops this thread's buffer. Tests use this so a retained buffer does not leak into a case. */
+  private[columnar] def releaseWorkers(): Unit = locals.remove()
+
+  /** Slots of this thread's retained buffer, or `0` when the thread holds none. */
+  private[columnar] def retainedSlotsForTest: Int =
+    locals.get() match
+      case current: Buffer => current.slotCount
+      case null => 0
 
   private def borrow(span: Int, op: LongHashReduce.LongBinOp): Buffer =
     locals.get() match

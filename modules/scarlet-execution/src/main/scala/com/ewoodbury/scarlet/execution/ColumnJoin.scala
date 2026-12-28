@@ -1,8 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch, WideJoin}
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  HashJoin,
+  LongHashJoin,
+  WideBatch,
+  WideJoin,
+}
 import com.ewoodbury.scarlet.core.internal.Partition
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Joins staged column batches with the existing [[WideJoin]] kernels. A hash join splits both
@@ -128,51 +134,68 @@ private[execution] object ColumnJoin:
       outer: Boolean,
       query: QueryContext,
   ): (Vector[ColumnField], Seq[ColumnBatch]) =
-    if broadcast then
-      if outer then
-        WideJoin.broadcastLeftBatches(
+    // The build side is the right input. Reserve its retained estimate for the call, so a
+    /* `memoryLimitBytes` limit fails with MemoryLimitExceededException instead of unbounded
+     * growth. */
+    query.memory.withReservation(buildEstimate(rightBatches, rightFields.lift(rightKey))) {
+      if broadcast then
+        if outer then
+          WideJoin.broadcastLeftBatches(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+            buckets(query),
+          )
+        else
+          WideJoin.broadcastBatches(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+            buckets(query),
+          )
+      else if outer then
+        WideJoin.hashLeft(
           leftBatches,
           rightBatches,
           leftFields,
           rightFields,
           leftKey,
           rightKey,
+          math.max(query.conf.defaultPartitions, 1),
+          query.conf,
           buckets(query),
         )
       else
-        WideJoin.broadcastBatches(
+        WideJoin.hash(
           leftBatches,
           rightBatches,
           leftFields,
           rightFields,
           leftKey,
           rightKey,
+          math.max(query.conf.defaultPartitions, 1),
+          query.conf,
           buckets(query),
         )
-    else if outer then
-      WideJoin.hashLeft(
-        leftBatches,
-        rightBatches,
-        leftFields,
-        rightFields,
-        leftKey,
-        rightKey,
-        math.max(query.conf.defaultPartitions, 1),
-        query.conf,
-        buckets(query),
-      )
-    else
-      WideJoin.hash(
-        leftBatches,
-        rightBatches,
-        leftFields,
-        rightFields,
-        leftKey,
-        rightKey,
-        math.max(query.conf.defaultPartitions, 1),
-        query.conf,
-        buckets(query),
-      )
+    }
+
+  /** Retained build-table estimate for the right input, priced by its key kind. */
+  private def buildEstimate(batches: Seq[ColumnBatch], keyField: Option[ColumnField]): Long =
+    val rows = batches.iterator.map(_.length).sum
+    keyField.fold(rows.toLong * 32L + 1024L) { field =>
+      field.kind match
+        case ColumnKind.Int32 => HashJoin.retainedBuildBytes(rows)
+        case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Decimal(_, _) =>
+          LongHashJoin.retainedBuildBytes(rows)
+        case _ => rows.toLong * 32L + 1024L
+    }
 
   /**
    * Emits only the kept output ordinals, in ascending order, so downstream pieces read the compact

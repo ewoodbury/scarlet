@@ -442,6 +442,19 @@ private[scarlet] object HashAggregate:
   private[columnar] def releaseSumWorkers(): Unit =
     sumWorkers.remove()
 
+  /**
+   * Drops this thread's reused sum worker when its table is larger than [[retainSlots]], the same
+   * cutoff [[LongHashReduce]] keeps. Production range callers run inside [[GroupedSumKernel]]'s
+   * `finishing` or [[MorselScheduler]]'s worker `finally`, which call [[releaseSumWorkers]]
+   * unconditionally; this variant is for a caller that runs a range outside those hooks and wants
+   * to keep a small table for the next range.
+   */
+  private[columnar] def releaseOversized(): Unit =
+    if (sumWorkers.get().table.currentCapacity > retainSlots) then sumWorkers.remove()
+
+  /** Slots a worker may keep. Above this, [[releaseOversized]] drops the worker. */
+  private[columnar] val retainSlots: Int = 1 << 16
+
   /** Slot count of this thread's reused sum table. The first read on a thread allocates it. */
   private[columnar] def sumWorkerCapacity: Int =
     sumWorkers.get().table.currentCapacity

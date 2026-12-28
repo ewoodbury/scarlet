@@ -106,6 +106,15 @@ class TestStreamedFusedFolds extends AnyFlatSpec with Matchers with BeforeAndAft
     }
   }
 
+  "a streamed narrow chain" should "match the in-memory chain, including an empty result" in {
+    withTempPath { path =>
+      val sql = "select k, v + 1 as up from t where v >= 990"
+      run(sql, parquet(path)) shouldBe run(sql, memory)
+      val emptySql = "select k, v + 1 as up from t where v > 100000"
+      run(emptySql, parquet(path)) shouldBe run(emptySql, memory)
+    }
+  }
+
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-streamed-folds")
     body(dir.resolve("data.parquet"))

@@ -5,8 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
- * The per-batch driver [[HashCount]] and [[LongHashCount]] share: argument checks, the budget
- * refusal, the partial combine, the exchange, and the call counters.
+ * The per-batch driver [[HashCount]], [[LongHashCount]], and [[StringHashCount]] share: argument
+ * checks, the budget refusal, the partial combine, the exchange, and the call counters.
  *
  * Each kind keeps its own open-addressed table and its per-row scan loops, so this class only runs
  * once per batch or bucket. A kind supplies its key type, its key width for [[inputRowBytes]], how
@@ -49,6 +49,25 @@ private[scarlet] abstract class HashCountCore:
   protected def afterCombine(): Unit
 
   /**
+   * Refuse a whole input before a partial combine. The default charges `rows` alone; a kind whose
+   * estimate also needs the batches (a string dictionary) overrides this.
+   */
+  protected def refuseInput(rows: Long, batches: Vector[ColumnBatch]): Unit =
+    val _ = batches
+    refuse(rows)
+
+  /**
+   * Refuse one morsel or bucket from the keys it carries. The default charges `rows` alone; a kind
+   * whose estimate also needs the key column's dictionary overrides this.
+   */
+  protected def refuseKeys(keys: Col, rows: Long): Unit =
+    val _ = keys
+    refuse(rows)
+
+  /** The selections [[byKeySelected]] partial-counts. The default keeps them as given. */
+  protected def keysOnlySelected(selected: Vector[Selected]): Vector[Selected] = selected
+
+  /**
    * Count one batch. A null key is skipped. Column 1 is not read. An empty batch publishes an
    * empty count batch and does not allocate a table. A non-empty batch whose row estimate is over
    * the budget throws [[ClosedKernelRefusal]] before the table is allocated.
@@ -58,7 +77,7 @@ private[scarlet] abstract class HashCountCore:
     val keys = keysAt(batch, 0)
     if (keys.length == 0) then empty
     else
-      refuse(keys.length.toLong)
+      refuseKeys(keys, keys.length.toLong)
       countKeys(keys)
 
   /**
@@ -75,7 +94,7 @@ private[scarlet] abstract class HashCountCore:
     val keys = keysAt(selected.batch, 0)
     if (until == from) then empty
     else
-      refuse((until - from).toLong)
+      refuseKeys(keys, (until - from).toLong)
       countAt(keys, selected.rows, from, until)
 
   /**
@@ -101,7 +120,7 @@ private[scarlet] abstract class HashCountCore:
       try
         batches.foreach(requireKey)
         val rows = batches.iterator.map(_.length.toLong).sum
-        if (refuseBeforeCombine) then refuse(rows)
+        if (refuseBeforeCombine) then refuseInput(rows, batches)
         val keysOnly = batches.map(batch => ColumnBatches.takeColumn(batch, 0))
         val combined = PartialCombine.perBatch(keysOnly, batchSize, parallelism, count, addCounts)
         exchange(combined, numPartitions, parallelism, batchSize)
@@ -126,9 +145,9 @@ private[scarlet] abstract class HashCountCore:
       try
         selected.foreach(one => requireKey(one.batch))
         val rows = selected.iterator.map(_.count.toLong).sum
-        if (refuseBeforeCombine) then refuse(rows)
+        if (refuseBeforeCombine) then refuseInput(rows, selected.map(_.batch))
         val combined = PartialCombine.perBatchSelected(
-          selected,
+          keysOnlySelected(selected),
           batchSize,
           parallelism,
           (one, from, until) => countSelected(one, from, until),
@@ -194,8 +213,8 @@ private[scarlet] abstract class HashCountCore:
   private[scarlet] final def addCounts(batch: ColumnBatch): ColumnBatch =
     if (batch.length == 0) then empty
     else
-      refuse(batch.length.toLong)
       val keys = keysAt(batch, 0)
+      refuseKeys(keys, batch.length.toLong)
       val weights = ColumnHash.int32At(batch, 1)
       require(keys.length == weights.length, "key and count columns differ in length")
       addWeights(keys, weights)
@@ -218,7 +237,7 @@ private[scarlet] abstract class HashCountCore:
    * spill on or off: morsels, gathers, and folds refuse themselves as they allocate, and an
    * over-budget bucket spills after the exchange when spill is on.
    */
-  private[scarlet] final def refuseBeforeCombine: Boolean =
+  private[scarlet] def refuseBeforeCombine: Boolean =
     inputRowBytes(1L) > EngineConfig.get.spillBudgetBytes
 
   /**

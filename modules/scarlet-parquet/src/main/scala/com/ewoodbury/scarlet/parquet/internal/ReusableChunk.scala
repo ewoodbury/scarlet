@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.{Utf8Codes, WideColumn, WideInput}
+import com.ewoodbury.scarlet.core.internal.{LikeMatch, Utf8Codes, WideColumn, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -29,6 +29,21 @@ private[parquet] final class ReusableChunk(
   var codes: Array[Int] = Array.emptyIntArray
   var decimalValidated: Boolean = false
 
+  /**
+   * PLAIN UTF-8 `LIKE` / `NOT LIKE` armed for this column. `likeRequested` asks the current
+   * `decodeChunk` to match page bytes. `likeApply` is set only while that decode is inside one
+   * PLAIN page. `likeMasked` means `likeMask` is the predicate result and strings exist only for
+   * rows that passed.
+   */
+  var likeCount: Int = 0
+  var likePatterns: Array[String] = Array.empty[String]
+  var likeNegated: Array[Boolean] = Array.emptyBooleanArray
+  var likeFast: Array[Boolean] = Array.emptyBooleanArray
+  var likeRequested: Boolean = false
+  var likeApply: Boolean = false
+  var likeMasked: Boolean = false
+  var likeMask: Array[Boolean] = Array.emptyBooleanArray
+
   var ints: Array[Int] = Array.emptyIntArray
   var longs: Array[Long] = Array.emptyLongArray
   var doubles: Array[Double] = Array.emptyDoubleArray
@@ -45,6 +60,39 @@ private[parquet] final class ReusableChunk(
     dictionary = None
     codesOnly = false
     decimalValidated = false
+    likeApply = false
+    likeMasked = false
+
+  /** Remembers `LIKE` / `NOT LIKE` literals. `negated(i)` is `NOT LIKE`. */
+  def armUtf8Like(patterns: Array[String], negated: Array[Boolean]): Unit =
+    val n = patterns.length
+    likePatterns = patterns
+    likeNegated = negated
+    likeCount = n
+    if likeFast.length < n then likeFast = new Array[Boolean](n)
+    var i = 0
+    while i < n do
+      likeFast(i) = LikeMatch.asciiNoUnderscore(patterns(i))
+      i += 1
+
+  def ensureLikeMask(): Array[Boolean] =
+    if likeMask.length < capacity then likeMask = new Array[Boolean](capacity)
+    likeMask
+
+  /** Every armed pattern must pass. A null row never reaches this. */
+  def likeKeep(bytes: Array[Byte], offset: Int, length: Int): Boolean =
+    var i = 0
+    var pass = true
+    while i < likeCount && pass do
+      val pattern = likePatterns(i)
+      val hit =
+        if likeFast(i) then LikeMatch.matchesAsciiUtf8(bytes, offset, length, pattern)
+        else
+          val text = new String(bytes, offset, length, StandardCharsets.UTF_8)
+          LikeMatch.matches(text, pattern)
+      pass = if likeNegated(i) then !hit else hit
+      i += 1
+    pass
 
   def ensurePresent(): Array[Boolean] =
     if present.length < capacity then present = new Array[Boolean](capacity)

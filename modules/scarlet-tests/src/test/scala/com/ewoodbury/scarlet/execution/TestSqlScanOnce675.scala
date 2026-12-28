@@ -136,7 +136,7 @@ class TestSqlScanOnce675 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     supplier.scans.get().shouldBe(1)
   }
 
-  "query 17" should "read part once and aggregate lineitem from one scan per consumer" in {
+  "query 17" should "read part once and lineitem once, aggregating from the held outer frame" in {
     val part = new CountingSource(partSchema, partData)
     val lineitem = new CountingSource(lineitem17Schema, lineitem17Data)
     val result = counted(
@@ -153,7 +153,7 @@ class TestSqlScanOnce675 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     result.shouldBe(List(Vector(Cell.Float64(10.0))))
     part.scans.get().shouldBe(1)
-    lineitem.scans.get().shouldBe(2)
+    lineitem.scans.get().shouldBe(1)
   }
 
   "EXPLAIN of query 17" should "execute no scan" in {

@@ -13,6 +13,11 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * absence mark, a width mismatch, or a kind mismatch declines (`None`) so the caller can fall back
  * to the row path. Absent slots keep the batch's placeholder values, which the builders ignore
  * through the presence array.
+ *
+ * Each field is gathered once: batch values are scattered straight into the final array, and the
+ * presence array is built from the validity words only when some row is null. A single batch whose
+ * value array has no spare capacity is handed to the owned builder as-is, since the column never
+ * mutates its arrays after publication.
  */
 private[execution] object ColumnSliceInputs:
 
@@ -27,144 +32,281 @@ private[execution] object ColumnSliceInputs:
   ): Option[WideInput] =
     field.kind match
       case ColumnKind.Int32 =>
-        gather[Int](batches, ordinal) {
-          case column: Int32Column if !(0 until column.length).exists(column.isAbsent) =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableInts(field.name, values, present))
+        raw[Int](
+          batches,
+          ordinal,
+          WideInput.ownedNullableInts(field.name, _, _),
+          {
+            case column: Int32Column if !(0 until column.length).exists(column.isAbsent) =>
+              Some(column)
+            case _ => None
+          },
+          {
+            case column: Int32Column => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Int64 =>
-        gather[Long](batches, ordinal) {
-          case column: Int64Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableLongs(field.name, values, present))
+        raw[Long](
+          batches,
+          ordinal,
+          WideInput.ownedNullableLongs(field.name, _, _),
+          {
+            case column: Int64Column => Some(column)
+            case _ => None
+          },
+          {
+            case column: Int64Column => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Decimal(precision, scale) =>
-        gather[Long](batches, ordinal) {
-          case column: DecimalColumn if column.precision == precision && column.scale == scale =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case column: Int64Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) =>
-          WideInput.nullableDecimals(field.name, precision, scale, values, present),
+        raw[Long](
+          batches,
+          ordinal,
+          (values, present) =>
+            WideInput.ownedNullableDecimals(field.name, precision, scale, values, present),
+          {
+            case column: DecimalColumn if column.precision == precision && column.scale == scale =>
+              Some(column)
+            case column: Int64Column => Some(column)
+            case _ => None
+          },
+          {
+            case column: DecimalColumn => column.values
+            case column: Int64Column => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
         )
       case ColumnKind.Float64 =>
-        gather[Double](batches, ordinal) {
-          case column: Float64Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableDoubles(field.name, values, present))
+        raw[Double](
+          batches,
+          ordinal,
+          WideInput.ownedNullableDoubles(field.name, _, _),
+          {
+            case column: Float64Column => Some(column)
+            case _ => None
+          },
+          {
+            case column: Float64Column => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Float32 =>
-        gather[Float](batches, ordinal) {
-          case column: Float32Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableFloats(field.name, values, present))
+        raw[Float](
+          batches,
+          ordinal,
+          WideInput.ownedNullableFloats(field.name, _, _),
+          {
+            case column: Float32Column => Some(column)
+            case _ => None
+          },
+          {
+            case column: Float32Column => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Bool =>
-        gather[Boolean](batches, ordinal) {
-          case column: BoolColumn =>
-            val values = Array.tabulate(column.length)(row => column.values(row) != 0.toByte)
-            Some((values, present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableBools(field.name, values, present))
+        gather[Boolean](batches, ordinal) { column =>
+          column match
+            case bool: BoolColumn =>
+              Some((row, out, at) => out(at + row) = bool.values(row) != 0.toByte)
+            case _ => None
+        }((values, present) => WideInput.ownedNullableBools(field.name, values, present))
       case ColumnKind.Utf8 =>
-        gather[String](batches, ordinal) {
-          case column: DictUtf8Column =>
-            val values = Array.tabulate(column.length) { row =>
-              if column.validity.isValid(row) then column.dictionary(column.codes(row)) else ""
-            }
-            Some((values, present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableStrings(field.name, values, present))
+        gather[String](batches, ordinal) { column =>
+          column match
+            case dict: DictUtf8Column =>
+              Some((row, out, at) =>
+                out(at + row) =
+                  if dict.validity.isValid(row) then dict.dictionary(dict.codes(row)) else "",
+              )
+            case _ => None
+        }((values, present) => WideInput.ownedNullableStrings(field.name, values, present))
       case ColumnKind.Date =>
-        gather[Int](batches, ordinal) {
-          case column: DateColumn =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableDates(field.name, values, present))
+        raw[Int](
+          batches,
+          ordinal,
+          WideInput.ownedNullableDates(field.name, _, _),
+          {
+            case column: DateColumn => Some(column)
+            case _ => None
+          },
+          {
+            case column: DateColumn => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Timestamp =>
-        gather[Long](batches, ordinal) {
-          case column: TimestampColumn =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableTimestamps(field.name, values, present))
+        raw[Long](
+          batches,
+          ordinal,
+          WideInput.ownedNullableTimestamps(field.name, _, _),
+          {
+            case column: TimestampColumn => Some(column)
+            case _ => None
+          },
+          {
+            case column: TimestampColumn => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Time =>
-        gather[Long](batches, ordinal) {
-          case column: TimeColumn =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableTimes(field.name, values, present))
+        raw[Long](
+          batches,
+          ordinal,
+          WideInput.nullableTimes(field.name, _, _),
+          {
+            case column: TimeColumn => Some(column)
+            case _ => None
+          },
+          {
+            case column: TimeColumn => column.values
+            case _ => throw new IllegalStateException("unexpected column")
+          },
+        )
       case ColumnKind.Binary =>
-        gather[BinaryBytes](batches, ordinal) {
-          case column: BinaryColumn =>
-            val values = Array.tabulate(column.length) { row =>
-              if column.validity.isValid(row) then
-                BinaryBytes(
-                  java.util.Arrays
-                    .copyOfRange(column.bytes, column.offsets(row), column.offsets(row + 1)),
-                )
-              else BinaryBytes.empty
-            }
-            Some((values, present(column)))
-          case _ => None
-        }.map((values, present) => WideInput.nullableBinaries(field.name, values, present))
-      case ColumnKind.Uuid =>
-        gatherUuid(batches, ordinal).map { (msbs, lssbs, present) =>
-          WideInput.nullableUuids(field.name, msbs, lssbs, present)
-        }
+        gather[BinaryBytes](batches, ordinal) { column =>
+          column match
+            case binary: BinaryColumn =>
+              Some((row, out, at) =>
+                out(at + row) =
+                  if binary.validity.isValid(row) then
+                    BinaryBytes(
+                      java.util.Arrays.copyOfRange(
+                        binary.bytes,
+                        binary.offsets(row),
+                        binary.offsets(row + 1),
+                      ),
+                    )
+                  else BinaryBytes.empty,
+              )
+            case _ => None
+        }((values, present) => WideInput.ownedNullableBinaries(field.name, values, present))
+      case ColumnKind.Uuid => uuids(batches, ordinal, field.name)
 
-  private def gatherUuid(
+  /**
+   * One raw-array column kind. Accepts the batches' columns, then scatters each live prefix into
+   * one final array. A single batch whose value array has no spare capacity is handed over as-is.
+   */
+  private def raw[A: ClassTag](
       batches: Seq[ColumnBatch],
       ordinal: Int,
-  ): Option[(Array[Long], Array[Long], Array[Boolean])] =
-    val parts = batches.map { batch =>
-      batch.columns.lift(ordinal) match
-        case Some(column: UuidColumn) =>
-          Some(
-            (
-              java.util.Arrays.copyOf(column.msbs, column.length),
-              java.util.Arrays.copyOf(column.lssbs, column.length),
-              present(column),
-            ),
-          )
-        case _ => None
-    }
-    all(parts).map { found =>
-      val msbs = join(found.map(_._1))
-      val lssbs = join(found.map(_._2))
-      val present = join(found.map(_._3))
-      (msbs, lssbs, present)
+      build: (Array[A], Array[Boolean]) => WideInput,
+      accept: Column => Option[Column],
+      values: Column => Array[A],
+  ): Option[WideInput] =
+    all(batches.map(batch => batch.columns.lift(ordinal).flatMap(accept))).map { found =>
+      found.headOption match
+        case Some(single) if found.size == 1 && values(single).length == single.length =>
+          build(values(single), presence(found))
+        case _ =>
+          val out = new Array[A](found.iterator.map(_.length).sum)
+          val _ = found.foldLeft(0) { (at, column) =>
+            System.arraycopy(values(column), 0, out, at, column.length)
+            at + column.length
+          }
+          build(out, presence(found))
     }
 
+  /** A column kind that materializes a fresh value per row: fill the final array in place. */
   private def gather[A: ClassTag](
       batches: Seq[ColumnBatch],
       ordinal: Int,
-  )(read: Column => Option[(Array[A], Array[Boolean])]): Option[(Array[A], Array[Boolean])] =
-    all(batches.map(batch => batch.columns.lift(ordinal).flatMap(read))).map { found =>
-      (join(found.map(_._1)), join(found.map(_._2)))
+  )(write: Column => Option[(Int, Array[A], Int) => Unit])(
+      build: (Array[A], Array[Boolean]) => WideInput,
+  ): Option[WideInput] =
+    all(batches.map(batch => batch.columns.lift(ordinal).flatMap(write))).map { found =>
+      val columns = batches.flatMap(_.columns.lift(ordinal))
+      val out = new Array[A](columns.iterator.map(_.length).sum)
+      val _ = columns.zip(found).foldLeft(0) { (at, pair) =>
+        (0 until pair._1.length).foreach(row => pair._2(row, out, at))
+        at + pair._1.length
+      }
+      build(out, presence(columns))
     }
+
+  private def uuids(
+      batches: Seq[ColumnBatch],
+      ordinal: Int,
+      name: String,
+  ): Option[WideInput] =
+    all(
+      batches.map(batch =>
+        batch.columns.lift(ordinal) match
+          case Some(column: UuidColumn) => Some(column)
+          case _ => None,
+      ),
+    ).map { found =>
+      found.headOption match
+        case Some(single) if found.size == 1 && single.msbs.length == single.length =>
+          WideInput.ownedNullableUuids(name, single.msbs, single.lssbs, presence(found))
+        case _ =>
+          val msbs = new Array[Long](found.iterator.map(_.length).sum)
+          val lssbs = new Array[Long](msbs.length)
+          val _ = found.foldLeft(0) { (at, column) =>
+            System.arraycopy(column.msbs, 0, msbs, at, column.length)
+            System.arraycopy(column.lssbs, 0, lssbs, at, column.length)
+            at + column.length
+          }
+          WideInput.ownedNullableUuids(name, msbs, lssbs, presence(found))
+    }
+
+  /**
+   * Presence for the gathered columns. A fully present column set fills one all-true array; a set
+   * with nulls packs each batch's validity words directly, without a per-row `isValid` scan.
+   */
+  private def presence(columns: Seq[Column]): Array[Boolean] =
+    val out = new Array[Boolean](columns.iterator.map(_.length).sum)
+    if columns.forall(fullyPresent) then
+      @tailrec def fill(index: Int): Unit =
+        if (index < out.length) then
+          out(index) = true
+          fill(index + 1)
+      fill(0)
+      out
+    else
+      val _ = columns.foldLeft(0) { (at, column) =>
+        pack(out, at, column)
+        at + column.length
+      }
+      out
+
+  /** Every live row present, checked word at a time. */
+  private def fullyPresent(column: Column): Boolean =
+    val words = column.validity.words
+    val fullWords = column.length >>> 6
+    @tailrec def dense(index: Int): Boolean =
+      if (index >= fullWords) then true
+      else if (words(index) != -1L) then false
+      else dense(index + 1)
+    if (!dense(0)) then false
+    else
+      val tail = column.length & 63
+      tail == 0 || (words(fullWords) & ((1L << tail) - 1L)) == ((1L << tail) - 1L)
+
+  private def pack(out: Array[Boolean], at: Int, column: Column): Unit =
+    val words = column.validity.words
+    val fullWords = column.length >>> 6
+    @tailrec def word(wordIndex: Int, row: Int): Unit =
+      if (wordIndex < fullWords) then
+        val bits = words(wordIndex)
+        @tailrec def bit(bitIndex: Int, atRow: Int): Unit =
+          if (bitIndex < 64) then
+            out(at + atRow) = ((bits >>> bitIndex) & 1L) != 0
+            bit(bitIndex + 1, atRow + 1)
+        bit(0, row)
+        word(wordIndex + 1, row + 64)
+    word(0, 0)
+    @tailrec def tail(bit: Int, row: Int): Unit =
+      if (bit < (column.length & 63)) then
+        out(at + row) = ((words(fullWords) >>> bit) & 1L) != 0
+        tail(bit + 1, row + 1)
+    tail(0, fullWords << 6)
 
   private def all[A](options: Seq[Option[A]]): Option[Vector[A]] =
     options.foldLeft[Option[Vector[A]]](Some(Vector.empty[A])) { (acc, next) =>
       acc.flatMap(found => next.map(value => found :+ value))
     }
-
-  private def present(column: Column): Array[Boolean] =
-    Array.tabulate(column.length)(row => column.validity.isValid(row))
-
-  private def join[A: ClassTag](parts: Vector[Array[A]]): Array[A] =
-    parts match
-      case Vector() => new Array[A](0)
-      case Vector(head) => head
-      case _ =>
-        val arrays = parts.toArray
-        val out = new Array[A](arrays.iterator.map(_.length).sum)
-        @tailrec def copyInto(index: Int, at: Int): Int =
-          if index >= arrays.length then at
-          else
-            System.arraycopy(arrays(index), 0, out, at, arrays(index).length)
-            copyInto(index + 1, at + arrays(index).length)
-        val _ = copyInto(0, 0)
-        out
 
 end ColumnSliceInputs
