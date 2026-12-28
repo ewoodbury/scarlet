@@ -474,11 +474,6 @@ private[scarlet] object WideGroupList:
    * dictionary codes instead of folding cells one row at a time. None leaves the cell fold for a
    * key or measure kind the dense key table does not read.
    */
-  /**
-   * Several keys with sum, min, max, present, or distinct measures, hashed on primitive arrays and
-   * dictionary codes instead of folding cells one row at a time. None leaves the cell fold for a
-   * key or measure kind the dense key table does not read.
-   */
   private def multiKey(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
@@ -510,11 +505,12 @@ private[scarlet] object WideGroupList:
         case ColumnKind.Bool | ColumnKind.Binary | ColumnKind.Uuid => false
       }
       val distinctOk = measures.forall {
+        // A float distinct stays on the cell fold: `java.util.HashSet[Double]` treats NaN as
+        // equal to itself and -0.0 as different from 0.0, while the fold's cells do the opposite.
         case Measure.Distinct(at) =>
           fields.lift(at).map(_.kind).exists {
-            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-                ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
-                ColumnKind.Timestamp | ColumnKind.Time =>
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+                ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
               true
             case _ => false
           }

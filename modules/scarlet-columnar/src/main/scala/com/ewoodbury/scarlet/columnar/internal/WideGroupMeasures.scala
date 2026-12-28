@@ -75,23 +75,12 @@ private[columnar] final class Measures(
    */
   def restrict(sum: Boolean, min: Boolean, max: Boolean): Unit =
     if (!sum) then skipSum()
-    if (min && !max && !sum) then onlyMin()
-    else if (max && !min && !sum) then onlyMax()
-    else if (!min && !max) then noExtremes()
-
-  private def onlyMin(): Unit =
-    wantMax = false
-    emptyMax()
-
-  private def onlyMax(): Unit =
-    wantMin = false
-    emptyMin()
-
-  private def noExtremes(): Unit =
-    wantMin = false
-    wantMax = false
-    emptyMin()
-    emptyMax()
+    if (!min) then
+      wantMin = false
+      emptyMin()
+    if (!max) then
+      wantMax = false
+      emptyMax()
 
   private def emptyMin(): Unit =
     intMin = Array.emptyIntArray
