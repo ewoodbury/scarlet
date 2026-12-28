@@ -171,6 +171,7 @@ private[sql] object SqlExpr:
       (SqlDateDiff.mentioned, SqlDateDiff.bind),
       (SqlDate.mentioned, SqlDate.bind),
       (SqlRegexp.mentioned, SqlRegexp.bind),
+      (iifFunction, iifOf),
       (length, lengthOf),
     )
 
@@ -223,6 +224,22 @@ private[sql] object SqlExpr:
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Utf8 => placed.bind(ColumnExpr.Host(ordinal))
       case other => throw ScarletFailure.unsupported(s"replace of $other is not supported")
+
+  /** `IIF(cond, a, b)` is `CASE WHEN cond THEN a ELSE b END`, so arm widening applies as-is. */
+  private def iifFunction(function: Function): Boolean =
+    SqlString.named(function.getName, "iif") && !function.isDistinct && !function.isUnique &&
+      SqlConvert.arguments(function).size == 3
+
+  private def iifOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if !iifFunction(function) then SqlConvert.unsupported(function)
+    val args = SqlConvert.arguments(function)
+    val (cond, thenArm, elseArm) =
+      (args.lift(0), args.lift(1), args.lift(2)) match
+        case (Some(c), Some(t), Some(e)) => (c, t, e)
+        case _ => SqlConvert.unsupported(function)
+    val searched = new CaseExpression(new WhenClause(cond, thenArm))
+    searched.setElseExpression(elseArm)
+    SqlCase.bind(searched, frame)
 
   private[sql] def length(function: Function): Boolean =
     SqlString.named(function.getName, "length") && !function.isDistinct && !function.isUnique
