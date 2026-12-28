@@ -79,9 +79,7 @@ private[execution] object ClusteredGroup:
         val merged =
           if common.isEmpty then Vector.empty[ColumnBatch]
           else Vector(LocalGroup.Partials(common, fields, merge).finish(common)._2)
-        (whole ++ merged).map(batch =>
-          Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch))),
-        )
+        inParts(whole ++ merged, fields, query)
       }
     }
 
@@ -109,12 +107,23 @@ private[execution] object ClusteredGroup:
         Option.when(commonRows * SharedShare <= total) {
           val whole = split.map(_.map(_._1).filter(_.length > 0)).filter(_.nonEmpty)
           val groups = if common.isEmpty then whole else whole :+ common
-          query.mapMorsels(groups, par) { (_, group) =>
-            val (fields, batch) = fold(group)
-            Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch)))
-          }
+          val done = query.mapMorsels(groups, par)((_, group) => fold(group))
+          inParts(done.map(_._2), done.headOption.fold(Vector.empty)(_._1), query)
         }
       }
+
+  /** The groups in as many partitions as an exchange would make, however many pieces there were. */
+  private def inParts(
+      pieces: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      query: QueryContext,
+  ): Vector[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = math.max(query.conf.defaultPartitions, 1)
+    val dealt = pieces.zipWithIndex.groupMap(_._2 % width)(_._1)
+    Vector.tabulate(width) { at =>
+      val held = dealt.getOrElse(at, Vector(ColumnSlices.empty(fields)))
+      Partition(held.map(WideColumnExchange.ColumnSlice(fields, _)))
+    }
 
   /** Batches next to each other in key order, about `target` rows a run, each in input order. */
   private def inRuns(
