@@ -323,15 +323,15 @@ private[execution] object FusedScanGroup:
                   pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)
                   pendingEnds += (group.toLong << 32) | (span.last.toLong & 0xffffffffL)
                   open match
-                  case Some(table) if pending.sizeIs == 1 =>
-                    // The table takes what it keeps out of the rows, so their arrays are free.
-                    clearPending()
-                    feed(table, post)
-                    pipeline.reuse()
-                    true
-                  case _ =>
-                    hold()
-                    false
+                    case Some(table) if pending.sizeIs == 1 =>
+                      // The table takes what it keeps out of the rows, so their arrays are free.
+                      clearPending()
+                      feed(table, post)
+                      pipeline.reuse()
+                      true
+                    case _ =>
+                      hold()
+                      false
 
             private def openTable(): Option[OpenGroup] = OpenGroup.of(postFields, keys, measures)
 
