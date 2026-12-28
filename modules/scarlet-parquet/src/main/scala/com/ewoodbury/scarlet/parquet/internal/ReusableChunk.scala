@@ -639,15 +639,8 @@ private[parquet] final class ReusableChunk(
             if codes.length >= length && Utf8Codes.indexes(dictVals.length, selCount) =>
           val outCodes =
             if dense then java.util.Arrays.copyOf(codes, selCount)
-            else
-              val c = new Array[Int](selCount)
-              val sc = codes
-              var i = 0
-              while i < selCount do
-                val r = sel(i)
-                c(i) = if allPresent || srcPres(r) then sc(r) else 0
-                i += 1
-              c
+            else if allPresent then compactInts(codes, sel, selCount)
+            else compactCodes(codes, srcPres, sel, selCount)
           return WideInput.codedText(
             field.name,
             Utf8Codes(outCodes, dictVals, found.textHashes),
@@ -729,6 +722,20 @@ private[parquet] final class ReusableChunk(
     var i = 0
     while i < n do
       out(i) = src(sel(i))
+      i += 1
+    out
+
+  private def compactCodes(
+      src: Array[Int],
+      live: Array[Boolean],
+      sel: Array[Int],
+      n: Int,
+  ): Array[Int] =
+    val out = new Array[Int](n)
+    var i = 0
+    while i < n do
+      val r = sel(i)
+      if live(r) then out(i) = src(r)
       i += 1
     out
 

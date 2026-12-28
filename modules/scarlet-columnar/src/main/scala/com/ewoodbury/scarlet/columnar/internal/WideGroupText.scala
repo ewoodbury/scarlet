@@ -133,39 +133,52 @@ private[scarlet] object WideGroupText:
         if combinations > SmallCombinations || combinations * 4 > rows then false
         else
           val at = new Array[Int](rows)
+          val read = BatchKeys.empty(width)
           var k = 0
           while k < width do
-            val codes = columns(k).codes
-            val words = columns(k).validity.words
-            val span = columns(k).dictionary.length + 1
-            if Validity.livePresent(words, rows) then
-              var row = 0
-              while row < rows do
-                at(row) = at(row) * span + codes(row) + 1
-                row += 1
-            else
-              var row = 0
-              while row < rows do
-                val code = if Validity.isSet(words, row) then codes(row) + 1 else 0
-                at(row) = at(row) * span + code
-                row += 1
-            k += 1
-          val found = new Array[Int](combinations.toInt)
-          val read = BatchKeys.empty(width)
-          k = 0
-          while k < width do
+            combine(columns(k), rows, at)
             read.textCols(k) = columns(k)
             read.textIds(k) = interns(k).idsOf(columns(k))
             k += 1
-          rowSlots.feed(batch, ordinals) { row =>
-            val known = found(at(row))
-            if known != 0 then known - 1
-            else
-              val slot = slotOfMixed(read, row, textHash(read, row))
-              found(at(row)) = slot + 1
-              slot
-          }
+          feedSmall(batch, ordinals, read, at, new Array[Int](combinations.toInt))
           true
+
+    /** Makes each row's combination in `at` one key longer. */
+    private def combine(column: DictUtf8Column, rows: Int, at: Array[Int]): Unit =
+      val words = column.validity.words
+      val span = column.dictionary.length + 1
+      if Validity.livePresent(words, rows) then combineCodes(column.codes, span, rows, at)
+      else
+        val codes = column.codes
+        var row = 0
+        while row < rows do
+          val code = if Validity.isSet(words, row) then codes(row) + 1 else 0
+          at(row) = at(row) * span + code
+          row += 1
+
+    private def combineCodes(codes: Array[Int], span: Int, rows: Int, at: Array[Int]): Unit =
+      var row = 0
+      while row < rows do
+        at(row) = at(row) * span + codes(row) + 1
+        row += 1
+
+    private def feedSmall(
+        batch: ColumnBatch,
+        ordinals: Vector[Int],
+        read: BatchKeys,
+        at: Array[Int],
+        found: Array[Int],
+    ): Unit =
+      rowSlots.feed(batch, ordinals) { row =>
+        val known = found(at(row))
+        if known != 0 then known - 1 else openSmall(read, row, at(row), found)
+      }
+
+    /** The slot of the first row of its combination in the batch. */
+    private def openSmall(read: BatchKeys, row: Int, at: Int, found: Array[Int]): Int =
+      val slot = slotOfMixed(read, row, textHash(read, row))
+      found(at) = slot + 1
+      slot
 
     /** The row hash [[absorbMixed]] gives a key list of strings. */
     private def textHash(read: BatchKeys, row: Int): Int =
