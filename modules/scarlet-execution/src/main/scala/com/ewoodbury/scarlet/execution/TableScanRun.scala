@@ -65,10 +65,10 @@ private[execution] object TableScanRun:
         }
       case _ => None
 
+  /** Kinds [[WideDistinctCount]] does not group in the scan. */
   private def projectedDistinct(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid =>
+    case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Time | ColumnKind.Binary |
+        ColumnKind.Uuid =>
       true
     case _ => false
 

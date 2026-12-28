@@ -127,6 +127,16 @@ private[scarlet] object ColumnLower:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Option[PhysicalOp] =
+    DistinctGroup
+      .lower(child, fields, keys, measures)
+      .orElse(oneGroup(child, fields, keys, measures))
+
+  private def oneGroup(
+      child: PhysicalOp,
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[PhysicalOp] =
     GroupShape.kernel(fields, keys, measures) match
       case Some(shape) =>
         Some(
