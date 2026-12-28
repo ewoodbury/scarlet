@@ -116,6 +116,21 @@ private[execution] object RunJoin:
   private def accountBuild[A](rows: Int, priced: Int => Long)(body: => A): A =
     accountBuild(priced(rows))(body)
 
+  /**
+   * Reserves the sorted copies of both sides of a sort-merge join, released on return or failure.
+   */
+  private def accountSorted[A](
+      left: Vector[ColumnBatch],
+      right: Vector[ColumnBatch],
+      priced: Int => Long,
+  )(body: => A): A =
+    accountBuild(priced(rowCount(left)) + priced(rowCount(right)))(body)
+
+  /** Retained bytes of one sorted long-pair side: key and value words plus a validity bit. */
+  private def longSortedBytes(rows: Int): Long =
+    if (rows <= 0) then 0L
+    else rows.toLong * 17L + 256L
+
   private def rowCount(batches: Seq[ColumnBatch]): Int =
     batches.iterator.map(_.length).sum
 
@@ -132,14 +147,18 @@ private[execution] object RunJoin:
         RunJoin.inner(leftOp, rightOp, None, preserveAbsence, ordinals),
       )
     case JoinNode.How.SortMerge =>
+      val leftBatches = pairsOf(interpretAt(leftOp, None, preserveAbsence, ordinals))
+      val rightBatches = pairsOf(interpretAt(rightOp, None, preserveAbsence, ordinals))
       Columns.Triples(
-        ColumnPipeline.sortMergeJoin(
-          pairsOf(interpretAt(leftOp, None, preserveAbsence, ordinals)),
-          pairsOf(interpretAt(rightOp, None, preserveAbsence, ordinals)),
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-        ),
+        accountSorted(leftBatches, rightBatches, SortMergeRuns.retainedBytes) {
+          ColumnPipeline.sortMergeJoin(
+            leftBatches,
+            rightBatches,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+          )
+        },
       )
     case JoinNode.How.Broadcast =>
       val side = buildSide match
@@ -205,13 +224,15 @@ private[execution] object RunJoin:
         // A clear validity bit is a null value, not an absence bit. The matched row is kept.
         // Over the budget, with spill on, the pipeline throws and writes nothing.
         Columns.LongTriples(
-          LongOuterPipeline.sortMergeInnerJoin(
-            leftBatches,
-            rightBatches,
-            PhysicalPlanner.shuffleWidth,
-            PhysicalPlanner.parallelism,
-            PhysicalPlanner.batchSize,
-          ),
+          accountSorted(leftBatches, rightBatches, longSortedBytes) {
+            LongOuterPipeline.sortMergeInnerJoin(
+              leftBatches,
+              rightBatches,
+              PhysicalPlanner.shuffleWidth,
+              PhysicalPlanner.parallelism,
+              PhysicalPlanner.batchSize,
+            )
+          },
         )
       case JoinNode.How.Broadcast =>
         val side = buildSide match
@@ -312,18 +333,20 @@ private[execution] object RunJoin:
     case JoinNode.How.SortMerge =>
       // A clear validity bit is a null value, not an absence bit. The matched row is kept.
       // Over the budget, with spill on, the pipeline throws and writes nothing.
+      val leftBatches =
+        StringPairWalk.batches(interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals))
+      val rightBatches =
+        StringPairWalk.batches(interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals))
       Columns.StringTriples(
-        StringOuterPipeline.sortMergeInnerJoin(
-          StringPairWalk.batches(
-            interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals),
-          ),
-          StringPairWalk.batches(
-            interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals),
-          ),
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-        ),
+        accountSorted(leftBatches, rightBatches, SortMergeRuns.retainedBytes) {
+          StringOuterPipeline.sortMergeInnerJoin(
+            leftBatches,
+            rightBatches,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+          )
+        },
       )
     case JoinNode.How.Broadcast =>
       val side = buildSide match
@@ -685,10 +708,17 @@ private[execution] object RunJoin:
   private final case class OuterKind(
       pipeline: OuterPipeline,
       pairsOf: Columns => Vector[ColumnBatch],
+      /** Retained bytes of one side's build table, or of one sorted copy when sorting. */
+      retained: Int => Long,
   )
 
-  private val long = OuterKind(LongOuterPipeline, longPairsOf)
-  private val string = OuterKind(StringOuterPipeline, StringPairWalk.batches)
+  private val long = OuterKind(LongOuterPipeline, longPairsOf, LongHashJoin.retainedBuildBytes)
+  private val string =
+    OuterKind(
+      StringOuterPipeline,
+      StringPairWalk.batches,
+      rows => if (rows <= 0) then 0L else rows.toLong * 32L + 1024L,
+    )
 
   def outer(
       family: JoinNode.Family,
@@ -727,22 +757,26 @@ private[execution] object RunJoin:
       throw new ColumnarFallback(s"a null value on a $name outer join stays on the row path")
     (side, strategy) match
       case (Side.Left, found) =>
-        Columns.Outer(leftJoin(pipeline, found, leftBatches, rightBatches), AbsentSide.Right)
+        Columns.Outer(leftJoin(kind, pipeline, found, leftBatches, rightBatches), AbsentSide.Right)
       case (Side.Right, Strategy.SortMerge) =>
-        val joined = pipeline.sortMergeRightOuterJoin(
-          leftBatches,
-          rightBatches,
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-        )
+        val joined = accountBuild(
+          kind.retained(rowCount(leftBatches)) + kind.retained(rowCount(rightBatches)),
+        ) {
+          pipeline.sortMergeRightOuterJoin(
+            leftBatches,
+            rightBatches,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+          )
+        }
         Columns.Outer(joined, AbsentSide.Left)
       case (Side.Right, found) =>
         // The right input is the probe. Absence moves with the left value.
-        val joined = leftJoin(pipeline, found, rightBatches, leftBatches)
+        val joined = leftJoin(kind, pipeline, found, rightBatches, leftBatches)
         Columns.Outer(ColumnBatches.swapValueColumns(joined), AbsentSide.Left)
       case (Side.Full, found) =>
-        Columns.Outer(fullJoin(pipeline, found, leftBatches, rightBatches), AbsentSide.Both)
+        Columns.Outer(fullJoin(kind, pipeline, found, leftBatches, rightBatches), AbsentSide.Both)
 
   private def pairs(
       kind: OuterKind,
@@ -753,61 +787,77 @@ private[execution] object RunJoin:
     kind.pairsOf(interpretAt(op, selectedPartition, preserveAbsence = true, ordinals))
 
   private def leftJoin(
+      kind: OuterKind,
       pipeline: OuterPipeline,
       strategy: Strategy,
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
     val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
-    strategy match
-      case Strategy.Broadcast =>
-        pipeline.broadcastLeftOuterJoin(probe, build, PhysicalPlanner.parallelism, budget)
-      case Strategy.Hash =>
-        pipeline.hashLeftOuterJoin(
-          probe,
-          build,
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-          budget,
-        )
-      case Strategy.SortMerge =>
-        pipeline.sortMergeLeftOuterJoin(
-          probe,
-          build,
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-        )
+    // Broadcast and hash retain the build side; sort-merge retains sorted copies of both sides.
+    val retained =
+      if (strategy == Strategy.SortMerge)
+      then kind.retained(rowCount(probe)) + kind.retained(rowCount(build))
+      else kind.retained(rowCount(build))
+    accountBuild(retained) {
+      strategy match
+        case Strategy.Broadcast =>
+          pipeline.broadcastLeftOuterJoin(probe, build, PhysicalPlanner.parallelism, budget)
+        case Strategy.Hash =>
+          pipeline.hashLeftOuterJoin(
+            probe,
+            build,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+            budget,
+          )
+        case Strategy.SortMerge =>
+          pipeline.sortMergeLeftOuterJoin(
+            probe,
+            build,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+          )
+    }
 
   /** The probe is the left input, so the kernel batch is already `(key, left, right)`. */
   private def fullJoin(
+      kind: OuterKind,
       pipeline: OuterPipeline,
       strategy: Strategy,
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
     val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
-    strategy match
-      case Strategy.Broadcast =>
-        pipeline.broadcastFullOuterJoin(probe, build, PhysicalPlanner.parallelism, budget)
-      case Strategy.Hash =>
-        pipeline.hashFullOuterJoin(
-          probe,
-          build,
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-          budget,
-        )
-      case Strategy.SortMerge =>
-        pipeline.sortMergeFullOuterJoin(
-          probe,
-          build,
-          PhysicalPlanner.shuffleWidth,
-          PhysicalPlanner.parallelism,
-          PhysicalPlanner.batchSize,
-        )
+    // Broadcast and hash retain the build side; sort-merge retains sorted copies of both sides.
+    val retained =
+      if (strategy == Strategy.SortMerge)
+      then kind.retained(rowCount(probe)) + kind.retained(rowCount(build))
+      else kind.retained(rowCount(build))
+    accountBuild(retained) {
+      strategy match
+        case Strategy.Broadcast =>
+          pipeline.broadcastFullOuterJoin(probe, build, PhysicalPlanner.parallelism, budget)
+        case Strategy.Hash =>
+          pipeline.hashFullOuterJoin(
+            probe,
+            build,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+            budget,
+          )
+        case Strategy.SortMerge =>
+          pipeline.sortMergeFullOuterJoin(
+            probe,
+            build,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
+          )
+    }
 
   /**
    * Outer joins of `(Int, Int)` pairs.
@@ -986,13 +1036,15 @@ private[execution] object RunJoin:
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
     // The left exchange carries a null key; the right exchange drops one.
-    ColumnPipeline.sortMergeLeftOuterJoin(
-      probe,
-      build,
-      PhysicalPlanner.shuffleWidth,
-      PhysicalPlanner.parallelism,
-      PhysicalPlanner.batchSize,
-    )
+    accountSorted(probe, build, SortMergeRuns.retainedBytes) {
+      ColumnPipeline.sortMergeLeftOuterJoin(
+        probe,
+        build,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
+      )
+    }
 
   private def sortMergeRight(
       leftBatches: Vector[ColumnBatch],
@@ -1002,13 +1054,15 @@ private[execution] object RunJoin:
     // again here. A null value is a clear validity bit on either column. The kernel copies it.
     // Absence is the left value's absence bit, set only for a missing partner.
     Columns.Outer(
-      ColumnPipeline.sortMergeRightOuterJoin(
-        leftBatches,
-        rightBatches,
-        PhysicalPlanner.shuffleWidth,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.batchSize,
-      ),
+      accountSorted(leftBatches, rightBatches, SortMergeRuns.retainedBytes) {
+        ColumnPipeline.sortMergeRightOuterJoin(
+          leftBatches,
+          rightBatches,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
+        )
+      },
       AbsentSide.Left,
     )
 
@@ -1018,13 +1072,15 @@ private[execution] object RunJoin:
   ): Columns =
     // preserveAbsence keeps null keys. Both exchanges carry a null key.
     fullOuter(leftBatches, rightBatches) { (probeBatches, buildBatches) =>
-      ColumnPipeline.sortMergeFullOuterJoin(
-        probeBatches,
-        buildBatches,
-        PhysicalPlanner.shuffleWidth,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.batchSize,
-      )
+      accountSorted(probeBatches, buildBatches, SortMergeRuns.retainedBytes) {
+        ColumnPipeline.sortMergeFullOuterJoin(
+          probeBatches,
+          buildBatches,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
+        )
+      }
     }
 
   /**
