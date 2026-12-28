@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.{Arrays, HashMap}
 
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
@@ -94,6 +95,7 @@ private[scarlet] object StringHashJoin:
     if (hasNoBatches(build) || hasNoBatches(probe)) then
       Vector.fill(numPartitions)(ColumnBatches.emptyStringJoin)
     else
+      checkWorkingSet(build, probe)
       val buildBuckets = exchange(build, numPartitions, parallelism)
       val probeBuckets = exchange(probe, numPartitions, parallelism)
       val conf = EngineConfig.get
@@ -146,6 +148,23 @@ private[scarlet] object StringHashJoin:
   private def hasNoBatches(input: StringJoinInput): Boolean = input match
     case StringJoinInput.Dense(batches) => batches.isEmpty
     case StringJoinInput.Selected(parts) => parts.isEmpty
+
+  /**
+   * Refuses a build table that exceeds `QueryOptions.current.memoryLimitBytes`. The table is built
+   * from the left side only, at 48 bytes a build row; an empty side publishes empty joins without
+   * a table and estimates zero. No limit keeps today's behavior.
+   */
+  private def checkWorkingSet(build: StringJoinInput, probe: StringJoinInput): Unit =
+    val estimate =
+      if (inputRows(build) == 0 || inputRows(probe) == 0) then 0L
+      else inputRows(build).toLong * 48L
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
+
+  private def inputRows(input: StringJoinInput): Int = input match
+    case StringJoinInput.Dense(batches) => batches.map(_.length).sum
+    case StringJoinInput.Selected(parts) => parts.map(_.count).sum
 
   private def joinPartition(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
     if (build.length == 0 || probe.length == 0) then ColumnBatches.emptyStringJoin
