@@ -13,7 +13,6 @@ private[scarlet] final class JobOwnedStore[Id, Value](wrap: Int => Id):
   private val storage = new ConcurrentHashMap[Id, Value]()
   private val owners = new ConcurrentHashMap[Id, java.lang.Long]()
   private val nextId = new AtomicInteger(0)
-  private val writes = new AtomicInteger(0)
 
   def put(value: Value): Id =
     val id = wrap(nextId.getAndIncrement())
@@ -21,11 +20,7 @@ private[scarlet] final class JobOwnedStore[Id, Value](wrap: Int => Id):
     JobScope.current.foreach { job =>
       val _ = owners.put(id, java.lang.Long.valueOf(job))
     }
-    val _ = writes.incrementAndGet()
     id
-
-  def get(id: Id): Option[Value] =
-    Option(storage.get(id))
 
   /** The entry for `id`, or an `IllegalArgumentException` naming `label` when it is absent. */
   def getOrThrow(id: Id, label: String): Value =
@@ -34,7 +29,6 @@ private[scarlet] final class JobOwnedStore[Id, Value](wrap: Int => Id):
   def clear(): Unit =
     storage.clear()
     owners.clear()
-    writes.set(0)
 
   def releaseJob(jobId: Long): Unit =
     val stale = new java.util.ArrayList[Id]()
@@ -48,6 +42,3 @@ private[scarlet] final class JobOwnedStore[Id, Value](wrap: Int => Id):
 
   /** Entries currently stored. */
   def storedCount: Int = storage.size()
-
-  /** Puts since construction or the last [[clear]]. Not decreased by [[releaseJob]]. */
-  def writeCount: Int = writes.get()
