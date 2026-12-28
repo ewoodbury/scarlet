@@ -105,17 +105,15 @@ private[execution] object RunKeyedReduce:
     import in.*
     child match
       case PhysicalOp.MapKey(under, fn) if KeyedPeel.intPairs(child) =>
-        val columns =
-          KeyedPeel.nullPairs("reduceByKey")(
-            interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-          )
-        columns match
-          case Columns.Pairs(batches) if batches.nonEmpty =>
-            Some(MappedKeyReduce.reduce(batches, fn, width, workers, batchSize, binOp))
-          case Columns.Pairs(_) =>
-            throw new IllegalStateException("columnar pairs have no partitions")
-          case _ =>
-            throw new IllegalStateException("mapped key reduce expected int pairs")
+        val batches = KeyedPeel.occupied(
+          KeyedPeel.readIntBatches(
+            "reduceByKey",
+            under,
+            in,
+            "mapped key reduce expected int pairs",
+          ),
+        )
+        Some(MappedKeyReduce.reduce(batches, fn, width, workers, batchSize, binOp))
       case _ => None
 
   /**
@@ -131,26 +129,11 @@ private[execution] object RunKeyedReduce:
       binOp: HashReduce.IntBinOp,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.underSlot(child).collect {
-      case PhysicalOp.MapKey(under, fn) if KeyedPeel.intPairs(child) =>
-        (under, fn)
-    }
-    matched.flatMap { (under, fn) =>
-      if (KeyedPeel.deeperMap(under)) then None
-      else
-        KeyedPeel.oneIntSlot(child).map { step =>
-          val columns =
-            KeyedPeel.nullPairs("reduceByKey")(
-              interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-            )
-          columns match
-            case Columns.Pairs(batches) if batches.nonEmpty =>
-              MappedAboveReduce.reduce(batches, fn, step, width, workers, batchSize, binOp)
-            case Columns.Pairs(_) =>
-              throw new IllegalStateException("columnar pairs have no partitions")
-            case _ =>
-              throw new IllegalStateException("mapped key reduce expected int pairs")
-        }
+    KeyedPeel.aboveIntMap(child).map { (under, fn, step) =>
+      val batches = KeyedPeel.occupied(
+        KeyedPeel.readIntBatches("reduceByKey", under, in, "mapped key reduce expected int pairs"),
+      )
+      MappedAboveReduce.reduce(batches, fn, step, width, workers, batchSize, binOp)
     }
 
   /**
@@ -159,7 +142,6 @@ private[execution] object RunKeyedReduce:
    * and a null value are passed to the adapter. A null projected key is dropped. A null projected
    * value stays a null group until another value arrives. [[HashReduce.byKey]] is not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceProjected(
       in: KeyedIn,
       binOp: HashReduce.IntBinOp,
@@ -168,19 +150,15 @@ private[execution] object RunKeyedReduce:
     child match
       case PhysicalOp.Project(under, fn) if KeyedPeel.intPairs(child) =>
         val adapted = IntPairProject.adapt(fn)
-        val columns =
-          KeyedPeel.nullPairs("reduceByKey")(
-            interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-          )
-        columns match
-          case Columns.Pairs(batches) if batches.nonEmpty =>
-            Some(
-              ProjectedPairReduce.reduce(batches, adapted, width, workers, batchSize, binOp),
-            )
-          case Columns.Pairs(_) =>
-            throw new IllegalStateException("columnar pairs have no partitions")
-          case _ =>
-            throw new IllegalStateException("pair project reduce expected int pairs")
+        val batches = KeyedPeel.occupied(
+          KeyedPeel.readIntBatches(
+            "reduceByKey",
+            under,
+            in,
+            "pair project reduce expected int pairs",
+          ),
+        )
+        Some(ProjectedPairReduce.reduce(batches, adapted, width, workers, batchSize, binOp))
       case _ => None
 
   /**
@@ -191,38 +169,18 @@ private[execution] object RunKeyedReduce:
    * called. A null projected value stays a null group, and the value predicate is not called.
    * [[HashReduce.byKey]] is not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceAboveProject(
       in: KeyedIn,
       binOp: HashReduce.IntBinOp,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.intProjectUnderSlot(child)
-    matched.flatMap { (under, fn) =>
-      if (KeyedPeel.deeperMap(under)) then None
-      else
-        KeyedPeel.oneIntSlot(child).map { step =>
-          val adapted = IntPairProject.adapt(fn)
-          val columns =
-            KeyedPeel.nullPairs("reduceByKey")(
-              interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-            )
-          columns match
-            case Columns.Pairs(batches) if batches.nonEmpty =>
-              ProjectedAboveReduce.reduce(
-                batches,
-                adapted,
-                step,
-                width,
-                workers,
-                batchSize,
-                binOp,
-              )
-            case Columns.Pairs(_) =>
-              throw new IllegalStateException("columnar pairs have no partitions")
-            case _ =>
-              throw new IllegalStateException("pair project reduce expected int pairs")
-        }
+    KeyedPeel.aboveIntProject(child).map { (under, fn, step) =>
+      val adapted = IntPairProject.adapt(fn)
+      val batches = KeyedPeel.occupied(
+        KeyedPeel
+          .readIntBatches("reduceByKey", under, in, "pair project reduce expected int pairs"),
+      )
+      ProjectedAboveReduce.reduce(batches, adapted, step, width, workers, batchSize, binOp)
     }
 
   /**
@@ -233,47 +191,40 @@ private[execution] object RunKeyedReduce:
    * key predicate is not called. A null projected value is a null group when the slot keeps the
    * key, and a value predicate is not called. [[LongHashReduce.byKey]] is not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceAboveProjectedLong(
       in: KeyedIn,
       binOp: LongHashReduce.LongBinOp,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.longProjectUnderSlot(child)
-    matched.flatMap { (under, fn) =>
-      if (KeyedPeel.deeperMap(under)) then None
-      else
-        KeyedPeel.oneLongSlot(child).flatMap { step =>
-          // The stack under the project is applied per morsel. Interpreting it first compacts
-          // every morsel of a full partition into a partition-sized column.
-          val underSteps = PredicatePlan.compile(under) match
-            case None => Some(Vector.empty[Selection.Step])
-            case Some(compiled) => PredicatePlan.selectionSteps(compiled)
-          underSteps.map { steps =>
-            val sourceOp = PredicatePlan.childOf(under)
-            val adapted = LongPairProject.adapt(fn)
-            val columns =
-              KeyedPeel.nullPairs("reduceByKey")(
-                interpretAt(sourceOp, selectedPartition, preserveAbsence, ordinals),
-              )
-            columns match
-              case Columns.LongPairs(batches) if batches.nonEmpty =>
-                ProjectedLongAboveReduce.reduce(
-                  batches,
-                  adapted,
-                  steps,
-                  step,
-                  width,
-                  workers,
-                  batchSize,
-                  binOp,
-                )
-              case Columns.LongPairs(_) =>
-                throw new IllegalStateException("columnar pairs have no partitions")
-              case _ =>
-                throw new IllegalStateException("pair project reduce expected long pairs")
-          }
-        }
+    KeyedPeel.aboveLongProject(child).flatMap { (under, fn, step) =>
+      // The stack under the project is applied per morsel. Interpreting it first compacts
+      // every morsel of a full partition into a partition-sized column. The long count keeps a
+      // survivor index instead; this reduce does not.
+      val underSteps = PredicatePlan.compile(under) match
+        case None => Some(Vector.empty[Selection.Step])
+        case Some(compiled) => PredicatePlan.selectionSteps(compiled)
+      underSteps.map { steps =>
+        val sourceOp = PredicatePlan.childOf(under)
+        val adapted = LongPairProject.adapt(fn)
+        val batches = KeyedPeel.occupied(
+          KeyedPeel.readLongBatches(
+            "reduceByKey",
+            sourceOp,
+            in,
+            "pair project reduce expected long pairs",
+          ),
+        )
+        ProjectedLongAboveReduce.reduce(
+          batches,
+          adapted,
+          steps,
+          step,
+          width,
+          workers,
+          batchSize,
+          binOp,
+        )
+      }
     }
 
   /**
@@ -283,7 +234,6 @@ private[execution] object RunKeyedReduce:
    * projected key is dropped. A null projected value is a null group. [[LongHashReduce.byKey]] is
    * not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceProjectedLong(
       in: KeyedIn,
       binOp: LongHashReduce.LongBinOp,
@@ -292,19 +242,15 @@ private[execution] object RunKeyedReduce:
     child match
       case PhysicalOp.Project(under, fn) if KeyedPeel.longPairs(child) =>
         val adapted = LongPairProject.adapt(fn)
-        val columns =
-          KeyedPeel.nullPairs("reduceByKey")(
-            interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-          )
-        columns match
-          case Columns.LongPairs(batches) if batches.nonEmpty =>
-            Some(
-              ProjectedLongPairReduce.reduce(batches, adapted, width, workers, batchSize, binOp),
-            )
-          case Columns.LongPairs(_) =>
-            throw new IllegalStateException("columnar pairs have no partitions")
-          case _ =>
-            throw new IllegalStateException("pair project reduce expected long pairs")
+        val batches = KeyedPeel.occupied(
+          KeyedPeel.readLongBatches(
+            "reduceByKey",
+            under,
+            in,
+            "pair project reduce expected long pairs",
+          ),
+        )
+        Some(ProjectedLongPairReduce.reduce(batches, adapted, width, workers, batchSize, binOp))
       case _ => None
 
   def longByKey[V](
@@ -427,36 +373,20 @@ private[execution] object RunKeyedReduce:
    * called. A null projected value throws [[ColumnarFallback]]. [[StringHashReduce.byKey]] is not
    * called. A second slot, a whole-row filter, a second map, and a bare project are `None`.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceAboveProjectedString(
       in: KeyedIn,
       op: (Int, Int) => Int,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.stringProjectUnderSlot(child)
-    matched.flatMap { (under, fn) =>
-      if (KeyedPeel.deeperMap(under)) then None
-      else
-        KeyedPeel.oneStringSlot(child).map { step =>
-          val adapted = StringPairProject.adapt(fn)
-          val columns =
-            KeyedPeel.nullPairs("reduceByKey")(
-              interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-            )
-          columns match
-            case Columns.StringPairs(batches) =>
-              ProjectedStringAboveReduce.reduce(
-                batches,
-                adapted,
-                step,
-                width,
-                workers,
-                batchSize,
-                op,
-              )
-            case _ =>
-              throw new IllegalStateException("pair project reduce expected string pairs")
-        }
+    KeyedPeel.aboveStringProject(child).map { (under, fn, step) =>
+      val adapted = StringPairProject.adapt(fn)
+      val batches = KeyedPeel.readStringBatches(
+        "reduceByKey",
+        under,
+        in,
+        "pair project reduce expected string pairs",
+      )
+      ProjectedStringAboveReduce.reduce(batches, adapted, step, width, workers, batchSize, op)
     }
 
   /**

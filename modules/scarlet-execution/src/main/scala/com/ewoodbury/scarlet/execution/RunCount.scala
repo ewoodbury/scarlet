@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.internal.*
 
 import Executor.Columns
-import RunColumns.interpretAt
 import RunNarrow.{longPairsOf, pairsOf}
 
 /**
@@ -88,221 +87,136 @@ private[execution] object RunCount:
         )
 
   /**
-   * One pair [[Plan.MapOp]]. The input of the project is interpreted, then each morsel is counted
-   * through [[IntPairProject.visitKeys]]. `None` when this child is not that project. A null key
-   * is passed to the adapter. The value cell is not stored.
+   * One pair project. The input is counted through [[IntPairProject.visitKeys]]. `None` when this
+   * child is not that project. A null key is passed to the adapter. The value cell is not stored.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def countProjected(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    pairProject(child).map { (under, fn) =>
+    KeyedPeel.bareProject(child).map { (under, fn) =>
       val adapted = IntPairProject.adapt(fn)
-      val columns =
-        KeyedPeel.nullPairs("countByKey")(
-          interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-        )
-      columns match
-        case Columns.Pairs(batches) =>
-          ProjectedPairCount.count(batches, adapted, width, workers, batchSize)
-        case _ =>
-          throw new IllegalStateException("pair project count expected int pairs")
+      val batches = KeyedPeel.readIntBatches(
+        "countByKey",
+        under,
+        in,
+        "pair project count expected int pairs",
+      )
+      ProjectedPairCount.count(batches, adapted, width, workers, batchSize)
     }
 
   /**
-   * One key or value slot directly above one long-pair project. The project's input is counted
-   * through [[LongPairProject.visitFiltered]]. Filters under the project are a survivor index from
-   * [[FilterChain.selected]]: the ids are visited and the source columns are not compacted. `None`
-   * when a second map sits under the project, when the step is not one long key or value, or when
-   * those under-filters do not yield an index. A null key and a null value are passed to the
-   * adapter. A null projected key is dropped and the key predicate is not called. A null projected
-   * value still counts when the slot keeps the key, and a value predicate is not called on it.
-   * [[LongHashCount.byKey]] is not called.
+   * One long slot above one long-pair project. Filters under the project stay a survivor index
+   * from [[PredicatePlan.compile]]: the ids are visited and the source columns are not compacted.
+   * A scan has no index, so it counts the interpreted batches. That split is only this count. A
+   * long reduce applies the under-steps per morsel instead. `None` when a second map sits under
+   * the project, the step is not one long key or value, or the under-filters do not yield an
+   * index. A null projected key is dropped. A null projected value still counts when the slot
+   * keeps the key. [[LongHashCount.byKey]] is not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def countAboveProjectedLong(in: KeyedIn): Option[Vector[ColumnBatch]] =
-    import in.*
-    val matched = KeyedPeel.longProjectUnderSlot(child)
-    matched.flatMap { (under, fn) =>
-      if (KeyedPeel.deeperMap(under)) then None
-      else
-        KeyedPeel.oneLongSlot(child).flatMap { step =>
-          val adapted = LongPairProject.adapt(fn)
-          PredicatePlan.compile(under) match
-            case None =>
-              countedScan(
-                under,
-                adapted,
-                step,
-                selectedPartition,
-                preserveAbsence,
-                ordinals,
-                width,
-                workers,
-                batchSize,
-              )
-            case Some(_) =>
-              indexedUnder(
-                under,
-                adapted,
-                step,
-                selectedPartition,
-                preserveAbsence,
-                ordinals,
-                width,
-                workers,
-                batchSize,
-              )
-        }
+    KeyedPeel.aboveLongProject(in.child).flatMap { (under, fn, step) =>
+      val adapted = LongPairProject.adapt(fn)
+      if PredicatePlan.compile(under).isEmpty then countedScan(in, under, adapted, step)
+      else indexedUnder(in, under, adapted, step)
     }
 
   /** The project sits on a scan. There is no survivor index to apply. */
   private def countedScan(
+      in: KeyedIn,
       op: PhysicalOp,
       adapted: LongPairProject.LongPairMap,
       step: Selection.Step,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val columns =
-      KeyedPeel.nullPairs("countByKey")(
-        interpretAt(op, selectedPartition, preserveAbsence, ordinals),
-      )
-    columns match
-      case Columns.LongPairs(batches) =>
-        Some(
-          ProjectedLongPairCount.countFiltered(
-            batches,
-            adapted,
-            step,
-            width,
-            workers,
-            batchSize,
-          ),
-        )
-      case _ =>
-        throw new IllegalStateException("pair project count expected long pairs")
+    import in.*
+    val batches = KeyedPeel.readLongBatches(
+      "countByKey",
+      op,
+      in,
+      "pair project count expected long pairs",
+    )
+    Some(ProjectedLongPairCount.countFiltered(batches, adapted, step, width, workers, batchSize))
 
   /**
    * Filters under the project. `None` when the stack does not yield a survivor index, so the
    * caller does not compact those columns.
    */
   private def indexedUnder(
+      in: KeyedIn,
       op: PhysicalOp,
       adapted: LongPairProject.LongPairMap,
       step: Selection.Step,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
     val selected =
       KeyedPeel.nullPairs("countByKey")(
-        FilterChain.selected(op, selectedPartition, preserveAbsence, ordinals),
+        FilterChain.selected(op, in.selectedPartition, in.preserveAbsence, in.ordinals),
       )
     selected.map { parts =>
-      ProjectedLongPairCount.countSelected(parts, adapted, step, width, workers, batchSize)
+      ProjectedLongPairCount.countSelected(
+        parts,
+        adapted,
+        step,
+        in.width,
+        in.workers,
+        in.batchSize,
+      )
     }
 
   /**
-   * One key or value slot directly above one string-pair project. The project's input is counted
-   * through [[StringPairProject.visitFiltered]]. Filters under the project are interpreted with
-   * that input: each source morsel is projected, the slot is applied, and a present projected key
-   * the slot keeps is inserted. `None` when a second map sits under the project, when the step is
-   * not one string key or int value, or when the project is not on a scan or a string-pair filter
-   * stack. A null key and a null value are passed to the adapter. A null projected key is dropped
-   * and the key predicate is not called. A null projected value still counts when the slot keeps
-   * the key, and a value predicate is not called on it. [[StringHashCount.byKey]] is not called. A
-   * second slot and a second map are `None`.
+   * One string key or int value above one string-pair project. The project's input is interpreted,
+   * then each morsel is counted through [[StringPairProject.visitFiltered]]. `None` when a second
+   * map sits under the project or the step is not one string key or int value. A null projected
+   * key is dropped. A null projected value still counts when the slot keeps the key.
+   * [[StringHashCount.byKey]] is not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def countAboveProjectedString(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.stringProjectUnderSlot(child)
-    matched.flatMap { (under, fn) =>
-      if (KeyedPeel.deeperMap(under)) then None
-      else
-        KeyedPeel.oneStringSlot(child).map { step =>
-          val adapted = StringPairProject.adapt(fn)
-          val columns =
-            KeyedPeel.nullPairs("countByKey")(
-              interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-            )
-          columns match
-            case Columns.StringPairs(batches) =>
-              ProjectedStringPairCount.countFiltered(
-                batches,
-                adapted,
-                step,
-                width,
-                workers,
-                batchSize,
-              )
-            case _ =>
-              throw new IllegalStateException("pair project count expected string pairs")
-        }
+    KeyedPeel.aboveStringProject(child).map { (under, fn, step) =>
+      val adapted = StringPairProject.adapt(fn)
+      val batches = KeyedPeel.readStringBatches(
+        "countByKey",
+        under,
+        in,
+        "pair project count expected string pairs",
+      )
+      ProjectedStringPairCount.countFiltered(batches, adapted, step, width, workers, batchSize)
     }
 
   /**
-   * One string-pair [[Plan.MapOp]] on a scan or a string-pair filter stack. The input of the
-   * project is interpreted, then each morsel is counted through [[StringPairProject.visitKeys]].
-   * `None` when this child is not that project. A filter above it has its own arm. A second map
-   * under it stays on [[StringHashCount.byKey]]. A null key is passed to the adapter. The value
-   * cell is not stored.
+   * One string-pair project on a scan or a string-pair filter stack. `None` when this child is not
+   * that project. A filter above it has its own arm. A second map stays on
+   * [[StringHashCount.byKey]]. A null key is passed to the adapter. The value cell is not stored.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def countProjectedString(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    if (!StringPairSlot.oneProject(child)) then None
+    if !StringPairSlot.oneProject(child) then None
     else
-      pairProject(child).map { (under, fn) =>
+      KeyedPeel.bareProject(child).map { (under, fn) =>
         val adapted = StringPairProject.adapt(fn)
-        val columns =
-          KeyedPeel.nullPairs("countByKey")(
-            interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-          )
-        columns match
-          case Columns.StringPairs(batches) =>
-            ProjectedStringPairCount.count(batches, adapted, width, workers, batchSize)
-          case _ =>
-            throw new IllegalStateException("pair project count expected string pairs")
+        val batches = KeyedPeel.readStringBatches(
+          "countByKey",
+          under,
+          in,
+          "pair project count expected string pairs",
+        )
+        ProjectedStringPairCount.count(batches, adapted, width, workers, batchSize)
       }
 
   /**
-   * One long-pair [[Plan.MapOp]]. The input of the project is interpreted, then each morsel is
-   * counted through [[LongPairProject.visitKeys]]. `None` when this child is not that project. A
-   * filter above it has its own arm. A null key is passed to the adapter. The value cell is not
-   * stored. [[LongHashCount.byKey]] is not called.
+   * One long-pair project. `None` when this child is not that project. A filter above it has its
+   * own arm. A null key is passed to the adapter. The value cell is not stored.
+   * [[LongHashCount.byKey]] is not called.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def countProjectedLong(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    pairProject(child).map { (under, fn) =>
+    KeyedPeel.bareProject(child).map { (under, fn) =>
       val adapted = LongPairProject.adapt(fn)
-      val columns =
-        KeyedPeel.nullPairs("countByKey")(
-          interpretAt(under, selectedPartition, preserveAbsence, ordinals),
-        )
-      columns match
-        case Columns.LongPairs(batches) =>
-          ProjectedLongPairCount.count(batches, adapted, width, workers, batchSize)
-        case _ =>
-          throw new IllegalStateException("pair project count expected long pairs")
+      val batches = KeyedPeel.readLongBatches(
+        "countByKey",
+        under,
+        in,
+        "pair project count expected long pairs",
+      )
+      ProjectedLongPairCount.count(batches, adapted, width, workers, batchSize)
     }
-
-  /** The plan under a pair project and the function the interpreter would adapt. */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def pairProject(
-      child: PhysicalOp,
-  ): Option[(PhysicalOp, Any)] =
-    child match
-      case PhysicalOp.Project(under, fn) => Some((under, fn))
-      case _ => None
 
   /**
    * Index path, then a full interpret. A boxed pair source whose first row witnesses `Kind.Pairs`
