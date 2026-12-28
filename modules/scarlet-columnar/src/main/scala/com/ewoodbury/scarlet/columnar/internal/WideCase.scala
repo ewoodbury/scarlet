@@ -179,16 +179,17 @@ private[scarlet] object WideCase:
   ): DictUtf8Column =
     val thenColumn = textArm(batch, thenArm)
     val elseColumn = textArm(batch, elseArm)
-    val values = new Array[Option[String]](length)
+    val values = new Array[String](length)
     var row = 0
     while row < length do
       val source = picked(choice(row), thenColumn, elseColumn)
-      values(row) = source match
+      source match
         case Some(column) if column.isValid(row) =>
-          Some(column.dictionary(column.codes(row)))
-        case _ => None
+          values(row) = column.dictionary(column.codes(row))
+        case _ => ()
       row += 1
-    DictUtf8Column.fromNullable(values.toSeq)
+    // Null slots are absent, as in BatchCodec.
+    DictUtf8Column.fromIterable(values)
 
   private def decimals(
       batch: ColumnBatch,

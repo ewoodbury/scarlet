@@ -153,12 +153,10 @@ private[sql] object SqlUnion:
     if elements == null || elements.isEmpty then rows
     else
       val output = SqlConvert.fieldsOf(rows)
-      val (ready, keys) =
-        elements.asScala.toVector.foldLeft((rows, Vector.empty[(Int, Boolean)])) {
-          case ((current, keys), element) =>
-            val (next, key) = sortKey(element, current, output.size)
-            (next, keys :+ key)
-        }
+      val (ready, keys) = SqlOrder.sortKeys(elements.asScala.toVector, rows) {
+        (element, current) =>
+          sortKey(element, current, output.size)
+      }
       val sorted =
         DatasetPlans(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
       if SqlConvert.fieldsOf(ready).size == output.size then sorted
@@ -169,8 +167,7 @@ private[sql] object SqlUnion:
       rows: Dataset[Row],
       width: Int,
   ): (Dataset[Row], (Int, Boolean)) =
-    if element.getNullOrdering != null || element.isMysqlWithRollup then
-      SqlConvert.unsupported(element)
+    SqlOrder.refuseTail(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
     val fields = SqlConvert.fieldsOf(rows)
@@ -179,12 +176,11 @@ private[sql] object SqlUnion:
         val name = column.getColumnName
         if name == null then SqlConvert.unsupported(element)
         else
-          val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-          if found < 0 then SqlConvert.unsupported(element) else (rows, found)
+          SqlOrder.namedOrdinal(fields, name).map(found => (rows, found)).getOrElse {
+            SqlConvert.unsupported(element)
+          }
       case value: LongValue =>
-        val position = value.getValue
-        if position >= 1L && position <= width then (rows, position.toInt - 1)
-        else SqlConvert.unsupported(element)
+        (rows, SqlOrder.positionOrdinal(value, width, element))
       case _ =>
         val (bound, computed) = SqlExpr.side(expr, SqlConvert.frameOf(rows))
         (bound.rows, computed)
