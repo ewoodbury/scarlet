@@ -13,6 +13,23 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 private[parquet] object ParquetGroupDecode:
 
+  private[parquet] def resolveBloomLeaf(
+      schema: Vector[ColumnField],
+      bloom: Option[ScanBloom],
+      bloomColumn: Option[String],
+  ): Option[Int] =
+    (bloom, bloomColumn) match
+      case (Some(found), Some(name)) =>
+        schema.indexWhere(_.name == name) match
+          case index if index >= 0 =>
+            schema
+              .lift(index)
+              .filter(_.kind == found.kind)
+              .filter(_ => bloomSupported(found.kind))
+              .map(_ => index)
+          case _ => None
+      case _ => None
+
   def batchFor(
       reader: ParquetFileReader,
       group: Int,
@@ -25,17 +42,7 @@ private[parquet] object ParquetGroupDecode:
   ): Option[Vector[WideInput]] =
     if !kept(reader, group, schema, predicate) then None
     else
-      val bloomLeaf = (bloom, bloomColumn) match
-        case (Some(found), Some(name)) =>
-          schema.indexWhere(_.name == name) match
-            case index if index >= 0 =>
-              schema
-                .lift(index)
-                .filter(_.kind == found.kind)
-                .filter(_ => bloomSupported(found.kind))
-                .map(_ => index)
-            case _ => None
-        case _ => None
+      val bloomLeaf = resolveBloomLeaf(schema, bloom, bloomColumn)
       val useChunked =
         QueryOptions.current.maxInputRows.isEmpty &&
           pageSkips(reader, group, predicate).isEmpty &&
@@ -185,7 +192,7 @@ private[parquet] object ParquetGroupDecode:
       val early = Map(leaf -> keyBuffer)
       Some(selected(reader, group, schema, indices, early, predicate, survivors, count))
 
-  private def kept(
+  private[parquet] def kept(
       reader: ParquetFileReader,
       group: Int,
       schema: Vector[ColumnField],

@@ -646,14 +646,41 @@ private[execution] object Executor:
         val folded = (input, pieces) match
           case (
                 Tree.Scan(scan),
-                Piece.Narrow(steps) +: Piece.Group(k, m, None, None, None) +: _,
+                Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: _,
               ) =>
-            RunColumns.foldGroup(scan, steps, k, m, query).map((2, _))
+            FusedScanGroup
+              .foldGroupList(scan, steps, keys, measures, query)
+              .orElse(
+                if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
+                else None,
+              )
+              .map((2, _))
           case (
                 Tree.Scan(scan),
-                Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: _,
-              ) if keys.isEmpty =>
-            RunColumns.foldAffineSums(scan, steps, measures, query).map((2, _))
+                Piece.GroupList(keys, measures) +: _,
+              ) =>
+            FusedScanGroup
+              .foldGroupList(scan, Vector.empty, keys, measures, query)
+              .map((1, _))
+          case (
+                Tree.Scan(scan),
+                Piece.Narrow(steps) +: Piece.Group(k, m, k2, None, textMin) +: _,
+              ) =>
+            FusedScanGroup
+              .foldClassicGroup(scan, steps, k, m, k2, textMin, query)
+              .orElse(
+                if k2.isEmpty && textMin.isEmpty then
+                  RunColumns.foldGroup(scan, steps, k, m, query)
+                else None,
+              )
+              .map((2, _))
+          case (
+                Tree.Scan(scan),
+                Piece.Group(k, m, k2, None, textMin) +: _,
+              ) =>
+            FusedScanGroup
+              .foldClassicGroup(scan, Vector.empty, k, m, k2, textMin, query)
+              .map((1, _))
           case (
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Sort(
