@@ -91,6 +91,26 @@ private[scarlet] object NarrowPipeline:
     (names, rows)
 
   /**
+   * [[run]] of the same steps on one small batch after another, as a scan's chunks. The plan and
+   * its scratch columns serve every batch whose columns have the shape of the first one's. For one
+   * thread.
+   */
+  final class Repeated(fields: Vector[ColumnField], steps: Vector[Step]):
+    private var plan: Plan = null
+    // True once a plan could not take every step.
+    private var split = false
+
+    def run(batch: ColumnBatch): ColumnBatch =
+      if plan != null && plan.rebind(batch) then plan.execute()._2
+      else if split || batch.length == 0 || steps.headOption.forall(!opens(fields, _)) then
+        NarrowPipeline.run(fields, batch, steps)._2
+      else
+        val next = Plan(fields, batch, 0, batch.length)
+        split = next.take(steps, 0) < steps.length
+        plan = if split || !next.repeats then null else next
+        if split then NarrowPipeline.run(fields, batch, steps)._2 else next.execute()._2
+
+  /**
    * Rows of `[from, until)` that survive `steps`, without copying them out, when one chunked pass
    * runs every step. Every step is still evaluated, so errors match [[run]].
    */
@@ -334,9 +354,40 @@ private[scarlet] object NarrowPipeline:
       start: Vector[ColumnField],
       batch: ColumnBatch,
       from: Int,
-      until: Int,
+      last: Int,
   ):
+    private var until = last
     private val ranged = from > 0 || until < batch.length
+    // True when a kernel holds the contents of a batch column.
+    private var tied = false
+    private var held: State = null
+
+    /** Whether [[rebind]] can give this plan another batch: one chunk, and no batch's contents. */
+    def repeats: Boolean = !tied && !ranged && until <= ChunkRows
+
+    /** Reads the columns of `next` from now on, or false when the plan does not fit them. */
+    def rebind(next: ColumnBatch): Boolean =
+      val rows = next.length
+      val fit = rows > 0 && rows <= ChunkRows && next.columns.length == start.length &&
+        next.columns.iterator.zipWithIndex.forall((column, r) => fits(regs(r), column))
+      if fit then
+        until = rows
+        next.columns.iterator.zipWithIndex.foreach { (column, r) =>
+          regs(r) = Reg.Src(column, regs(r).kind, regs(r).nullable)
+        }
+      fit
+
+    /** What a plan reads of a batch column besides its values. */
+    private def fits(reg: Reg, column: Column): Boolean = reg match
+      case Reg.Src(old, _, nulls) =>
+        nulls != Validity.livePresent(column.validity, column.length) && ((old, column) match
+          case (a: DecimalColumn, b: DecimalColumn) =>
+            a.precision == b.precision && a.scale == b.scale
+          case (a: Int32Column, b: Int32Column) => a.absence.isDefined == b.absence.isDefined
+          case (a: Int64Column, b: Int64Column) => a.absence.isDefined == b.absence.isDefined
+          case (a, b) => a.logicalType == b.logicalType)
+      case _ => false
+
     private val regs = ArrayBuffer.from(batch.columns.zip(start).map { (column, field) =>
       Reg.Src(column, code(field.kind), !Validity.livePresent(column.validity, column.length))
     })
@@ -589,6 +640,7 @@ private[scarlet] object NarrowPipeline:
           case ColumnLiteral.Binary(constant) if kind == N =>
             source match
               case Some(column: BinaryColumn) =>
+                tied = true
                 filters += 1
                 kernels += filterBinary(
                   use(slot),
@@ -601,6 +653,7 @@ private[scarlet] object NarrowPipeline:
           case ColumnLiteral.Binaries(values) if kind == N && op == CompareOp.Eq =>
             source match
               case Some(column: BinaryColumn) =>
+                tied = true
                 filters += 1
                 kernels += filterBinary(
                   use(slot),
@@ -613,6 +666,7 @@ private[scarlet] object NarrowPipeline:
           case ColumnLiteral.Uuid(msb, lsb) if kind == Q =>
             source match
               case Some(column: UuidColumn) =>
+                tied = true
                 filters += 1
                 kernels += filterUuid(
                   use(slot),
@@ -626,6 +680,7 @@ private[scarlet] object NarrowPipeline:
           case ColumnLiteral.Uuids(msbs, lssbs) if kind == Q && op == CompareOp.Eq =>
             source match
               case Some(column: UuidColumn) =>
+                tied = true
                 filters += 1
                 kernels += filterUuid(use(slot), column, msbs, lssbs, equal = true)
                 true
@@ -637,6 +692,7 @@ private[scarlet] object NarrowPipeline:
             fits
 
     private def dictMask(column: DictUtf8Column, values: Iterable[String]): Array[Boolean] =
+      tied = true
       val mask = new Array[Boolean](column.dictionary.length)
       values.iterator.foreach { value =>
         val code = column.codeOf(value)
@@ -877,6 +933,23 @@ private[scarlet] object NarrowPipeline:
       regs.indices.foreach(setup(s, _))
       s
 
+    /** [[state]] for [[execute]], which keeps it when the plan [[repeats]]. */
+    private def stateFor(outputs: Array[Int]): State =
+      if !repeats then state()
+      else
+        val opened = held == null
+        if opened then held = new State(regs.length, ChunkRows)
+        val s = held
+        var r = 0
+        while r < regs.length do
+          if opened || regs(r).isInstanceOf[Reg.Src] then
+            s.whole(r) = null
+            setup(s, r)
+          r += 1
+        // The last batch's result may have taken these arrays, so they are new, at its length.
+        outputs.foreach(reg => if !regs(reg).isInstanceOf[Reg.Src] then scratch(s, reg, until))
+        s
+
     /** Runs the kernels chunk by chunk; `chunk(base, total)` sees each chunk's survivors. */
     private inline def sweep(s: State)(inline chunk: (Int, Int) => Unit): Int =
       var total = 0
@@ -903,7 +976,7 @@ private[scarlet] object NarrowPipeline:
       // A scan often tested the same filter already. While every row passes, source columns are
       // not copied, and they are the result if that lasts to the end.
       var whole = !ranged
-      val s = state()
+      val s = stateFor(outputs)
       val total = sweep(s) { (base, total) =>
         if whole && !s.dense then
           whole = false
@@ -993,18 +1066,20 @@ private[scarlet] object NarrowPipeline:
             case whole: DecimalColumn if from == 0 && until == whole.length && until <= m =>
               s.whole(r) = whole
             case _ => ()
-          if nulls && read(r) then s.pres(r) = new Array[Boolean](m)
+          if nulls && read(r) && s.pres(r) == null then s.pres(r) = new Array[Boolean](m)
         case Reg.Lit(kind, bits) =>
           if read(r) || !literals(r) then bind(s, r, filled(kind, bits, m, digits(r)))
         case reg =>
-          reg.kind match
-            case I => s.ints(r) = new Array[Int](m)
-            case L | M => s.longs(r) = new Array[Long](m)
-            case D => s.doubles(r) = new Array[Double](m)
-            case _ => s.bytes(r) = new Array[Byte](m)
+          scratch(s, r, m)
           reg match
             case Reg.Cast(from, _, _) => s.pres(r) = s.pres(from)
             case _ => if reg.nullable then s.pres(r) = new Array[Boolean](m)
+
+    private def scratch(s: State, r: Int, rows: Int): Unit = regs(r).kind match
+      case I => s.ints(r) = new Array[Int](rows)
+      case L | M => s.longs(r) = new Array[Long](rows)
+      case D => s.doubles(r) = new Array[Double](rows)
+      case _ => s.bytes(r) = new Array[Byte](rows)
 
     private def load(s: State, base: Int, rows: Int): Unit =
       s.n = rows

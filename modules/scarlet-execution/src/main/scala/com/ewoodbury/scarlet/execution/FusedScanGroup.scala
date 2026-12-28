@@ -193,6 +193,7 @@ private[execution] object FusedScanGroup:
             val pendingPositions = new ArrayBuffer[Long](16)
             var pendingRows: Int = 0
             var pendingGroup: Int = -1
+            private val pipeline = new NarrowPipeline.Repeated(schema, steps)
             val partials = new ArrayBuffer[ColumnBatch](8)
             var partialRows: Int = 0
             val rawBatches = new ArrayBuffer[ColumnBatch](8)
@@ -239,7 +240,7 @@ private[execution] object FusedScanGroup:
                 val batch = alignChunk(inputs, count)
                 val post =
                   if steps.isEmpty then batch
-                  else NarrowPipeline.run(schema, batch, steps, 0, batch.length)._2
+                  else pipeline.run(batch)
                 if post.length > 0 then
                   // A worker's next row group is far from its last. Folding them apart keeps the
                   // key range of each partial table narrow.
