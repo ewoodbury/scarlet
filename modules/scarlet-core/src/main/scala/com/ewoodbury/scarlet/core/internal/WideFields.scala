@@ -74,6 +74,13 @@ private[scarlet] object WideFields:
   /** How many node schemas were derived rather than read back. Used by tests. */
   private[scarlet] def derivedSchemasForTest: Long = derived.get
 
+  private val CacheLimit = 16384
+
+  /** Records a schema already validated by the caller so [[knownRel]] does not re-derive it. */
+  private[scarlet] def remember(rel: Rel, fields: Vector[ColumnField]): Unit =
+    if schemas.size > CacheLimit then schemas.clear()
+    val _ = schemas.put(new NodeKey(rel), fields)
+
   def knownRel(rel: Rel): Option[Vector[ColumnField]] =
     val key = new NodeKey(rel)
     val held = schemas.get(key)
@@ -81,7 +88,7 @@ private[scarlet] object WideFields:
     else
       val found = deriveRel(rel)
       found.foreach(fields => schemas.put(key, fields))
-      if schemas.size > 4096 then schemas.clear()
+      if schemas.size > CacheLimit then schemas.clear()
       found
 
   private def deriveRel(rel: Rel): Option[Vector[ColumnField]] =
