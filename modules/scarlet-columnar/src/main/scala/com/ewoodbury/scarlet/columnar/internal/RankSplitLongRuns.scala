@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-
 import RankRunsCore.{clearWords, trimWords}
 
 /**

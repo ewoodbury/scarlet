@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-
 import RankRunsCore.clearWords
 
 /**
