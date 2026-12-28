@@ -40,7 +40,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.regionHits()),
     )
     // The int average sums the column itself, so nothing is computed below the group.
-    shape shouldBe "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(Scan)))))"
+    shape shouldBe "WideProject(WideLimit(WideSort(WideCompute(WideProject(WideGroupList(WideGroupList(Scan)))))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 5
     rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3, 4)
@@ -95,7 +95,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |group by SearchPhrase order by c desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.searchHits()),
     )
-    shape shouldBe "WideProject(WideLimit(WideSort(WideGroupList(WideFilter3(WideFilter4(WideFilter5(Scan)))))))"
+    shape shouldBe "WideProject(WideLimit(WideSort(WideProject(WideGroupList(WideGroupList(WideFilter3(WideFilter4(WideFilter5(Scan)))))))))"
     sameOrder(rows, rowPath)
     rows.length should be >= 1
     rows.length should be <= 10

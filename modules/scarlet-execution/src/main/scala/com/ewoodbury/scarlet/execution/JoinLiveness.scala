@@ -1,19 +1,23 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.core.internal.SortKey
-import com.ewoodbury.scarlet.execution.Executor.{Piece, Tree}
+import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.execution.Executor.{JoinSides, Piece, Tree}
 
 /**
  * Top-down liveness for joins. `required` is `None` when every output column may be read, or the
  * set of output ordinals a consumer actually reads. Walking a chain in reverse, each piece maps
  * the ordinals its consumer needs back to the ordinals its input must supply; anything that cannot
- * be mapped exactly (a `Compute`, a pair step, a set operation, a window) falls back to `None`, so
- * pruning never drops a column that might be read. A [[Tree.Join]] records the set it was reached
- * with in its `keep`, and [[ColumnJoin]] prunes the join inputs and emits only the kept output
- * ordinals, compacted in ascending order. Chains above a pruned join are rewritten to those
- * compact ordinals. A project output whose source was dropped is removed, and later pieces read
- * the surviving positions. A chain that cannot be rewritten keeps the full output.
+ * be mapped exactly (a pair step, a set operation, a window) falls back to `None`, so pruning
+ * never drops a column that might be read. A [[Tree.Join]] records the set it was reached with in
+ * its `keep`, and [[ColumnJoin]] prunes the join inputs and emits only the kept output ordinals,
+ * compacted in ascending order. Chains above a pruned join are rewritten to those compact
+ * ordinals. A project output whose source was dropped is removed, and later pieces read the
+ * surviving positions. A chain that cannot be rewritten keeps the full output.
+ *
+ * A join below a pruned join is pruned to what the upper one reads, so a column is not gathered
+ * once for each join after its last use. A chain above a join also gives it a second pair of keys,
+ * when its first filters compare one column of each side.
  */
 private[execution] object JoinLiveness:
 
@@ -22,20 +26,13 @@ private[execution] object JoinLiveness:
   private def visit(tree: Tree, required: Option[Set[Int]]): Tree = tree match
     case Tree.Scan(_) => tree
     case Tree.Chain(input, pieces) =>
-      val req = pieces.reverse.foldLeft(required)((acc, piece) => through(piece, acc))
       input match
-        case _: Tree.Join => rewritten(input, pieces, req)
-        case _ => Tree.Chain(visit(input, req), pieces)
-    case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, _) =>
-      Tree.Join(
-        visit(left, None),
-        visit(right, None),
-        leftKey,
-        rightKey,
-        broadcast,
-        outer,
-        required,
-      )
+        case join: Tree.Join =>
+          val width = join.sides.names.map((left, right) => left.size + right.size - 1)
+          val req = requiredBelow(pieces, width, required)
+          rewritten(paired(join, pieces), pieces, width, req)
+        case _ => Tree.Chain(visit(input, None), pieces)
+    case join: Tree.Join => visitJoin(join, required)
     case Tree.Union(left, right) => Tree.Union(visit(left, None), visit(right, None))
     case Tree.Distinct(input) => Tree.Distinct(visit(input, None))
     case Tree.Intersect(left, right, all) =>
@@ -44,15 +41,150 @@ private[execution] object JoinLiveness:
     case Tree.Window(input, partitions, keys, calls, frame) =>
       Tree.Window(visit(input, None), partitions, keys, calls, frame)
 
+  /** What each piece reads of its input, from the last piece back to the first. */
+  private def requiredBelow(
+      pieces: Vector[Piece],
+      width: Option[Int],
+      required: Option[Set[Int]],
+  ): Option[Set[Int]] =
+    val widths = pieces.scanLeft(width)((before, piece) => before.flatMap(widthAfter(piece, _)))
+    pieces.zip(widths).reverse.foldLeft(required) { case (acc, (piece, before)) =>
+      through(piece, before, acc)
+    }
+
+  /** The columns `piece` gives for `width` columns, when that does not need their kinds. */
+  private def widthAfter(piece: Piece, width: Int): Option[Int] = piece match
+    case Piece.Limit(_, _) | Piece.Sort(_) | Piece.Top(_, _) => Some(width)
+    case Piece.Narrow(steps) => Some(steps.foldLeft(width)(widthAfterStep))
+    case Piece.Group(_, _, _, _, _) | Piece.GroupList(_, _) | Piece.Pair(_) => None
+
+  private def widthAfterStep(width: Int, step: Step): Int = step match
+    case Step.Filter(_, _) => width
+    case Step.Project(spec) => spec.size
+    case Step.Compute(_, _) => width + 1
+
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private def operands(expr: ColumnExpr): Set[Int] =
+    val found = Set.newBuilder[Int]
+    val _ = ColumnExpr.mapOperands(
+      expr,
+      at =>
+        val _ = found += at
+        at,
+    )
+    found.result()
+
+  /** A join that emits `required`, over inputs that emit what it reads. */
+  private def visitJoin(join: Tree.Join, required: Option[Set[Int]]): Tree =
+    val pruned = for
+      wanted <- required
+      if wanted.nonEmpty
+      (leftNames, rightNames) <- join.sides.names
+    yield
+      val width = leftNames.size
+      val second = join.sides.second
+      def input(output: Int): Int =
+        val at = output - width
+        if at >= join.rightKey then at + 1 else at
+      val leftNeed = wanted.filter(_ < width) + join.leftKey ++ second.map(_._1)
+      val rightNeed = wanted.filter(_ >= width).map(input) + join.rightKey ++ second.map(_._2)
+      val (left, leftAt, leftKept) = side(join.left, leftNames, leftNeed)
+      val (right, rightAt, rightKept) = side(join.right, rightNames, rightNeed)
+      val rightKey = rightAt(join.rightKey)
+      val keep = wanted.map { output =>
+        if output < width then leftAt(output)
+        else
+          val at = rightAt(input(output))
+          leftKept.size + at - (if at > rightKey then 1 else 0)
+      }
+      join.copy(
+        left = left,
+        right = right,
+        leftKey = leftAt(join.leftKey),
+        rightKey = rightKey,
+        keep = Some(keep),
+        sides = JoinSides(
+          Some((leftKept, rightKept)),
+          second.map((l, r) => (leftAt(l), rightAt(r))),
+        ),
+      )
+    pruned.getOrElse(
+      join.copy(left = visit(join.left, None), right = visit(join.right, None), keep = required),
+    )
+
+  /**
+   * One input of a join that reads only `need` of it, where each column then is, and its names.
+   * Only a join, or steps over one, gives up columns here. A scan reads what the plan asked for.
+   */
+  private def side(
+      tree: Tree,
+      names: Vector[String],
+      need: Set[Int],
+  ): (Tree, Int => Int, Vector[String]) =
+    val kept = need.toVector.sorted
+    val chosen = kept.flatMap(names.lift)
+    val legal = kept.size < names.size && chosen.size == kept.size
+    lazy val at = kept.zipWithIndex.toMap
+    tree match
+      case join: Tree.Join if legal => (visitJoin(join, Some(need)), at, chosen)
+      case Tree.Chain(input: Tree.Join, pieces)
+          if legal && chosen.distinct.size == chosen.size && pieces.forall(narrow) =>
+        val steps = pieces.collect { case Piece.Narrow(own) => own }.flatten
+        val select = Step.Project(kept.zip(chosen))
+        (visit(Tree.Chain(input, Vector(Piece.Narrow(steps :+ select))), None), at, chosen)
+      case _ => (visit(tree, None), identityAt, names)
+
+  private def narrow(piece: Piece): Boolean = piece match
+    case Piece.Narrow(_) => true
+    case _ => false
+
+  /**
+   * `join` with the first pair of columns, one from each input, that the first steps above it keep
+   * only when they are equal. An outer join keeps rows that such a filter has yet to see.
+   */
+  private def paired(join: Tree.Join, pieces: Vector[Piece]): Tree.Join =
+    val found = for
+      (leftNames, rightNames) <- join.sides.names
+      if !join.outer
+      case Piece.Narrow(all) <- pieces.headOption
+      steps = all.takeWhile {
+        case Step.Project(_) => false
+        case _ => true
+      }
+      width = leftNames.size
+      total = width + rightNames.size - 1
+      computed = steps.collect { case Step.Compute(expr, _) => expr }
+      pair <- steps.collectFirst {
+        case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+            if equalSides(computed.lift(at - total), width, total).isDefined =>
+          equalSides(computed.lift(at - total), width, total)
+      }.flatten
+    yield
+      val (left, output) = pair
+      val right = output - width
+      (left, if right >= join.rightKey then right + 1 else right)
+    join.copy(sides = join.sides.copy(second = found))
+
+  /** The columns `expr` compares, when one is left of `width` and the other right of it. */
+  private def equalSides(expr: Option[ColumnExpr], width: Int, total: Int): Option[(Int, Int)] =
+    expr.collect { case ColumnExpr.Compare(CompareOp.Eq, a, b) => (a min b, a max b) }.filter {
+      (low, high) => low < width && high >= width && high < total
+    }
+
   /**
    * Passes `wanted` to the join only together with pieces rewritten onto the compact ordinals. An
    * empty set, or a piece that still names a dropped ordinal, keeps the full output: compacting
    * without that rewrite shifts the ordinals the pieces read.
    */
-  private def rewritten(input: Tree, pieces: Vector[Piece], req: Option[Set[Int]]): Tree =
+  private def rewritten(
+      input: Tree,
+      pieces: Vector[Piece],
+      width: Option[Int],
+      req: Option[Set[Int]],
+  ): Tree =
     req match
       case Some(wanted) if wanted.nonEmpty =>
-        remapPieces(pieces, wanted) match
+        remapPieces(pieces, width, wanted) match
           case Some(remapped) => Tree.Chain(visit(input, Some(wanted)), remapped)
           case None => Tree.Chain(visit(input, None), pieces)
       case _ => Tree.Chain(visit(input, None), pieces)
@@ -61,42 +193,56 @@ private[execution] object JoinLiveness:
    * Rewrites `pieces` so every ordinal they read from the join input names its position in the
    * compact output (`wanted` sorted), which `ColumnJoin` emits when it prunes. Pieces are walked
    * from the join upward. A project or a group produces a fresh schema, so later pieces read that
-   * schema. A `Compute` or a pair step cannot be remapped safely, so the whole remap declines.
+   * schema. A `Compute` adds a column after the kept ones. A pair step declines the whole remap.
    * Project outputs whose sources are not in `wanted` are dropped; a later read of a dropped
    * position declines the remap.
    */
-  private def remapPieces(pieces: Vector[Piece], wanted: Set[Int]): Option[Vector[Piece]] =
+  private def remapPieces(
+      pieces: Vector[Piece],
+      width: Option[Int],
+      wanted: Set[Int],
+  ): Option[Vector[Piece]] =
     val sorted = wanted.toVector.sorted
     def at(ordinal: Int): Int = sorted.indexOf(ordinal)
-    remapFrom(pieces.toArray, 0, at)
+    remapFrom(pieces.toArray, 0, Moved(at, width.map((_, sorted.size))))
 
   private val identityAt: Int => Int = ordinal => ordinal
+
+  /**
+   * Where each old ordinal is now, or -1, with the old and the new column count when a later
+   * `Compute` needs them.
+   */
+  private final case class Moved(at: Int => Int, widths: Option[(Int, Int)])
+
+  private val inPlace: Moved = Moved(identityAt, None)
 
   private def remapFrom(
       pieces: Array[Piece],
       index: Int,
-      at: Int => Int,
+      moved: Moved,
   ): Option[Vector[Piece]] =
     if index >= pieces.length then Some(Vector.empty[Piece])
     else
-      remapPiece(pieces(index), at).flatMap { (next, nextAt) =>
+      remapPiece(pieces(index), moved).flatMap { (next, nextAt) =>
         remapFrom(pieces, index + 1, nextAt).map(rest => next +: rest)
       }
 
-  private def remapPiece(piece: Piece, at: Int => Int): Option[(Piece, Int => Int)] = piece match
-    case Piece.Limit(_, _) => Some((piece, at))
-    case Piece.Sort(keys) =>
-      remapKeys(keys, at).map(mapped => (Piece.Sort(mapped), at))
-    case Piece.Top(keys, count) =>
-      remapKeys(keys, at).map(mapped => (Piece.Top(mapped, count), at))
-    case Piece.Group(key, measure, key2, distinct, textMin) =>
-      remapGroup(key, measure, key2, distinct, textMin, at)
-    case Piece.GroupList(keys, measures) =>
-      if keys.exists(key => at(key) < 0) || measures.exists(measure => at(measure.source) < 0)
-      then None
-      else Some((Piece.GroupList(keys.map(at), measures.map(_.moved(at))), identityAt))
-    case Piece.Narrow(steps) => remapSteps(steps.toArray, 0, at)
-    case Piece.Pair(_) => None
+  private def remapPiece(piece: Piece, moved: Moved): Option[(Piece, Moved)] =
+    val at = moved.at
+    piece match
+      case Piece.Limit(_, _) => Some((piece, moved))
+      case Piece.Sort(keys) =>
+        remapKeys(keys, at).map(mapped => (Piece.Sort(mapped), moved))
+      case Piece.Top(keys, count) =>
+        remapKeys(keys, at).map(mapped => (Piece.Top(mapped, count), moved))
+      case Piece.Group(key, measure, key2, distinct, textMin) =>
+        remapGroup(key, measure, key2, distinct, textMin, at)
+      case Piece.GroupList(keys, measures) =>
+        if keys.exists(key => at(key) < 0) || measures.exists(measure => at(measure.source) < 0)
+        then None
+        else Some((Piece.GroupList(keys.map(at), measures.map(_.moved(at))), inPlace))
+      case Piece.Narrow(steps) => remapSteps(steps.toArray, 0, moved)
+      case Piece.Pair(_) => None
 
   private def remapKeys(keys: Vector[SortKey], at: Int => Int): Option[Vector[SortKey]] =
     if keys.exists(key => at(key.ordinal) < 0) then None
@@ -109,7 +255,7 @@ private[execution] object JoinLiveness:
       distinct: Option[Int],
       textMin: Option[Int],
       at: Int => Int,
-  ): Option[(Piece, Int => Int)] =
+  ): Option[(Piece, Moved)] =
     val mappedKey2 = key2.map(at)
     val mappedDistinct = distinct.map(at)
     val mappedText = textMin.map(at)
@@ -121,33 +267,49 @@ private[execution] object JoinLiveness:
       Some(
         (
           Piece.Group(at(key), at(measure), mappedKey2, mappedDistinct, mappedText),
-          identityAt,
+          inPlace,
         ),
       )
 
   private def remapSteps(
       steps: Array[Step],
       index: Int,
-      at: Int => Int,
-  ): Option[(Piece, Int => Int)] =
-    if index >= steps.length then Some((Piece.Narrow(Vector.empty), at))
+      moved: Moved,
+  ): Option[(Piece, Moved)] =
+    val at = moved.at
+    if index >= steps.length then Some((Piece.Narrow(Vector.empty), moved))
     else
       steps(index) match
         case Step.Filter(column, compare) =>
           val mapped = at(column)
           if mapped < 0 then None
           else
-            remapSteps(steps, index + 1, at).map { (next, outAt) =>
+            remapSteps(steps, index + 1, moved).map { (next, outAt) =>
               (prepend(Step.Filter(mapped, compare), next), outAt)
             }
         case Step.Project(spec) =>
           remapProject(spec, at) match
             case None => None
             case Some((remapped, outAt)) =>
-              remapSteps(steps, index + 1, outAt).map { (next, finalAt) =>
+              val widths = Some((spec.size, remapped.size))
+              remapSteps(steps, index + 1, Moved(outAt, widths)).map { (next, finalAt) =>
                 (prepend(Step.Project(remapped), next), finalAt)
               }
-        case Step.Compute(_, _) => None
+        case Step.Compute(expr, name) =>
+          computed(expr, moved).flatMap { (placed, after) =>
+            remapSteps(steps, index + 1, after).map { (next, finalAt) =>
+              (prepend(Step.Compute(placed, name), next), finalAt)
+            }
+          }
+
+  /** `expr` over the moved columns, and where every column is once it has added its own. */
+  private def computed(expr: ColumnExpr, moved: Moved): Option[(ColumnExpr, Moved)] =
+    if moved.eq(inPlace) then Some((expr, moved))
+    else
+      moved.widths.filter(_ => operands(expr).forall(moved.at(_) >= 0)).map { (before, now) =>
+        def after(ordinal: Int): Int = if ordinal == before then now else moved.at(ordinal)
+        (ColumnExpr.mapOperands(expr, moved.at), Moved(after, Some((before + 1, now + 1))))
+      }
 
   /**
    * Keeps project outputs whose sources survive `at`, in their original order. `outAt` maps an old
@@ -174,7 +336,11 @@ private[execution] object JoinLiveness:
     case Piece.Narrow(rest) => Piece.Narrow(step +: rest)
     case other => other
 
-  private def through(piece: Piece, required: Option[Set[Int]]): Option[Set[Int]] = piece match
+  private def through(
+      piece: Piece,
+      width: Option[Int],
+      required: Option[Set[Int]],
+  ): Option[Set[Int]] = piece match
     case Piece.Limit(_, _) => required
     case Piece.Sort(keys) => required.map(_ ++ keys.map(_.ordinal))
     case Piece.Top(keys, _) => required.map(_ ++ keys.map(_.ordinal))
@@ -186,12 +352,17 @@ private[execution] object JoinLiveness:
       Some(keys.toSet ++ measures.map(_.source))
     case Piece.Pair(_) => None
     case Piece.Narrow(steps) =>
-      steps.reverse.foldLeft(required) { (req, step) =>
+      val widths = steps.scanLeft(width)((before, step) => before.map(widthAfterStep(_, step)))
+      steps.zip(widths).reverse.foldLeft(required) { case (req, (step, before)) =>
         step match
           case Step.Filter(column, _) => req.map(_ + column)
           case Step.Project(spec) =>
             req match
               case None => Some(spec.map(_._1).toSet)
               case Some(wanted) => Some(wanted.flatMap(i => spec.lift(i).map(_._1)))
-          case Step.Compute(_, _) => None
+          case Step.Compute(expr, _) =>
+            for
+              wanted <- req
+              added <- before
+            yield wanted - added ++ operands(expr)
       }

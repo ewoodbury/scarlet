@@ -20,6 +20,7 @@ private[execution] object TableScanStream:
       basePredicate: Option[TablePredicate],
       compares: Vector[ScanColumnCompare],
       input: TableScanRun.InputRows,
+      val tests: Vector[ScanTest] = Vector.empty,
   ) extends StreamedPartitions:
     private val closed = new AtomicBoolean(false)
     private val claimed = new AtomicBoolean(false)
@@ -27,7 +28,7 @@ private[execution] object TableScanStream:
     private val rows = new AtomicLong(0L)
     private val pending = new AtomicReference[Option[Partition[Row]]](None)
     private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
-    private val runtime = new AtomicReference[Option[TableScanRun.ScanRuntimeFilter]](None)
+    private val runtime = new AtomicReference[Vector[TableScanRun.ScanRuntimeFilter]](Vector.empty)
     private val replay = new AtomicReference[Option[(Vector[WideColumns], Int)]](None)
     private val populating = new AtomicReference[Boolean](false)
     private val fallback = new AtomicReference[Boolean](false)
@@ -37,6 +38,10 @@ private[execution] object TableScanStream:
     def footerRange(column: Int): Option[(Double, Double)] =
       schema.lift(column).flatMap { field =>
         TableScanFooter.footerRange(source, source.schema.indexWhere(_.name == field.name))
+      }
+    def footerSpread(column: Int): Option[Double] =
+      schema.lift(column).flatMap { field =>
+        TableScanFooter.footerSpread(source, source.schema.indexWhere(_.name == field.name))
       }
 
     def canFoldChunks: Boolean =
@@ -59,13 +64,13 @@ private[execution] object TableScanStream:
           if !claimed.compareAndSet(false, true) then
             throw new IllegalStateException("a table scan can be read only once")
           val totalRows = new AtomicLong(0L)
-          val activeRuntime = runtime.get()
+          val activeBlooms = blooms
           try
             val states = chunked.foldChunks(
               projection,
               combinedPredicate(),
-              activeRuntime.map(_.filter.scanBloom),
-              activeRuntime.map(_.columnName),
+              activeBlooms.map(_._1),
+              activeBlooms.map(_._2),
               compares,
               workers,
               newState,
@@ -90,8 +95,14 @@ private[execution] object TableScanStream:
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
       else
-        runtime.set(Some(TableScanRun.ScanRuntimeFilter(filter, columnName)))
+        // The join next to the scan comes last. It is the one the plan put first.
+        val _ = runtime.updateAndGet(TableScanRun.ScanRuntimeFilter(filter, columnName) +: _)
         true
+
+    /** The bloom of the first runtime filter, carrying those of the others, and its column. */
+    private def blooms: Option[(ScanBloom, String)] =
+      val found = runtime.get().map(entry => (entry.columnName, entry.filter.scanBloom))
+      found.headOption.map((name, first) => (first.and(found.drop(1)), name))
 
     override def close(): Unit =
       if closed.compareAndSet(false, true) then cursor.getAndSet(None).foreach(_.close())
@@ -102,16 +113,16 @@ private[execution] object TableScanStream:
         case None =>
           if closed.get() then None
           else
-            val opened = runtime.get() match
-              case Some(entry) =>
+            val opened = blooms match
+              case Some((bloom, column)) =>
                 source match
                   case bloomSource: BloomTableSource =>
                     bloomSource.scanFiltered(
                       projection,
                       limit,
                       combinedPredicate(),
-                      Some(entry.filter.scanBloom),
-                      Some(entry.columnName),
+                      Some(bloom),
+                      Some(column),
                       compares,
                     )
                   case _ => openWithCompares()
@@ -128,9 +139,10 @@ private[execution] object TableScanStream:
       case _ => source.scan(projection, limit, combinedPredicate())
 
     private def combinedPredicate(): Option[TablePredicate] =
-      val runtimePredicate = runtime.get().flatMap { entry =>
-        entry.filter.tablePredicate(entry.columnName)
-      }
+      val runtimePredicate = runtime
+        .get()
+        .flatMap(entry => entry.filter.tablePredicate(entry.columnName))
+        .reduceOption(TablePredicate.And(_, _))
       (basePredicate, runtimePredicate) match
         case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
         case (Some(one), None) => Some(one)
@@ -298,22 +310,16 @@ private[execution] object TableScanStream:
     }
     WideColumns(inputs)
 
-  // Reusable all-null arrays per batch length: never written after fill, so string/binary
-  // arrays are shared across partitions and skip per-field fill, clone, and validation.
-  private val sharedStrings = new java.util.concurrent.ConcurrentHashMap[Int, Array[String]]()
-  private val sharedBinaries =
-    new java.util.concurrent.ConcurrentHashMap[Int, Array[BinaryBytes]]()
-  private[execution] final class NullArrays(length: Int):
+  // Reusable all-null arrays for one batch length: never written after fill.
+  private[execution] final class NullArrays(val length: Int):
     lazy val present = new Array[Boolean](length)
     lazy val ints = new Array[Int](length)
     lazy val longs = new Array[Long](length)
     lazy val doubles = new Array[Double](length)
     lazy val floats = new Array[Float](length)
     lazy val bools = new Array[Boolean](length)
-    lazy val strings: Array[String] =
-      sharedStrings.computeIfAbsent(length, (len: Int) => Array.fill(len)(""))
-    lazy val binaries: Array[BinaryBytes] =
-      sharedBinaries.computeIfAbsent(length, (len: Int) => Array.fill(len)(BinaryBytes.empty))
+    lazy val strings: Array[String] = Array.fill(length)("")
+    lazy val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
     private val inputs = new java.util.HashMap[ColumnField, WideInput]()
 
     def input(field: ColumnField): WideInput =
@@ -323,15 +329,19 @@ private[execution] object TableScanStream:
         built
       }
 
+  /**
+   * The arrays of the last batch length. A filtered scan yields a new length almost every time.
+   */
   private[execution] final class NullPool:
-    private val arrays = new java.util.HashMap[Int, NullArrays]()
+    private val last = new AtomicReference(new NullArrays(0))
 
     def at(length: Int): NullArrays =
-      Option(arrays.get(length)).getOrElse {
+      val held = last.get()
+      if held.length == length then held
+      else
         val built = new NullArrays(length)
-        val _ = arrays.put(length, built)
+        last.set(built)
         built
-      }
 
   private def allNull(field: ColumnField, pool: NullArrays): WideInput =
     field.kind match
@@ -357,7 +367,7 @@ private[execution] object TableScanStream:
           pool.present,
         )
       case ColumnKind.Date =>
-        WideInput.nullableDates(field.name, pool.ints, pool.present)
+        WideInput.ownedNullableDates(field.name, pool.ints, pool.present)
       case ColumnKind.Timestamp =>
         WideInput.nullableTimestamps(field.name, pool.longs, pool.present)
       case ColumnKind.Time =>

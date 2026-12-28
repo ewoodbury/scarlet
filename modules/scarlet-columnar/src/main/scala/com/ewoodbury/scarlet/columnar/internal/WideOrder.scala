@@ -111,7 +111,8 @@ private[scarlet] object WideOrder:
               /* An int or long lead ranks rows in the shared heap; text and others keep main's
                * heap. */
               lead match
-                case number: SortKey.Number => rankedTop(batch.length, count, number, before)
+                case number: SortKey.Number =>
+                  rankedTop(batch.length, count, number, keys.sizeIs == 1, before)
                 case _ => heapTop(batch.length, count, before)
           rows.map(_ + startOffset)
         }
@@ -137,12 +138,14 @@ private[scarlet] object WideOrder:
 
   /**
    * Each row's rank is its lead value in the key's direction, nulls last, so most rows lose to the
-   * root on that alone and sift compares read no column.
+   * root on that alone and sift compares read no column. When the lead is the `only` key, a row
+   * that ties with the root loses too, as it comes later.
    */
   private def rankedTop(
       until: Int,
       count: Int,
       lead: SortKey.Number,
+      only: Boolean,
       before: (Int, Int) => Boolean,
   ): Array[Int] =
     val heap = new RowHeap(count, before)
@@ -155,7 +158,9 @@ private[scarlet] object WideOrder:
         else lead.values(row)
       if rank <= bar then
         heap.offer(row, rank)
-        if heap.full then bar = heap.worst
+        if heap.full then
+          val worst = heap.worst
+          bar = if only && worst > Long.MinValue then worst - 1L else worst
       row += 1
     heap.kept
 
@@ -173,10 +178,11 @@ private[scarlet] object WideOrder:
       case texts: DictUtf8Column => texts
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
-    val dictionary = column.dictionary
+    val fitted = column.fitted(batch.length)
+    val dictionary = fitted.dictionary
     val order = DictCode.rank(dictionary)
-    val codes = column.codes
-    val words = column.validity.words
+    val codes = fitted.codes
+    val words = fitted.validity.words
     val rows = batch.length
     val size = dictionary.length
     val heap = new RowHeap(count, (left, right) => left < right)

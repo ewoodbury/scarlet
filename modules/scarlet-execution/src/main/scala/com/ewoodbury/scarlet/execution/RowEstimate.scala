@@ -1,14 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnExpr,
-  ColumnLiteral,
-  CompareOp,
-  Expr,
-  StreamedPartitions,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * What the planner believes about one column. `distinct` is an upper bound on the distinct values
@@ -98,7 +91,14 @@ private[execution] object RowEstimate:
       val distinct = span.fold(rows)((low, high) => math.min(rows, high - low + 1.0))
       ColumnEstimate(math.max(distinct, 1.0), span, Expr.Col(at), aggregate = false)
     val slots = Vector.tabulate(width)(at => new Slot(read(at)))
-    fresh(rows, rows, width, at => slots.lift(at).fold(unknown(rows, at))(_.value))
+    val whole = fresh(rows, rows, width, at => slots.lift(at).fold(unknown(rows, at))(_.value))
+    val tests = op match
+      case PhysicalOp.Scan(_, stream: StreamedPartitions) => TableScanRun.streamedTests(stream)
+      case _ => Vector.empty[ScanTest]
+    tests.foldLeft(whole) {
+      case (left, ScanTest.Column(at, compare)) => filter(left, at, compare)
+      case (left, ScanTest.Flag(expr)) => flagged(left, expr)
+    }
 
   private def unknown(rows: Double, at: Int): ColumnEstimate =
     ColumnEstimate(math.max(rows, 1.0), None, Expr.Col(at), aggregate = false)
@@ -194,9 +194,10 @@ private[execution] object RowEstimate:
         case CompareOp.Ne =>
           compare.literal match
             case _: ColumnLiteral.Bool => 1.0
-            case _ => OtherShare
+            case _ => 1.0 - EqualShare
         case CompareOp.Gt | CompareOp.Ge | CompareOp.Lt | CompareOp.Le => RangeShare
-        case CompareOp.Like | CompareOp.Unlike => OtherShare
+        case CompareOp.Like => OtherShare
+        case CompareOp.Unlike => 1.0 - OtherShare
 
   private def listed(size: Int, column: ColumnEstimate): Double =
     if column.range.isDefined then math.min(1.0, size / column.distinct)

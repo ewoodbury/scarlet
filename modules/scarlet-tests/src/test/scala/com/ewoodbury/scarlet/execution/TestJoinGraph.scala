@@ -5,14 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnExpr,
-  ColumnLiteral,
-  CompareOp,
-  EngineConfig,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /** Any join order returns the written rows and columns. */

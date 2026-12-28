@@ -409,6 +409,9 @@ private[scarlet] object DirectScatter:
     private val head = columns(0).dictionary
     private val shared =
       columns.forall(column => ColumnBatches.sameDictionary(column.dictionary, head))
+    // The most strings a part can hold, when no two batches share any.
+    private val entries =
+      columns.iterator.map(_.dictionary.length.toLong).sum.min(Int.MaxValue.toLong).toInt
     private val outputs = layout.totals.map(new Array[Int](_))
     private val present = new Present(layout, columns)
     def pieces: Int = layout.batches
@@ -427,8 +430,9 @@ private[scarlet] object DirectScatter:
       val codes = outputs(part)
       val bits = validity.words
       val longest = columns.iterator.map(_.dictionary.length).max
-      val words = DictUtf8Column.Words.withExpected(math.min(codes.length, longest))
+      val words = DictUtf8Column.Words.withExpected(math.min(codes.length, entries))
       val remap = new Array[Int](longest)
+      var mapped = columns(0).dictionary
       var b = 0
       while (b < layout.batches) {
         val from = layout.starts(b)(part)
@@ -437,19 +441,21 @@ private[scarlet] object DirectScatter:
         if (from < until) then
           val dictionary = columns(b).dictionary
           val hashes = columns(b).hashesFor(until - from)
-          java.util.Arrays.fill(remap, 0, dictionary.length, 0)
+          if !(dictionary eq mapped) then
+            java.util.Arrays.fill(remap, 0, dictionary.length, 0)
+            mapped = dictionary
           var at = from
           while (at < until) {
             if (Validity.isSet(bits, at)) then
               val code = codes(at)
-              var mapped = remap(code)
-              if (mapped == 0) then
-                mapped = words.intern(
+              var found = remap(code)
+              if (found == 0) then
+                found = words.intern(
                   dictionary(code),
                   DictUtf8Column.hashAt(hashes, dictionary, code),
                 ) + 1
-                remap(code) = mapped
-              codes(at) = mapped - 1
+                remap(code) = found
+              codes(at) = found - 1
             else codes(at) = 0
             at += 1
           }

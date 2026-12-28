@@ -284,17 +284,9 @@ private[scarlet] object WideGroup:
       key.headOption match
         case None =>
           val sides = sidesFor(kinds, present, chosen)
-          // A global sum list has one slot. Skip the slot function and the unused min and max.
-          val sumsOnly =
-            !present && !decimalBody && chosen.nonEmpty && chosen.forall((_, at) => at == 1)
-          if sumsOnly then
-            batches.foreach(b =>
-              sides.lazyZip(columns).foreach((side, col) => side.sumIntoZero(b, col)),
-            )
-          else
-            batches.foreach(b =>
-              sides.lazyZip(columns).foreach((side, col) => side.take(b, col)(_ => 0)),
-            )
+          batches.foreach(b =>
+            sides.lazyZip(columns).foreach((side, col) => side.takeZero(b, col)),
+          )
           (out, laid(Vector.empty, sides, Array(0), chosen))
         case Some(at) =>
           val second = key.lift(1)
@@ -380,17 +372,6 @@ private[scarlet] object WideGroup:
     }
     slots
 
-  /** `source` at each of `slots`, in order. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] inline def picked[T: ClassTag](slots: Array[Int], source: Array[T]): Array[T] =
-    val out = new Array[T](slots.length)
-    var row = 0
-    while (row < slots.length) {
-      out(row) = source(slots(row))
-      row += 1
-    }
-    out
-
   /**
    * One key lookup per row for every measure side. A string key resolves its dictionary to slots
    * before this feed. With more than one side, the slots of a batch are found once and a grow
@@ -415,7 +396,10 @@ private[scarlet] object WideGroup:
           }
           filled = 0
           val found = slots
-          sides.lazyZip(ordinals).foreach((side, ordinal) => side.take(batch, ordinal)(found(_)))
+          val tally = new SlotTally(found, batch.length, sides.headOption.fold(0)(_.capacity))
+          sides
+            .lazyZip(ordinals)
+            .foreach((side, ordinal) => side.takeFound(batch, ordinal, found, tally))
 
     /** Moves this batch's slots found so far, then every side, into the grown key table. */
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
@@ -469,6 +453,7 @@ private[scarlet] object WideGroup:
     private var base = 0L
     private var lastKey = 0L
     private var lastSlot = -1
+    private var grows = 0
     private var hasDistinct = false
     private var distinctSets = new Array[LongSet](0)
     private var distinctCounts = Array.emptyLongArray
@@ -477,42 +462,60 @@ private[scarlet] object WideGroup:
     /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
       window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
-      val single = sides.length == 1 && ordinals.length == 1
+      var slots = Array.emptyIntArray
       batches.foreach { batch =>
-        val words = columnAt(batch, key).validity.words
-        if single then
-          val side = sides.headOption.getOrElse(throw new IllegalStateException("no measure"))
-          val ordinal =
-            ordinals.headOption.getOrElse(throw new IllegalStateException("no ordinal"))
-          absorbOne(batch, key, words, side, ordinal)
-        else
-          sides
-            .lazyZip(ordinals)
-            .foreach((side, ordinal) => absorbOne(batch, key, words, side, ordinal))
+        val rows = batch.length
+        if slots.length < rows then slots = new Array[Int](rows)
+        val found = slots
+        val before = grows
+        find(columnAt(batch, key), found, rows)
+        // A grow moved the slots found before it. Every key is in the table now, so none grows.
+        if grows != before then find(columnAt(batch, key), found, rows)
+        val tally = new SlotTally(found, rows, cap)
+        sides
+          .lazyZip(ordinals)
+          .foreach((side, ordinal) => side.takeFound(batch, ordinal, found, tally))
       }
 
-    private def absorbOne(
-        batch: ColumnBatch,
-        key: Int,
-        words: Array[Long],
-        side: Measures,
-        ordinal: Int,
+    /** The slot of every row's key. One short loop per width compiles early in a first run. */
+    private def find(column: Column, slots: Array[Int], rows: Int): Unit =
+      val present =
+        if Validity.livePresent(column.validity, rows) then Array.emptyLongArray
+        else column.validity.words
+      column match
+        case c: Int32Column => findInts(c.values, present, slots, rows)
+        case c: DateColumn => findInts(c.values, present, slots, rows)
+        case c: Int64Column => findLongs(c.values, present, slots, rows)
+        case c: TimestampColumn => findLongs(c.values, present, slots, rows)
+        case c: TimeColumn => findLongs(c.values, present, slots, rows)
+        case other => throw new IllegalStateException(s"key ${other.logicalType}")
+
+    /** An empty `present` means that no key is null. */
+    private def findInts(
+        keys: Array[Int],
+        present: Array[Long],
+        slots: Array[Int],
+        rows: Int,
     ): Unit =
-      if intKey then
-        val column = intColumn(batch, key)
-        val ints = column.values
-        val all = Validity.livePresent(column.validity, batch.length)
-        side.take(batch, ordinal) { row =>
-          if (all || Validity.isSet(words, row)) then slotOf(ints(row).toLong)
+      var row = 0
+      while row < rows do
+        slots(row) =
+          if present.length == 0 || Validity.isSet(present, row) then slotOf(keys(row).toLong)
           else nullSlotOrDrop()
-        }
-      else
-        val column = longColumn(batch, key)
-        val longs = column.values
-        val all = Validity.livePresent(column.validity, batch.length)
-        side.take(batch, ordinal) { row =>
-          if (all || Validity.isSet(words, row)) then slotOf(longs(row)) else nullSlotOrDrop()
-        }
+        row += 1
+
+    private def findLongs(
+        keys: Array[Long],
+        present: Array[Long],
+        slots: Array[Int],
+        rows: Int,
+    ): Unit =
+      var row = 0
+      while row < rows do
+        slots(row) =
+          if present.length == 0 || Validity.isSet(present, row) then slotOf(keys(row))
+          else nullSlotOrDrop()
+        row += 1
 
     /**
      * One numeric measure and a numeric distinct count in one slot pass. A null distinct value is
@@ -834,7 +837,7 @@ private[scarlet] object WideGroup:
       val _ = emits.incrementAndGet()
       val rows = size
       val slots = if contiguous then Array.emptyIntArray else liveSlots(used, rows)
-      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else picked(slots, keys)
+      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else Picked.of(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0
       while (intKey && at < rows) {
@@ -1067,6 +1070,7 @@ private[scarlet] object WideGroup:
       index
 
     private def grow(): Unit =
+      grows += 1
       lastSlot = -1
       val oldCap = cap
       val oldKeys = keys

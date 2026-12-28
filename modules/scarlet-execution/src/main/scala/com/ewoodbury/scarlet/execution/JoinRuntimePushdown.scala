@@ -13,10 +13,11 @@ import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 private[execution] object JoinRuntimePushdown:
 
   /**
-   * The probe-side scan stream and its key field when the tree is a direct streamed scan, or a
-   * chain of filters, projects, and computes over one. The mapping follows the chain's ordinals
-   * back to the scan schema; a computed key, a limit, or any other barrier returns `None` and the
-   * join filters the probe batches after the scan instead.
+   * The streamed scan that column `key` of the tree comes from, and its field there. Filters,
+   * projects, computes, and joins between are followed back to the scan. Every row of the tree
+   * holds one row of that scan, so a scan row whose key the join above cannot match makes no row
+   * that join keeps. The optional side of an outer join, a computed key, a limit, or any other
+   * barrier returns `None`, and the join filters the probe batches after the scan instead.
    */
   def probeScanInfo(
       tree: Tree,
@@ -28,34 +29,48 @@ private[execution] object JoinRuntimePushdown:
           case stream: StreamedPartitions =>
             stream.schema.lift(key).map(field => (stream, field))
           case _ => None
-      case Tree.Chain(Tree.Scan(scan), pieces) =>
-        scan.partitions match
-          case stream: StreamedPartitions =>
-            val initial = Array.tabulate(stream.schema.length)(index => index)
-            walkPieces(pieces.toArray, 0, initial, stream, key)
-          case _ => None
+      case Tree.Chain(input, pieces) =>
+        width(input)
+          .flatMap(size => walkPieces(pieces.toArray, 0, Array.tabulate(size)(identity), key))
+          .flatMap(probeScanInfo(input, _))
+      case join: Tree.Join =>
+        for
+          (left, right) <- join.sides.names
+          output <- join.keep.fold(Option(key))(kept => kept.toVector.sorted.lift(key))
+          found <-
+            if output < left.size then probeScanInfo(join.left, output)
+            else if join.outer then None
+            else
+              val at = output - left.size
+              val input = if at >= join.rightKey then at + 1 else at
+              if input < right.size then probeScanInfo(join.right, input) else None
+        yield found
       case _ => None
+
+  private def width(tree: Tree): Option[Int] = tree match
+    case Tree.Scan(scan) =>
+      scan.partitions match
+        case stream: StreamedPartitions => Some(stream.schema.length)
+        case _ => None
+    case join: Tree.Join =>
+      join.keep
+        .map(_.size)
+        .orElse(join.sides.names.map((left, right) => left.size + right.size - 1))
+    case _ => None
 
   @tailrec
   private def walkPieces(
       pieces: Array[Piece],
       index: Int,
       mapping: Array[Int],
-      stream: StreamedPartitions,
       key: Int,
-  ): Option[(Seq[Partition[?]], ColumnField)] =
-    if index >= pieces.length then
-      if key >= 0 && key < mapping.length then
-        val scanOrdinal = mapping(key)
-        if scanOrdinal >= 0 && scanOrdinal < stream.schema.length then
-          stream.schema.lift(scanOrdinal).map(field => (stream, field))
-        else None
-      else None
+  ): Option[Int] =
+    if index >= pieces.length then mapping.lift(key).filter(_ >= 0)
     else
       pieces(index) match
         case Piece.Narrow(steps) =>
           walkSteps(steps.toArray, 0, mapping) match
-            case Some(next) => walkPieces(pieces, index + 1, next, stream, key)
+            case Some(next) => walkPieces(pieces, index + 1, next, key)
             case None => None
         case _ => None
 
@@ -81,9 +96,27 @@ private[execution] object JoinRuntimePushdown:
           next(mapping.length) = -1
           walkSteps(steps, index + 1, next)
 
+  /**
+   * The scan and key field of `right` when it is a large table read whole. Its own keys would
+   * filter next to nothing of `left`, so it is better read second, for the keys `left` has. Two
+   * whole tables stay as they are.
+   */
+  def largeTable(
+      right: Tree,
+      key: Int,
+      left: Tree,
+  ): Option[(Seq[Partition[?]], ColumnField)] =
+    if wholeTable(right, LargeRows) && !wholeTable(left, LargeRows) then probeScanInfo(right, key)
+    else None
+
+  /** Rows whose hash table no longer fits the first caches. */
+  private val LargeRows = 1L << 16
+
   /** True for a table of more than `least` rows with only projections and computes on it. */
   def wholeTable(tree: Tree, least: Long): Boolean = tree match
-    case Tree.Scan(scan) => TableScanRun.streamedRows(scan.partitions).exists(_ > least)
+    case Tree.Scan(scan) =>
+      TableScanRun.streamedTests(scan.partitions).isEmpty &&
+      TableScanRun.streamedRows(scan.partitions).exists(_ > least)
     case Tree.Chain(input, pieces) => wholeTable(input, least) && pieces.forall(keepsRows)
     case _ => false
 
@@ -108,11 +141,12 @@ private[execution] object JoinRuntimePushdown:
     case _ => false
 
   /**
-   * The streamed scan and key field when the tree is a chain over one scan whose single group
-   * piece (a `Group` or `GroupList`) feeds the join key, and `key` names a group key in the final
-   * output. `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for
-   * anything else), through narrow pieces before and after the group. Any other barrier, a second
-   * group, or a join key that is not a group key returns `None`.
+   * The streamed scan and key field when the tree is a chain over one scan whose group pieces
+   * (`Group` or `GroupList`) feed the join key, and `key` names a group key in the final output.
+   * `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for anything
+   * else), through narrow pieces before and after a group. A key of every group in the chain, as
+   * [[DistinctGroup]] makes, still names whole groups, so rows without it change no other group.
+   * Any other barrier, or a join key that is not a group key, returns `None`.
    */
   def groupScanInfo(
       tree: Tree,
@@ -146,7 +180,7 @@ private[execution] object JoinRuntimePushdown:
           walkGroupSteps(steps.toArray, 0, keyAt) match
             case Some(next) => walkGroupPieces(pieces, index + 1, next, seenGroup, stream, key)
             case None => None
-        case Piece.Group(groupKey, _, key2, distinct, _) if !seenGroup =>
+        case Piece.Group(groupKey, _, key2, distinct, _) =>
           if groupKey >= 0 && groupKey < keyAt.length && keyAt(groupKey) >= 0 then
             // Classic group emits key, optional second key, count, up to three classic measures
             // (sum/min/max or min/max/textMin), and an optional distinct count. Only key ordinals
@@ -161,7 +195,7 @@ private[execution] object JoinRuntimePushdown:
             val next = keySlots ++ Array.fill(measureSlots)(-1)
             walkGroupPieces(pieces, index + 1, next, true, stream, key)
           else None
-        case Piece.GroupList(keys, measures) if !seenGroup =>
+        case Piece.GroupList(keys, measures) =>
           if keys.forall(k => k >= 0 && k < keyAt.length && keyAt(k) >= 0) then
             val keyArray = keys.toArray
             // Output is the keys, a count, then one column per measure.

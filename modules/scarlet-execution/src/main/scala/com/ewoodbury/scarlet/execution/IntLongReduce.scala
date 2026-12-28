@@ -2,13 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  ColumnarFallback,
-  IntLongMap,
-  TripleIntLongSum,
-  TripleToIntLong,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 
 import Executor.Columns
 import RunColumns.interpretAt
@@ -27,7 +21,8 @@ import RunColumns.interpretAt
  *
  * The reducer has to be addition. Any other `(Long, Long) => Long` declines before a sum is
  * published, after the map has run. A map result that is not `(Int, Long)` declines first, with
- * that name.
+ * that name. Each call reserves its retained working set against the active query's memory account
+ * once, before the hash tables are built, and releases it on return.
  */
 private[execution] object IntLongReduce:
 
@@ -56,46 +51,70 @@ private[execution] object IntLongReduce:
         PlanJoin.exchangedJoin(inputOp) match
           case Some((leftOp, rightOp)) if addsLongs(reduceFunc) =>
             Columns.Pairs(
-              RunJoin.projectSum(leftOp, rightOp, absence, ordinals, adapted),
+              reserved(floorEstimate) {
+                RunJoin.projectSum(leftOp, rightOp, absence, ordinals, adapted)
+              },
             )
           case Some((leftOp, rightOp)) =>
-            RunJoin.projectVisit(leftOp, rightOp, absence, ordinals, adapted)
+            reserved(floorEstimate) {
+              RunJoin.projectVisit(leftOp, rightOp, absence, ordinals, adapted)
+            }
             throw new ColumnarFallback("int-long reduceByKey is the sum")
           case None if addsLongs(reduceFunc) =>
+            val triples = triplesOf(inputOp, selectedPartition, absence, ordinals)
             Columns.Pairs(
-              TripleIntLongSum.reduce(
-                triplesOf(inputOp, selectedPartition, absence, ordinals),
-                PhysicalPlanner.shuffleWidth,
+              reserved(retainedEstimate(triples.iterator.map(_.length).sum)) {
+                TripleIntLongSum.reduce(
+                  triples,
+                  PhysicalPlanner.shuffleWidth,
+                  PhysicalPlanner.parallelism,
+                  PhysicalPlanner.batchSize,
+                  adapted,
+                )
+              },
+            )
+          case None =>
+            val triples = triplesOf(inputOp, selectedPartition, absence, ordinals)
+            reserved(retainedEstimate(triples.iterator.map(_.length).sum)) {
+              TripleIntLongSum.projectAll(
+                triples,
                 PhysicalPlanner.parallelism,
                 PhysicalPlanner.batchSize,
                 adapted,
-              ),
-            )
-          case None =>
-            TripleIntLongSum.projectAll(
-              triplesOf(inputOp, selectedPartition, absence, ordinals),
-              PhysicalPlanner.parallelism,
-              PhysicalPlanner.batchSize,
-              adapted,
-            )
+              )
+            }
             throw new ColumnarFallback("int-long reduceByKey is the sum")
       case PhysicalOp.IntLongMapValue(inputOp, mapper) if addsLongs(reduceFunc) =>
         // The scan under the map. Interpreting the map node would run the function twice.
+        val pairs = RunNarrow.pairsOf(
+          interpretAt(inputOp, selectedPartition, preserveAbsence, ordinals),
+        )
         Columns.Pairs(
-          IntLongMap.reduce(
-            RunNarrow.pairsOf(
-              interpretAt(inputOp, selectedPartition, preserveAbsence, ordinals),
-            ),
-            PhysicalPlanner.shuffleWidth,
-            PhysicalPlanner.parallelism,
-            PhysicalPlanner.batchSize,
-            longValue(mapper),
-          ),
+          reserved(retainedEstimate(pairs.iterator.map(_.length).sum)) {
+            IntLongMap.reduce(
+              pairs,
+              PhysicalPlanner.shuffleWidth,
+              PhysicalPlanner.parallelism,
+              PhysicalPlanner.batchSize,
+              longValue(mapper),
+            )
+          },
         )
       case _: PhysicalOp.IntLongMapValue =>
         throw new ColumnarFallback("int-long reduceByKey is the sum")
       case _ =>
         throw new ColumnarFallback("int-long reduceByKey expected a triple project")
+
+  /** Runs `body` with one reservation against the active query's memory account. */
+  private def reserved[A](estimate: Long)(body: => A): A =
+    PhysicalPlanner.activeQueryContext.memory.withReservation(estimate)(body)
+
+  /** Retained bytes for `rows` int-long rows plus the partial hash tables over them. */
+  private def retainedEstimate(rows: Int): Long =
+    WideGroupSpill.retainedBytes(rows, 2) + 8L * ColumnHash.tableSize(rows)
+
+  /** Floor for a call whose input batches are built inside the kernel: one row's worth. */
+  private def floorEstimate: Long = retainedEstimate(1)
 
   private def triplesOf(
       inputOp: PhysicalOp,

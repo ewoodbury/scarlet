@@ -166,7 +166,9 @@ class TestWideStageSpill
 
   "a wide group of one unsplittable Distinct hot key" should "refuse with a hot-key error" in {
     withConf(enabled = true, budget = 64L) { _ =>
-      val planned = hot(20000).groupColumns(Vector(0), Vector(Measure.Distinct(1)))
+      // Two distinct counts keep one set for each key. One alone splits on its values.
+      val planned =
+        hot(20000).groupColumns(Vector(0), Vector(Measure.Distinct(1), Measure.Distinct(1)))
       val caught = intercept[Throwable] {
         val _ = ExecutionService.get.executePartitions(planned.plan)
       }
@@ -175,6 +177,15 @@ class TestWideStageSpill
       refused.foreach { error =>
         error.getMessage should include("spill cannot split hot key")
       }
+    }
+  }
+
+  "a wide group of one Distinct hot key" should "split on the counted value and finish" in {
+    withConf(enabled = true, budget = 64L * 1024L) { dir =>
+      val planned = hot(20000).groupColumns(Vector(0), Vector(Measure.Distinct(1)))
+      checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
+      ColumnMetrics.spillFileCount should be > 0L
+      listed(dir).isEmpty shouldBe true
     }
   }
 

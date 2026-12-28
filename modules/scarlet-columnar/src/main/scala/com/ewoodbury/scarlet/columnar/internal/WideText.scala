@@ -407,6 +407,44 @@ private[scarlet] object WideText:
   def contains(column: Column, needle: Column, count: Int): BoolColumn =
     affix(column, needle, count, "contains", TextRule.contains)
 
+  /**
+   * Partial `regexp_matches`: true when the pattern matches anywhere in the string, as DuckDB
+   * returns. The pattern is compiled once per batch and tested once per dictionary entry when the
+   * dictionary is no larger than the batch, else once per live row. A null input stays null. An
+   * invalid pattern throws the `java.util.regex` error, as DuckDB errors.
+   */
+  def regexpMatches(column: Column, pattern: String, count: Int): BoolColumn =
+    column match
+      case texts: DictUtf8Column =>
+        val compiled = java.util.regex.Pattern.compile(pattern)
+        val values = new Array[Byte](count)
+        val present = new Array[Boolean](count)
+        if texts.dictionary.length <= count then
+          val hits = new Array[Boolean](texts.dictionary.length)
+          var code = 0
+          while code < hits.length do
+            hits(code) = compiled.matcher(texts.dictionary(code)).find()
+            code += 1
+          var row = 0
+          while row < count do
+            if texts.isValid(row) then
+              present(row) = true
+              if hits(texts.codes(row)) then values(row) = 1.toByte
+            row += 1
+        else
+          var row = 0
+          while row < count do
+            if texts.isValid(row) then
+              present(row) = true
+              if compiled.matcher(texts.dictionary(texts.codes(row))).find() then
+                values(row) = 1.toByte
+            row += 1
+        BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
+      case other =>
+        throw new IllegalArgumentException(
+          s"regexp_matches of ${other.logicalType} is not supported",
+        )
+
   def position(column: Column, needle: Column, count: Int): Int32Column =
     (column, needle) match
       case (texts: DictUtf8Column, parts: DictUtf8Column) =>
@@ -606,11 +644,13 @@ private[scarlet] object WideText:
 
   /** Both columns are strings. A null on either side stays null. `LIKE` uses `LikeMatch`. */
   def compare(
-      left: DictUtf8Column,
-      right: DictUtf8Column,
+      leftText: DictUtf8Column,
+      rightText: DictUtf8Column,
       op: CompareOp,
       count: Int,
   ): BoolColumn =
+    val left = leftText.fitted(count)
+    val right = rightText.fitted(count)
     val values = new Array[Byte](count)
     val leftWhole = Validity.livePresent(left.validity, left.length)
     val rightWhole = Validity.livePresent(right.validity, right.length)

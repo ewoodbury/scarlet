@@ -33,6 +33,12 @@ private[execution] object LocalGroup:
    */
   private val RepeatsPerWorker = 4
 
+  /** Rows of each key, on average, that make a fold of nearby rows worth its table. */
+  private val NearRepeats = 8.0
+
+  /** Bits that count the keys of nearby rows: a few for each row of a sample. */
+  private val MarkBits = 1 << 17
+
   /** Sampled first-key values per bucket at or above which a multi-key split uses it alone. */
   private val MinPerBucket = 8
 
@@ -116,6 +122,28 @@ private[execution] object LocalGroup:
     val hashes = sample(batches, keys, rows)._1
     val need = math.max(MinShrink.toLong, par.toLong * RepeatsPerWorker)
     distinct(hashes).toLong * need <= hashes.length.toLong
+
+  /**
+   * Whether the rows of `batches`, read one after another from the file, hold each key at least
+   * [[NearRepeats]] times. A fold of each such stretch then sends an exchange far fewer rows, even
+   * when the whole table has too many keys for one table per worker.
+   */
+  def repeatsNearby(batches: Vector[ColumnBatch], keys: Vector[Int]): Boolean =
+    val rows = batches.iterator.map(_.length).sum
+    val marks = new Array[Long](MarkBits >>> 6)
+    batches.foreach(batch => mark(KeyHash.of(batch, keys), batch.length, marks))
+    val clear = marks.iterator.map(word => 64 - java.lang.Long.bitCount(word)).sum
+    // Linear counting: the share of bits still clear tells how many keys were marked.
+    clear > 0 &&
+    -MarkBits.toDouble * math.log(clear.toDouble / MarkBits) * NearRepeats <= rows.toDouble
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mark(hashAt: Int => Int, rows: Int, marks: Array[Long]): Unit =
+    var row = 0
+    while row < rows do
+      val at = hashAt(row) & (MarkBits - 1)
+      marks(at >>> 6) |= 1L << at
+      row += 1
 
   /**
    * Whether the sampled values of `key` alone are numerous enough to fill `width` buckets evenly.

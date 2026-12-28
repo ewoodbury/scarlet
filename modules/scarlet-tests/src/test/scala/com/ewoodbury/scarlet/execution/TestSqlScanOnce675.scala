@@ -136,6 +136,28 @@ class TestSqlScanOnce675 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     supplier.scans.get().shouldBe(1)
   }
 
+  it should "scan lineitem once when a WITH name is used again inside a comparison" in {
+    val supplier = new CountingSource(supplierSchema, supplierData)
+    val lineitem = new CountingSource(lineitem15Schema, lineitem15Data)
+    val result = counted(
+      """with revenue as (
+        |  select l_suppkey as supplier_no,
+        |  sum(l_extendedprice * (1 - l_discount)) as total_revenue
+        |  from lineitem
+        |  where l_shipdate >= date '1996-01-01'
+        |  and l_shipdate < date '1996-01-01' + interval '3' month
+        |  group by l_suppkey
+        |)
+        |select s_suppkey, total_revenue from supplier, revenue
+        |where s_suppkey = supplier_no
+        |and total_revenue = (select max(total_revenue) from revenue)
+        |order by s_suppkey""".stripMargin,
+      Map("supplier" -> supplier, "lineitem" -> lineitem),
+    )
+    result.shouldBe(List(Vector(Cell.Int32(10), Cell.Int64(50L))))
+    lineitem.scans.get().shouldBe(1)
+  }
+
   "query 17" should "read part once and lineitem once, aggregating from the held outer frame" in {
     val part = new CountingSource(partSchema, partData)
     val lineitem = new CountingSource(lineitem17Schema, lineitem17Data)

@@ -153,11 +153,16 @@ private[execution] object IntLongJoinColumns:
       ordinals: Set[Int],
       kernel: Broadcasted,
   ): Vector[ColumnBatch] =
-    kernel(
-      pairs(leftOp, preserveAbsence, ordinals),
-      pairs(rightOp, preserveAbsence, ordinals),
-      PhysicalPlanner.parallelism,
-    )
+    // The kernel builds its lookup table from the right side; reserve that side's retained
+    // estimate against the active query's memory account for the call.
+    val left = pairs(leftOp, preserveAbsence, ordinals)
+    val right = pairs(rightOp, preserveAbsence, ordinals)
+    val rows = right.iterator.map(_.length).sum
+    PhysicalPlanner.activeQueryContext.memory.withReservation(
+      HashJoin.retainedBuildBytes(rows),
+    ) {
+      kernel(left, right, PhysicalPlanner.parallelism)
+    }
 
   private def packed(parts: Vector[ColumnBatch], side: Option[AbsentSide]): Columns = side match
     case None => Columns.Triples(parts)

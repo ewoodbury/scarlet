@@ -520,7 +520,11 @@ object ClickBenchSlice:
 
   def phraseChecksum(rows: Iterable[Row]): Long =
     rows.toVector
-      .sortBy(row => cells(row).headOption match { case Some(Cell.Null) => (0, ""); case _ => (1, textAt(row, 0)) })
+      .sortBy(row =>
+        cells(row).headOption match {
+          case Some(Cell.Null) => (0, ""); case _ => (1, textAt(row, 0))
+        },
+      )
       .foldLeft(0L)(mixPhrase)
 
   def phoneChecksum(rows: Iterable[Row]): Long =
@@ -664,7 +668,7 @@ object ClickBenchSlice:
       counted("query 10", notEmptyPhrase().plan, notEmpty),
       shaped("query 7", grouped().plan, "WideGroup(WideFilter0(Scan))"),
       counted("query 7", grouped().plan, groups),
-      shaped("query 8", groupedDistinct().plan, "WideGroup(Scan)"),
+      shaped("query 8", groupedDistinct().plan, "WideProject(WideGroupList(WideGroupList(Scan)))"),
       counted("query 8", groupedDistinct().plan, distinctGroups),
       shaped("query 32", groupedTwo().plan, "WideGroup(Scan)"),
       counted("query 32", groupedTwo().plan, twoKeyGroups),
@@ -691,10 +695,10 @@ object ClickBenchSlice:
       shaped(
         "query 22",
         searchGroups().plan,
-        "WideGroup(WideFilter3(WideFilter4(WideFilter5(Scan))))",
+        "WideProject(WideGroupList(WideGroupList(WideFilter3(WideFilter4(WideFilter5(Scan))))))",
       ),
       counted("query 22", searchGroups().plan, twoMinGroups),
-      shaped("query 9", groupedRegion().plan, "WideGroupList(Scan)"),
+      shaped("query 9", groupedRegion().plan, "WideProject(WideGroupList(WideGroupList(Scan)))"),
       counted("query 9", groupedRegion().plan, regionGroups),
       shaped("query 23", likeSorted().plan, "WideLimit(WideSort(WideFilter3(Scan)))"),
       counted("query 23", likeSorted().plan, 10L),

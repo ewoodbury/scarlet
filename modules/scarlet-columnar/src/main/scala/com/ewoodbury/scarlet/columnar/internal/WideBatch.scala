@@ -231,7 +231,11 @@ private[scarlet] object WideBatch:
   private def utf8Column(column: WideUtf8): DictUtf8Column =
     column.coded.filter(view => Utf8Codes.indexes(view.dictionary.length, column.length)) match
       case Some(view) =>
-        DictCode.recode(view, column.present, column.length, column.fullyPresent)
+        DictCode
+          .share(view, column.present, column.length, column.fullyPresent)
+          .getOrElse(
+            DictCode.recode(view, column.present, column.length, column.fullyPresent),
+          )
       case None =>
         DictCode.encode(column.values, column.present, column.length, column.fullyPresent)
 

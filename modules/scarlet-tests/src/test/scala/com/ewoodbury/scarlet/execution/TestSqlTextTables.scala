@@ -194,9 +194,10 @@ class TestSqlTextTables extends SqlStringFixture:
     sameRows(columnar, DuckConformance.query(sql, concatParts, Set.empty)) shouldBe true
   }
 
-  "concat an int column" should "name the kind" in {
-    refused("select concat(k) from parts", "concat of Int32 is not supported", concatParts)
-    refused("select k || a from parts", "|| of Int32 is not supported", concatParts)
+  "concat an int column" should "cast the int to text, matching DuckDB" in {
+    val sql = "select k, concat(k) as text, k || a as piped from parts order by k"
+    val (columnar, _) = rows(sql, concatParts, optimize = true)
+    sameRows(columnar, DuckConformance.query(sql, concatParts, Set.empty)) shouldBe true
     refused("select concat() from parts", "that function is not supported", concatParts)
   }
 
@@ -251,11 +252,10 @@ class TestSqlTextTables extends SqlStringFixture:
       "concat_ws of Int32 is not supported",
       concatWsJoined,
     )
-    refusedAtCollect(
-      "select concat_ws(s, k, b) from joined",
-      "concat_ws of Int32 is not supported",
-      concatWsJoined,
-    )
+    // A non-string value is now cast to text, matching DuckDB.
+    val sql = "select k, concat_ws(s, k, b) as joined from joined order by k"
+    val (columnar, _) = rows(sql, concatWsJoined, optimize = true)
+    sameRows(columnar, DuckConformance.query(sql, concatWsJoined, Set.empty)) shouldBe true
   }
 
   private def concatWsJoined: Map[String, Dataset[Row]] =

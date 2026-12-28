@@ -35,6 +35,7 @@ private[scarlet] object WideJoin:
       partitions: Int,
       conf: EngineConfig,
       eval: BucketEval = sequential,
+      second: Option[(Int, Int)] = None,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val fields = outputFields(leftFields, rightFields, rightKey)
@@ -42,7 +43,7 @@ private[scarlet] object WideJoin:
       // Single node: hash the build side once and probe each left batch in place, instead of
       // scattering both sides into hash buckets first. The bucket split stays for spill.
       val build = concat(right, rightFields, Vector.empty, -1)
-      val index = buildIndex(build, rightKey, kind)
+      val index = buildIndex(build, rightKey, kind, second)
       hashSingleNode(
         left,
         leftFields,
@@ -119,8 +120,9 @@ private[scarlet] object WideJoin:
       leftKey: Int,
       rightKey: Int,
       eval: BucketEval = sequential,
+      second: Option[(Int, Int)] = None,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
-    broadcastCore(left, right, leftFields, rightFields, leftKey, rightKey, eval, outer = false)
+    broadcastCore(left, right, leftFields, rightFields, leftKey, rightKey, eval, false, second)
 
   private def broadcastCore(
       left: Seq[ColumnBatch],
@@ -131,10 +133,11 @@ private[scarlet] object WideJoin:
       rightKey: Int,
       eval: BucketEval,
       outer: Boolean,
+      second: Option[(Int, Int)],
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val build = concat(right, rightFields, Vector.empty, -1)
-    val index = buildIndex(build, rightKey, kind)
+    val index = buildIndex(build, rightKey, kind, second)
     val matched = eval(
       left.indices.toVector,
       probeAt =>
@@ -173,7 +176,7 @@ private[scarlet] object WideJoin:
     if (!conf.spillEnabled) then
       // Single node: hash the build side once and probe each left batch in place, instead of
       // scattering both sides into hash buckets first. The bucket split stays for spill.
-      val index = buildIndex(prototype, rightKey, kind)
+      val index = buildIndex(prototype, rightKey, kind, None)
       hashSingleNode(
         left,
         leftFields,
@@ -229,7 +232,7 @@ private[scarlet] object WideJoin:
       rightKey: Int,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
-    broadcastCore(left, right, leftFields, rightFields, leftKey, rightKey, eval, outer = true)
+    broadcastCore(left, right, leftFields, rightFields, leftKey, rightKey, eval, true, None)
 
   /** Left columns, then right columns except the key. */
   def outputFields(
@@ -292,12 +295,25 @@ private[scarlet] object WideJoin:
   private final case class LongIndex(build: LongHashJoin.BuildOnce) extends BuildIndex
   private final case class IntIndex(build: HashJoin.BuildOnce) extends BuildIndex
   private final case class DecimalIndex(build: DecimalHashJoin.BuildOnce) extends BuildIndex
+  private final case class PairIndex(build: LongHashJoin.BuildOnce, second: Int) extends BuildIndex
   private case object FallbackIndex extends BuildIndex
 
-  private def buildIndex(build: ColumnBatch, buildKey: Int, kind: ColumnKind): BuildIndex =
+  /** `second` is another pair of keys that match in every row the caller will keep. */
+  private def buildIndex(
+      build: ColumnBatch,
+      buildKey: Int,
+      kind: ColumnKind,
+      second: Option[(Int, Int)],
+  ): BuildIndex =
+    val both = second.flatMap { (probeAt, buildAt) =>
+      JoinKeys.packed(build, buildKey, buildAt).map(PairIndex(_, probeAt))
+    }
+    both.getOrElse(singleIndex(build, buildKey, kind))
+
+  private def singleIndex(build: ColumnBatch, buildKey: Int, kind: ColumnKind): BuildIndex =
     kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        LongIndex(LongHashJoin.buildOnce(longHashKey(build, buildKey, kind)))
+        LongIndex(LongHashJoin.buildOnce(JoinKeys.long(build, buildKey, kind)))
       case ColumnKind.Int32 | ColumnKind.Date =>
         val side = indexed(build, buildKey, kind)
         IntIndex(HashJoin.buildOnce(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)))
@@ -318,8 +334,10 @@ private[scarlet] object WideJoin:
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
     val (buildAt, probeAt, rows) = index match
+      case PairIndex(table, second) =>
+        table.writeIndices(JoinKeys.pairs(probe, probeKey, second))
       case LongIndex(table) =>
-        table.writeIndices(longHashKey(probe, probeKey, kind))
+        table.writeIndices(JoinKeys.long(probe, probeKey, kind))
       case IntIndex(table) =>
         val side = indexed(probe, probeKey, kind)
         joinedIndices(
@@ -375,7 +393,7 @@ private[scarlet] object WideJoin:
       kind: ColumnKind,
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
-    matchWith(probe, buildIndex(build, buildKey, kind), build, probeKey, buildKey, kind, hit)
+    matchWith(probe, singleIndex(build, buildKey, kind), build, probeKey, buildKey, kind, hit)
 
   private def gather(
       probe: ColumnBatch,
@@ -744,6 +762,8 @@ private[scarlet] object WideJoin:
       val out = outputs(part)
       val words = if whole then Array.emptyLongArray else bitWords(part)
       val builder = DictUtf8Column.Words.empty
+      var mappedFrom = Array.empty[String]
+      var remap = Array.emptyIntArray
       var at = 0
       var batchIndex = 0
       while batchIndex < sourceArray.length do
@@ -761,7 +781,9 @@ private[scarlet] object WideJoin:
           else
             val dictionary = source.dictionary
             val hashes = source.hashesFor(count)
-            val remap = new Array[Int](dictionary.length)
+            if !(mappedFrom eq dictionary) then
+              mappedFrom = dictionary
+              remap = new Array[Int](dictionary.length)
             // Intern only codes this part writes; the source dictionary is the whole batch.
             at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
               (output, row) => {
@@ -795,7 +817,7 @@ private[scarlet] object WideJoin:
           ids(row) = row.toLong
           row += 1
         }
-        val key = longHashKey(batch, keyOrdinal, kind)
+        val key = JoinKeys.long(batch, keyOrdinal, kind)
         val index = Int64Column.of(ids, Validity.allValid(rows), rows)
         new ColumnBatch(Vector(LogicalType.Int64, LogicalType.Int64), Vector(key, index), rows)
       case ColumnKind.Decimal(_, _) =>
@@ -864,7 +886,7 @@ private[scarlet] object WideJoin:
     val of = new Array[Int](rows)
     val allPresent = kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        val key = longHashKey(batch, keyOrdinal, kind)
+        val key = JoinKeys.long(batch, keyOrdinal, kind)
         fillBuckets(rows, key.validity.words, width, mask, of, counts, true, carryNulls) { row =>
           val value = key.values(row)
           (value ^ (value >>> 32)).toInt
@@ -1174,23 +1196,3 @@ private[scarlet] object WideJoin:
               s"column $ordinal is ${other.logicalType}, expected Date",
             )
       case _ => ColumnHash.int32At(batch, ordinal)
-
-  /** Microseconds share the long hash. The view is read-only and is not the output column. */
-  private def longHashKey(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Int64Column =
-    kind match
-      case ColumnKind.Timestamp =>
-        ColumnKernel.columnAt(batch, ordinal) match
-          case stamps: TimestampColumn =>
-            Int64Column.of(stamps.values, stamps.validity, stamps.length)
-          case other =>
-            throw new IllegalArgumentException(
-              s"column $ordinal is ${other.logicalType}, expected Timestamp",
-            )
-      case ColumnKind.Time =>
-        ColumnKernel.columnAt(batch, ordinal) match
-          case times: TimeColumn => Int64Column.of(times.values, times.validity, times.length)
-          case other =>
-            throw new IllegalArgumentException(
-              s"column $ordinal is ${other.logicalType}, expected Time",
-            )
-      case _ => ColumnHash.int64At(batch, ordinal)

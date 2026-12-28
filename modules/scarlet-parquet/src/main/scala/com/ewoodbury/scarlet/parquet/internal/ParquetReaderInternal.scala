@@ -187,7 +187,8 @@ object ParquetReaderInternal:
   final class ParquetTable(val path: Path, fields: Vector[ColumnField])
       extends BloomTableSource
       with ColumnCompareSource
-      with ChunkedTableSource:
+      with ChunkedTableSource
+      with ExactPredicateSource:
 
     def schema: Vector[ColumnField] = fields
 

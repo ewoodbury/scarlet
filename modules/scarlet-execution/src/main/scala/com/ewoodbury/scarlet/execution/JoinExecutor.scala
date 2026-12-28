@@ -96,19 +96,28 @@ private[scarlet] final class JoinExecutor(query: QueryContext):
     val buildData = (0 until numPartitions).flatMap { partitionId =>
       shuffle.readPartition[Any, Any](buildShuffleId, PartitionId(partitionId)).data
     }
-    val broadcastId = query.broadcast.broadcast(buildData)
-    val broadcastMap = indexByKey(query.broadcast.getBroadcast[(Any, Any)](broadcastId))
-    val tasks = (0 until numPartitions).map { partitionId =>
-      val probeLocal: Seq[(Any, Any)] =
-        shuffle.readPartition[Any, Any](probeShuffleId, PartitionId(partitionId)).data.toSeq
-      Task.BroadcastHashJoinTask[Any, Any, Any](
-        probeLocal,
-        broadcastMap,
-        isRightLocal = probeIsRight,
-      )
+    // The collected build and its index map are retained for the whole join; reserve them
+    // together, releasing when the join returns or task submission fails.
+    query.memory.withReservation(buildBytes(buildData.size)) {
+      val broadcastId = query.broadcast.broadcast(buildData)
+      val broadcastMap = indexByKey(query.broadcast.getBroadcast[(Any, Any)](broadcastId))
+      val tasks = (0 until numPartitions).map { partitionId =>
+        val probeLocal: Seq[(Any, Any)] =
+          shuffle.readPartition[Any, Any](probeShuffleId, PartitionId(partitionId)).data.toSeq
+        Task.BroadcastHashJoinTask[Any, Any, Any](
+          probeLocal,
+          broadcastMap,
+          isRightLocal = probeIsRight,
+        )
+      }
+      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
     }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
   }
+
+  /** Retained bytes of a collected broadcast build and its key index: 0 for an empty build. */
+  private def buildBytes(rows: Int): Long =
+    if (rows <= 0) then 0L
+    else rows.toLong * 48L + 1024L
 
   /**
    * Execute sort-merge join by sorting both sides before merging.

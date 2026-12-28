@@ -190,6 +190,9 @@ private[scarlet] object ColumnPipeline:
           HashAggregate.sumInt64(bucket, keyOrdinal = 0, valueOrdinal = 1)
         }
 
+  private def dense(batches: Vector[ColumnBatch], batchSize: Int): JoinInput =
+    JoinInput.Dense(sliceAll(batches, batchSize))
+
   def innerJoin(
       build: Vector[ColumnBatch],
       probe: Vector[ColumnBatch],
@@ -197,12 +200,7 @@ private[scarlet] object ColumnPipeline:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    innerJoin(
-      JoinInput.Dense(sliceAll(build, batchSize)),
-      JoinInput.Dense(sliceAll(probe, batchSize)),
-      numPartitions,
-      parallelism,
-    )
+    innerJoin(dense(build, batchSize), dense(probe, batchSize), numPartitions, parallelism)
 
   /**
    * Match count for [[innerJoin]]. Same exchange, including the slice. A bucket over the spill
@@ -215,12 +213,7 @@ private[scarlet] object ColumnPipeline:
       parallelism: Int,
       batchSize: Int,
   ): Long =
-    countInner(
-      JoinInput.Dense(sliceAll(build, batchSize)),
-      JoinInput.Dense(sliceAll(probe, batchSize)),
-      numPartitions,
-      parallelism,
-    )
+    countInner(dense(build, batchSize), dense(probe, batchSize), numPartitions, parallelism)
 
   /**
    * Inner shuffle-hash join. `build` is the left input and `probe` is the right.
@@ -240,18 +233,12 @@ private[scarlet] object ColumnPipeline:
       numPartitions: Int,
       parallelism: Int,
   ): Vector[ColumnBatch] =
-    val buildBuckets = exchange(build, numPartitions, parallelism)
-    val probeBuckets = exchange(probe, numPartitions, parallelism)
-    val conf = EngineConfig.get
-    if (buildBuckets.exists(bucket => HashJoinSpill.exceeds(bucket, conf))) then
-      HashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf)
-    else
-      MorselScheduler.map(probeBuckets, parallelism) { (part, probeBatch) =>
-        HashJoin.innerInt32(
-          HashJoin.JoinSide(bucketAt(buildBuckets, part), key = 0, value = 1),
-          HashJoin.JoinSide(probeBatch, key = 0, value = 1),
-        )
-      }
+    withBuckets(build, probe, numPartitions, parallelism)(
+      (buildBuckets, probeBuckets, conf) =>
+        HashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf),
+      (b, p) => HashJoin.innerInt32(HashJoin.JoinSide(b, 0, 1), HashJoin.JoinSide(p, 0, 1)),
+      identity,
+    )
 
   /**
    * [[innerJoin]] for a count. The exchange is the same, including a selected side. Over-budget
@@ -264,20 +251,12 @@ private[scarlet] object ColumnPipeline:
       numPartitions: Int,
       parallelism: Int,
   ): Long =
-    val buildBuckets = exchange(build, numPartitions, parallelism)
-    val probeBuckets = exchange(probe, numPartitions, parallelism)
-    val conf = EngineConfig.get
-    if (buildBuckets.exists(bucket => HashJoinSpill.exceeds(bucket, conf))) then
-      ColumnReduce.count(HashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf))
-    else
-      MorselScheduler
-        .map(probeBuckets, parallelism) { (part, probeBatch) =>
-          HashJoin.countInner(
-            HashJoin.JoinSide(bucketAt(buildBuckets, part), key = 0, value = 1),
-            HashJoin.JoinSide(probeBatch, key = 0, value = 1),
-          )
-        }
-        .foldLeft(0L)((total, matches) => total + matches.toLong)
+    withBuckets(build, probe, numPartitions, parallelism)(
+      (buildBuckets, probeBuckets, conf) =>
+        ColumnReduce.count(HashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf)),
+      (b, p) => HashJoin.countInner(HashJoin.JoinSide(b, 0, 1), HashJoin.JoinSide(p, 0, 1)),
+      matches => matches.foldLeft(0L)((total, matches) => total + matches.toLong),
+    )
 
   /**
    * Scalar `build * 31 + probe` for [[innerJoin]]. Same exchange, including the slice. A bucket
@@ -291,12 +270,7 @@ private[scarlet] object ColumnPipeline:
       parallelism: Int,
       batchSize: Int,
   ): Long =
-    sumValuePair(
-      JoinInput.Dense(sliceAll(build, batchSize)),
-      JoinInput.Dense(sliceAll(probe, batchSize)),
-      numPartitions,
-      parallelism,
-    )
+    sumValuePair(dense(build, batchSize), dense(probe, batchSize), numPartitions, parallelism)
 
   /** [[sumValuePair]] for sides that are already sliced, or that name a survivor index. */
   def sumValuePair(
@@ -305,20 +279,35 @@ private[scarlet] object ColumnPipeline:
       numPartitions: Int,
       parallelism: Int,
   ): Long =
-    val buildBuckets = exchange(build, numPartitions, parallelism)
-    val probeBuckets = exchange(probe, numPartitions, parallelism)
+    withBuckets(build, probe, numPartitions, parallelism)(
+      (buildBuckets, probeBuckets, conf) =>
+        HashJoin.sumWrittenPairs(
+          HashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf),
+        ),
+      (b, p) => HashJoin.sumValuePair(HashJoin.JoinSide(b, 0, 1), HashJoin.JoinSide(p, 0, 1)),
+      partSums => partSums.foldLeft(0L)((total, partSum) => total + partSum),
+    )
+
+  /** Exchanges both sides, spills the whole run, or maps `perBucket` once per probe bucket. */
+  private def withBuckets[A, B](
+      build: JoinInput,
+      probe: JoinInput,
+      numPartitions: Int,
+      parallelism: Int,
+  )(
+      spill: (Vector[ColumnBatch], Vector[ColumnBatch], EngineConfig) => B,
+      perBucket: (ColumnBatch, ColumnBatch) => A,
+      combine: Vector[A] => B,
+  ): B =
+    val (buildBuckets, probeBuckets) =
+      (exchange(build, numPartitions, parallelism), exchange(probe, numPartitions, parallelism))
     val conf = EngineConfig.get
     if (buildBuckets.exists(bucket => HashJoinSpill.exceeds(bucket, conf))) then
-      HashJoin.sumWrittenPairs(HashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf))
+      spill(buildBuckets, probeBuckets, conf)
     else
-      MorselScheduler
-        .map(probeBuckets, parallelism) { (part, probeBatch) =>
-          HashJoin.sumValuePair(
-            HashJoin.JoinSide(bucketAt(buildBuckets, part), key = 0, value = 1),
-            HashJoin.JoinSide(probeBatch, key = 0, value = 1),
-          )
-        }
-        .foldLeft(0L)((total, partSum) => total + partSum)
+      combine(MorselScheduler.map(probeBuckets, parallelism) { (part, probeBatch) =>
+        perBucket(bucketAt(buildBuckets, part), probeBatch)
+      })
 
   private def exchange(
       input: JoinInput,
@@ -345,6 +334,34 @@ private[scarlet] object ColumnPipeline:
    * [[LongHashJoinSpill]]. A run whose buckets all fit stays on [[MorselScheduler]]. The probe is
    * not spilled. Broadcast, sort-merge, and outer long joins do not use this method.
    */
+  private def exchangeSliced(
+      batches: Vector[ColumnBatch],
+      batchSize: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    HashExchange.partitionAll(
+      sliceAll(batches, batchSize),
+      0,
+      numPartitions,
+      parallelism,
+      carryNullKeys,
+    )
+
+  private def exchangeInt64Sliced(
+      batches: Vector[ColumnBatch],
+      batchSize: Int,
+      numPartitions: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    HashExchange.partitionAllInt64(
+      sliceAll(batches, batchSize),
+      0,
+      numPartitions,
+      parallelism,
+    )
+
   def longInnerJoin(
       build: Vector[ColumnBatch],
       probe: Vector[ColumnBatch],
@@ -352,18 +369,10 @@ private[scarlet] object ColumnPipeline:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    val buildBuckets = HashExchange.partitionAllInt64(
-      sliceAll(build, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-    )
-    val probeBuckets = HashExchange.partitionAllInt64(
-      sliceAll(probe, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-    )
+    val buildBuckets =
+      exchangeInt64Sliced(build, batchSize, numPartitions, parallelism)
+    val probeBuckets =
+      exchangeInt64Sliced(probe, batchSize, numPartitions, parallelism)
     val conf = EngineConfig.get
     if (buildBuckets.exists(bucket => LongHashJoinSpill.exceeds(bucket, conf))) then
       LongHashJoinSpill.finish(buildBuckets, probeBuckets, parallelism, conf)
@@ -402,18 +411,10 @@ private[scarlet] object ColumnPipeline:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    val buildBuckets = HashExchange.partitionAll(
-      sliceAll(build, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-    )
-    val probeBuckets = HashExchange.partitionAll(
-      sliceAll(probe, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-    )
+    val buildBuckets =
+      exchangeSliced(build, batchSize, numPartitions, parallelism)
+    val probeBuckets =
+      exchangeSliced(probe, batchSize, numPartitions, parallelism)
     SortMergeRuns.joinAll(buildBuckets, probeBuckets, batchSize, EngineConfig.get)
 
   /**
@@ -508,20 +509,8 @@ private[scarlet] object ColumnPipeline:
       carryRight: Boolean,
       kind: SortMergeRuns.OuterKind,
   ): Vector[ColumnBatch] =
-    val leftBuckets = HashExchange.partitionAll(
-      sliceAll(left, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-      carryNullKeys = carryLeft,
-    )
-    val rightBuckets = HashExchange.partitionAll(
-      sliceAll(right, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-      carryNullKeys = carryRight,
-    )
+    val leftBuckets = exchangeSliced(left, batchSize, numPartitions, parallelism, carryLeft)
+    val rightBuckets = exchangeSliced(right, batchSize, numPartitions, parallelism, carryRight)
     SortMergeRuns.joinOuterAll(leftBuckets, rightBuckets, batchSize, EngineConfig.get, kind)
 
   /**
@@ -611,23 +600,15 @@ private[scarlet] object ColumnPipeline:
       batchSize: Int,
       buildBudgetBytes: Long,
   ): Vector[ColumnBatch] =
-    val probeBuckets = HashExchange.partitionAll(
-      sliceAll(probe, batchSize),
-      keyOrdinal = 0,
+    hashOuterJoin(
+      probe,
+      build,
       numPartitions,
       parallelism,
-      carryNullKeys = true,
-    )
-    // The build side keeps the default. A null build key is dropped before the table is filled.
-    val buildBuckets = HashExchange.partitionAll(
-      sliceAll(build, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-    )
-    MorselScheduler.map(probeBuckets, parallelism) { (part, probeBatch) =>
-      leftOuterPartition(probeBatch, bucketAt(buildBuckets, part), buildBudgetBytes)
-    }
+      batchSize,
+      carryProbe = true,
+      carryBuild = false,
+    )((probeBatch, buildBatch) => leftOuterPartition(probeBatch, buildBatch, buildBudgetBytes))
 
   /**
    * One exchanged partition of a left outer join. `probe` and `build` are already in the same
@@ -700,22 +681,33 @@ private[scarlet] object ColumnPipeline:
       batchSize: Int,
       buildBudgetBytes: Long,
   ): Vector[ColumnBatch] =
-    val probeBuckets = HashExchange.partitionAll(
-      sliceAll(probe, batchSize),
-      keyOrdinal = 0,
+    hashOuterJoin(
+      probe,
+      build,
       numPartitions,
       parallelism,
-      carryNullKeys = true,
-    )
-    val buildBuckets = HashExchange.partitionAll(
-      sliceAll(build, batchSize),
-      keyOrdinal = 0,
-      numPartitions,
-      parallelism,
-      carryNullKeys = true,
-    )
+      batchSize,
+      carryProbe = true,
+      carryBuild = true,
+    )((probeBatch, buildBatch) => fullOuterPartition(probeBatch, buildBatch, buildBudgetBytes))
+
+  /**
+   * Exchanges both sides of a shuffle-hash outer join, then maps `perPartition` once per probe
+   * bucket. `carryProbe`/`carryBuild` name which side keeps a null key.
+   */
+  private def hashOuterJoin(
+      probe: Vector[ColumnBatch],
+      build: Vector[ColumnBatch],
+      numPartitions: Int,
+      parallelism: Int,
+      batchSize: Int,
+      carryProbe: Boolean,
+      carryBuild: Boolean,
+  )(perPartition: (ColumnBatch, ColumnBatch) => ColumnBatch): Vector[ColumnBatch] =
+    val probeBuckets = exchangeSliced(probe, batchSize, numPartitions, parallelism, carryProbe)
+    val buildBuckets = exchangeSliced(build, batchSize, numPartitions, parallelism, carryBuild)
     MorselScheduler.map(probeBuckets, parallelism) { (part, probeBatch) =>
-      fullOuterPartition(probeBatch, bucketAt(buildBuckets, part), buildBudgetBytes)
+      perPartition(probeBatch, bucketAt(buildBuckets, part))
     }
 
   /**
@@ -757,11 +749,14 @@ private[scarlet] object ColumnPipeline:
    * True when every live value cell is present. Pair batches store the value at ordinal 1. The
    * check reads validity words that are already materialised and does not walk the rows again.
    */
-  private[scarlet] def valuesFullyPresent(batches: Vector[ColumnBatch]): Boolean =
+  private def livePresentAt(batches: Vector[ColumnBatch], ordinal: Int): Boolean =
     batches.forall { batch =>
-      val values = ColumnHash.int32At(batch, 1)
+      val values = ColumnHash.int32At(batch, ordinal)
       Validity.livePresent(values.validity, values.length)
     }
+
+  private[scarlet] def valuesFullyPresent(batches: Vector[ColumnBatch]): Boolean =
+    livePresentAt(batches, 1)
 
   /**
    * True when every selected value cell is present. Pair batches store the value at ordinal 1.
@@ -785,10 +780,7 @@ private[scarlet] object ColumnPipeline:
    * stores that column at ordinal 0. A clear bit is a null int, and an empty batch is present.
    */
   private[scarlet] def intsFullyPresent(batches: Vector[ColumnBatch]): Boolean =
-    batches.forall { batch =>
-      val values = ColumnHash.int32At(batch, 0)
-      Validity.livePresent(values.validity, values.length)
-    }
+    livePresentAt(batches, 0)
 
   private def broadcast(
       probe: Vector[ColumnBatch],

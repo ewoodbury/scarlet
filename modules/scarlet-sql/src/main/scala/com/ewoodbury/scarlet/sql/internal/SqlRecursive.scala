@@ -47,21 +47,38 @@ private[sql] object SqlRecursive:
         throw ScarletFailure.user("a recursive term must reference the name once")
     val produced = read(seedSelect, tables)
     val seed = align(produced, namesOf(item, produced))
-    val names = SqlConvert.fieldsOf(seed).map(_.name)
-    iterate(seed, seed, name, names, stepSelect, tables)
+    val seedFields = SqlConvert.fieldsOf(seed)
+    val names = seedFields.map(_.name)
+    val width = 8L * seedFields.size + 16L
+    val seedRows = seed.count()
+    checkBound(seedRows, width)
+    iterate(seed, seed, seedRows, width, name, names, stepSelect, tables)
+
+  /** Fails when the retained accumulation's estimate passes the query memory limit. */
+  private def checkBound(rows: Long, width: Long): Unit =
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      val estimate = rows * width
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
 
   @tailrec
   private def iterate(
       previous: Dataset[Row],
       accumulated: Dataset[Row],
+      accumulatedRows: Long,
+      width: Long,
       name: String,
       names: Vector[String],
       step: Select,
       tables: Map[String, Dataset[Row]],
   ): Dataset[Row] =
     val next = align(read(step, tables + (name -> previous)), names)
-    if next.count() == 0 then accumulated
-    else iterate(next, accumulated.union(next), name, names, step, tables)
+    val nextRows = next.count()
+    if nextRows == 0 then accumulated
+    else
+      val total = accumulatedRows + nextRows
+      checkBound(total, width)
+      iterate(next, accumulated.union(next), total, width, name, names, step, tables)
 
   private def operation(item: WithItem[?]): SetOperationList =
     val select = item.getSelect
