@@ -95,10 +95,14 @@ private[scarlet] object StringHashCount extends HashCountCore:
     else table.scanSparse(keys)
     table.compact(keys.dictionary)
 
-  protected def countAt(keys: DictUtf8Column, ids: Array[Int], from: Int, until: Int): ColumnBatch =
+  protected def countAt(
+      keys: DictUtf8Column,
+      ids: Array[Int],
+      from: Int,
+      until: Int,
+  ): ColumnBatch =
     val table = new Table(ColumnHash.tableSize(until - from))
-    if (ColumnHash.fullyPresent(keys)) then
-      table.scanDenseSelected(keys, ids, from, until)
+    if (ColumnHash.fullyPresent(keys)) then table.scanDenseSelected(keys, ids, from, until)
     else table.scanSparseSelected(keys, ids, from, until)
     table.compact(keys.dictionary)
 

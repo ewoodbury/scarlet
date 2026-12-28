@@ -201,17 +201,18 @@ private[execution] object ExecutorBounded:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val limitAt = pieces.indexWhere(_.isInstanceOf[Executor.Piece.Limit])
     if limitAt < 0 then
-      val drained = stream.iterator.toVector
-      if drained.isEmpty then
+      // Build the holders straight from the iterator. A `drained` vector kept beside them would
+      // still reference every input partition until this method returns, so clearing a holder
+      // would not release its input.
+      @SuppressWarnings(Array("org.wartremover.warts.Var"))
+      final class Slot(var part: Option[Partition[?]])
+
+      val slots = stream.iterator.map(part => new Slot(Some(part))).toVector
+      if slots.isEmpty then
         Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
       else
-        // One holder per input. The scheduler reads each holder once at dispatch, so clearing
-        // the holder after its output exists lets the input batch be collected while later
-        // morsels still run, instead of holding every drained partition until the chain returns.
-        @SuppressWarnings(Array("org.wartremover.warts.Var"))
-        final class Slot(var part: Option[Partition[?]])
-
-        val slots = drained.map(part => new Slot(Some(part)))
+        // The scheduler reads each holder once at dispatch, so clearing the holder after its
+        // output exists lets the input batch be collected while later morsels still run.
         query.mapMorsels(
           slots,
           math.max(query.conf.threadPoolSize, 1),
