@@ -15,7 +15,7 @@ private[execution] object TableScanStream:
   private[execution] final class ScanPartitions(
       val schema: Vector[ColumnField],
       source: TableSource,
-      projection: Option[Vector[String]],
+      val projection: Option[Vector[String]],
       limit: Option[Long],
       basePredicate: Option[TablePredicate],
       compares: Vector[ScanColumnCompare],
@@ -30,6 +30,55 @@ private[execution] object TableScanStream:
     private val runtime = new AtomicReference[Option[TableScanRun.ScanRuntimeFilter]](None)
     private val nulls = new NullPool()
     def footerRows: Option[Long] = TableScanFooter.footerRows(source)
+
+    def canFoldChunks: Boolean =
+      limit.isEmpty &&
+        !closed.get() &&
+        !finished.get() &&
+        cursor.get().isEmpty &&
+        QueryOptions.current.maxInputRows.isEmpty &&
+        source.isInstanceOf[ChunkedTableSource]
+
+    def foldChunks[S](
+        workers: Int,
+        newState: () => S,
+        consume: (S, Vector[WideInput], Int) => Unit,
+    ): Option[Vector[S]] =
+      source match
+        case chunked: ChunkedTableSource
+            if limit.isEmpty && !closed.get() && !finished.get() &&
+              cursor.get().isEmpty && QueryOptions.current.maxInputRows.isEmpty =>
+          if !claimed.compareAndSet(false, true) then
+            throw new IllegalStateException("a table scan can be read only once")
+          val totalRows = new AtomicLong(0L)
+          val activeRuntime = runtime.get()
+          try
+            val states = chunked.foldChunks(
+              projection,
+              combinedPredicate(),
+              activeRuntime.map(_.filter.scanBloom),
+              activeRuntime.map(_.columnName),
+              compares,
+              workers,
+              newState,
+              (state, cols, count) => {
+                val _ = totalRows.addAndGet(count.toLong)
+                consume(state, cols, count)
+              },
+            )
+            val seen = totalRows.get()
+            rows.addAndGet(seen)
+            input.add(seen)
+            finished.set(true)
+            close()
+            Some(states)
+          catch
+            case error =>
+              finished.set(true)
+              try close()
+              catch case closing => error.addSuppressed(closing)
+              throw error
+        case _ => None
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
       else

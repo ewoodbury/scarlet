@@ -173,7 +173,13 @@ private[scarlet] final class WideUtf8 private[scarlet] (
     val out = new Array[String](count)
     val bits = new Array[Boolean](count)
     val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
-    new WideUtf8(field, out, bits, all)
+    val kept = coded match
+      case Some(view) =>
+        val codes = new Array[Int](count)
+        ColumnCopy.gatherCodes(view.codes, rows, count, codes)
+        Some(new Utf8Codes(codes, view.dictionary))
+      case None => None
+    new WideUtf8(field, out, bits, all, kept)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
     val field: ColumnField,
@@ -343,6 +349,19 @@ private object ColumnCopy:
       bits: Array[Boolean],
   ): Boolean =
     gather(values, present, rows, count, out, bits)
+
+  /** One code per selected row. An absent row's code is copied and carries no meaning. */
+  inline def gatherCodes(
+      codes: Array[Int],
+      rows: Array[Int],
+      count: Int,
+      out: Array[Int],
+  ): Unit =
+    var index = 0
+    while (index < count) {
+      out(index) = codes(rows(index))
+      index += 1
+    }
 
   /** Writes `empty` for an absent row. Reference columns use this so the slot is never null. */
   inline def gatherOr[A](

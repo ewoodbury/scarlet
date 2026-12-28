@@ -47,6 +47,27 @@ private[execution] object ColumnGroup:
       }
     }
 
+  private[execution] def finishPartials(
+      partials: Vector[ColumnBatch],
+      outFields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = math.max(query.conf.defaultPartitions, 1)
+    val par = math.max(query.conf.threadPoolSize, 1)
+    val merge = LocalGroup.mergeOf(keys.size, measures)
+    val built = LocalGroup.Partials(partials, outFields, merge)
+    val split = splitByKeys(partials, outFields, merge.keys, width, par)
+    query.mapMorsels((0 until width).toVector, par) { (_, index) =>
+      val bucket = split.lift(index).getOrElse(ColumnSlices.empty(outFields))
+      val (doneFields, batch) =
+        ColumnSpill.group(Seq(bucket), outFields, merge.keys, merge.measures, query) {
+          built.finish(Seq(bucket))
+        }
+      Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, batch)))
+    }
+
   private def run(
       parts: Seq[Partition[?]],
       keys: Vector[Int],
