@@ -111,7 +111,10 @@ private[execution] object FusedScanGroup:
           val names = sp.projection.getOrElse(schema.map(_.name))
           val byName = names.zipWithIndex.toMap
           val schemaSlot = schema.map(f => byName.getOrElse(f.name, -1)).toArray
-          val par = math.max(query.conf.threadPoolSize, 1)
+          // Float addition is not associative. One worker, with no intermediate flush, folds the
+          // surviving chunks in file order. Keyed float sums stay on the unfused path.
+          val ordered = keys.isEmpty && measures.exists(floatSum(postFields, _))
+          val par = if ordered then 1 else math.max(query.conf.threadPoolSize, 1)
           val merge = LocalGroup.mergeOf(keys.size, measures)
           val mode = new AtomicInteger(if keys.isEmpty then ModeLocal else ModeUndecided)
           val modeLock = new Object
@@ -188,7 +191,7 @@ private[execution] object FusedScanGroup:
                   pendingRows += post.length
                   updateReservation()
                   if keys.isEmpty then
-                    if pendingRows >= FlushRows then flushPending()
+                    if !ordered && pendingRows >= FlushRows then flushPending()
                   else
                     var currentMode = mode.get()
                     if currentMode == ModeUndecided && pendingRows >= SampleRows then
@@ -331,14 +334,29 @@ private[execution] object FusedScanGroup:
   private def ungroupedMergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
     LocalGroup.mergeable(fields, measure) || {
       val kind = fields.lift(measure.source).map(_.kind)
+      val floating = kind.exists {
+        case ColumnKind.Float32 | ColumnKind.Float64 => true
+        case _ => false
+      }
       measure match
         case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) =>
-          kind.exists {
+          floating || kind.exists {
             case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
             case _ => false
           }
+        case Measure.Sum(_) => floating
         case _ => false
     }
+
+  /** True when this measure is a float sum. Parallel partials would change its result. */
+  private def floatSum(fields: Vector[ColumnField], measure: Measure): Boolean =
+    measure match
+      case Measure.Sum(at) =>
+        fields.lift(at).map(_.kind).exists {
+          case ColumnKind.Float32 | ColumnKind.Float64 => true
+          case _ => false
+        }
+      case _ => false
 
   private def mergePartialBatches(
       batches: Vector[ColumnBatch],

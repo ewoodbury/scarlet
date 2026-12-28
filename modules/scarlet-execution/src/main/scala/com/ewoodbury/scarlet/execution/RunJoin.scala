@@ -239,15 +239,16 @@ private[execution] object RunJoin:
                     s"above the budget of $budget bytes",
                 )
             val buildBatch = ColumnBatches.concat(build)
-            val table = HashJoin.JoinSide(buildBatch, key = 0, value = 1)
             val probeEstimate =
               if rows > 0L then
                 val count = rows.toInt
                 LongHashJoin.retainedBuildBytes(count)
               else 0L
             accountBuild(probeEstimate) {
-              filteredProbe.map { batch =>
-                LongHashJoin.innerInt64(table, HashJoin.JoinSide(batch, key = 0, value = 1))
+              val table = LongHashJoin.buildOnce(ColumnHash.int64At(buildBatch, 0))
+              val buildValues = ColumnHash.int64At(buildBatch, 1)
+              MorselScheduler.map(filteredProbe, PhysicalPlanner.parallelism) { (_, batch) =>
+                table.probeBatch(buildValues, HashJoin.JoinSide(batch, key = 0, value = 1))
               }
             }
         // innerInt64 writes (key, build, probe). Building the right child publishes
@@ -364,7 +365,10 @@ private[execution] object RunJoin:
               priced
             else 0L
           accountBuild(estimate) {
-            filteredProbe.map(batch => StringHashJoin.joinBucket(buildBatch, batch))
+            val table = StringHashJoin.buildOnce(buildBatch)
+            MorselScheduler.map(filteredProbe, PhysicalPlanner.parallelism) { (_, batch) =>
+              table.write(batch)
+            }
           }
       // joinBucket writes (key, build value, probe value). Building the right child publishes
       // (key, right, left), so the value columns are swapped back to (key, left, right).
