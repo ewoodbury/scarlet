@@ -10,7 +10,8 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
 }
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList
 import net.sf.jsqlparser.expression.{Expression, Function, LongValue, SignedExpression}
-import net.sf.jsqlparser.statement.select.{GroupByElement, PlainSelect}
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.{GroupByElement, PlainSelect, SelectItem}
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -19,7 +20,8 @@ import com.ewoodbury.scarlet.core.internal.*
  * `GROUP BY GROUPING SETS (...)`, `ROLLUP(...)`, and `CUBE(...)` lower to one grouped query per
  * grouping set, combined with `UNION ALL`. A key a set leaves out is NULL in that set's rows.
  * Duplicate sets keep their duplicates, as in DuckDB. Plain `GROUP BY` never reaches here.
- * `GROUPING()` stays refused.
+ * A top-level `GROUPING(...)` select item is rewritten per set to a bound constant key holding
+ * that set's 0/1 (or bit-mask) value, so `SqlGroup` sees a plain key.
  */
 private[sql] object SqlGroupingSets:
 
@@ -74,9 +76,12 @@ private[sql] object SqlGroupingSets:
             case expression => List(List(indexOf(expression)))
           }
           cross(factors)
+      val groupings = groupingCalls(plain, resolved, ordinals, scoped)
       val prepareds = sets.map { set =>
         val omitted = resolved.indices.toSet.diff(set.toSet)
-        SqlGroup.prepare(plain, ordinals, resolved, keyed, omitted)
+        val (callPlain, callKeyed, callOrdinals, callResolved) =
+          rewriteGrouping(plain, keyed, ordinals, resolved, groupings, set)
+        SqlGroup.prepare(callPlain, callOrdinals, callResolved, callKeyed, omitted)
       }
       prepareds.map {
         case SqlConvert.Prepared.Rows(rows, spec) => SqlRel.project(rows, spec)
@@ -91,6 +96,89 @@ private[sql] object SqlGroupingSets:
             left.union(right)
           }
           Some(SqlConvert.Prepared.Rows(combined, SqlConvert.identitySpec(fields)))
+
+  /** A top-level `GROUPING(...)` select item, with each argument resolved to a key index. */
+  private final case class GroupingCall(at: Int, args: List[Int])
+
+  /** `GROUPING` calls in the select list, in item order. Nested calls are left for `SqlGroup`. */
+  private def groupingCalls(
+      plain: PlainSelect,
+      resolved: List[Expression],
+      ordinals: List[Int],
+      scoped: SqlConvert.Frame,
+  ): List[GroupingCall] =
+    SqlConvert.itemsOf(plain).zipWithIndex.flatMap { case (item, at) =>
+      SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
+        case function: Function if isGrouping(function) =>
+          val args = SqlConvert.arguments(function)
+          if args.isEmpty || function.isDistinct || function.isUnique || args.size > 63 then
+            SqlConvert.unsupported(function)
+          List(
+            GroupingCall(at, args.map(arg => groupingIndexOf(arg, resolved, ordinals, scoped))),
+          )
+        case _ => Nil
+    }
+
+  private def isGrouping(function: Function): Boolean =
+    Option(function.getName).exists(_.equalsIgnoreCase("grouping"))
+
+  private def groupingIndexOf(
+      source: Expression,
+      resolved: List[Expression],
+      ordinals: List[Int],
+      scoped: SqlConvert.Frame,
+  ): Int =
+    resolved.zipWithIndex
+      .collectFirst {
+        case (expr, index)
+            if SqlConvert.selectsKey(source, ordinals.lift(index).getOrElse(-1), expr, scoped) =>
+          index
+      }
+      .getOrElse(
+        throw ScarletFailure.user("a grouping argument is not a group by key"),
+      )
+
+  /** The first argument is the highest bit; an omitted key contributes its bit. */
+  private def groupingMask(call: GroupingCall, set: List[Int]): Long =
+    call.args.zipWithIndex.foldLeft(0L) { case (mask, (index, at)) =>
+      if set.contains(index) then mask else mask | (1L << (call.args.size - 1 - at))
+    }
+
+  /**
+   * Bind one constant key per `GROUPING` call, holding that set's mask, and rewrite the call's
+   * select item to the bound column. The bound key is always retained, never omitted.
+   */
+  private def rewriteGrouping(
+      plain: PlainSelect,
+      keyed: SqlConvert.Frame,
+      ordinals: List[Int],
+      resolved: List[Expression],
+      calls: List[GroupingCall],
+      set: List[Int],
+  ): (PlainSelect, SqlConvert.Frame, List[Int], List[Expression]) =
+    if calls.isEmpty then (plain, keyed, ordinals, resolved)
+    else
+      val (frame, pseudo) = calls.foldLeft((keyed, Vector.empty[(Int, String)])) {
+        case ((current, acc), call) =>
+          val (next, ordinal) =
+            current.bind(ColumnExpr.Lit(SqlExpr.intLiteral(groupingMask(call, set))))
+          val name = SqlConvert.schema(next).lift(ordinal).map(_.name).getOrElse(
+            throw ScarletFailure.user("a grouping constant did not append"),
+          )
+          (next, acc :+ (ordinal, name))
+      }
+      val names = pseudo.map(_._2)
+      val rewritten = new PlainSelect()
+      rewritten.setHaving(plain.getHaving)
+      rewritten.setSelectItems(
+        SqlConvert.itemsOf(plain).zipWithIndex.map { case (item, at) =>
+          calls.indexWhere(_.at == at) match
+            case found if found >= 0 =>
+              names.lift(found).map(name => SelectItem.from(new Column(name), item.getAlias)).getOrElse(item)
+            case _ => item
+        }.asJava,
+      )
+      (rewritten, frame, ordinals ++ pseudo.map(_._1), resolved ++ names.map(name => new Column(name)))
 
   /** Each `ROLLUP` or `CUBE` argument, flattening a parenthesised group of arguments. */
   private def flattenArgs(function: Function): List[Expression] =
