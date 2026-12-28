@@ -1,14 +1,22 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.WideWindow
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.{Partition, SortKey, WindowCall, WindowFn, WindowFrame}
 
 /**
  * Ranking window of already-encoded column batches, then one partition.
  *
- * This does not spill and does not use [[com.ewoodbury.scarlet.execution.ShuffleService]].
+ * With partition keys and enough rows, rows are hash-partitioned on the partition keys (equal
+ * keys, including nulls, stay together) and each bucket is ranked on a worker. A final stable sort
+ * by the partition keys and window keys restores the driver order: ties on every sort key can only
+ * occur inside one bucket, where the bucket ranking already kept input order. Without partition
+ * keys, on small input, or on a key kind with no hash partition, the whole input ranks on the
+ * driver. This does not spill and does not use [[com.ewoodbury.scarlet.execution.ShuffleService]].
  */
 private[execution] object ColumnWindow:
+
+  /** Below this many rows the exchange costs more than the parallel ranking saves. */
+  private val minParallelRows = 1024
 
   def rank(
       parts: Seq[Partition[?]],
@@ -18,7 +26,115 @@ private[execution] object ColumnWindow:
       frame: WindowFrame,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = ColumnSlices.fields(parts, "wide window has no schema")
-    val batch =
-      WideWindow.rank(ColumnSlices.batchesOrEmpty(parts, fields), partitions, keys, calls, frame)
+    val batches = ColumnSlices.batchesOrEmpty(parts, fields)
+    val batch = partitioned(batches, partitions, keys, calls, frame).getOrElse(
+      WideWindow.rank(batches, partitions, keys, calls, frame),
+    )
     val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     ColumnSlices.one(out, batch)
+
+  /** Rank hash-partitioned buckets in parallel, then restore driver order. `None` keeps driver. */
+  private def partitioned(
+      batches: Seq[ColumnBatch],
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Option[ColumnBatch] =
+    val workers = PhysicalPlanner.parallelism
+    if (
+        partitions.isEmpty || workers <= 1 ||
+        batches.foldLeft(0)(_ + _.length) < minParallelRows
+      )
+    then None
+    else
+      buckets(batches.toVector, partitions, workers).flatMap { live =>
+        val ranked = MorselScheduler.map(live, workers) { (_, bucket) =>
+          WideWindow.rank(bucket, partitions, keys, calls, frame)
+        }
+        Some(
+          WideOrder.sort(ranked, partitions.map(SortKey(_, descending = false)) ++ keys, workers),
+        )
+      }
+
+  /**
+   * Split `batches` on each partition key in turn, equal keys staying together, until the bucket
+   * count reaches `workers * 4` or the keys run out. Buckets with no rows are dropped.
+   */
+  private def buckets(
+      batches: Vector[ColumnBatch],
+      partitions: Vector[Int],
+      workers: Int,
+  ): Option[Vector[Vector[ColumnBatch]]] =
+    def splitAll(
+        current: Vector[Vector[ColumnBatch]],
+        remaining: Vector[Int],
+    ): Option[Vector[Vector[ColumnBatch]]] =
+      if (remaining.isEmpty || current.size >= workers * 4) then Some(current)
+      else
+        val next = current.flatMap(bucket => split(bucket, remaining.headOption.get, workers))
+        if (next.isEmpty) then None else splitAll(next, remaining.drop(1))
+    splitAll(Vector(batches), partitions).map(_.filter(_.exists(_.length > 0))).filter(_.nonEmpty)
+
+  /** One hash split of one bucket; `None` when the key kind has no hash partition. */
+  private def split(
+      bucket: Vector[ColumnBatch],
+      ordinal: Int,
+      workers: Int,
+  ): Option[Vector[ColumnBatch]] =
+    bucket.headOption.flatMap { head =>
+      head.columns.lift(ordinal).map(_.logicalType) match
+        case Some(LogicalType.Int32) =>
+          Some(HashExchange.partitionAll(bucket, ordinal, workers, workers, carryNullKeys = true))
+        case Some(LogicalType.Int64) =>
+          Some(
+            HashExchange.partitionAllInt64(bucket, ordinal, workers, workers, carryNullKeys = true),
+          )
+        case Some(LogicalType.Date) =>
+          Some(
+            HashExchange.partitionAllDate(bucket, ordinal, workers, workers, carryNullKeys = true),
+          )
+        case Some(LogicalType.Timestamp) =>
+          Some(
+            HashExchange.partitionAllTimestamp(
+              bucket,
+              ordinal,
+              workers,
+              workers,
+              carryNullKeys = true,
+            ),
+          )
+        case Some(LogicalType.Time) =>
+          Some(
+            HashExchange.partitionAllTime(bucket, ordinal, workers, workers, carryNullKeys = true),
+          )
+        case Some(LogicalType.Binary) =>
+          Some(
+            HashExchange.partitionAllBinary(
+              bucket,
+              ordinal,
+              workers,
+              workers,
+              carryNullKeys = true,
+            ),
+          )
+        case Some(LogicalType.Uuid) =>
+          Some(
+            HashExchange.partitionAllUuid(bucket, ordinal, workers, workers, carryNullKeys = true),
+          )
+        case Some(LogicalType.Decimal(_, _)) =>
+          Some(
+            HashExchange.partitionAllDecimal(
+              bucket,
+              ordinal,
+              workers,
+              workers,
+              carryNullKeys = true,
+            ),
+          )
+        case Some(LogicalType.Utf8Dict) =>
+          Some(
+            HashExchange.partitionAllUtf8(bucket, ordinal, workers, workers, carryNullKeys = true),
+          )
+        case _ => None
+    }
