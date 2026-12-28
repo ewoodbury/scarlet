@@ -40,6 +40,7 @@ private[scarlet] object WideGroupList:
       .orElse(averaged(batches, fields, keys, measures, out))
       .orElse(counted(batches, fields, keys, measures, out))
       .orElse(decimalKeyed(batches, fields, keys, measures, out))
+      .orElse(multiKey(batches, fields, keys, measures, out))
       .getOrElse {
         val folded = GroupList.fold(
           fields,
@@ -201,6 +202,13 @@ private[scarlet] object WideGroupList:
       }
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
+    sides.lazyZip(sources).foreach { (side, source) =>
+      side.restrict(
+        measures.exists { case Measure.Sum(at) => at == source; case _ => false },
+        measures.exists { case Measure.Min(at) => at == source; case _ => false },
+        measures.exists { case Measure.Max(at) => at == source; case _ => false },
+      )
+    }
     val ordinals = sources.toArray
     val rows = batches.map(_.length).sum
     // Measures starts at 16 slots. A key hash is an index into that array, so grow it to the
@@ -461,7 +469,165 @@ private[scarlet] object WideGroupList:
       else Validity.pack(table.ordered.length, row => row != table.nullPosition)
     DecimalColumn.of(precision, scale, table.ordered, validity, table.ordered.length)
 
-  /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
+  /**
+   * Several keys with sum, min, max, present, or distinct measures, hashed on primitive arrays and
+   * dictionary codes instead of folding cells one row at a time. None leaves the cell fold for a
+   * key or measure kind the dense key table does not read.
+   */
+  private def multiKey(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      out: Vector[ColumnField],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val keyKinds = keys.map(at => fields.lift(at).map(_.kind))
+    val tags = keyKinds.map {
+      case Some(ColumnKind.Int32 | ColumnKind.Date) => Some(1)
+      case Some(ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time) => Some(2)
+      case Some(ColumnKind.Utf8) => Some(3)
+      case Some(ColumnKind.Decimal(_, _)) => Some(4)
+      case _ => None
+    }
+    val rows = batches.map(_.length).sum
+    if keys.size < 2 || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
+      !tags.forall(_.isDefined)
+    then None
+    else
+      val sources = measures.map(_.source).distinct
+      val kinds = sources.map(at => fields.lift(at).map(_.kind))
+      val flat = kinds.flatten
+      val supported = kinds.forall(_.isDefined) && flat.forall {
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+            ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time =>
+          true
+        case ColumnKind.Bool | ColumnKind.Binary | ColumnKind.Uuid => false
+      }
+      val distinctOk = measures.forall {
+        // A float distinct stays on the cell fold: `java.util.HashSet[Double]` treats NaN as
+        // equal to itself and -0.0 as different from 0.0, while the fold's cells do the opposite.
+        case Measure.Distinct(at) =>
+          fields.lift(at).map(_.kind).exists {
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+                ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+              true
+            case _ => false
+          }
+        case _ => true
+      }
+      val noTextSum = !measures.exists {
+        case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
+      }
+      val floatReady = sources.zip(flat).forall { (at, kind) =>
+        kind match
+          case ColumnKind.Float64 | ColumnKind.Float32 =>
+            measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
+          case _ => true
+      }
+      if supported && distinctOk && noTextSum && floatReady then
+        Some(runMulti(batches, fields, keys, measures, sources, flat, tags.flatten.toArray, out))
+      else None
+
+  private def runMulti(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      sources: Vector[Int],
+      kinds: Vector[ColumnKind],
+      tags: Array[Int],
+      out: Vector[ColumnField],
+  ): (Vector[ColumnField], ColumnBatch) =
+    val present = sources.map { at =>
+      measures.exists {
+        case Measure.Present(source) => source == at
+        case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+      }
+    }
+    val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
+    sources.zipWithIndex.foreach { (at, index) =>
+      if !measures.exists { case Measure.Sum(source) => source == at; case _ => false } then
+        sides(index).skipSum()
+    }
+    val rows = batches.map(_.length).sum
+    val width = ColumnHash.tableSize(math.max(rows, 1))
+    if width != 16 then
+      val blank = new Array[Int](16)
+      Arrays.fill(blank, -1)
+      sides.foreach(_.reindex(blank, 16, width))
+    val table = new MultiKeys(rows, keys.toArray, tags, keyKindsOf(fields, keys))
+    val ordinals = sources.toArray
+    val distinctIndexes = measures.zipWithIndex.collect { case (Measure.Distinct(_), index) =>
+      index
+    }.toArray
+    val distinctSets: Option[DistinctSets] =
+      if distinctIndexes.isEmpty then None
+      else Some(new DistinctSets(measures, sources, kinds, rows))
+    batches.foreach { batch =>
+      val slots = table.absorb(batch)
+      feed(sides, ordinals, batch, slots)
+      distinctSets.foreach(_.note(batch, slots))
+    }
+    val n = table.usedCount
+    val dense = Array.tabulate(n)(identity)
+    val built = sides.map(_.columns(dense).toArray)
+    (out, multiEmit(table, out, built, measures, sources, distinctIndexes, distinctSets))
+
+  private def keyKindsOf(fields: Vector[ColumnField], keys: Vector[Int]): Array[ColumnKind] = {
+    val ordinals = keys.toArray
+    Array.tabulate(ordinals.length)(at =>
+      fields.lift(ordinals(at)).map(_.kind).getOrElse {
+        throw new IllegalArgumentException(s"unknown key ordinal ${ordinals(at)}")
+      },
+    )
+  }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def multiEmit(
+      table: MultiKeys,
+      out: Vector[ColumnField],
+      built: Array[Array[Column]],
+      measures: Vector[Measure],
+      sources: Vector[Int],
+      distinctIndexes: Array[Int],
+      distinctSets: Option[DistinctSets],
+  ): ColumnBatch =
+    val n = table.usedCount
+    val columns = new Array[Column](out.length)
+    table.writeKeys(columns, n, 0)
+    columns(keysCount(table)) = built(0)(0)
+    val measureOrdinals = measures.toArray
+    var picked = 0
+    var index = 0
+    while index < measureOrdinals.length do
+      val measure = measureOrdinals(index)
+      val column =
+        if distinctIndexes.contains(index) then
+          Int64Column.of(
+            distinctSets.fold(
+              throw new IllegalArgumentException("distinct measure without distinct sets"),
+            )(_.counts(distinctIndexes.indexOf(index), n)),
+            Validity.allValid(n),
+            n,
+          )
+        else
+          val side = sources.indexOf(measure.source)
+          val at = measure match
+            case Measure.Sum(_) => 1
+            case Measure.Min(_) => 2
+            case Measure.Max(_) => 3
+            case Measure.Present(_) => 4
+            case Measure.Distinct(_) => -1
+          built(side)(at)
+      columns(keysCount(table) + 1 + picked) = column
+      picked += 1
+      index += 1
+    val listed = columns.toVector
+    new ColumnBatch(listed.map(_.logicalType), listed, n)
+
+  private def keysCount(table: MultiKeys): Int = table.width
   private def read(
       batch: ColumnBatch,
       fields: Vector[ColumnField],

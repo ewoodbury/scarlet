@@ -93,14 +93,11 @@ private[scarlet] object WideUngrouped:
             case _ => false
           },
         )
-        val decimal = kind match
-          case ColumnKind.Decimal(_, _) => true
-          case _ => false
-        if decimal && !body.exists {
-            case Measure.Sum(at) => at == source
-            case _ => false
-          }
-        then side.skipSum()
+        side.restrict(
+          body.exists { case Measure.Sum(at) => at == source; case _ => false },
+          body.exists { case Measure.Min(at) => at == source; case _ => false },
+          body.exists { case Measure.Max(at) => at == source; case _ => false },
+        )
         side
       }
       val sumsOnly =
