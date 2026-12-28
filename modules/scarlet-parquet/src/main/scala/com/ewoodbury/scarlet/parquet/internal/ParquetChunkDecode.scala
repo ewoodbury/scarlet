@@ -315,6 +315,7 @@ private[parquet] object ParquetChunkDecode:
         if !decodedInChunk(col) then pendingSkip(col) += chunkLen
         col += 1
       rowOffset += chunkLen
+    cursors.foreach(_.release())
 
   private def flushSkip(
       cursors: Array[ParquetColumnCursor],

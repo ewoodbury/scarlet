@@ -372,17 +372,6 @@ private[scarlet] object WideGroup:
     }
     slots
 
-  /** `source` at each of `slots`, in order. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] inline def picked[T: ClassTag](slots: Array[Int], source: Array[T]): Array[T] =
-    val out = new Array[T](slots.length)
-    var row = 0
-    while (row < slots.length) {
-      out(row) = source(slots(row))
-      row += 1
-    }
-    out
-
   /**
    * One key lookup per row for every measure side. A string key resolves its dictionary to slots
    * before this feed. With more than one side, the slots of a batch are found once and a grow
@@ -848,7 +837,7 @@ private[scarlet] object WideGroup:
       val _ = emits.incrementAndGet()
       val rows = size
       val slots = if contiguous then Array.emptyIntArray else liveSlots(used, rows)
-      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else picked(slots, keys)
+      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else Picked.of(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0
       while (intKey && at < rows) {

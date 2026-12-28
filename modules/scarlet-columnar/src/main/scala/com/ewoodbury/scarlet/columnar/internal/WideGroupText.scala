@@ -335,12 +335,12 @@ private[scarlet] object WideGroupText:
         else
           WideGroupPair.keyColumn(
             kind,
-            pickedOrEmpty(slots, nums(k)),
+            Picked.of(slots, nums(k)),
             Array.empty[String],
             slots.length,
-            pickedOrEmpty(slots, seconds(k)),
-            pickedOrEmpty(slots, bins(k)),
-            pickedOrEmpty(slots, presents(k)),
+            Picked.of(slots, seconds(k)),
+            Picked.of(slots, bins(k)),
+            Picked.of(slots, presents(k)),
           )
       }
       WideGroup.laid(keys, sides, slots, picks)
@@ -359,9 +359,6 @@ private[scarlet] object WideGroupText:
           codes(row) = ids(gid).toInt - 1
         row += 1
       interns(k).column(codes, Validity.packed(valid), slots.length)
-
-    private inline def pickedOrEmpty[T: ClassTag](slots: Array[Int], source: Array[T]): Array[T] =
-      if source.isEmpty then source else WideGroup.picked(slots, source)
 
     private def slotOfId(id: Int, hash: Int): Int =
       if (size + 1) * 10 > cap * 7 then growTable()

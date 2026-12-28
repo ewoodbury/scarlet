@@ -47,41 +47,32 @@ private[parquet] object ParquetCompressionCodecs:
     val written = compressor.compress(input, 0, input.length, out, 0, capacity)
     java.util.Arrays.copyOf(out, written)
 
-  /** Decompresses the first `size` bytes of `input` into a buffer sized by the page header. */
+  /** An uncompressed page must be as long as its header says. */
+  def requireWhole(size: Int, uncompressedSize: Int, where: String): Unit =
+    if size != uncompressedSize then
+      throw new IllegalArgumentException(
+        s"$where: uncompressed page payload is $size bytes, header expects $uncompressedSize",
+      )
+
+  /** Decompresses the first `size` bytes of `input` into `uncompressedSize` bytes of `out`. */
   def decompress(
       codec: Int,
       input: Array[Byte],
       size: Int,
+      out: Array[Byte],
+      at: Int,
       uncompressedSize: Int,
       where: String,
-  ): Array[Byte] =
-    requirePageSize(uncompressedSize, "uncompressed", where)
-    codec match
-      case ParquetFormat.Uncompressed =>
-        if size != uncompressedSize then
-          throw new IllegalArgumentException(
-            s"$where: uncompressed page payload is $size bytes, header expects $uncompressedSize",
-          )
-        input
-      case ParquetFormat.Snappy =>
-        decompressWith(new SnappyDecompressor, input, size, uncompressedSize, where)
-      case ParquetFormat.Zstd =>
-        decompressWith(new ZstdDecompressor, input, size, uncompressedSize, where)
+  ): Unit =
+    val decompressor: Decompressor = codec match
+      case ParquetFormat.Snappy => new SnappyDecompressor
+      case ParquetFormat.Zstd => new ZstdDecompressor
       case other =>
         throw new IllegalArgumentException(
           s"$where: compression codec ${ParquetFormat.codecName(other)} ($other) is not supported",
         )
-
-  private def decompressWith(
-      decompressor: Decompressor,
-      input: Array[Byte],
-      size: Int,
-      uncompressedSize: Int,
-      where: String,
-  ): Array[Byte] =
-    val out = new Array[Byte](uncompressedSize)
     val written =
-      try decompressor.decompress(input, 0, size, out, 0, uncompressedSize)
+      try decompressor.decompress(input, 0, size, out, at, uncompressedSize)
       catch
         case error: RuntimeException =>
           throw new IllegalArgumentException(
@@ -92,4 +83,3 @@ private[parquet] object ParquetCompressionCodecs:
       throw new IllegalArgumentException(
         s"$where: compressed page decoded to $written bytes, header expects $uncompressedSize",
       )
-    out

@@ -551,8 +551,8 @@ private[columnar] final class Measures(
 
   def columns(slots: Array[Int]): IndexedSeq[Column] =
     val rows = slots.length
-    val outCounts = WideGroup.picked(slots, counts)
-    val present = WideGroup.picked(slots, seen)
+    val outCounts = Picked.of(slots, counts)
+    val present = Picked.of(slots, seen)
     val validity = Validity.packed(present)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
     if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
@@ -636,21 +636,21 @@ private[columnar] final class Measures(
   private def presentColumn(slots: Array[Int]): Column =
     // Bound to a local first: a loop expanded in argument position leaves a non-empty operand
     // stack, which HotSpot cannot OSR-compile, so it runs interpreted.
-    val values = WideGroup.picked(slots, presents)
+    val values = Picked.of(slots, presents)
     Int64Column.of(values, Validity.allValid(slots.length), slots.length)
 
   private def sumColumn(slots: Array[Int], validity: Validity): Column =
     val rows = slots.length
     if (decimal) then
-      val values = WideGroup.picked(slots, longSums)
+      val values = Picked.of(slots, longSums)
       DecimalColumn.of(DecimalRules.MaxPrecision, decimalScale, values, validity, rows)
     else
       familyKind match
         case Family.Ints | Family.Longs =>
-          val values = WideGroup.picked(slots, longSums)
+          val values = Picked.of(slots, longSums)
           Int64Column.of(values, validity, rows)
         case Family.Doubles | Family.Floats =>
-          val values = WideGroup.picked(slots, doubleSums)
+          val values = Picked.of(slots, doubleSums)
           Float64Column.of(values, validity, rows)
         case Family.Strings => dense(slots, validity, minimum = true)
 
@@ -658,20 +658,20 @@ private[columnar] final class Measures(
     val rows = slots.length
     familyKind match
       case Family.Ints =>
-        val values = WideGroup.picked(slots, if (minimum) then intMin else intMax)
+        val values = Picked.of(slots, if (minimum) then intMin else intMax)
         if (kind == ColumnKind.Date) then DateColumn.of(values, validity, rows)
         else Int32Column.of(values, validity, rows)
       case Family.Longs =>
-        val values = WideGroup.picked(slots, if (minimum) then longMin else longMax)
+        val values = Picked.of(slots, if (minimum) then longMin else longMax)
         if (decimal) then DecimalColumn.of(decimalPrecision, decimalScale, values, validity, rows)
         else if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
         else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
         else Int64Column.of(values, validity, rows)
       case Family.Doubles =>
-        val values = WideGroup.picked(slots, if (minimum) then doubleMin else doubleMax)
+        val values = Picked.of(slots, if (minimum) then doubleMin else doubleMax)
         Float64Column.of(values, validity, rows)
       case Family.Floats =>
-        val values = WideGroup.picked(slots, if (minimum) then floatMin else floatMax)
+        val values = Picked.of(slots, if (minimum) then floatMin else floatMax)
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax

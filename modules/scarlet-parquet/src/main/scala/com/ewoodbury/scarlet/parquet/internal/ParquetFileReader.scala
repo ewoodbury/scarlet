@@ -413,6 +413,27 @@ private[parquet] final class ParquetFileReader(
       throw new IllegalArgumentException(s"$where: the page index is truncated")
     bytes
 
+  private val spares = new PageSpares
+
+  /** Takes back an array from [[readPageAtEnd]] that nothing reads any more. */
+  private[parquet] def recycle(page: Array[Byte]): Unit = spares.give(page)
+
+  /**
+   * One page's bytes after decompression, at the end of an array that may be longer. The array is
+   * used again after [[recycle]].
+   */
+  private[parquet] def readPageAtEnd(
+      codec: Int,
+      pageStart: Long,
+      header: ParquetMeta.PageHeaderInfo,
+      where: String,
+  ): Array[Byte] =
+    val size = header.uncompressedSize
+    ParquetCompressionCodecs.requirePageSize(size, "uncompressed", where)
+    val out = spares.take(size)
+    fillPage(codec, pageStart, header, out, where)
+    out
+
   /** One page's bytes after decompression, in an array of exactly their length. */
   private def readPage(
       codec: Int,
@@ -420,16 +441,40 @@ private[parquet] final class ParquetFileReader(
       header: ParquetMeta.PageHeaderInfo,
       where: String,
   ): Array[Byte] =
+    ParquetCompressionCodecs.requirePageSize(header.uncompressedSize, "uncompressed", where)
+    val out = new Array[Byte](header.uncompressedSize)
+    fillPage(codec, pageStart, header, out, where)
+    out
+
+  /** Reads and decompresses one page into the last bytes of `out`. */
+  private def fillPage(
+      codec: Int,
+      pageStart: Long,
+      header: ParquetMeta.PageHeaderInfo,
+      out: Array[Byte],
+      where: String,
+  ): Unit =
     val size = header.compressedSize
-    val bytes =
-      if codec == ParquetFormat.Uncompressed then new Array[Byte](size)
-      else
-        if packed.length < size then packed = new Array[Byte](math.max(size, packed.length * 2))
-        packed
-    file.seek(pageStart)
-    if file.read(bytes, 0, size) != size then
+    val at = out.length - header.uncompressedSize
+    if codec == ParquetFormat.Uncompressed then
+      ParquetCompressionCodecs.requireWhole(size, header.uncompressedSize, where)
+      readBytes(pageStart, out, at, size, where)
+    else
+      if packed.length < size then packed = new Array[Byte](math.max(size, packed.length * 2))
+      readBytes(pageStart, packed, 0, size, where)
+      ParquetCompressionCodecs
+        .decompress(codec, packed, size, out, at, header.uncompressedSize, where)
+
+  private def readBytes(
+      from: Long,
+      into: Array[Byte],
+      at: Int,
+      size: Int,
+      where: String,
+  ): Unit =
+    file.seek(from)
+    if size > 0 && file.read(into, at, size) != size then
       throw new IllegalArgumentException(s"$where: the file ends inside a page")
-    ParquetCompressionCodecs.decompress(codec, bytes, size, header.uncompressedSize, where)
 
   private def cachedDictionary(groupIndex: Int, leafIndex: Int): Option[Dictionary] =
     if groupIndex != cachedGroup then None
