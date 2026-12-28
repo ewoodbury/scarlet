@@ -520,7 +520,11 @@ object ClickBenchSlice:
 
   def phraseChecksum(rows: Iterable[Row]): Long =
     rows.toVector
-      .sortBy(row => cells(row).headOption match { case Some(Cell.Null) => (0, ""); case _ => (1, textAt(row, 0)) })
+      .sortBy(row =>
+        cells(row).headOption match {
+          case Some(Cell.Null) => (0, ""); case _ => (1, textAt(row, 0))
+        },
+      )
       .foldLeft(0L)(mixPhrase)
 
   def phoneChecksum(rows: Iterable[Row]): Long =

@@ -740,12 +740,13 @@ private[execution] object Executor:
         // row can match, for inner and left joins alike (right/full outer joins never reach
         // this tree). Evaluate the left first and push its keys into the right scan, so the
         // group reads only the rows that can survive the join.
-        // A left side that reads a whole table has nothing to push, so an inner join then builds
-        // the group first and lets its keys filter the left scan.
+        // A `HAVING` group against a whole table goes the other way: the few groups that are left
+        // filter the table's scan.
         val sideways =
-          if outer || JoinRuntimePushdown.narrows(left) then
-            JoinRuntimePushdown.groupScanInfo(right, rightKey)
-          else None
+          if !outer && JoinRuntimePushdown.having(right) &&
+            JoinRuntimePushdown.wholeTable(left, query.conf.broadcastJoinThreshold)
+          then None
+          else JoinRuntimePushdown.groupScanInfo(right, rightKey)
         val (probeParts, buildParts) =
           sideways match
             case Some((parts, field)) =>
