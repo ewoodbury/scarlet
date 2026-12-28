@@ -37,7 +37,7 @@ private[sql] object SqlIn:
       in: InExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if in.isNot || in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
+    if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
     val ordinal =
@@ -49,7 +49,8 @@ private[sql] object SqlIn:
     val (built, flag) = opened(head) match
       case list: ExpressionList[?] =>
         val (values, hadNull) = members(list, kind)
-        orEqual(frame, ordinal, values, hadNull)
+        val (listed, found) = orEqual(frame, ordinal, values, hadNull)
+        if in.isNot then listed.bind(ColumnExpr.Not(found)) else (listed, found)
       case other => SqlConvert.unsupported(other)
     rest match
       case Some(more) =>
@@ -284,16 +285,31 @@ private[sql] object SqlIn:
       case _: NullValue => None
       case number: LongValue if refusedNumber(kind) => SqlConvert.unsupported(number)
       case number: SignedExpression if refusedNumber(kind) => SqlConvert.unsupported(number)
-      case number: DoubleValue if kind != ColumnKind.Float64 && kind != ColumnKind.Float32 =>
+      case number: DoubleValue if !fractions(kind) =>
         SqlConvert.unsupported(number)
       case text: StringValue
           if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
             !timeLike(text) =>
         throw ScarletFailure.user(s"${text.getValue} is not ${kindPhrase(kind)}")
       case _ =>
-        SqlExpr.typedLiteral(item, kind) match
+        SqlExpr.typedLiteral(item, kind).flatMap(rescaled(_, kind)) match
           case Some(value) if value.kind == kind => Some(value)
           case _ => SqlConvert.unsupported(item)
+
+  private def fractions(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  /** A decimal in the column's own scale, or none when the column cannot hold it. */
+  private def rescaled(literal: ColumnLiteral, kind: ColumnKind): Option[ColumnLiteral] =
+    (literal, kind) match
+      case (ColumnLiteral.Decimal(_, from, value), ColumnKind.Decimal(precision, scale)) =>
+        val exact = java.math.BigDecimal.valueOf(value, from).stripTrailingZeros
+        val fits = exact.scale <= scale && exact.precision - exact.scale <= precision - scale
+        Option.when(fits)(
+          ColumnLiteral.Decimal(precision, scale, exact.setScale(scale).unscaledValue.longValue),
+        )
+      case _ => Some(literal)
 
   private def refusedNumber(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
