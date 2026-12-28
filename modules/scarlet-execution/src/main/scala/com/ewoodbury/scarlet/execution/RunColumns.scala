@@ -637,18 +637,22 @@ private[execution] object RunColumns:
             // than the span, into pieces of about `rows / workers` rows, at least `PieceRows`.
             // The typed pair fold cuts its stripes the way SQL's fused group cuts its pieces.
             val span = math.max(ExecutorBounded.PieceRows.toLong, rows / workers + 1)
-            foldPairStripes(
-              scan,
-              pairs.collect { case Piece.Pair(op) => op },
-              key,
-              measure,
-              workers,
-              span,
-            )
-              .map { merged =>
-                val _ = foldedGroups.incrementAndGet()
-                merged
-              }
+            // Reserve the fold's working set before building the stripe tables; the estimate
+            // above already decided spill, so a hard limit now refuses here.
+            query.memory.withReservation(estimate) {
+              foldPairStripes(
+                scan,
+                pairs.collect { case Piece.Pair(op) => op },
+                key,
+                measure,
+                workers,
+                span,
+              )
+                .map { merged =>
+                  val _ = foldedGroups.incrementAndGet()
+                  merged
+                }
+            }
           else None
         case _ => None
     case _ => None

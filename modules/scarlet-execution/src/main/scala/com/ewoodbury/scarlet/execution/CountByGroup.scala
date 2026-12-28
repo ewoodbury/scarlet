@@ -193,7 +193,11 @@ private[execution] object CountByGroup:
         .map(_.kind)
         .getOrElse(if intArm then ColumnKind.Int32 else ColumnKind.Int64)
       publish(
-        chunkedEmit(parts, workers, () => new WideGroup.Keys(intArm, keyKind), Vector(0)),
+        // Reserve the chunk tables before filling them; an empty input estimates zero.
+        PhysicalPlanner.activeQueryContext.memory
+          .withReservation(WideGroupSpill.retainedBytes(parts.map(_.length).sum, 2)) {
+            chunkedEmit(parts, workers, () => new WideGroup.Keys(intArm, keyKind), Vector(0))
+          },
         fields,
         width,
         workers,

@@ -62,10 +62,15 @@ private[execution] object ExtremumByGroup:
       case Some(fields) if fields.headOption.exists(_.kind == ColumnKind.Int32) =>
         RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
           case Columns.Pairs(parts) =>
-            val folded = WideGroup
-              .listed(parts, pairFieldsOut, Vector(0), measures)
-              .getOrElse(WideGroupList.aggregate(parts, pairFieldsOut, Vector(0), measures))
-              ._2
+            // Reserve the list group's key table before folding; an empty input estimates zero.
+            val estimate = WideGroupSpill.retainedBytes(parts.map(_.length).sum, 2)
+            val folded = PhysicalPlanner.activeQueryContext.memory
+              .withReservation(estimate) {
+                WideGroup
+                  .listed(parts, pairFieldsOut, Vector(0), measures)
+                  .getOrElse(WideGroupList.aggregate(parts, pairFieldsOut, Vector(0), measures))
+                  ._2
+              }
             Columns.Pairs(publish(folded))
           case other =>
             throw new IllegalStateException(
