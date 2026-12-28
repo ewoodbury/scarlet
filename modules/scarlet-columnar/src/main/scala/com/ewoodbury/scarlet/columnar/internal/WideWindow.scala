@@ -84,8 +84,10 @@ private[scarlet] object WideWindow:
   ): Vector[Array[Long]] =
     val length = batch.length
     val callArr = calls.toArray
+    val sizes = partitionSizes(batch, partitions)
     val values = Array.fill(callArr.length)(new Array[Long](length))
     var row = 0
+    var part = 0
     var rowNumber = 0L
     var rank = 0L
     var dense = 0L
@@ -94,6 +96,7 @@ private[scarlet] object WideWindow:
         rowNumber = 1L
         rank = 1L
         dense = 1L
+        part += (if row == 0 then 0 else 1)
       else
         rowNumber += 1L
         if compareKeys(batch, keys, row, row - 1) != 0 then
@@ -105,10 +108,40 @@ private[scarlet] object WideWindow:
           case WindowFn.RowNumber => values(fn)(row) = rowNumber
           case WindowFn.Rank => values(fn)(row) = rank
           case WindowFn.DenseRank => values(fn)(row) = dense
+          case WindowFn.Ntile(buckets) =>
+            values(fn)(row) = tileBucket(rowNumber, sizes(part), buckets)
           case _ => ()
         fn += 1
       row += 1
     values.toVector
+
+  /** Run lengths of equal partition keys, in the sorted order `numbering` walks. */
+  private def partitionSizes(batch: ColumnBatch, partitions: Vector[Int]): Array[Int] =
+    val length = batch.length
+    var runs = 0
+    var row = 0
+    while row < length do
+      runs += 1
+      row += 1
+      while row < length && compareOrdinals(batch, partitions, row, row - 1) == 0 do row += 1
+    val sizes = new Array[Int](runs)
+    var run = 0
+    var start = 0
+    while start < length do
+      var end = start + 1
+      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      sizes(run) = end - start
+      run += 1
+      start = end
+    sizes
+
+  /** 1-based bucket of a row at 1-based `position` in a partition of `size`. */
+  private def tileBucket(position: Long, size: Int, buckets: Int): Long =
+    val base = size / buckets
+    val extra = size % buckets
+    if base == 0 then position
+    else if position <= extra.toLong * (base + 1) then (position - 1) / (base + 1) + 1
+    else extra + (position - extra.toLong * (base + 1) - 1) / base + 1
 
   private def measures(
       batch: ColumnBatch,
@@ -804,8 +837,9 @@ private[scarlet] object WideWindow:
 
   private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
     call.fn match
-      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _, _) |
-          WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) | WindowFn.LastValue(_, _) =>
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Ntile(_) |
+          WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) |
+          WindowFn.LastValue(_, _) =>
         EmptyWriter
       case WindowFn.CountStar =>
         CountWriter(batch.length, None)
