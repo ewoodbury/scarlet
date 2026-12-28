@@ -97,6 +97,9 @@ private[scarlet] object WideGroupText:
     private var presents = Array.fill(width)(new Array[Boolean](groupCap))
     private var hashes = new Array[Int](groupCap)
     private var size = 0
+    // The dictionary of the last single string key, and the group of each code seen in it.
+    private var slotDictionary = Array.empty[String]
+    private var dictionarySlots = Array.emptyIntArray
 
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
@@ -188,27 +191,21 @@ private[scarlet] object WideGroupText:
       val codes = column.codes
       val words = column.validity.words
       val rows = column.length
-      val codeSlot = new Array[Int](dictionary.length)
-      Arrays.fill(codeSlot, -1)
-      val codeId = new Array[Int](dictionary.length)
-      val codeHash = new Array[Int](dictionary.length)
-      if dictionary.length <= rows then
-        var code = 0
-        while code < dictionary.length do
-          val id = intern.idOf(dictionary(code))
-          codeId(code) = id
-          codeHash(code) = intern.hashOf(id)
-          code += 1
+      // Group ids never change, so batches over one dictionary share what is found.
+      if !(slotDictionary eq dictionary) then
+        slotDictionary = dictionary
+        dictionarySlots = new Array[Int](dictionary.length)
+        Arrays.fill(dictionarySlots, -1)
+      val codeSlot = dictionarySlots
+      val textHashes = column.hashesFor(rows)
       var row = 0
       while row < rows do
         if Validity.isSet(words, row) then
           val code = codes(row)
           if codeSlot(code) < 0 then
-            if codeId(code) == 0 then
-              val id = intern.idOf(dictionary(code))
-              codeId(code) = id
-              codeHash(code) = intern.hashOf(id)
-            codeSlot(code) = slotOfId(dictionary(code), codeId(code), codeHash(code))
+            val text = dictionary(code)
+            val id = intern.idOf(text, DictUtf8Column.hashAt(textHashes, dictionary, code))
+            codeSlot(code) = slotOfId(text, id, intern.hashOf(id))
         row += 1
       rowSlots.feed(batch, ordinals) { row =>
         if Validity.isSet(words, row) then codeSlot(codes(row)) else nullTextSlotOf()

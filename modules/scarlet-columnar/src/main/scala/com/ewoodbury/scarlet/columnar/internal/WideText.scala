@@ -606,11 +606,13 @@ private[scarlet] object WideText:
 
   /** Both columns are strings. A null on either side stays null. `LIKE` uses `LikeMatch`. */
   def compare(
-      left: DictUtf8Column,
-      right: DictUtf8Column,
+      leftText: DictUtf8Column,
+      rightText: DictUtf8Column,
       op: CompareOp,
       count: Int,
   ): BoolColumn =
+    val left = leftText.fitted(count)
+    val right = rightText.fitted(count)
     val values = new Array[Byte](count)
     val leftWhole = Validity.livePresent(left.validity, left.length)
     val rightWhole = Validity.livePresent(right.validity, right.length)

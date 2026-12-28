@@ -258,15 +258,6 @@ private[scarlet] object WideDistinct:
     private var lastGenLeftAbsent = false
     private var lastGenRightAbsent = false
     private var lastGenSlot = -1
-    // One cached dictionary mapping per role. Intern ids never change during
-    // this table's life, so a dictionary array seen again maps to the same ids.
-    private var cachedLeftDict: Array[String] = null
-    private var cachedLeftIds: Array[Int] = Array.emptyIntArray
-    private var cachedRightDict: Array[String] = null
-    private var cachedRightIds: Array[Int] = Array.emptyIntArray
-    private var cachedValueDict: Array[String] = null
-    private var cachedValueIds: Array[Int] = Array.emptyIntArray
-
     private def numericKind(kind: ColumnKind): Boolean = kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
           ColumnKind.Time =>
@@ -327,17 +318,17 @@ private[scarlet] object WideDistinct:
       val key2Col = key2.map(ordinal => WideGroup.columnAt(batch, ordinal))
       val distinctCol = WideGroup.columnAt(batch, distinct)
       val leftIds =
-        if leftText then mapText(asUtf8(keyCol), 0)
+        if leftText then intern.idsOf(asUtf8(keyCol))
         else if leftBinary then binaryIds(requireIntern(leftBinaryIntern), keyCol)
         else if leftUuid then uuidIds(requireIntern(leftUuidIntern), keyCol)
         else Array.emptyIntArray
       val rightIds = key2Col match
-        case Some(column) if rightText => mapText(asUtf8(column), 1)
+        case Some(column) if rightText => intern.idsOf(asUtf8(column))
         case Some(column) if rightBinary => binaryIds(requireIntern(rightBinaryIntern), column)
         case Some(column) if rightUuid => uuidIds(requireIntern(rightUuidIntern), column)
         case _ => Array.emptyIntArray
       val valueIds =
-        if textual then mapText(asUtf8(distinctCol), 2)
+        if textual then intern.idsOf(asUtf8(distinctCol))
         else if binaryValue then binaryIds(requireIntern(valueBinaryIntern), distinctCol)
         else if uuidValue then uuidIds(requireIntern(valueUuidIntern), distinctCol)
         else Array.emptyIntArray
@@ -400,13 +391,13 @@ private[scarlet] object WideDistinct:
       else
         val leftCol = WideGroup.columnAt(grouped, 0)
         val leftIds =
-          if leftText then mapText(asUtf8(leftCol), 0)
+          if leftText then intern.idsOf(asUtf8(leftCol))
           else if leftBinary then findBinaryIds(requireIntern(leftBinaryIntern), leftCol)
           else if leftUuid then findUuidIds(requireIntern(leftUuidIntern), leftCol)
           else Array.emptyIntArray
         val rightCol = if two then Some(WideGroup.columnAt(grouped, 1)) else None
         val rightIds = rightCol match
-          case Some(column) if rightText => mapText(asUtf8(column), 1)
+          case Some(column) if rightText => intern.idsOf(asUtf8(column))
           case Some(column) if rightBinary =>
             findBinaryIds(requireIntern(rightBinaryIntern), column)
           case Some(column) if rightUuid => findUuidIds(requireIntern(rightUuidIntern), column)
@@ -633,28 +624,6 @@ private[scarlet] object WideDistinct:
         rightNulls(index) == rightAbsent &&
         (leftAbsent || leftNum(index) == left) &&
         (!two || rightAbsent || rightNum(index) == right)
-
-    /** Dictionary mapping for one role, reused while the same dictionary array recurs. */
-    private def mapText(column: DictUtf8Column, role: Int): Array[Int] =
-      val dictionary = column.dictionary
-      val (cachedDict, cachedIds) = role match
-        case 0 => (cachedLeftDict, cachedLeftIds)
-        case 1 => (cachedRightDict, cachedRightIds)
-        case _ => (cachedValueDict, cachedValueIds)
-      if cachedDict eq dictionary then cachedIds
-      else
-        val mapped = intern.idsOf(column)
-        role match
-          case 0 =>
-            cachedLeftDict = dictionary
-            cachedLeftIds = mapped
-          case 1 =>
-            cachedRightDict = dictionary
-            cachedRightIds = mapped
-          case _ =>
-            cachedValueDict = dictionary
-            cachedValueIds = mapped
-        mapped
 
     private def grow(): Unit =
       lastSlot = -1

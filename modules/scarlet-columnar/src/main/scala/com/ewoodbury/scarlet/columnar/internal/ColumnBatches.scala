@@ -659,8 +659,12 @@ private[scarlet] object ColumnBatches:
       total: Int,
   ): DictUtf8Column =
     val pieces = columns.toArray
-    val distinctBound = columns.iterator.map(_.dictionary.length).sum
-    val acc = DictUtf8Column.Words.withExpected(distinctBound)
+    // Batches of one dictionary follow each other, so a repeat is counted once.
+    val distinctBound = pieces.indices.iterator
+      .filter(at => at == 0 || !(pieces(at).dictionary eq pieces(at - 1).dictionary))
+      .map(at => pieces(at).dictionary.length.toLong)
+      .sum
+    val acc = DictUtf8Column.Words.withExpected(math.min(distinctBound, total.toLong).toInt)
     val seenDicts = new Array[Array[String]](pieces.length)
     val seenRemaps = new Array[Array[Int]](pieces.length)
     var seenCount = 0
