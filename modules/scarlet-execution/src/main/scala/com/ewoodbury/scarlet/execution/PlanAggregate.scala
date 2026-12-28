@@ -216,7 +216,7 @@ private[execution] object PlanAggregate:
    * project. [[KindTable.AssumedIntLong]] is not the pair arm.
    */
   def count(child: PhysicalOp): Option[PhysicalOp] =
-    countHashProject(child) match
+    hashedProject(child).orElse(countFilterProject(child)) match
       case Some(projected) => Some(countNode(projected))
       case None if countIntLongProject(child) => Some(countNode(child))
       case None if intLongValue(child) => Some(countNode(child))
@@ -231,7 +231,7 @@ private[execution] object PlanAggregate:
    */
   def reduce(child: PhysicalOp, reducer: ReducerWitness, fn: AnyRef): Option[PhysicalOp] =
     val kind = AggKind.ReduceByKey(fn)
-    reduceHashProject(child) match
+    hashedProject(child) match
       case Some(projected) => Some(reduceSum(projected, kind))
       case None if reduceIntLongProject(child) => Some(reduceSum(child, kind))
       case None if intLongValue(child) => reduceIntLong(child, reducer, kind)
@@ -268,9 +268,14 @@ private[execution] object PlanAggregate:
   private def countNode(child: PhysicalOp): PhysicalOp =
     PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey)
 
-  private def countHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
+  /** `Project` over a join [[PlanJoin.hashedUnder]] rewrites. Count and reduce share this arm. */
+  private def hashedProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under, fn) =>
       PlanJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
+    case _ => None
+
+  /** One key or value filter above that project. Reduce does not keep this arm. */
+  private def countFilterProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Filter(PhysicalOp.Project(under, fn), slot, predicate)
         if countKeyOrValue(slot) =>
       PlanJoin.hashedInner(under).map { joined =>
@@ -278,13 +283,12 @@ private[execution] object PlanAggregate:
       }
     case _ => None
 
+  /** The filter arm is count-only. Every other child uses the reduce int-long check. */
   private def countIntLongProject(child: PhysicalOp): Boolean = child match
-    case PhysicalOp.Project(under, _) if PlanJoin.hintedJoin(under) => false
     case PhysicalOp.Filter(PhysicalOp.Project(under, _), slot, _)
         if countKeyOrValue(slot) && !PlanJoin.hintedJoin(under) =>
       true
-    case PhysicalOp.Filter(_, _, _) => false
-    case _ => triplesIntLong(child)
+    case other => reduceIntLongProject(other)
 
   private def intLongValue(child: PhysicalOp): Boolean = child match
     case _: PhysicalOp.IntLongMapValue => true
@@ -305,15 +309,19 @@ private[execution] object PlanAggregate:
         Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate, kind))
       case ReducerWitness.NotApplicable | ReducerWitness.NotLongs => None
 
+  /**
+   * Int, long, and string hash-aggregate forms. Count-by-key and the int-long sum are not these.
+   */
+  private def hashForm(tag: KernelChoice): Option[AggForm] = tag match
+    case KernelChoice.IntHashAggregate =>
+      Some(AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
+    case KernelChoice.LongHashAggregate => Some(AggForm.LongHashAggregate)
+    case KernelChoice.StringHashAggregate => Some(AggForm.StringHashAggregate)
+    case _ => None
+
   private def reduceFromTag(child: PhysicalOp, kind: AggKind): Option[PhysicalOp] =
-    val form = PlanInfo.asked(child, Operator.ReduceByKey) match
-      case Some(KernelChoice.IntHashAggregate) =>
-        Some(AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
-      case Some(KernelChoice.LongHashAggregate) => Some(AggForm.LongHashAggregate)
-      case Some(KernelChoice.StringHashAggregate) => Some(AggForm.StringHashAggregate)
-      case _ =>
-        LoweringTrace.note("ReduceByKeyOp", child.kind, "ReduceByKeyLowering")
-        None
+    val form = PlanInfo.asked(child, Operator.ReduceByKey).flatMap(hashForm)
+    if form.isEmpty then LoweringTrace.note("ReduceByKeyOp", child.kind, "ReduceByKeyLowering")
     form.map(PhysicalOp.Agg(PhysicalOp.Exchange(child), _, kind))
 
   private def reduceSum(child: PhysicalOp, kind: AggKind): PhysicalOp =
@@ -322,11 +330,6 @@ private[execution] object PlanAggregate:
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
       kind,
     )
-
-  private def reduceHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
-    case PhysicalOp.Project(under, fn) =>
-      PlanJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
-    case _ => None
 
   private def reduceIntLongProject(child: PhysicalOp): Boolean = child match
     case PhysicalOp.Filter(_, _, _) => false
@@ -355,14 +358,9 @@ private[execution] object PlanAggregate:
       reducer: ReducerWitness,
       kind: AggKind,
   ): Option[PhysicalOp] =
-    val (slots, under) = peel(source, Nil)
-    if (slots.length < MinimumStack) then None
-    else
-      mapped(under, lowerChild).flatMap { mappedOp =>
-        val filtered = stack(slots, mappedOp)
-        if (!compiles(filtered)) then None
-        else choiceOf(mappedOp, operator, reducer).flatMap(root(_, filtered, kind))
-      }
+    compiledMap(source, lowerChild).flatMap { (mappedOp, filtered) =>
+      choiceOf(mappedOp, operator, reducer).flatMap(root(_, filtered, kind))
+    }
 
   /**
    * The pair-stack child the slot peel builds for a kindless group over `source`: two or more slot
@@ -374,12 +372,19 @@ private[execution] object PlanAggregate:
       source: Plan[?],
       lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
+    compiledMap(source, lowerChild).map((_, filtered) => filtered)
+
+  /** The map and its compiled slot stack, or [[scala.None]] when [[admit]] would refuse. */
+  private def compiledMap(
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
+  ): Option[(PhysicalOp, PhysicalOp)] =
     val (slots, under) = peel(source, Nil)
     if (slots.length < MinimumStack) then None
     else
       mapped(under, lowerChild).flatMap { mappedOp =>
         val filtered = stack(slots, mappedOp)
-        Option.when(compiles(filtered))(filtered)
+        if compiles(filtered) then Some((mappedOp, filtered)) else None
       }
 
   /**
@@ -457,11 +462,7 @@ private[execution] object PlanAggregate:
    * predicate is not dropped.
    */
   private def compiles(op: PhysicalOp): Boolean =
-    try PredicatePlan.compile(op).flatMap(PredicatePlan.selectionSteps).exists(_.nonEmpty)
-    catch
-      case _: ColumnarFallback => false
-      case _: ClassCastException => false
-      case _: IllegalStateException => false
+    steps(op).exists(_.nonEmpty)
 
   /**
    * The exchange is the aggregate's child, as today's roots are. A tag this parent does not build,
@@ -472,11 +473,7 @@ private[execution] object PlanAggregate:
   private def root(tag: KernelChoice, child: PhysicalOp, kind: AggKind): Option[PhysicalOp] =
     val form = tag match
       case KernelChoice.CountByKey => Some(AggForm.CountByKey)
-      case KernelChoice.IntHashAggregate =>
-        Some(AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
-      case KernelChoice.LongHashAggregate => Some(AggForm.LongHashAggregate)
-      case KernelChoice.StringHashAggregate => Some(AggForm.StringHashAggregate)
-      case _ => None
+      case other => hashForm(other)
     form.map(PhysicalOp.Agg(PhysicalOp.Exchange(child), _, kind)).filter(agrees(tag, _))
 
   /**
@@ -488,21 +485,15 @@ private[execution] object PlanAggregate:
       source: Plan[?],
       lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerChild(source) match
-      case Some(child) if tagged(child, Operator.Keys) && PairKinds.accepts(child.kind) =>
+    lowered(source, lowerChild, "KeysOp") { child =>
+      if tagged(child, Operator.Keys) && PairKinds.accepts(child.kind) then
         count(child) match
           // The count node is the witness; the group kind tells the walks it reads keys only.
           case Some(PhysicalOp.Agg(input, form, _)) =>
             Some(PhysicalOp.Column(PhysicalOp.Agg(input, form, AggKind.GroupByKey), 0))
-          case _ =>
-            LoweringTrace.note("KeysOp", child.kind, "KeyValueLowering")
-            None
-      case Some(child) =>
-        LoweringTrace.note("KeysOp", child.kind, "KeyValueLowering")
-        None
-      case None =>
-        LoweringTrace.noteIfEmpty("KeysOp", "KeyValueLowering")
-        None
+          case _ => None
+      else None
+    }
 
   /** `keys` when `ordinal` is 0, `values` when `ordinal` is 1. Both use [[tagged]]. */
   def project(
@@ -511,14 +502,26 @@ private[execution] object PlanAggregate:
       lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     val operator = operatorFor(ordinal)
-    lowerChild(source) match
-      case Some(child) if tagged(child, operator) && admits(child, ordinal) =>
+    lowered(source, lowerChild, node(ordinal)) { child =>
+      if tagged(child, operator) && admits(child, ordinal) then
         Some(PhysicalOp.Column(child, ordinal))
+      else None
+    }
+
+  /** A declined child, and a child that did not lower, both note `KeyValueLowering`. */
+  private def lowered(
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
+      nodeName: String,
+  )(build: PhysicalOp => Option[PhysicalOp]): Option[PhysicalOp] =
+    lowerChild(source) match
       case Some(child) =>
-        LoweringTrace.note(node(ordinal), child.kind, "KeyValueLowering")
-        None
+        build(child).orElse {
+          LoweringTrace.note(nodeName, child.kind, "KeyValueLowering")
+          None
+        }
       case None =>
-        LoweringTrace.noteIfEmpty(node(ordinal), "KeyValueLowering")
+        LoweringTrace.noteIfEmpty(nodeName, "KeyValueLowering")
         None
 
   /** Binder tag [[KernelChoice.Column]], or false when this projection refuses the layout. */
@@ -569,49 +572,28 @@ private[execution] object PlanAggregate:
         None
 
   /**
-   * Count, reduce, count-and-sum, extremum, group, keys and values on a pair. First match over
-   * disjoint `(types, operator)` pairs; any other pair is [[scala.None]].
+   * Count, reduce, count-and-sum, group, keys and values on a pair. The three layouts share one
+   * operator table and differ only in the reduce tag. Any other pair is [[scala.None]].
    */
   private[execution] def pairAggregate(
       types: Vector[ColumnType],
       operator: Operator,
   ): Option[KernelChoice] =
-    (types, operator) match
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.CountByKey) =>
-        Some(KernelChoice.CountByKey)
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.ReduceByKey) =>
-        Some(KernelChoice.IntHashAggregate)
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.CountSumByKey) =>
-        Some(KernelChoice.CountSum)
-      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.CountByKey) =>
-        Some(KernelChoice.CountByKey)
-      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.ReduceByKey) =>
-        Some(KernelChoice.LongHashAggregate)
-      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.CountSumByKey) =>
-        Some(KernelChoice.CountSum)
-      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.CountByKey) =>
-        Some(KernelChoice.CountByKey)
-      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.ReduceByKey) =>
-        Some(KernelChoice.StringHashAggregate)
-      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.CountSumByKey) =>
-        Some(KernelChoice.CountSum)
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.GroupByKey) =>
-        Some(KernelChoice.GroupByKey)
-      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.GroupByKey) =>
-        Some(KernelChoice.GroupByKey)
-      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.GroupByKey) =>
-        Some(KernelChoice.GroupByKey)
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.Keys) =>
-        Some(KernelChoice.Column)
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.Values) =>
-        Some(KernelChoice.Column)
-      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.Keys) =>
-        Some(KernelChoice.Column)
-      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.Values) =>
-        Some(KernelChoice.Column)
-      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.Keys) =>
-        Some(KernelChoice.Column)
-      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.Values) =>
-        Some(KernelChoice.Column)
-      case _ =>
-        None
+    types match
+      case Vector(ColumnType.Int32, ColumnType.Int32) =>
+        pairTag(operator, KernelChoice.IntHashAggregate)
+      case Vector(ColumnType.Int64, ColumnType.Int64) =>
+        pairTag(operator, KernelChoice.LongHashAggregate)
+      case Vector(ColumnType.Utf8Dict, ColumnType.Int32) =>
+        pairTag(operator, KernelChoice.StringHashAggregate)
+      case _ => None
+
+  /** Same operator rows for each pair layout. `reduceTag` is the only choice that changes. */
+  private def pairTag(operator: Operator, reduceTag: KernelChoice): Option[KernelChoice] =
+    operator match
+      case Operator.CountByKey => Some(KernelChoice.CountByKey)
+      case Operator.ReduceByKey => Some(reduceTag)
+      case Operator.CountSumByKey => Some(KernelChoice.CountSum)
+      case Operator.GroupByKey => Some(KernelChoice.GroupByKey)
+      case Operator.Keys | Operator.Values => Some(KernelChoice.Column)
+      case _ => None

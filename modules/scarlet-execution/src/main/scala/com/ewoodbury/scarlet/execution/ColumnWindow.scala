@@ -27,9 +27,16 @@ private[execution] object ColumnWindow:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = ColumnSlices.fields(parts, "wide window has no schema")
     val batches = ColumnSlices.batchesOrEmpty(parts, fields)
-    val batch = partitioned(batches, partitions, keys, calls, frame).getOrElse(
-      WideWindow.rank(batches, partitions, keys, calls, frame),
-    )
+    val total = batches.map(_.length).sum
+    val outWidth = fields.size + calls.size
+    // Bucket copies, ranked outputs, and the final sort are live together; reserve the
+    // working set once, before any of them is built.
+    val estimate = 2L * WideOrderSpill.retainedBytes(total, outWidth)
+    val batch = PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
+      partitioned(batches, partitions, keys, calls, frame).getOrElse(
+        WideWindow.rank(batches, partitions, keys, calls, frame),
+      )
+    }
     val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     ColumnSlices.one(out, batch)
 
