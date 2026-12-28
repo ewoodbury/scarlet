@@ -1,14 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.arithmetic.{
-  Addition,
-  Concat as Pipe,
-  Division,
-  Modulo,
-  Multiplication,
-  Subtraction,
-}
+import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
 import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
