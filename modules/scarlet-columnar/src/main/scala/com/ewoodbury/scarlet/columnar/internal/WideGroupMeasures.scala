@@ -128,6 +128,8 @@ private[columnar] final class Measures(
     val rows = batch.length
     if countOnly && tally.usable then countFound(tally, notes = false)
     else if countOnly then DecimalGroup.countAll(found, rows, counts)
+    else if !sumWanted && !wantMin && !wantMax && keepPresent then
+      notePresent(WideGroup.columnAt(batch, ordinal).validity, found, rows)
     else if !longSum || !sumWanted || wantMin || wantMax then takeEach(batch, ordinal, found)
     else
       val added = WideGroup.columnAt(batch, ordinal) match
@@ -149,6 +151,13 @@ private[columnar] final class Measures(
           next >= 0L
         case _ => false
       if !added then takeEach(batch, ordinal, found)
+
+  /** Counts the rows and the present values, for a column whose values are not read. */
+  private def notePresent(validity: Validity, found: Array[Int], rows: Int): Unit =
+    if Validity.livePresent(validity, rows) then
+      DecimalGroup.noteAll(found, rows, counts, seen)
+      DecimalGroup.countAll(found, rows, presents)
+    else DecimalGroup.notePresent(validity.words, found, rows, counts, seen, presents)
 
   private def takeEach(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
     take(batch, ordinal)(found(_))
