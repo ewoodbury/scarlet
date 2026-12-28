@@ -66,6 +66,7 @@ private[scarlet] enum ColumnExpr:
   case Len(input: Int)
   case Substr(input: Int, start: Int, length: Int)
   case Host(input: Int)
+  case RegexpMatches(input: Int, pattern: String)
   case Upper(input: Int)
   case Lower(input: Int)
   case Trim(input: Int, end: TextTrim, chars: Option[Int])
@@ -124,6 +125,7 @@ private[scarlet] object ColumnExpr:
     case Len(i) => Len(at(i))
     case Substr(i, start, units) => Substr(at(i), start, units)
     case Host(i) => Host(at(i))
+    case RegexpMatches(i, pattern) => RegexpMatches(at(i), pattern)
     case Upper(i) => Upper(at(i))
     case Lower(i) => Lower(at(i))
     case Trim(i, end, chars) => Trim(at(i), end, chars.map(at))
@@ -196,6 +198,7 @@ private[scarlet] object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Utf8)
         .map(_ => ColumnKind.Utf8)
+    case ColumnExpr.RegexpMatches(input, _) => regexpKind(fields, input)
     case ColumnExpr.Upper(input) => textKind(fields, input)
     case ColumnExpr.Lower(input) => textKind(fields, input)
     case ColumnExpr.Trim(input, _, chars) => trimKind(fields, input, chars)
@@ -412,6 +415,12 @@ private[scarlet] object ColumnExpr:
       fill <- field(fields, pad)
       if fill.kind == ColumnKind.Utf8
     yield ColumnKind.Utf8
+
+  /** `regexp_matches` of a string, always a bool; a null input stays null. */
+  private def regexpKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input)
+      .filter(column => column.kind == ColumnKind.Utf8)
+      .map(_ => ColumnKind.Bool)
 
   private def textKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
 

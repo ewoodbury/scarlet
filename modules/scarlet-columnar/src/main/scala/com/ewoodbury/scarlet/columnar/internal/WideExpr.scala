@@ -62,6 +62,8 @@ private[scarlet] object WideExpr:
         WideText.slice(at(batch, input), start, units, length)
       case ColumnExpr.Host(input) =>
         WideText.host(at(batch, input), length)
+      case ColumnExpr.RegexpMatches(input, pattern) =>
+        WideText.regexpMatches(at(batch, input), pattern, length)
       case ColumnExpr.Upper(input) =>
         WideText.upper(at(batch, input), length)
       case ColumnExpr.Lower(input) =>
