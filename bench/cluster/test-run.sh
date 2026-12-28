@@ -23,8 +23,11 @@ echo engine > "$TMP/repo/engine"
 g add . && g commit -qm engine
 ENGINE=$(g rev-parse HEAD)
 g checkout -q -b feature
-echo "profile v2" > "$TMP/repo/$src/DuckDbProfile.scala"
-g commit -qam "new profile"
+echo "profile v2 calls Helper.peak()" > "$TMP/repo/$src/DuckDbProfile.scala"
+echo "object Helper uses Deeper" > "$TMP/repo/$src/Helper.scala"
+echo "object Deeper names DuckDbProfile" > "$TMP/repo/$src/Deeper.scala"
+echo "object TestOther" > "$TMP/repo/$src/TestOther.scala"
+g add . && g commit -qm "new profile"
 BRANCH=$(g rev-parse HEAD)
 g checkout -q --detach
 echo pr > "$TMP/repo/pr"
@@ -287,7 +290,11 @@ ok match
 P
 base_dir=$(head -n 1 "$T/ran" | cut -d' ' -f2)
 case $base_dir in "$ENGINE"-p*) ;; *) no "the base ran its own timing program: $base_dir" ;; esac
-[ "$(cat "$T/cache/src/$base_dir/$src/DuckDbProfile.scala")" = "profile v2" ] || no "overlay missing"
+[ "$(cat "$T/cache/src/$base_dir/$src/DuckDbProfile.scala")" = "profile v2 calls Helper.peak()" ] || no "overlay missing"
+for f in Helper Deeper; do
+  [ -f "$T/cache/src/$base_dir/$src/$f.scala" ] || no "overlay lacks $f.scala, which the timing program needs"
+done
+[ ! -e "$T/cache/src/$base_dir/$src/TestOther.scala" ] || no "overlay copied an unrelated file"
 echo "both revisions run the head's timing program"
 
 mkdir -p "$TMP/noapi" && : > "$TMP/noapi/sbt-fails-overlay"

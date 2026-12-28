@@ -67,8 +67,8 @@ classpath. A second run of the same commit reuses the cache. The base and the
 head do not share a `target/` directory. Each pass records `RAN_SHA` and
 refuses to continue when the worktree is not the requested commit.
 
-The timing program, `DuckDbProfile.scala` and `ProfileCompare.scala`, is part
-of the repository it measures. When the two commits have different versions,
+The timing program, `DuckDbProfile.scala`, `ProfileCompare.scala`, and the
+files beside them that they use, is part of the repository it measures. When the two commits have different versions,
 the base is built with the head's copy, in `/cache/src/<sha>-p<id>`. Without
 that, a change to the program is scored as a change to the engine. When the
 base cannot compile the head's copy, it runs its own and `table.md` has a

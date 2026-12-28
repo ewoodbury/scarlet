@@ -34,7 +34,7 @@ TRIES="${BENCH_TRIES:-3}"
 QUIET_WAIT="${BENCH_QUIET_WAIT:-600}"
 REPO="${BENCH_REPO:-https://github.com/ewoodbury/scarlet.git}"
 PROFILE_SRC=modules/scarlet-bench/src/test/scala/com/ewoodbury/scarlet/execution
-PROFILE_FILES="DuckDbProfile.scala ProfileCompare.scala"
+PROFILE_ROOTS="DuckDbProfile.scala ProfileCompare.scala"
 
 case $MODE in
   full|check|target) ;;
@@ -252,8 +252,29 @@ kv ran_head "$HEAD"
 
 # The timing program lives in the repository it measures, so two revisions
 # can carry different ones, and the difference would be scored as an engine
-# change. Both sides are built with the head's copy. "own" means the revision
-# already has those files.
+# change. Both sides are built with the head's copy.
+#
+# The program is PROFILE_ROOTS and every file beside them that they name,
+# directly or through another such file.
+profile_files() {
+  names=$(git -C "$MIRROR" ls-tree --name-only "$HEAD:$PROFILE_SRC" | sed -n 's/\.scala$//p' || true)
+  found=""
+  todo=""
+  for f in $PROFILE_ROOTS; do
+    if echo "$names" | grep -qx "${f%.scala}"; then todo="$todo ${f%.scala}"; fi
+  done
+  while [ -n "$todo" ]; do
+    found="$found $todo"
+    text=$(for n in $todo; do git -C "$MIRROR" show "$HEAD:$PROFILE_SRC/$n.scala"; done)
+    todo=""
+    for n in $(echo "$text" | grep -oE '[A-Za-z_][A-Za-z0-9_]*' | sort -u | grep -Fx "$names" || true); do
+      case " $found " in *" $n "*) ;; *) todo="$todo $n" ;; esac
+    done
+  done
+  for n in $found; do echo "$n.scala"; done | sort
+}
+PROFILE_FILES=$(profile_files)
+
 profile_id() {
   for f in $PROFILE_FILES; do
     git -C "$MIRROR" rev-parse --quiet --verify "$1:$PROFILE_SRC/$f" || echo none
