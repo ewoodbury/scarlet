@@ -23,7 +23,9 @@ private[parquet] object FooterCache:
     new java.util.concurrent.atomic.AtomicReferenceArray[SoftReference[Entry]](Slots)
 
   /** The metadata `parse` gives for `bytes`. The caller must not change `bytes` afterwards. */
-  def parsed(bytes: Array[Byte])(parse: Array[Byte] => ParquetMeta.FileMeta): ParquetMeta.FileMeta =
+  def parsed(
+      bytes: Array[Byte],
+  )(parse: Array[Byte] => ParquetMeta.FileMeta): ParquetMeta.FileMeta =
     if bytes.length > MaxBytes then parse(bytes)
     else
       val hash = java.util.Arrays.hashCode(bytes)

@@ -231,10 +231,7 @@ private[parquet] final class ParquetColumnCursor(
           var p = plainPos
           var i = 0
           while i < nonNull do
-            val len = (page(p) & 0xff) |
-              ((page(p + 1) & 0xff) << 8) |
-              ((page(p + 2) & 0xff) << 16) |
-              ((page(p + 3) & 0xff) << 24)
+            val len = Rle.IntView.get(page, p): Int
             p += 4 + len
             i += 1
           plainPos = p
@@ -468,10 +465,7 @@ private[parquet] final class ParquetColumnCursor(
         var at = dstOffset
         var pos = p
         while at < end do
-          arr(at) = (page(pos) & 0xff) |
-            ((page(pos + 1) & 0xff) << 8) |
-            ((page(pos + 2) & 0xff) << 16) |
-            ((page(pos + 3) & 0xff) << 24)
+          arr(at) = Rle.IntView.get(page, pos): Int
           at += 1
           pos += 4
         plainPos = pos
@@ -482,10 +476,7 @@ private[parquet] final class ParquetColumnCursor(
         var at = dstOffset
         var pos = p
         while at < end do
-          arr(at) = ((page(pos) & 0xff) |
-            ((page(pos + 1) & 0xff) << 8) |
-            ((page(pos + 2) & 0xff) << 16) |
-            ((page(pos + 3) & 0xff) << 24)).toLong
+          arr(at) = (Rle.IntView.get(page, pos): Int).toLong
           at += 1
           pos += 4
         plainPos = pos
@@ -816,10 +807,7 @@ private[parquet] final class ParquetColumnCursor(
     target match
       case typed: Utf8Buffer =>
         while row < count do
-          val len = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val len = Rle.IntView.get(page, p): Int
           p += 4
           if si < selCount && row == sel(si) then
             typed.add(new String(page, p, len, StandardCharsets.UTF_8))
@@ -828,10 +816,7 @@ private[parquet] final class ParquetColumnCursor(
           row += 1
       case typed: BinaryBuffer =>
         while row < count do
-          val len = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val len = Rle.IntView.get(page, p): Int
           p += 4
           if si < selCount && row == sel(si) then
             typed.add(BinaryBytes.ofStored(java.util.Arrays.copyOfRange(page, p, p + len)))
@@ -984,10 +969,7 @@ private[parquet] final class ParquetColumnCursor(
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val v = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val v = Rle.IntView.get(page, p): Int
           typed.add(v)
           i += 1
       case (ParquetFormat.TypeInt32, typed: DecimalBuffer) =>
@@ -997,48 +979,28 @@ private[parquet] final class ParquetColumnCursor(
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val v = ((page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)).toLong
+          val v = (Rle.IntView.get(page, p): Int).toLong
           if valid then typed.addValidated(v) else typed.add(v)
           i += 1
       case (ParquetFormat.TypeInt64, typed: LongValueBuffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 8
-          val v = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          val v = Rle.LongView.get(page, p): Long
           typed.add(v)
           i += 1
       case (ParquetFormat.TypeDouble, typed: Float64Buffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 8
-          val bits = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          val bits = Rle.LongView.get(page, p): Long
           typed.add(java.lang.Double.longBitsToDouble(bits))
           i += 1
       case (ParquetFormat.TypeFloat, typed: Float32Buffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val bits = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val bits = Rle.IntView.get(page, p): Int
           typed.add(java.lang.Float.intBitsToFloat(bits))
           i += 1
       case (ParquetFormat.TypeFixed, typed: LongValueBuffer) =>
