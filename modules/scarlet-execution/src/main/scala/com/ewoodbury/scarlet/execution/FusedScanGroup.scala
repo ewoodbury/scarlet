@@ -35,8 +35,8 @@ private[execution] object FusedScanGroup:
   /** Rows accumulated per worker before folding into a partial group table or coalescing. */
   private val FlushRows = 65536
 
-  /** Up to this many groups, a table for every batch costs less than leaving the CPU cache. */
-  private val CacheGroups = 128
+  /** A worker keeps one open table while it has at most this many groups. */
+  private val OpenGroups = 4096
 
   /** Rows accumulated on the first worker before sampling key shrinkage for keyed groups. */
   private val SampleRows = 16384
@@ -259,8 +259,10 @@ private[execution] object FusedScanGroup:
             // The first and the last chunk of the file in each pending batch.
             val pendingPositions = new ArrayBuffer[Long](16)
             private val pendingEnds = new ArrayBuffer[Long](16)
-            // Whether each batch is folded at once, while the CPU cache still holds it.
-            private var inCache = keys.isEmpty && !ordered
+            // The table each batch goes into at once, while the CPU cache still holds the batch.
+            private var open = if keys.isEmpty && !ordered then openTable() else None
+            private var openRows = 0L
+            private var opened = keys.isEmpty
             var pendingRows: Int = 0
             var pendingGroup: Int = -1
             private val pipeline = new NarrowPipeline.Repeated(schema, steps)
@@ -320,14 +322,44 @@ private[execution] object FusedScanGroup:
                   pendingRows += post.length
                   pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)
                   pendingEnds += (group.toLong << 32) | (span.last.toLong & 0xffffffffL)
-                  if inCache && pending.sizeIs == 1 then
+                  open match
+                  case Some(table) if pending.sizeIs == 1 =>
                     // The table takes what it keeps out of the rows, so their arrays are free.
-                    flushPending()
+                    clearPending()
+                    feed(table, post)
                     pipeline.reuse()
                     true
-                  else
+                  case _ =>
                     hold()
                     false
+
+            private def openTable(): Option[OpenGroup] = OpenGroup.of(postFields, keys, measures)
+
+            private def feed(table: OpenGroup, batch: ColumnBatch): Unit =
+              table.add(batch)
+              openRows += batch.length
+              if table.groups > OpenGroups then
+                closeTable()
+                open = None
+
+            /** Makes the open table's groups one more partial. */
+            private def closeTable(): Unit =
+              open.filter(_ => openRows > 0L).foreach { table =>
+                openRows = 0L
+                val (fields, partial) = table.result
+                addPartial(fields, partial)
+              }
+
+            /** Opens the table with the rows held for the sample. */
+            private def openHeld(): Unit =
+              opened = true
+              open = openTable()
+              if open.isDefined then
+                val held = pending.toVector
+                clearPending()
+                held.foreach(batch =>
+                  open.fold(foldHeld(Vector(batch)))(table => feed(table, batch)),
+                )
 
             private def hold(): Unit =
               updateReservation()
@@ -341,8 +373,7 @@ private[execution] object FusedScanGroup:
                     pendingRows,
                     (pendingPositions ++ pendingEnds).toVector,
                   )
-                  // The first fold tells whether the groups are few enough for [[inCache]].
-                  if currentMode == ModeLocal then flushPending()
+                if currentMode == ModeLocal && !opened then openHeld()
                 if (currentMode == ModeLocal || currentMode == ModeClustered) &&
                   pendingRows >= FlushRows
                 then flushPending()
@@ -379,7 +410,9 @@ private[execution] object FusedScanGroup:
 
             private def foldHeld(held: Vector[ColumnBatch]): Unit =
               val (fields, partial) = fold(held, postFields)
-              if mode.get() == ModeLocal && !ordered then inCache = partial.length <= CacheGroups
+              addPartial(fields, partial)
+
+            private def addPartial(fields: Vector[ColumnField], partial: ColumnBatch): Unit =
               if outFields.isEmpty then outFields = fields
               if partial.length > 0 then
                 partials += partial
@@ -415,6 +448,7 @@ private[execution] object FusedScanGroup:
                 mode.get() match
                   case ModeLocal =>
                     flushPending()
+                    closeTable()
                     if partials.size > 1 && (keys.isEmpty || partialRows <= MaxCollapseRows) then
                       collapsePartials()
                     (

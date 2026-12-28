@@ -70,7 +70,11 @@ private[scarlet] object WideGroupText:
   private inline def spread(hash: Int, k: Int): Int =
     if k <= 2 then hash else hash * (0x9e3779b1 + 2 * k)
 
-  private final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
+  private[columnar] final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
+    // Room for [[absorbSmall]], kept from batch to batch.
+    private var combined = Array.emptyIntArray
+    private var founds = Array.emptyIntArray
+
     private val rowSlots = new WideGroup.RowSlots(sides)
     private val width = kinds.size
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
@@ -99,6 +103,8 @@ private[scarlet] object WideGroupText:
     // The dictionary of the last single string key, and the group of each code seen in it.
     private var slotDictionary = Array.empty[String]
     private var dictionarySlots = Array.emptyIntArray
+
+    def groups: Int = size
 
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
@@ -132,7 +138,11 @@ private[scarlet] object WideGroupText:
         }
         if combinations > SmallCombinations || combinations * 4 > rows then false
         else
-          val at = new Array[Int](rows)
+          if combined.length < rows then combined = new Array[Int](rows)
+          else Arrays.fill(combined, 0, rows, 0)
+          val at = combined
+          if founds.length < combinations then founds = new Array[Int](combinations.toInt)
+          else Arrays.fill(founds, 0, combinations.toInt, 0)
           val read = BatchKeys.empty(width)
           var k = 0
           while k < width do
@@ -140,7 +150,7 @@ private[scarlet] object WideGroupText:
             read.textCols(k) = columns(k)
             read.textIds(k) = interns(k).idsOf(columns(k))
             k += 1
-          feedSmall(batch, ordinals, read, at, new Array[Int](combinations.toInt))
+          feedSmall(batch, ordinals, read, at, founds)
           true
 
     /** Makes each row's combination in `at` one key longer. */
