@@ -38,7 +38,14 @@ private[execution] object ColumnSetOp:
       }
     val leftInput = ColumnSlices.batchesOrEmpty(left, fields)
     val rightInput = ColumnSlices.batchesOrEmpty(right, fields)
-    val batch =
+    val totalRows =
+      leftInput.iterator.map(_.length.toLong).sum + rightInput.iterator.map(_.length.toLong).sum
+    val estimate = WideOrderSpill.retainedBytes(
+      math.min(totalRows, Int.MaxValue.toLong).toInt,
+      fields.size,
+    )
+    val batch = PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
       if present then WideUnique.intersect(leftInput, rightInput, all)
       else WideUnique.except(leftInput, rightInput, all)
+    }
     ColumnSlices.one(fields, batch)
