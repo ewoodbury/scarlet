@@ -31,63 +31,76 @@ private[scarlet] object GroupList:
   ): Vector[Vector[Cell]] =
     val groups = mutable.LinkedHashMap.empty[Key, Acc]
     if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size))
+    val indexed = measures.zipWithIndex
     rows.foreach { row =>
-      keyOf(row, keys, fields) match
-        case None => ()
-        case Some(key) =>
-          val acc = groups.getOrElseUpdate(key, new Acc(measures.size))
-          acc.count += 1L
-          measures.zipWithIndex.foreach { (measure, index) =>
-            note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
-          }
+      val acc = groups.getOrElseUpdate(keyOf(row, keys, fields), new Acc(measures.size))
+      acc.count += 1L
+      indexed.foreach { (measure, index) =>
+        note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
+      }
     }
     groups.iterator.map { (key, acc) =>
-      key.display ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map {
+      key.display.toVector ++ Vector(Cell.Int64(acc.count)) ++ indexed.map {
         (measure, index) =>
           value(acc, index, measure, fields)
       }
     }.toVector
 
-  private def keyOf(
-      row: Vector[Cell],
-      keys: Vector[Int],
-      fields: Vector[ColumnField],
-  ): Option[Key] =
-    val parts = keys.map { ordinal =>
+  /**
+   * One pass over the key columns: the first-seen display cells and the canonical identity
+   * cells, in key order. The first ungroupable or out-of-width key throws, as before.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def keyOf(row: Vector[Cell], keys: Vector[Int], fields: Vector[ColumnField]): Key =
+    val display = new Array[Cell](keys.size)
+    val identity = new Array[Cell](keys.size)
+    var at = 0
+    keys.iterator.foreach { ordinal =>
       if !groupKey(fields, ordinal) then
         throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
       cellAt(row, ordinal) match
-        case Cell.Null => Some((Cell.Null, Cell.Null))
+        case Cell.Null =>
+          display(at) = Cell.Null
+          identity(at) = Cell.Null
+        case cell @ Cell.Decimal(_, scale, value) =>
+          display(at) = cell
+          identity(at) = DecimalRules.keyCell(value, scale)
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
             Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _)) =>
-          Some((cell, cell))
-        case cell @ Cell.Decimal(_, scale, value) =>
-          Some((cell, DecimalRules.keyCell(value, scale)))
+          display(at) = cell
+          identity(at) = cell
         case other =>
           throw new IllegalArgumentException(
             s"group key $other is not int, long, string, decimal, date, timestamp, time, " +
               "binary, or uuid",
           )
+      at += 1
     }
-    if parts.exists(_.isEmpty) then None
-    else
-      val pairs = parts.flatten
-      Some(Key(pairs.map(_._1), pairs.map(_._2)))
+    Key(display, identity)
 
   /**
    * First-seen display cells are the output key. Equality and hash use the canonical identity so
    * equal decimals at different scales are one group.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Any"))
-  private final class Key(val display: Vector[Cell], val identity: Vector[Cell]):
+  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Var"))
+  private final class Key(val display: Array[Cell], val identity: Array[Cell]):
     override def equals(other: Any): Boolean = other match
-      case that: Key => identity == that.identity
+      case that: Key =>
+        identity.length == that.identity.length &&
+          identity.zip(that.identity).forall((left, right) => left == right)
       case _ => false
 
-    override def hashCode: Int = identity.hashCode
+    override def hashCode: Int =
+      var hash = 1
+      var at = 0
+      while (at < identity.length) {
+        hash = 31 * hash + identity(at).hashCode
+        at += 1
+      }
+      hash
 
   private object Key:
-    val empty: Key = Key(Vector.empty, Vector.empty)
+    val empty: Key = Key(Array.empty[Cell], Array.empty[Cell])
 
   private def groupKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
