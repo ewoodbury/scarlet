@@ -135,8 +135,8 @@ private[parquet] object ParquetTreeFilter:
       mask
 
     private def entries(dict: Dictionary): Option[WideColumn] = (field.kind, dict) match
-      case (ColumnKind.Utf8, Dictionary.Strings(values)) =>
-        Some(WideInput.ownedStrings(field.name, values).toColumn)
+      case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
+        Some(WideInput.ownedStrings(field.name, entries.all).toColumn)
       case (ColumnKind.Int64, Dictionary.Ints(values, _)) =>
         Some(WideInput.ownedLongs(field.name, values).toColumn)
       case (ColumnKind.Int32, Dictionary.Ints(values, _)) =>

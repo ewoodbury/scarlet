@@ -76,9 +76,9 @@ private[parquet] final class ParquetFileReader(
    * chunk, a PLAIN chunk, or anything undecidable returns `None`; the normal decode path handles
    * those, so a dictionary filter can never skip a row a PLAIN page would match.
    */
-  def dictionaryOf(groupIndex: Int, leafIndex: Int): Option[Array[String]] =
+  def dictionaryOf(groupIndex: Int, leafIndex: Int): Option[TextEntries] =
     chunkInfo(groupIndex, leafIndex) match
-      case ChunkInfo.HasDictionary(Dictionary.Strings(values), true) => Some(values)
+      case ChunkInfo.HasDictionary(Dictionary.Strings(entries), true) => Some(entries)
       case _ => None
 
   /**
@@ -603,14 +603,7 @@ private[parquet] final class ParquetFileReader(
         Dictionary.Bools(values)
       case ParquetFormat.TypeByteArray =>
         if leaf.kind == ColumnKind.Utf8 then
-          val values = new Array[String](entries)
-          var at = 0
-          while at < entries do
-            val length = cursor.littleEndian(4).toInt
-            values(at) = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
-            cursor.advance(length)
-            at += 1
-          Dictionary.Strings(values)
+          Dictionary.Strings(TextEntries.of(page, entries, where))
         else
           val values = new Array[Array[Byte]](entries)
           var at = 0
@@ -981,7 +974,8 @@ private[parquet] final class ParquetFileReader(
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
         )
-      case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
+      case (ParquetFormat.TypeByteArray, Dictionary.Strings(entries), typed: Utf8Buffer) =>
+        val values = entries.all
         if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
         else
           emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>

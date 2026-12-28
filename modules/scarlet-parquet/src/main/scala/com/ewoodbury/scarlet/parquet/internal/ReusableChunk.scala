@@ -269,12 +269,12 @@ private[parquet] final class ReusableChunk(
           if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
           else out(at) = false
           i += 1
-      case (ColumnKind.Utf8, Dictionary.Strings(values)) =>
+      case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
         val out = ensureStrings()
         var i = 0
         while i < count do
           val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
+          if chunkAllPresent || pres(at) then out(at) = entries(srcCodes(at))
           else out(at) = ""
           i += 1
       case (ColumnKind.Utf8, Dictionary.Texts(values)) =>
@@ -493,7 +493,8 @@ private[parquet] final class ReusableChunk(
           val r = sel(i)
           if all || pres(r) then typed.add(values(srcCodes(r))) else typed.addAbsent()
           i += 1
-      case (Dictionary.Strings(values), typed: Utf8Buffer) =>
+      case (Dictionary.Strings(entries), typed: Utf8Buffer) =>
+        val values = entries.all
         var i = 0
         while i < selCount do
           val r = sel(i)
@@ -590,7 +591,8 @@ private[parquet] final class ReusableChunk(
       case typed: Utf8Buffer =>
         val src = strings
         dictionary match
-          case Some(Dictionary.Strings(dictVals)) if codes.length >= length =>
+          case Some(Dictionary.Strings(entries)) if codes.length >= length =>
+            val dictVals = entries.all
             val srcCodes = codes
             var i = 0
             while i < selCount do
@@ -620,6 +622,20 @@ private[parquet] final class ReusableChunk(
           if all || pres(r) then typed.add(sm(r), sl(r)) else typed.addAbsent()
           i += 1
 
+  /** The strings of the selected rows. No other entry of the dictionary is read. */
+  private def textsAt(
+      entries: TextEntries,
+      sel: Array[Int],
+      selCount: Int,
+      has: Array[Boolean],
+  ): Array[String] =
+    val out = new Array[String](selCount)
+    var i = 0
+    while i < selCount do
+      out(i) = if has(i) then entries(codes(sel(i))) else ""
+      i += 1
+    out
+
   /**
    * Builds a `selCount`-row [[WideInput]] for `sel(0 until selCount)` without materializing a full
    * row-group [[ColumnBuffer]]. Keeps dictionary codes on small-dictionary UTF-8 chunks so
@@ -647,19 +663,22 @@ private[parquet] final class ReusableChunk(
     // Fast path for dictionary-encoded UTF-8: keep codes without expanding to String[].
     if field.kind == ColumnKind.Utf8 then
       dictionary match
-        case Some(found @ Dictionary.Strings(dictVals))
-            if codes.length >= length && Utf8Codes.indexes(dictVals.length, selCount) =>
+        case Some(found @ Dictionary.Strings(entries))
+            if codes.length >= length && Utf8Codes.indexes(entries.size, selCount) =>
           val outCodes =
             if dense then java.util.Arrays.copyOf(codes, selCount)
             else if allPresent then compactInts(codes, sel, selCount)
             else compactCodes(codes, srcPres, sel, selCount)
           return WideInput.codedText(
             field.name,
-            Utf8Codes(outCodes, dictVals, found.textHashes),
+            Utf8Codes(outCodes, entries.all, found.textHashes),
             Array.empty[String],
             bits,
             keptAll,
           )
+        case Some(Dictionary.Strings(entries)) if codesOnly =>
+          val vals = textsAt(entries, sel, selCount, bits)
+          return WideInput.ownedCodedStrings(field.name, vals, bits, None, keptAll)
         case _ => ()
 
     // Materialize if still codesOnly (for dense chunks or non-fast-path kinds).

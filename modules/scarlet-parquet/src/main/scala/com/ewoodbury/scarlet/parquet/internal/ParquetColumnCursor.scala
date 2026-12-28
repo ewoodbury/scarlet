@@ -987,7 +987,8 @@ private[parquet] final class ParquetColumnCursor(
           typed.add(values(c))
           i += 1
         true
-      case (Dictionary.Strings(values), typed: Utf8Buffer) =>
+      case (Dictionary.Strings(entries), typed: Utf8Buffer) =>
+        val values = entries.all
         var i = 0
         while i < selCount do
           val c = sc(sel(i))

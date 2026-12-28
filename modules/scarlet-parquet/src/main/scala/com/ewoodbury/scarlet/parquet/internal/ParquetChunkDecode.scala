@@ -651,8 +651,8 @@ private[parquet] object ParquetChunkDecode:
           evalDoubleDict(values, compares)
         case (ColumnKind.Float32, Dictionary.Floats(values)) =>
           evalFloatDict(values, compares)
-        case (ColumnKind.Utf8, Dictionary.Strings(values)) =>
-          evalStringDict(values, compares)
+        case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
+          evalStringDict(entries, compares)
         case _ => None
 
   private def evalIntDict(
@@ -783,7 +783,7 @@ private[parquet] object ParquetChunkDecode:
       Some(mask)
 
   private def evalStringDict(
-      values: Array[String],
+      entries: TextEntries,
       compares: Vector[(TableCompareOp, Cell)],
   ): Option[Array[Boolean]] =
     val parsed = compares.map {
@@ -792,20 +792,14 @@ private[parquet] object ParquetChunkDecode:
     }
     if parsed.exists(_.isEmpty) then None
     else
-      val checks = parsed.flatten.toArray
-      val mask = new Array[Boolean](values.length)
-      var i = 0
-      while i < values.length do
-        val v = values(i)
-        var ok = true
-        var c = 0
-        while c < checks.length && ok do
-          val (op, lit) = checks(c)
-          ok = matchString(op, v, lit)
-          c += 1
-        mask(i) = ok
-        i += 1
-      Some(mask)
+      parsed.flatten.map((op, lit) => entries.matching(op, lit)).reduceOption { (left, right) =>
+        val both = new Array[Boolean](entries.size)
+        var i = 0
+        while i < both.length do
+          both(i) = left(i) && right(i)
+          i += 1
+        both
+      }
 
   private def isOrderedOp(op: TableCompareOp): Boolean = op match
     case TableCompareOp.Eq | TableCompareOp.Ne | TableCompareOp.Lt | TableCompareOp.Le |
@@ -831,7 +825,7 @@ private[parquet] object ParquetChunkDecode:
     case TableCompareOp.Ge => v >= lit
     case _ => false
 
-  private def matchString(op: TableCompareOp, v: String, lit: String): Boolean = op match
+  private[parquet] def matchString(op: TableCompareOp, v: String, lit: String): Boolean = op match
     case TableCompareOp.Eq => v == lit
     case TableCompareOp.Ne => v != lit
     case TableCompareOp.Lt => v.compareTo(lit) < 0
@@ -906,7 +900,8 @@ private[parquet] object ParquetChunkDecode:
           mask(i) = bloom.has(values(i))
           i += 1
         Some(mask)
-      case (ColumnKind.Utf8, Dictionary.Strings(values)) =>
+      case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
+        val values = entries.all
         val mask = new Array[Boolean](values.length)
         var i = 0
         while i < values.length do

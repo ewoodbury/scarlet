@@ -33,13 +33,13 @@ private[parquet] object ParquetPredicateEval:
    */
   def dictionaryMayMatch(
       predicate: TablePredicate,
-      dictionaries: Map[String, Array[String]],
+      dictionaries: Map[String, TextEntries],
   ): Boolean = predicate match
     case TablePredicate.Compare(column, op, value) =>
       value match
         case Cell.Utf8(constant) =>
           dictionaries.get(column) match
-            case Some(dictionary) => anyEntryMatches(dictionary, op, constant)
+            case Some(entries) => entries.matching(op, constant).contains(true)
             case None => true
         case _ => true
     case TablePredicate.IsNull(_) | TablePredicate.IsNotNull(_) => true
@@ -117,13 +117,6 @@ private[parquet] object ParquetPredicateEval:
             case True => False
             case _ => Unknown
       }
-
-  private def anyEntryMatches(
-      dictionary: Array[String],
-      op: TableCompareOp,
-      constant: String,
-  ): Boolean =
-    dictionary.exists(entry => textMatches(op, entry, constant))
 
   /** The literal inside `%...%` when that middle contains no other `%` or `_`. */
   private def substringNeedle(pattern: String): Option[String] =
