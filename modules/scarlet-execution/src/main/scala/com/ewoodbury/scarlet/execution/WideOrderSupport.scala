@@ -43,6 +43,7 @@ private[execution] object WideOrderSupport:
       keys: Vector[(Int, Boolean)],
       fields: Vector[ColumnField],
   ): Vector[Row] =
+    checkWorkingSet(rows.size)
     keys match
       case Vector((ordinal, descending)) =>
         orderedKind(rows, ordinal, descending, kindAt(fields, ordinal))
@@ -55,6 +56,20 @@ private[execution] object WideOrderSupport:
         orderedKeys(rows, other, kinds)
       case other =>
         throw ScarletFailure.unsupported(s"sort of ${other.size} keys is not supported")
+
+  /**
+   * Refuses a sorted working set that exceeds `memoryLimitBytes`. Each helper copies the rows once
+   * with `zipWithIndex` and again into the sorted result, so the estimate prices two copies at 32
+   * bytes a row. The query's `MemoryAccount` is not visible on every thread that sorts (the spill
+   * fallback runs on worker threads that carry only the options), so the bound is enforced against
+   * [[QueryOptions.current]] here, not shared with the query account. An empty input estimates
+   * zero and succeeds under any limit. No limit keeps today's behavior.
+   */
+  private def checkWorkingSet(records: Int): Unit =
+    val estimate = records.toLong * 32L * 2L
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
 
   private def orderedKind(
       rows: Vector[Row],
