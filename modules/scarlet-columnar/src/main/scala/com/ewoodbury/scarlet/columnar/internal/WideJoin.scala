@@ -43,7 +43,7 @@ private[scarlet] object WideJoin:
       // Single node: hash the build side once and probe each left batch in place, instead of
       // scattering both sides into hash buckets first. The bucket split stays for spill.
       val build = concat(right, rightFields, Vector.empty, -1)
-      val index = buildIndex(build, rightKey, kind, second)
+      val index = JoinIndex.of(build, rightKey, kind, second)
       hashSingleNode(
         left,
         leftFields,
@@ -137,7 +137,7 @@ private[scarlet] object WideJoin:
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val build = concat(right, rightFields, Vector.empty, -1)
-    val index = buildIndex(build, rightKey, kind, second)
+    val index = JoinIndex.of(build, rightKey, kind, second)
     val matched = eval(
       left.indices.toVector,
       probeAt =>
@@ -176,7 +176,7 @@ private[scarlet] object WideJoin:
     if (!conf.spillEnabled) then
       // Single node: hash the build side once and probe each left batch in place, instead of
       // scattering both sides into hash buckets first. The bucket split stays for spill.
-      val index = buildIndex(prototype, rightKey, kind, None)
+      val index = JoinIndex.of(prototype, rightKey, kind, None)
       hashSingleNode(
         left,
         leftFields,
@@ -275,7 +275,7 @@ private[scarlet] object WideJoin:
 
   private def localLeftWith(
       probe: ColumnBatch,
-      index: BuildIndex,
+      index: JoinIndex,
       prototype: ColumnBatch,
       probeKey: Int,
       buildKey: Int,
@@ -290,100 +290,18 @@ private[scarlet] object WideJoin:
       val extra = preserve(probe, prototype, buildKey, hits)
       matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
 
-  /** A build side hashed once and probed from many probe batches. */
-  private sealed trait BuildIndex
-  private final case class LongIndex(build: LongHashJoin.BuildOnce) extends BuildIndex
-  private final case class IntIndex(build: HashJoin.BuildOnce) extends BuildIndex
-  private final case class DecimalIndex(build: DecimalHashJoin.BuildOnce) extends BuildIndex
-  private final case class PairIndex(build: LongHashJoin.BuildOnce, second: Int) extends BuildIndex
-  private case object FallbackIndex extends BuildIndex
-
-  /** `second` is another pair of keys that match in every row the caller will keep. */
-  private def buildIndex(
-      build: ColumnBatch,
-      buildKey: Int,
-      kind: ColumnKind,
-      second: Option[(Int, Int)],
-  ): BuildIndex =
-    val both = second.flatMap { (probeAt, buildAt) =>
-      JoinKeys.packed(build, buildKey, buildAt).map(PairIndex(_, probeAt))
-    }
-    both.getOrElse(singleIndex(build, buildKey, kind))
-
-  private def singleIndex(build: ColumnBatch, buildKey: Int, kind: ColumnKind): BuildIndex =
-    kind match
-      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        LongIndex(LongHashJoin.buildOnce(JoinKeys.long(build, buildKey, kind)))
-      case ColumnKind.Int32 | ColumnKind.Date =>
-        val side = indexed(build, buildKey, kind)
-        IntIndex(HashJoin.buildOnce(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)))
-      case ColumnKind.Decimal(_, _) =>
-        val side = indexed(build, buildKey, kind)
-        DecimalIndex(
-          DecimalHashJoin.buildOnce(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1)),
-        )
-      case _ => FallbackIndex
-
   private def matchWith(
       probe: ColumnBatch,
-      index: BuildIndex,
+      index: JoinIndex,
       build: ColumnBatch,
       probeKey: Int,
       buildKey: Int,
       kind: ColumnKind,
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
-    val (buildAt, probeAt, rows) = index match
-      case PairIndex(table, second) =>
-        table.writeIndices(JoinKeys.pairs(probe, probeKey, second))
-      case LongIndex(table) =>
-        table.writeIndices(JoinKeys.long(probe, probeKey, kind))
-      case IntIndex(table) =>
-        val side = indexed(probe, probeKey, kind)
-        joinedIndices(
-          table.write(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)),
-          decimal = false,
-        )
-      case DecimalIndex(table) =>
-        val side = indexed(probe, probeKey, kind)
-        joinedIndices(
-          table.write(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1)),
-          decimal = true,
-        )
-      case FallbackIndex =>
-        kind match
-          case ColumnKind.Binary => WideJoinMatches.binaryMatches(probe, build, probeKey, buildKey)
-          case ColumnKind.Uuid => WideJoinMatches.uuidMatches(probe, build, probeKey, buildKey)
-          case other =>
-            throw new IllegalArgumentException(
-              "wide join key must be int, long, decimal, date, timestamp, time, binary, " +
-                s"or uuid, found $other",
-            )
+    val (buildAt, probeAt, rows) =
+      JoinIndex.matches(probe, index, build, probeKey, buildKey, kind)
     gather(probe, build, buildAt, probeAt, rows, buildKey, hit)
-
-  private def joinedIndices(joined: ColumnBatch, decimal: Boolean): (Array[Int], Array[Int], Int) =
-    val matched = joined.length
-    val buildRows = new Array[Int](matched)
-    val probeRows = new Array[Int](matched)
-    if (decimal) then
-      val foundBuild = ColumnHash.int64At(joined, 1).values
-      val foundProbe = ColumnHash.int64At(joined, 2).values
-      var row = 0
-      while (row < matched) {
-        buildRows(row) = foundBuild(row).toInt
-        probeRows(row) = foundProbe(row).toInt
-        row += 1
-      }
-    else
-      val foundBuild = ColumnHash.int32At(joined, 1).values
-      val foundProbe = ColumnHash.int32At(joined, 2).values
-      var row = 0
-      while (row < matched) {
-        buildRows(row) = foundBuild(row)
-        probeRows(row) = foundProbe(row)
-        row += 1
-      }
-    (buildRows, probeRows, matched)
 
   private def matchRows(
       probe: ColumnBatch,
@@ -393,9 +311,9 @@ private[scarlet] object WideJoin:
       kind: ColumnKind,
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
-    matchWith(probe, singleIndex(build, buildKey, kind), build, probeKey, buildKey, kind, hit)
+    matchWith(probe, JoinIndex.of(build, buildKey, kind, None), build, probeKey, buildKey, kind, hit)
 
-  private def gather(
+  private[columnar] def gather(
       probe: ColumnBatch,
       build: ColumnBatch,
       buildAt: Array[Int],
@@ -807,7 +725,7 @@ private[scarlet] object WideJoin:
       DictUtf8Column.of(dictionaries(part), outputs(part), validity, totals(part))
     }
 
-  private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
+  private[columnar] def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
     val rows = batch.length
     kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
@@ -1107,7 +1025,7 @@ private[scarlet] object WideJoin:
         slot += 1
       same
 
-  private def concat(
+  private[columnar] def concat(
       batches: Seq[ColumnBatch],
       leftFields: Vector[ColumnField],
       rightFields: Vector[ColumnField],
@@ -1152,7 +1070,7 @@ private[scarlet] object WideJoin:
     case ColumnKind.Uuid =>
       UuidColumn.of(Array.emptyLongArray, Array.emptyLongArray, Validity.allValid(0), 0)
 
-  private def keyKind(
+  private[columnar] def keyKind(
       leftFields: Vector[ColumnField],
       rightFields: Vector[ColumnField],
       leftKey: Int,
