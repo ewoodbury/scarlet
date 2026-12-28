@@ -6,6 +6,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, Measure}
+
 import DistinctKernel.LongSet
 
 /**

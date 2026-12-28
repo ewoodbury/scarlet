@@ -26,35 +26,35 @@ import com.ewoodbury.scarlet.execution.schema.*
  * [[PhysicalOp.Project]] on that scan or filter stack, one key or value filter immediately above
  * that project, one [[PhysicalOp.MapKey]] on that scan or filter stack, one key or value filter
  * immediately above that map, or one int [[PhysicalOp.MapValue]] on that scan or filter stack, to
- * [[SortForm.SortByIntValueDesc]]. [[pairProjectOnScan]] names that project.
- * [[slotAboveProject]] names the slot above it. [[pairMapKeyOnScan]] names the key map.
- * [[slotAboveMapKey]] names that filter. [[pairMapValueOnScan]] names the value map. Neither
- * function is read. [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders the published
- * pairs, value descending then key ascending. One key or value filter immediately above that
- * project keeps the index when it names the projected rows, and [[IntTopN]] orders those rows. A
- * null input key stays null, is not passed to the key function, and orders as zero. A null value
- * stays null, is not passed to `mapValues`, and orders as zero. [[SortKind.LongKey]] lowers for a
- * scan of long pairs, filters over that scan, one long-pair [[PhysicalOp.Project]] on that scan or
- * filter stack, or one key or value filter immediately above that project, to
- * [[SortForm.SortByLongKey]]. [[LongPairSlot.oneProject]] names that project. Neither function is
- * read. A bare project publishes both columns and
- * [[com.ewoodbury.scarlet.columnar.internal.RankSplitLong]] sorts those batches. One key or value
- * filter above that project sorts the survivor index of the projected batches. The slot is not
- * applied to the scan under the project. [[com.ewoodbury.scarlet.columnar.internal.RankSplitLong]]
- * sorts that index and does not call `visitKeys`. [[SortKind.StringKey]] lowers for a scan of
- * string pairs, filters over that scan, one string-pair [[PhysicalOp.Project]] on that scan or
- * filter stack, or one key or value filter immediately above that project, to
- * [[SortForm.SortByStringKey]]. Neither function is read. The sort reads the published batches
- * through [[com.ewoodbury.scarlet.columnar.internal.StringRankSplit]] and does not call
- * `visitKeys`. A second map, a second slot, a whole-row filter above the int project, a second
- * slot or a whole-row filter above the long project, and a second slot or a whole-row filter above
- * the string project stay on the row path. `mapValues` under an int, long, or string key sort
- * stays on the row path. A second map, a slot above that `mapValues`, a second slot, a whole-row
- * filter, and a project under the value-sort key map stay on the row path. A second slot, a
- * whole-row filter, and a second map above [[PhysicalOp.MapKey]] under a key sort stay on the row
- * path. [[PhysicalOp.MapKey]] under a long key sort stays on the row path. [[PhysicalOp.MapValue]]
- * under a long or string key sort stays on the row path. Any other map, aggregate, or join under a
- * sort stays on the row path. A filter above a second project, a map, or a join does not lower.
+ * [[SortForm.SortByIntValueDesc]]. [[pairProjectOnScan]] names that project. [[slotAboveProject]]
+ * names the slot above it. [[pairMapKeyOnScan]] names the key map. [[slotAboveMapKey]] names that
+ * filter. [[pairMapValueOnScan]] names the value map. Neither function is read.
+ * [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders the published pairs, value descending
+ * then key ascending. One key or value filter immediately above that project keeps the index when
+ * it names the projected rows, and [[IntTopN]] orders those rows. A null input key stays null, is
+ * not passed to the key function, and orders as zero. A null value stays null, is not passed to
+ * `mapValues`, and orders as zero. [[SortKind.LongKey]] lowers for a scan of long pairs, filters
+ * over that scan, one long-pair [[PhysicalOp.Project]] on that scan or filter stack, or one key or
+ * value filter immediately above that project, to [[SortForm.SortByLongKey]].
+ * [[LongPairSlot.oneProject]] names that project. Neither function is read. A bare project
+ * publishes both columns and [[com.ewoodbury.scarlet.columnar.internal.RankSplitLong]] sorts those
+ * batches. One key or value filter above that project sorts the survivor index of the projected
+ * batches. The slot is not applied to the scan under the project.
+ * [[com.ewoodbury.scarlet.columnar.internal.RankSplitLong]] sorts that index and does not call
+ * `visitKeys`. [[SortKind.StringKey]] lowers for a scan of string pairs, filters over that scan,
+ * one string-pair [[PhysicalOp.Project]] on that scan or filter stack, or one key or value filter
+ * immediately above that project, to [[SortForm.SortByStringKey]]. Neither function is read. The
+ * sort reads the published batches through
+ * [[com.ewoodbury.scarlet.columnar.internal.StringRankSplit]] and does not call `visitKeys`. A
+ * second map, a second slot, a whole-row filter above the int project, a second slot or a
+ * whole-row filter above the long project, and a second slot or a whole-row filter above the
+ * string project stay on the row path. `mapValues` under an int, long, or string key sort stays on
+ * the row path. A second map, a slot above that `mapValues`, a second slot, a whole-row filter,
+ * and a project under the value-sort key map stay on the row path. A second slot, a whole-row
+ * filter, and a second map above [[PhysicalOp.MapKey]] under a key sort stay on the row path.
+ * [[PhysicalOp.MapKey]] under a long key sort stays on the row path. [[PhysicalOp.MapValue]] under
+ * a long or string key sort stays on the row path. Any other map, aggregate, or join under a sort
+ * stays on the row path. A filter above a second project, a map, or a join does not lower.
  * [[acceptsAsChild]] refuses every sort, so a join, aggregate, or projection above a sort stays on
  * the row path. One row filter above an int, long, or string key sort is admitted only for a fully
  * present key column. A slot filter, including a long-pair row filter and a whole-row string
@@ -259,11 +259,11 @@ private[execution] object PlanSort:
     case other => intLongKeyChild(other)
 
   /**
-   * Ask [[PlanInfo]] before building, when `operator` names a tagged sort. [[scala.None]] from
-   * the binder stays [[scala.None]]. A tag the sort accepts still has to pass the shape check,
-   * which refuses a second map, a second slot, and a whole-row filter. Those shapes share a
-   * layout with a scan the sort already runs. The widening sorts pass [[scala.None]]: `choose`
-   * is not called, and the shape check alone decides.
+   * Ask [[PlanInfo]] before building, when `operator` names a tagged sort. [[scala.None]] from the
+   * binder stays [[scala.None]]. A tag the sort accepts still has to pass the shape check, which
+   * refuses a second map, a second slot, and a whole-row filter. Those shapes share a layout with
+   * a scan the sort already runs. The widening sorts pass [[scala.None]]: `choose` is not called,
+   * and the shape check alone decides.
    */
   private def lowerSorted(
       lowered: Option[PhysicalOp],
@@ -376,7 +376,9 @@ private[execution] object PlanSort:
       true
     case _ => false
 
-  /** One int [[PhysicalOp.MapValue]] on a scan or filter stack; [[FilterChain.selected]] is `None`. */
+  /**
+   * One int [[PhysicalOp.MapValue]] on a scan or filter stack; [[FilterChain.selected]] is `None`.
+   */
   private[execution] def pairMapValueOnScan(op: PhysicalOp): Boolean =
     mapValueOnScan(PhysicalOp.Kind.Pairs)(op)
 
