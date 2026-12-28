@@ -658,12 +658,9 @@ private[execution] object Executor:
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: _,
               ) =>
-            FusedScanGroup
-              .foldGroupList(scan, steps, keys, measures, query)
-              .orElse(
-                if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
-                else None,
-              )
+            (if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
+             else None)
+              .orElse(FusedScanGroup.foldGroupList(scan, steps, keys, measures, query))
               .map((2, _))
           case (
                 Tree.Scan(scan),

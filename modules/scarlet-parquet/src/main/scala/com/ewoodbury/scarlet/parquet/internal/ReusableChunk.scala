@@ -143,6 +143,37 @@ private[parquet] final class ReusableChunk(
       }
       codesOnly = false
 
+  /** [[materialize]] for a reader of rows `sel(0 until selCount)` only, all of them present. */
+  def materializeAt(sel: Array[Int], selCount: Int): Unit =
+    val from = codes
+    (field.kind, dictionary) match
+      case (ColumnKind.Int32 | ColumnKind.Date, Some(Dictionary.Ints(values, _))) =>
+        val out = ensureInts()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row)).toInt
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Int64 | ColumnKind.Decimal(_, _), Some(Dictionary.Ints(values, valid))) =>
+        val out = ensureLongs()
+        decimalValidated = valid
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row))
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Float64, Some(Dictionary.Doubles(values))) =>
+        val out = ensureDoubles()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row))
+          i += 1
+        codesOnly = false
+      case _ => materialize()
+
   private[parquet] def expandDictionary(
       dict: Dictionary,
       srcCodes: Array[Int],

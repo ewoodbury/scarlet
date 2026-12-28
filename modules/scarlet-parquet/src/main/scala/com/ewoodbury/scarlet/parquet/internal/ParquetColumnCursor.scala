@@ -298,6 +298,41 @@ private[parquet] final class ParquetColumnCursor(
         pageRow += take
         filled += take
 
+  /**
+   * [[decodeChunk]] for a caller that reads only rows `sel(0 until selCount)`. A few rows of one
+   * dictionary page are decoded alone; the other rows then hold some valid entry of that
+   * dictionary, or an old value once expanded.
+   */
+  def decodeChunkAt(
+      count: Int,
+      sel: Array[Int],
+      selCount: Int,
+      out: ReusableChunk,
+      codesOnlyIfDict: Boolean,
+  ): Unit =
+    if selCount > 0 && sparse(count, selCount) then
+      if pageRemaining == 0 then loadNextPage()
+      if count <= pageRemaining && pageAllPresent && isDictPage then
+        val dict = dictionary.getOrElse(
+          throw new IllegalArgumentException(
+            s"$where: a dictionary-encoded page has no dictionary",
+          ),
+        )
+        out.reset(count)
+        val codes = out.ensureCodes()
+        java.util.Arrays.fill(codes, 0, count, 0)
+        dictCursor.decodeAt(codes, sel, selCount, count)
+        validateCodes(codes, 0, count, dict.size)
+        out.dictionary = dictionary
+        out.codesOnly = true
+        if !codesOnlyIfDict then out.materializeAt(sel, selCount)
+        pageRow += count
+      else decodeChunk(count, out, codesOnlyIfDict)
+    else decodeChunk(count, out, codesOnlyIfDict)
+
+  /** Whether reading the selected codes one by one costs less than unpacking all of them. */
+  private def sparse(count: Int, selCount: Int): Boolean = selCount <= count / 3
+
   private def isDictPage: Boolean =
     pageEncoding == ParquetFormat.RleDictionary || pageEncoding == ParquetFormat.PlainDictionary
 
@@ -363,8 +398,19 @@ private[parquet] final class ParquetColumnCursor(
     else out.expandDictionary(dict, outCodes, dstOffset, take, out.allPresent)
 
   private def validateCodes(codes: Array[Int], from: Int, count: Int, size: Int): Unit =
-    var i = from
+    // The sign bit of `outside` is set when any code is negative or past the last entry.
+    val last = size - 1
     val end = from + count
+    var outside = 0
+    var at = from
+    while at < end do
+      val c = codes(at)
+      outside |= c | (last - c)
+      at += 1
+    if outside < 0 then failOutside(codes, from, end, size)
+
+  private def failOutside(codes: Array[Int], from: Int, end: Int, size: Int): Unit =
+    var i = from
     while i < end do
       val c = codes(i)
       if java.lang.Integer.compareUnsigned(c, size) >= 0 then
@@ -809,7 +855,8 @@ private[parquet] final class ParquetColumnCursor(
     )
     val dictSize = dict.size
     val sc = ensureScratchCodes(count)
-    dictCursor.decode(sc, 0, count)
+    if sparse(count, selCount) then dictCursor.decodeAt(sc, sel, selCount, count)
+    else dictCursor.decode(sc, 0, count)
     (dict, target) match
       case (Dictionary.Ints(values, _), typed: IntValueBuffer) =>
         var i = 0

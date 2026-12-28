@@ -8,10 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Cell, Row}
 
-/**
- * Shared fixtures for the io test suites: cell collection, temp files, and a close-counting
- * stream.
- */
+/** Shared fixtures for the io test suites: cell collection, temp files, and a close-counting stream. */
 object IoTestSupport:
 
   def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =

@@ -23,5 +23,5 @@ private[scarlet] trait ChunkedTableSource extends TableSource:
       compares: Vector[ScanColumnCompare],
       workers: Int,
       newState: () => S,
-      onChunk: (S, Vector[WideInput], Int) => Unit,
+      onChunk: (S, Vector[WideInput], Int, Int, Int) => Unit,
   ): Vector[S]

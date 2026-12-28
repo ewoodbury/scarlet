@@ -111,10 +111,13 @@ private[execution] object FusedScanGroup:
           val names = sp.projection.getOrElse(schema.map(_.name))
           val byName = names.zipWithIndex.toMap
           val schemaSlot = schema.map(f => byName.getOrElse(f.name, -1)).toArray
-          // Float addition is not associative. One worker, with no intermediate flush, folds the
-          // surviving chunks in file order. Keyed float sums stay on the unfused path.
+          // Float addition is not associative, so an ordered float sum folds its surviving
+          // chunks in file order. Decode and narrow steps still run on the normal number of
+          // workers; each ordered batch is tagged with its (row group, chunk) position and the
+          // single fold at the end replays them in position order. Keyed float sums stay on
+          // the unfused path.
           val ordered = keys.isEmpty && measures.exists(floatSum(postFields, _))
-          val par = if ordered then 1 else math.max(query.conf.threadPoolSize, 1)
+          val par = math.max(query.conf.threadPoolSize, 1)
           val merge = LocalGroup.mergeOf(keys.size, measures)
           val mode = new AtomicInteger(if keys.isEmpty then ModeLocal else ModeUndecided)
           val modeLock = new Object
@@ -139,6 +142,7 @@ private[execution] object FusedScanGroup:
           final class WorkerAcc:
             val nulls = new TableScanStream.NullPool()
             val pending = new ArrayBuffer[ColumnBatch](16)
+            val pendingPositions = new ArrayBuffer[Long](16)
             var pendingRows: Int = 0
             val partials = new ArrayBuffer[ColumnBatch](8)
             var partialRows: Int = 0
@@ -180,7 +184,12 @@ private[execution] object FusedScanGroup:
                 i += 1
               WideBatch.encode(WideColumns(aligned.toVector))
 
-            def addChunk(inputs: Vector[WideInput], count: Int): Unit =
+            def addChunk(
+                inputs: Vector[WideInput],
+                count: Int,
+                group: Int,
+                chunk: Int,
+            ): Unit =
               if count > 0 then
                 val batch = alignChunk(inputs, count)
                 val post =
@@ -189,6 +198,8 @@ private[execution] object FusedScanGroup:
                 if post.length > 0 then
                   pending += post
                   pendingRows += post.length
+                  if ordered then
+                    pendingPositions += (group.toLong << 32) | (chunk.toLong & 0xffffffffL)
                   updateReservation()
                   if keys.isEmpty then
                     if !ordered && pendingRows >= FlushRows then flushPending()
@@ -234,20 +245,49 @@ private[execution] object FusedScanGroup:
                 partialRows = merged.length
                 updateReservation()
 
-            def finish(): (Vector[ColumnField], Vector[ColumnBatch], Vector[ColumnBatch]) =
-              mode.get() match
-                case ModeLocal =>
-                  flushPending()
-                  if partials.size > 1 && (keys.isEmpty || partialRows <= MaxCollapseRows) then
-                    collapsePartials()
-                  (outFields, partials.toVector, Vector.empty[ColumnBatch])
-                case ModeDirect =>
-                  coalescePending()
-                  (Vector.empty[ColumnField], Vector.empty[ColumnBatch], rawBatches.toVector)
-                case _ =>
-                  // Table was smaller than SampleRows per worker; return raw chunks so the
-                  // post-fold step makes one consistent decision across all workers.
-                  (Vector.empty[ColumnField], Vector.empty[ColumnBatch], pending.toVector)
+            def finish(): (
+                Vector[ColumnField],
+                Vector[ColumnBatch],
+                Vector[ColumnBatch],
+                Vector[(Long, ColumnBatch)],
+            ) =
+              if ordered then
+                // No flush: the caller folds the tagged pending batches in position order.
+                (
+                  Vector.empty[ColumnField],
+                  Vector.empty[ColumnBatch],
+                  Vector.empty[ColumnBatch],
+                  pendingPositions.zip(pending).toVector,
+                )
+              else
+                mode.get() match
+                  case ModeLocal =>
+                    flushPending()
+                    if partials.size > 1 && (keys.isEmpty || partialRows <= MaxCollapseRows) then
+                      collapsePartials()
+                    (
+                      outFields,
+                      partials.toVector,
+                      Vector.empty[ColumnBatch],
+                      Vector.empty[(Long, ColumnBatch)],
+                    )
+                  case ModeDirect =>
+                    coalescePending()
+                    (
+                      Vector.empty[ColumnField],
+                      Vector.empty[ColumnBatch],
+                      rawBatches.toVector,
+                      Vector.empty[(Long, ColumnBatch)],
+                    )
+                  case _ =>
+                    // Table was smaller than SampleRows per worker; return raw chunks so the
+                    // post-fold step makes one consistent decision across all workers.
+                    (
+                      Vector.empty[ColumnField],
+                      Vector.empty[ColumnBatch],
+                      pending.toVector,
+                      Vector.empty[(Long, ColumnBatch)],
+                    )
 
           val workerResult =
             try
@@ -258,7 +298,7 @@ private[execution] object FusedScanGroup:
                   val _ = trackedAccs.add(acc)
                   acc
                 },
-                (acc, inputs, count) => acc.addChunk(inputs, count),
+                (acc, inputs, count, group, chunk) => acc.addChunk(inputs, count, group, chunk),
               ).map { workerStates =>
                 val _ = fusedRuns.incrementAndGet()
                 workerStates.map(_.finish())
@@ -269,9 +309,17 @@ private[execution] object FusedScanGroup:
 
           workerResult.map { finished =>
             val finalMode = mode.get()
-            if keys.isEmpty then
+            if ordered then
+              // Decode ran in parallel, but the fold replays the tagged batches in file
+              // order, exactly as the old one-worker fold did.
+              val pieces = finished.flatMap(_._4).sortBy(_._1).map(_._2).filter(_.length > 0)
+              val (doneFields, doneBatch) =
+                if pieces.isEmpty then fold(Seq(ColumnSlices.empty(postFields)), postFields)
+                else fold(pieces, postFields)
+              Seq(Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, doneBatch))))
+            else if keys.isEmpty then
               val allPartials = finished.flatMap(_._2).filter(_.length > 0)
-              val resolvedOut = finished.collectFirst { case (f, _, _) if f.nonEmpty => f }
+              val resolvedOut = finished.collectFirst { case (f, _, _, _) if f.nonEmpty => f }
               val (doneFields, doneBatch) =
                 if allPartials.isEmpty then fold(Seq(ColumnSlices.empty(postFields)), postFields)
                 else
@@ -286,7 +334,7 @@ private[execution] object FusedScanGroup:
               Seq(Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, doneBatch))))
             else if finalMode == ModeLocal then
               val allPartials = finished.flatMap(_._2).filter(_.length > 0)
-              val resolvedOut = finished.collectFirst { case (f, _, _) if f.nonEmpty => f }
+              val resolvedOut = finished.collectFirst { case (f, _, _, _) if f.nonEmpty => f }
               if allPartials.isEmpty then emptyKeyed(postFields, query, fold)
               else
                 val f = resolvedOut.getOrElse(
