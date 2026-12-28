@@ -86,15 +86,15 @@ private[execution] object ExtremumByGroup:
   private def publish(folded: ColumnBatch): Vector[ColumnBatch] =
     val width = PhysicalPlanner.shuffleWidth
     val par = PhysicalPlanner.parallelism
-    if folded.length == 0 then Vector.fill(width)(ColumnBatches.emptyIntPairs)
-    else
-      val keys = ColumnHash.int32At(folded, 0)
-      val measure = ColumnHash.int32At(folded, 2)
-      val dropped =
-        (0 until folded.length).count(row =>
-          !keys.validity.isValid(row) || !measure.validity.isValid(row),
-        )
-      val pairs =
+    val pairs =
+      if folded.length == 0 then ColumnBatches.emptyIntPairs
+      else
+        val keys = ColumnHash.int32At(folded, 0)
+        val measure = ColumnHash.int32At(folded, 2)
+        val dropped =
+          (0 until folded.length).count(row =>
+            !keys.validity.isValid(row) || !measure.validity.isValid(row),
+          )
         if dropped == 0 then
           new ColumnBatch(
             Vector(LogicalType.Int32, LogicalType.Int32),
@@ -102,8 +102,7 @@ private[execution] object ExtremumByGroup:
             folded.length,
           )
         else compact(keys, measure, folded.length - dropped)
-      val split = ColumnGroup.splitByKey(Vector(pairs), pairFieldsOut, 0, width, par)
-      ColumnGroup.padded(split, width, ColumnBatches.emptyIntPairs)
+    GroupPublish.publish(pairs, pairFieldsOut, width, par, ColumnBatches.emptyIntPairs)
 
   /** The rows with a present measure and a present key, as a pair batch of fresh columns. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
