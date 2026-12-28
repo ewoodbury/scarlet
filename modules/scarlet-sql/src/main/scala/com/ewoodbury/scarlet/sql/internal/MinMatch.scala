@@ -361,7 +361,18 @@ private[sql] object MinMatch:
             leftNames <- heldNames(left, innerNames)
             rightNames <- heldNames(right, innerNames)
           yield leftNames ++ rightNames.patch(rightKey.ordinal, Nil, 1)
-      case Rel.Project(_, spec, _) => Some(spec.map(_._2))
+      case Rel.Project(input, spec, _) =>
+        // Look through a projection to the filters under it. Keep each source column's own
+        // name, so a renamed inner column is still recognized. A computed column is not a
+        // plain source column, so the frame falls back to the inner scan.
+        heldNames(input, innerNames).flatMap { names =>
+          spec.foldLeft(Option(Vector.empty[String])) { (acc, item) =>
+            item._1 match
+              case Expr.Col(source) =>
+                acc.flatMap(found => names.lift(source).map(name => found :+ name))
+              case _ => None
+          }
+        }
       case _ => None
 
   /** The join drops the first key. A second key is the first column that remains. */
