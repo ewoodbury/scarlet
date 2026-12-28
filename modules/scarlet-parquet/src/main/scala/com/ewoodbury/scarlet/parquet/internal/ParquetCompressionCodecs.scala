@@ -47,25 +47,26 @@ private[parquet] object ParquetCompressionCodecs:
     val written = compressor.compress(input, 0, input.length, out, 0, capacity)
     java.util.Arrays.copyOf(out, written)
 
-  /** Decompresses a page payload into a buffer sized by the page header. */
+  /** Decompresses the first `size` bytes of `input` into a buffer sized by the page header. */
   def decompress(
       codec: Int,
       input: Array[Byte],
+      size: Int,
       uncompressedSize: Int,
       where: String,
   ): Array[Byte] =
     requirePageSize(uncompressedSize, "uncompressed", where)
     codec match
       case ParquetFormat.Uncompressed =>
-        if input.length != uncompressedSize then
+        if size != uncompressedSize then
           throw new IllegalArgumentException(
-            s"$where: uncompressed page payload is ${input.length} bytes, header expects $uncompressedSize",
+            s"$where: uncompressed page payload is $size bytes, header expects $uncompressedSize",
           )
         input
       case ParquetFormat.Snappy =>
-        decompressWith(new SnappyDecompressor, input, uncompressedSize, where)
+        decompressWith(new SnappyDecompressor, input, size, uncompressedSize, where)
       case ParquetFormat.Zstd =>
-        decompressWith(new ZstdDecompressor, input, uncompressedSize, where)
+        decompressWith(new ZstdDecompressor, input, size, uncompressedSize, where)
       case other =>
         throw new IllegalArgumentException(
           s"$where: compression codec ${ParquetFormat.codecName(other)} ($other) is not supported",
@@ -74,12 +75,13 @@ private[parquet] object ParquetCompressionCodecs:
   private def decompressWith(
       decompressor: Decompressor,
       input: Array[Byte],
+      size: Int,
       uncompressedSize: Int,
       where: String,
   ): Array[Byte] =
     val out = new Array[Byte](uncompressedSize)
     val written =
-      try decompressor.decompress(input, 0, input.length, out, 0, uncompressedSize)
+      try decompressor.decompress(input, 0, size, out, 0, uncompressedSize)
       catch
         case error: RuntimeException =>
           throw new IllegalArgumentException(
