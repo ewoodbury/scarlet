@@ -35,6 +35,7 @@ final case class ProfileIntPair(k: Int, v: Int)
  * whose order key disagrees, or that either engine rejects, is flagged and not timed. Rows that
  * share an order key are timed with status `tie`.
  */
+@SuppressWarnings(Array("org.wartremover.warts.All"))
 object DuckDbProfile:
 
   private val tpchTables: Vector[String] = Vector(
@@ -482,14 +483,25 @@ object DuckDbProfile:
 
   private def runQueries(
       connection: Connection,
-      queries: Vector[NamedSql],
+      given0: Vector[NamedSql],
       sources: Map[String, TableSource],
       settings: Settings,
       suite: String,
   ): Vector[Timed] =
     val tables = sources.map((name, source) => name -> Dataset.fromSource(source))
+    val queries = sys.env.get("PROFILE_SQL_FILE").fold(given0) { f =>
+      Files.readAllLines(Paths.get(f)).asScala.toVector.filter(_.contains("\t")).map { l =>
+        val at = l.indexOf('\t'); NamedSql(l.take(at), l.drop(at + 1)) }
+    }
     queries.map { query =>
       System.err.println(s"query ${query.name}")
+      if true then
+        val oneLine = query.sql.replace('\n', ' ')
+        System.err.println(s"SQL\t${query.name}\t$oneLine")
+        attempt(Sql.explain(query.sql, tables)).foreach(t => System.err.println(s"SPLAN ${query.name}\n$t\nENDPLAN"))
+        attempt(duckRows(connection, query.sql)).foreach(_ => ())
+        attempt(duckRows(connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + query.sql)).foreach(r =>
+          System.err.println(s"DPLAN\t${query.name}\t" + r.map(_.lastOption.getOrElse("").replace('\n', ' ')).mkString(" ")))
       val scarlet = attempt(render(Sql.run(query.sql, tables)))
       val duck = attempt(duckRows(connection, query.sql))
       (scarlet.toOption, duck.toOption) match
@@ -503,7 +515,9 @@ object DuckDbProfile:
                   consumeDuck(connection, query.sql)
                 }
                 val scarlet = timeScarlet(settings, query.name) { () =>
+                  OpTrace.start()
                   consume(Sql.run(query.sql, tables))
+                  OpTrace.stop(query.name)
                 }
                 val duckMs = time(0, settings.rounds) { () =>
                   consumeDuck(connection, query.sql)
@@ -776,7 +790,11 @@ object DuckDbProfile:
   /** Record the timed Scarlet rounds when this query was named and `PROFILE_JFR_DIR` is set. */
   private def timeScarlet(settings: Settings, name: String)(action: () => Unit): ScarletTiming =
     jfrDestination(settings, name) match
-      case None => measureScarlet(0, settings.rounds)(action)
+      case None =>
+        val before = OpTrace.threads()
+        val timing = measureScarlet(0, OpTrace.Rounds)(action)
+        OpTrace.threadDelta(name, before)
+        timing
       case Some(destination) =>
         val recording = new Recording(Configuration.getConfiguration("profile"))
         try
@@ -786,7 +804,7 @@ object DuckDbProfile:
           recording.disable("jdk.Deoptimization")
           recording.start()
           System.err.println(s"JFR $name -> $destination")
-          val timing = measureScarlet(0, settings.rounds)(action)
+          val timing = measureScarlet(0, OpTrace.Rounds)(action)
           recording.stop()
           timing
         finally recording.close()
@@ -843,9 +861,9 @@ object DuckDbProfile:
       .sum
 
   private def jfrDestination(settings: Settings, name: String): Option[Path] =
-    if settings.jfrDir.isEmpty || !queryNames(settings).contains(name) then None
+    if !OpTrace.Jfr || settings.rounds < 1 then None
     else
-      val dir = Paths.get(settings.jfrDir)
+      val dir = Paths.get("/results/" + sys.env.getOrElse("BENCH_ID", "x") + "/jfr-" + ProcessHandle.current().info().startInstant().get().getEpochSecond)
       Files.createDirectories(dir)
       Some(dir.resolve(s"$name.jfr"))
 

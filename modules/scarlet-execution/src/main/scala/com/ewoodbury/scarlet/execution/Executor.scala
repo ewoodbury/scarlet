@@ -627,6 +627,16 @@ private[execution] object Executor:
       tree: Tree,
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    OpTrace(tree match
+      case Tree.Join(_, _, l, r, b, o, k) => s"JOIN l=$l r=$r bc=$b outer=$o keep=$k"
+      case Tree.Chain(_, p) => "CHAIN " + p.map(_.toString.take(90)).mkString(" | ")
+      case t => t.productPrefix
+    )(evalRaw(tree, query))
+
+  private def evalRaw(
+      tree: Tree,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     tree match
       case Tree.Scan(scan) =>
         streamOf(scan.partitions) match
@@ -712,7 +722,7 @@ private[execution] object Executor:
           case (other, _) =>
             (pieces, eval(other, query))
         topped(rest).foldLeft(started) { (parts, piece) =>
-          piece match
+          OpTrace("PIECE " + piece.toString)(piece match
             case Piece.Top(keys, count) =>
               ColumnSort.top(parts, keys, count, query)
             case Piece.Narrow(steps) =>
@@ -733,7 +743,7 @@ private[execution] object Executor:
             case Piece.Pair(op) =>
               throw new IllegalStateException(
                 s"a pair step $op runs only in a fused typed count, not the wide stage loop",
-              )
+              ))
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep) =>
         // A right side that groups a scan on the join key only needs groups that some left
