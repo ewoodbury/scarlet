@@ -38,57 +38,36 @@ private[columnar] trait BatchCodecParts:
     }
     throw new IllegalArgumentException(s"null join value at row $from")
 
-  /** Fills from the iterator. `size` then one pass, so a `Seq` is not copied twice. */
+  /**
+   * Fills a pre-allocated primitive array from the iterator in one pass, so a `Seq` is not copied
+   * twice. `inline`, so the write closure inlines and no element is boxed.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private inline def fillInto[A, B](
+      values: Iterable[A],
+      filled: Array[B],
+  )(inline write: (Array[B], Int, A) => Unit): Array[B] =
+    val rows = values.iterator
+    var row = 0
+    while (row < filled.length) {
+      write(filled, row, rows.next())
+      row += 1
+    }
+    filled
+
   protected def fillInts(values: Iterable[Int]): Array[Int] =
-    val count = values.size
-    val filled = new Array[Int](count)
-    val rows = values.iterator
-    var row = 0
-    while (row < count) {
-      filled(row) = rows.next()
-      row += 1
-    }
-    filled
+    fillInto(values, new Array[Int](values.size))((into, row, value) => into(row) = value)
 
-  /** Fills from the iterator. `size` then one pass, so a `Seq` is not copied twice. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   protected def fillLongs(values: Iterable[Long]): Array[Long] =
-    val count = values.size
-    val filled = new Array[Long](count)
-    val rows = values.iterator
-    var row = 0
-    while (row < count) {
-      filled(row) = rows.next()
-      row += 1
-    }
-    filled
+    fillInto(values, new Array[Long](values.size))((into, row, value) => into(row) = value)
 
-  /** Fills from the iterator. `size` then one pass, so a `Seq` is not copied twice. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   protected def fillBoolBytes(values: Iterable[Boolean]): Array[Byte] =
-    val count = values.size
-    val filled = new Array[Byte](count)
-    val rows = values.iterator
-    var row = 0
-    while (row < count) {
-      filled(row) = if (rows.next()) 1.toByte else 0.toByte
-      row += 1
+    fillInto(values, new Array[Byte](values.size)) { (into, row, value) =>
+      into(row) = if (value) 1.toByte else 0.toByte
     }
-    filled
 
-  /** Fills from the iterator. `size` then one pass, so a `Seq` is not copied twice. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   protected def fillDoubles(values: Iterable[Double]): Array[Double] =
-    val count = values.size
-    val filled = new Array[Double](count)
-    val rows = values.iterator
-    var row = 0
-    while (row < count) {
-      filled(row) = rows.next()
-      row += 1
-    }
-    filled
+    fillInto(values, new Array[Double](values.size))((into, row, value) => into(row) = value)
 
   /**
    * Fills both long columns in one pass. A null component is absent. Any other non-long cell
