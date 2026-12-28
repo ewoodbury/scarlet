@@ -246,5 +246,5 @@ private[sql] object SqlCorrelate:
   private def mismatch(): Nothing =
     throw ScarletFailure.user("correlation needs the same int, long, or decimal")
 
-  private def refuse(): Nothing =
+  private[sql] def refuse(): Nothing =
     throw ScarletFailure.unsupported(SqlFrom.correlationRefused)

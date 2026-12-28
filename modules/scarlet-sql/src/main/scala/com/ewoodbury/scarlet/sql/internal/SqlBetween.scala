@@ -21,9 +21,10 @@ import com.ewoodbury.scarlet.core.internal.*
  * literals of one kind the compare already accepts, the column stays on the left and each bound is
  * a literal filter. An int bound beside a decimal column takes that scale. Arithmetic that is not
  * a pair of number literals is placed and compared, so `0.06 - 0.01` and `lo + 1` are bounds.
- * Otherwise all three sides are placed and compared. An uncorrelated scalar bound runs once and is
- * that literal, and zero rows are a null bound. A correlated subquery or two different kinds names
- * this node. A null on any side matches neither side.
+ * Otherwise all three sides are placed and compared, widening mixed int/long and int/long/decimal
+ * sides to one kind first. An uncorrelated scalar bound runs once and is that literal, and zero
+ * rows are a null bound. A correlated subquery or two different kinds names this node. A null on
+ * any side matches neither side.
  */
 private[sql] object SqlBetween:
 
@@ -122,26 +123,37 @@ private[sql] object SqlBetween:
       val (placed, ordinal) = SqlConvert.plainColumn(left, frame) match
         case Some(column) => (frame, column)
         case None => SqlExpr.side(left, frame)
+      val (lowFrame, lowAt) =
+        if literalNull(low) then (placed, None)
+        else
+          val (bound, at) = placeBound(low, ordinal, placed)
+          (bound, Some(at))
+      val (highFrame, highAt) =
+        if literalNull(high) then (lowFrame, None)
+        else
+          val (bound, at) = placeBound(high, ordinal, lowFrame)
+          (bound, Some(at))
+      val (widenedFrame, leftAt, widenedLow, widenedHigh) =
+        widened(highFrame, ordinal, lowAt, highAt)
       val (lowOp, highOp, or) =
         if negated(between, outerNot) then (CompareOp.Lt, CompareOp.Gt, true)
         else (CompareOp.Ge, CompareOp.Le, false)
-      val (lowFrame, lowFlag) = boundFlag(lowOp, ordinal, low, placed)
-      val (highFrame, highFlag) = boundFlag(highOp, ordinal, high, lowFrame)
+      val (lowFrame2, lowFlag) = widenedLow match
+        case Some(at) => widenedFrame.bind(ColumnExpr.Compare(lowOp, leftAt, at))
+        case None => SqlParams.unknownBool(widenedFrame)
+      val (highFrame2, highFlag) = widenedHigh match
+        case Some(at) => lowFrame2.bind(ColumnExpr.Compare(highOp, leftAt, at))
+        case None => SqlParams.unknownBool(lowFrame2)
       val join =
         if or then ColumnExpr.Or(lowFlag, highFlag) else ColumnExpr.And(lowFlag, highFlag)
-      highFrame.bind(join)
+      highFrame2.bind(join)
 
-  private def boundFlag(
-      op: CompareOp,
-      ordinal: Int,
+  private def placeBound(
       expr: Expression,
+      ordinal: Int,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if literalNull(expr) then SqlParams.unknownBool(frame)
-    else
-      val (withBound, boundAt) =
-        temporalBound(expr, ordinal, frame).getOrElse(SqlExpr.side(expr, frame))
-      withBound.bind(ColumnExpr.Compare(op, ordinal, boundAt))
+    temporalBound(expr, ordinal, frame).getOrElse(SqlExpr.side(expr, frame))
 
   /** A date or timestamp literal beside a temporal column stays in that kind. */
   private def temporalBound(
@@ -178,10 +190,80 @@ private[sql] object SqlBetween:
   ): (SqlConvert.Frame, Int) =
     val (lowFrame, lowAt) = SqlExpr.side(low, frame)
     val (highFrame, highAt) = SqlExpr.side(high, lowFrame)
-    val (lowCompared, lowFlag) = highFrame.bind(ColumnExpr.Compare(lowOp, ordinal, lowAt))
-    val (highCompared, highFlag) = lowCompared.bind(ColumnExpr.Compare(highOp, ordinal, highAt))
+    val (widenedFrame, leftAt, widenedLow, widenedHigh) =
+      widened(highFrame, ordinal, Some(lowAt), Some(highAt)) match
+        case (f, l, Some(lo), Some(hi)) => (f, l, lo, hi)
+        case _ => throw new IllegalStateException("bound ordinals are bound")
+    val (lowCompared, lowFlag) = widenedFrame.bind(ColumnExpr.Compare(lowOp, leftAt, widenedLow))
+    val (highCompared, highFlag) =
+      lowCompared.bind(ColumnExpr.Compare(highOp, leftAt, widenedHigh))
     val join = if or then ColumnExpr.Or(lowFlag, highFlag) else ColumnExpr.And(lowFlag, highFlag)
     highCompared.bind(join)
+
+  /**
+   * Widen mixed int/long and int/long/decimal sides to one kind before comparing, as DuckDB does.
+   * Int/long mixes become Int64; a decimal side takes every side to Decimal(18, max scale), with a
+   * shorter decimal widened by a multiply by one (a decimal-to-decimal cast is not supported).
+   * Nulls stay null through the cast or the product. Other kind mixes are left alone.
+   */
+  private def widened(
+      frame: SqlConvert.Frame,
+      left: Int,
+      low: Option[Int],
+      high: Option[Int],
+  ): (SqlConvert.Frame, Int, Option[Int], Option[Int]) =
+    val ordinals = left :: low.toList ::: high.toList
+    val kinds = ordinals.map(ordinal => SqlConvert.kindAt(frame, ordinal))
+    def isDecimal(kind: ColumnKind): Boolean = kind match
+      case _: ColumnKind.Decimal => true
+      case _ => false
+    def numeric(kind: ColumnKind): Boolean = kind match
+      case ColumnKind.Int32 | ColumnKind.Int64 | _: ColumnKind.Decimal => true
+      case _ => false
+    if !kinds.forall(numeric) || kinds.distinct.size == 1 then (frame, left, low, high)
+    else if kinds.exists(isDecimal) then
+      val scale = kinds.foldLeft(0) {
+        case (best, ColumnKind.Decimal(_, found)) => math.max(best, found)
+        case (best, _) => best
+      }
+      val target = ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
+      def widenOne(current: SqlConvert.Frame, ordinal: Int): (SqlConvert.Frame, Int) =
+        SqlConvert.kindAt(current, ordinal) match
+          case ColumnKind.Int32 | ColumnKind.Int64 =>
+            current.bind(ColumnExpr.Cast(ordinal, target))
+          case ColumnKind.Decimal(precision, _) if precision < DecimalRules.MaxPrecision =>
+            val gap = DecimalRules.MaxPrecision - precision
+            val (withOne, one) =
+              current.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
+            withOne.bind(ColumnExpr.Mul(ordinal, one))
+          case _ => (current, ordinal)
+      widenThree(frame, left, low, high, widenOne)
+    else
+      def widenOne(current: SqlConvert.Frame, ordinal: Int): (SqlConvert.Frame, Int) =
+        if SqlConvert.kindAt(current, ordinal) == ColumnKind.Int32 then
+          current.bind(ColumnExpr.Cast(ordinal, ColumnKind.Int64))
+        else (current, ordinal)
+      widenThree(frame, left, low, high, widenOne)
+
+  private def widenThree(
+      frame: SqlConvert.Frame,
+      left: Int,
+      low: Option[Int],
+      high: Option[Int],
+      widenOne: (SqlConvert.Frame, Int) => (SqlConvert.Frame, Int),
+  ): (SqlConvert.Frame, Int, Option[Int], Option[Int]) =
+    val (frame1, widenedLeft) = widenOne(frame, left)
+    val (frame2, widenedLow) = low match
+      case Some(at) =>
+        val (next, widened) = widenOne(frame1, at)
+        (next, Some(widened))
+      case None => (frame1, None)
+    val (frame3, widenedHigh) = high match
+      case Some(at) =>
+        val (next, widened) = widenOne(frame2, at)
+        (next, Some(widened))
+      case None => (frame2, None)
+    (frame3, widenedLeft, widenedLow, widenedHigh)
 
   private def compared(
       op: CompareOp,
@@ -205,7 +287,8 @@ private[sql] object SqlBetween:
           throw ScarletFailure.unsupported(s"between on $column is not supported")
         (kindOf(lowExpr, column), kindOf(highExpr, column)) match
           case (Some(lowKind), Some(highKind))
-              if lowKind == highKind && accepted(lowKind, column) =>
+              if lowKind == highKind && accepted(lowKind, column) &&
+                fits(column, lowExpr) && fits(column, highExpr) =>
             Ends.Literals(
               Bounds(
                 ordinal,
@@ -213,7 +296,8 @@ private[sql] object SqlBetween:
                 valueOf(highExpr, column, between),
               ),
             )
-          case (Some(Kind.Number), Some(Kind.Number)) =>
+          case (Some(Kind.Number), Some(Kind.Number))
+              if fits(column, lowExpr) && fits(column, highExpr) =>
             column match
               case _: ColumnKind.Decimal =>
                 Ends.Literals(
@@ -271,6 +355,21 @@ private[sql] object SqlBetween:
       case div: Division =>
         arithmetic(div.getLeftExpression) && arithmetic(div.getRightExpression)
       case _ => false
+
+  /** A number literal that types to the column kind without widening, so the fast path fits. */
+  private def fits(column: ColumnKind, expr: Expression): Boolean = column match
+    case ColumnKind.Int32 =>
+      SqlConvert.unwrap(expr) match
+        case value: LongValue =>
+          value.getValue >= Int.MinValue && value.getValue <= Int.MaxValue
+        case signed: SignedExpression =>
+          signed.getExpression match
+            case value: LongValue =>
+              val bound = if signed.getSign == '-' then -value.getValue else value.getValue
+              bound >= Int.MinValue && bound <= Int.MaxValue
+            case _ => true
+        case _ => true
+    case _ => true
 
   private def valueOf(
       expr: Expression,

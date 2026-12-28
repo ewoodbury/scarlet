@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, ScarletFailure, TextTrim}
 
 /**
- * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, `||`, and `REVERSE` of a UTF-8 column,
- * plus the `LEN`/`CHARACTER_LENGTH` aliases of `length` and the `UCASE`/`LCASE` aliases of
+ * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, `||`, `REVERSE`, and `MD5` of a UTF-8
+ * column, plus the `LEN`/`CHARACTER_LENGTH` aliases of `length` and the `UCASE`/`LCASE` aliases of
  * `UPPER`/`LOWER`.
  *
  * Case maps one Unicode code point at a time through [[TextRule]]. Default `TRIM`, `LTRIM`, and
@@ -30,6 +30,7 @@ private[sql] object SqlString:
     named(name, "upper") || named(name, "lower") || named(name, "ucase") ||
     named(name, "lcase") || named(name, "ltrim") || named(name, "rtrim") ||
     named(name, "trim") || named(name, "concat") || named(name, "reverse") ||
+    named(name, "md5") ||
     named(name, "len") || named(name, "character_length")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -46,17 +47,21 @@ private[sql] object SqlString:
     else if named(name, "trim") then cut(function, frame, TextTrim.Both)
     else if named(name, "concat") then bindConcat(function, frame)
     else if named(name, "reverse") then bindReverse(function, frame)
+    else if named(name, "md5") then bindMd5(function, frame)
     else SqlConvert.unsupported(function)
 
   def bindTrim(trim: TrimFunction, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val source = sourceOf(trim)
     if source == null then SqlConvert.unsupported(trim)
-    val (placed, ordinal) = sideText(source, frame)
-    charsOf(trim) match
-      case None => bindCut(placed, ordinal, endOf(trim), None, "trim")
-      case Some(chars) =>
-        val (listed, at) = sideText(chars, placed)
-        bindCut(listed, ordinal, endOf(trim), Some(at), "trim")
+    else if isNull(source) then nullText(frame)
+    else
+      val (placed, ordinal) = sideText(source, frame)
+      charsOf(trim) match
+        case None => bindCut(placed, ordinal, endOf(trim), None, "trim")
+        case Some(chars) if isNull(chars) => nullText(frame)
+        case Some(chars) =>
+          val (listed, at) = sideText(chars, placed)
+          bindCut(listed, ordinal, endOf(trim), Some(at), "trim")
 
   def inputs(trim: TrimFunction): List[Expression] =
     Option(sourceOf(trim)).toList ++ charsOf(trim).toList
@@ -65,6 +70,11 @@ private[sql] object SqlString:
     SqlConvert.arguments(function) match
       case List(source) if isNull(source) => nullText(frame)
       case _ => unary(function, frame, ColumnExpr.Reverse.apply, "reverse")
+
+  private def bindMd5(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.arguments(function) match
+      case List(source) if isNull(source) => nullText(frame)
+      case _ => unary(function, frame, ColumnExpr.Md5.apply, "md5")
 
   /** `UCASE`/`LCASE` as `UPPER`/`LOWER`, with a null literal staying null. */
   private def caseAlias(
@@ -110,9 +120,12 @@ private[sql] object SqlString:
       end: TextTrim,
   ): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function) match
+      case List(source) if isNull(source) => nullText(frame)
       case List(source) =>
         val (placed, ordinal) = sideText(source, frame)
         bindCut(placed, ordinal, end, None, "trim")
+      case List(source, _) if isNull(source) => nullText(frame)
+      case List(_, chars) if isNull(chars) => nullText(frame)
       case List(source, chars) =>
         val (placed, ordinal) = sideText(source, frame)
         val (listed, at) = sideText(chars, placed)

@@ -119,16 +119,6 @@ private[scarlet] object DecimalRules:
       store(sum, kind)
     }
 
-  def subtract(
-      left: Long,
-      leftPrecision: Int,
-      leftScale: Int,
-      right: Long,
-      rightPrecision: Int,
-      rightScale: Int,
-  ): (Long, ColumnKind) =
-    add(left, leftPrecision, leftScale, negate(right), rightPrecision, rightScale)
-
   def multiply(
       left: Long,
       leftPrecision: Int,
@@ -222,30 +212,6 @@ private[scarlet] object DecimalRules:
       catch case _: ArithmeticException => refuse(MaxPrecision)
     if (!fits(unscaled, resultPrecision)) then refuse(resultPrecision)
     unscaled
-
-  /** Quotient rounded half away from zero. A zero divisor throws. A 19th digit throws. */
-  def divide(
-      left: Long,
-      leftPrecision: Int,
-      leftScale: Int,
-      right: Long,
-      rightPrecision: Int,
-      rightScale: Int,
-  ): (Long, ColumnKind) =
-    apply(divKind(leftPrecision, leftScale, rightPrecision, rightScale)) { kind =>
-      if (right == 0L) then throw new IllegalArgumentException("divide by zero")
-      val quotient = java.math.BigDecimal
-        .valueOf(left, leftScale)
-        .divide(
-          java.math.BigDecimal.valueOf(right, rightScale),
-          scaleOf(kind),
-          java.math.RoundingMode.HALF_UP,
-        )
-      val unscaled =
-        try quotient.unscaledValue().longValueExact()
-        catch case _: ArithmeticException => refuse(MaxPrecision)
-      store(unscaled, kind)
-    }
 
   /** Negative when `left` is below `right` after the scales are aligned. */
   def compare(left: Long, leftScale: Int, right: Long, rightScale: Int): Int =

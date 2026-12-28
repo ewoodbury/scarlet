@@ -3,7 +3,13 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DecimalRules,
+  ScarletFailure,
+}
 
 /**
  * Fixed-arity text functions, bound from one table.
@@ -25,12 +31,13 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp
  *
  * `GREATEST`, `LEAST`, `ABS`, and `CHAR_LENGTH` are bound separately below: the first two take two
  * or more arguments of one kind and ignore a null argument, `ABS` is a `0 - x` under a `x < 0`
- * case, and `CHAR_LENGTH` is `length`. A mixed int and long `GREATEST` or `LEAST` stays refused,
- * as a `CASE` arm is not widened to long. `FLOOR`, `CEIL`/`CEILING`, and `SIGN` are bound as
- * `Floor`, `Ceil`, and `Sign` nodes: rounding keeps a float or double kind and drops a decimal's
- * scale, an int rounds as a double, and `SIGN` is an int32, the closest kind to DuckDB's TINYINT.
- * `MAKE_DATE` and `LAST_DAY` are also bound separately: `MAKE_DATE` takes three int or long parts
- * and `LAST_DAY` a date or timestamp, each as a `MakeDate` or `LastDay` node. A null argument is a
+ * case, and `CHAR_LENGTH` is `length`. Mixed numeric `GREATEST` or `LEAST` arms widen in
+ * `widenPair`: int to long, a long beside a decimal to the maximum precision, and a decimal or int
+ * beside a float to double. `FLOOR`, `CEIL`/`CEILING`, and `SIGN` are bound as `Floor`, `Ceil`,
+ * and `Sign` nodes: rounding keeps a float or double kind and drops a decimal's scale, an int
+ * rounds as a double, and `SIGN` is an int32, the closest kind to DuckDB's TINYINT. `MAKE_DATE`
+ * and `LAST_DAY` are also bound separately: `MAKE_DATE` takes three int or long parts and
+ * `LAST_DAY` a date or timestamp, each as a `MakeDate` or `LastDay` node. A null argument is a
  * null date, and a part triple that makes no calendar date refuses at run time.
  */
 private[sql] object SqlTextCall:
@@ -194,7 +201,8 @@ private[sql] object SqlTextCall:
     SqlString.named(name, "abs") || SqlString.named(name, "char_length") ||
     SqlString.named(name, "floor") || SqlString.named(name, "ceil") ||
     SqlString.named(name, "ceiling") || SqlString.named(name, "sign") ||
-    SqlString.named(name, "make_date") || SqlString.named(name, "last_day")
+    SqlString.named(name, "make_date") || SqlString.named(name, "last_day") ||
+    SqlString.named(name, "strftime")
 
   /** True for a listed call whose result is boolean, so a predicate can bind it directly. */
   def boolean(function: Function): Boolean = callOf(function).exists(_.result == Result.Bool)
@@ -211,6 +219,7 @@ private[sql] object SqlTextCall:
       else if SqlString.named(name, "sign") then signOf(function, frame)
       else if SqlString.named(name, "make_date") then makeDateOf(function, frame)
       else if SqlString.named(name, "last_day") then lastDayOf(function, frame)
+      else if SqlString.named(name, "strftime") then strftimeOf(function, frame)
       else extremeOf(function, frame, greater = SqlString.named(name, "greatest"))
     else
       callOf(function) match
@@ -266,7 +275,7 @@ private[sql] object SqlTextCall:
 
   private def extremeKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
       true
     case _ => false
 
@@ -285,7 +294,10 @@ private[sql] object SqlTextCall:
       pairOf(aligned, leftAt, rightAt, thenAt, elseAt, greater)
     else widenPair(aligned, leftAt, rightAt, greater, node)
 
-  /** A lossless widening of one arm onto the other: int to long, or float32 to float64. */
+  /**
+   * A widening of one arm onto the other: int to long, a long beside a decimal to the maximum
+   * precision, or a decimal or int beside a float to float64.
+   */
   private def widenPair(
       frame: SqlConvert.Frame,
       left: Int,
@@ -294,19 +306,76 @@ private[sql] object SqlTextCall:
       node: AnyRef,
   ): (SqlConvert.Frame, Int) =
     (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
+      case (ColumnKind.Date, ColumnKind.Timestamp) =>
+        val (next, widened) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Timestamp))
+        pairOf(next, widened, right, Some(widened), Some(right), greater)
+      case (ColumnKind.Timestamp, ColumnKind.Date) =>
+        val (next, widened) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Timestamp))
+        pairOf(next, left, widened, Some(left), Some(widened), greater)
       case (ColumnKind.Int32, ColumnKind.Int64) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Int64))
         pairOf(next, widened, right, Some(widened), Some(right), greater)
       case (ColumnKind.Int64, ColumnKind.Int32) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Int64))
         pairOf(next, left, widened, Some(left), Some(widened), greater)
+      case (ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
+        widenLongDecimal(frame, left, right, precision, scale, intFirst = true, greater)
+      case (ColumnKind.Decimal(precision, scale), ColumnKind.Int64) =>
+        widenLongDecimal(frame, right, left, precision, scale, intFirst = false, greater)
       case (ColumnKind.Float32, ColumnKind.Float64) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
         pairOf(next, widened, right, Some(widened), Some(right), greater)
       case (ColumnKind.Float64, ColumnKind.Float32) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
         pairOf(next, left, widened, Some(left), Some(widened), greater)
+      case (
+            ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64,
+            ColumnKind.Float32 | ColumnKind.Float64,
+          ) =>
+        val (withLeft, leftAt) = toFloat64(frame, left)
+        val (withRight, rightAt) = toFloat64(withLeft, right)
+        pairOf(withRight, leftAt, rightAt, Some(leftAt), Some(rightAt), greater)
+      case (
+            ColumnKind.Float32 | ColumnKind.Float64,
+            ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64,
+          ) =>
+        val (withLeft, leftAt) = toFloat64(frame, left)
+        val (withRight, rightAt) = toFloat64(withLeft, right)
+        pairOf(withRight, leftAt, rightAt, Some(leftAt), Some(rightAt), greater)
       case _ => SqlConvert.unsupported(node)
+
+  /** A long beside a decimal becomes the maximum-precision decimal at the decimal's scale. */
+  private def widenLongDecimal(
+      frame: SqlConvert.Frame,
+      intOrd: Int,
+      decimalOrd: Int,
+      precision: Int,
+      scale: Int,
+      intFirst: Boolean,
+      greater: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    val target = ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
+    val (casted, cast) = frame.bind(ColumnExpr.Cast(intOrd, target))
+    val (done, widened) =
+      if DecimalRules.MaxPrecision > precision then
+        widenDecimal(casted, decimalOrd, DecimalRules.MaxPrecision - precision)
+      else (casted, decimalOrd)
+    if intFirst then pairOf(done, cast, widened, Some(cast), Some(widened), greater)
+    else pairOf(done, widened, cast, Some(widened), Some(cast), greater)
+
+  /** One multiply by 1 raises a decimal's precision by `gap`, keeping its value and scale. */
+  private def widenDecimal(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      gap: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (withOne, one) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
+    withOne.bind(ColumnExpr.Mul(ordinal, one))
+
+  /** An ordinal already a double stays; every other numeric kind casts to double. */
+  private def toFloat64(frame: SqlConvert.Frame, ordinal: Int): (SqlConvert.Frame, Int) =
+    if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Float64 then (frame, ordinal)
+    else frame.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
 
   private def pairOf(
       frame: SqlConvert.Frame,
@@ -415,6 +484,130 @@ private[sql] object SqlTextCall:
           case ColumnKind.Date | ColumnKind.Timestamp => placed.bind(ColumnExpr.LastDay(ordinal))
           case other => throw ScarletFailure.unsupported(s"last_day of $other is not supported")
       case _ => SqlConvert.unsupported(function)
+
+  /**
+   * `STRFTIME(d, fmt)`: a date or timestamp and a literal format, as a `Concat` chain of
+   * zero-padded date parts. `%Y %m %d %H %M %S %j %%` only; any other specifier, a trailing `%`,
+   * an empty format, or a non-literal format stays refused. A null date stays null.
+   */
+  private def strftimeOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.arguments(function) match
+      case List(sourceExpr, formatExpr) =>
+        formatOf(formatExpr) match
+          case Some(format) =>
+            val (placed, ordinal) = SqlExpr.side(sourceExpr, frame)
+            SqlConvert.kindAt(placed, ordinal) match
+              case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+                buildFormat(
+                  placed,
+                  ordinal,
+                  SqlConvert.kindAt(placed, ordinal),
+                  format,
+                  0,
+                  None,
+                ) match
+                  case (finalFrame, Some(result)) =>
+                    if format.replace("%%", "").contains("%") then (finalFrame, result)
+                    else
+                      // A constant format still yields null for a null date.
+                      val (checked, isNull) = finalFrame.bind(ColumnExpr.IsNull(ordinal))
+                      checked.bind(ColumnExpr.Case(isNull, None, Some(result)))
+                  case _ => SqlConvert.unsupported(function)
+              case other =>
+                throw ScarletFailure.unsupported(s"${function.getName} of $other is not supported")
+          case None => SqlConvert.unsupported(formatExpr)
+      case _ => SqlConvert.unsupported(function)
+
+  private def formatOf(expr: Expression): Option[String] =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue =>
+        val format = value.getValue
+        if format == null || format.isEmpty then None
+        else if validFormat(format) then Some(format)
+        else
+          throw ScarletFailure.unsupported(
+            s"strftime format $format is not supported",
+          )
+      case _ => None
+
+  private def validFormat(format: String, at: Int = 0): Boolean =
+    if at >= format.length then true
+    else if format.charAt(at) != '%' then validFormat(format, at + 1)
+    else if at + 1 >= format.length then false
+    else
+      format.charAt(at + 1) match
+        case 'Y' | 'm' | 'd' | 'H' | 'M' | 'S' | 'j' | '%' => validFormat(format, at + 2)
+        case _ => false
+
+  private def buildFormat(
+      frame: SqlConvert.Frame,
+      source: Int,
+      kind: ColumnKind,
+      format: String,
+      at: Int,
+      acc: Option[Int],
+  ): (SqlConvert.Frame, Option[Int]) =
+    if at >= format.length then (frame, acc)
+    else if format.charAt(at) == '%' then
+      val spec = format.charAt(at + 1)
+      val (pieceFrame, piece) =
+        if spec == '%' then frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("%")))
+        else paddedPart(frame, source, kind, spec)
+      joinPiece(pieceFrame, acc, piece, format, source, kind, at + 2)
+    else
+      val found = format.indexOf('%', at)
+      val end = if found < 0 then format.length else found
+      val (pieceFrame, piece) =
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(format.substring(at, end))))
+      joinPiece(pieceFrame, acc, piece, format, source, kind, end)
+
+  private def joinPiece(
+      frame: SqlConvert.Frame,
+      acc: Option[Int],
+      piece: Int,
+      format: String,
+      source: Int,
+      kind: ColumnKind,
+      next: Int,
+  ): (SqlConvert.Frame, Option[Int]) =
+    acc match
+      case Some(held) =>
+        val (joined, result) = frame.bind(ColumnExpr.Concat(held, piece, skipNull = false))
+        buildFormat(joined, source, kind, format, next, Some(result))
+      case None => buildFormat(frame, source, kind, format, next, Some(piece))
+
+  private def paddedPart(
+      frame: SqlConvert.Frame,
+      source: Int,
+      kind: ColumnKind,
+      spec: Char,
+  ): (SqlConvert.Frame, Int) =
+    val (partFrame, part) = spec match
+      case 'Y' => frame.bind(ColumnExpr.Year(source))
+      case 'm' => frame.bind(ColumnExpr.Month(source))
+      case 'd' => frame.bind(ColumnExpr.Day(source))
+      case 'H' => frame.bind(ColumnExpr.Hour(source))
+      case 'M' if kind == ColumnKind.Int32 => minuteZero(frame, source)
+      case 'M' => frame.bind(ColumnExpr.Minute(source))
+      case 'S' => frame.bind(ColumnExpr.Second(source))
+      case 'j' => frame.bind(ColumnExpr.Doy(source))
+      case _ => SqlConvert.unsupported(spec.toString)
+    val (castFrame, text) = partFrame.bind(ColumnExpr.Cast(part, ColumnKind.Utf8))
+    val (widthFrame, width) = castFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int32(widthOf(spec))))
+    val (padFrame, pad) = widthFrame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("0")))
+    padFrame.bind(ColumnExpr.Lpad(text, width, pad))
+
+  /** A day count is midnight: minute 0, null only when the day count is null. */
+  private def minuteZero(frame: SqlConvert.Frame, source: Int): (SqlConvert.Frame, Int) =
+    val (checked, isNull) = frame.bind(ColumnExpr.IsNull(source))
+    val (withZero, zero) = checked.bind(ColumnExpr.Lit(ColumnLiteral.Int32(0)))
+    withZero.bind(ColumnExpr.Case(isNull, None, Some(zero)))
+
+  private def widthOf(spec: Char): Int =
+    spec match
+      case 'Y' => 4
+      case 'j' => 3
+      case _ => 2
 
   private def integerKind(kind: ColumnKind): Boolean =
     kind == ColumnKind.Int32 || kind == ColumnKind.Int64
