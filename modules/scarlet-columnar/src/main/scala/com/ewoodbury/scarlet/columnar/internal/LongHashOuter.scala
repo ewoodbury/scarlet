@@ -29,7 +29,8 @@ private[scarlet] object LongHashOuter:
     if (total == 0) then LongBuild.empty
     else
       val estimate = LongHashJoin.retainedBuildBytes(total)
-      if (estimate > buildBudgetBytes) then HashOuterGen.refuseBuild("broadcast build table", total, estimate, buildBudgetBytes)
+      if (estimate > buildBudgetBytes) then
+        HashOuterGen.refuseBuild("broadcast build table", total, estimate, buildBudgetBytes)
       else
         val flat = copyBuild(checked, total)
         val table = LongBuild(flat)
@@ -292,7 +293,9 @@ private[scarlet] object LongHashOuter:
       HashOuterGen.requirePaired(keys.length, values.length, "build")
       (keys, values)
     }
-    val nullRows = HashOuterGen.nullRowCount(columns.map(column => (column._1.length, column._1.validity.words)))
+    val nullRows = HashOuterGen.nullRowCount(
+      columns.map(column => (column._1.length, column._1.validity.words)),
+    )
     HashOuterGen.requireRowCount("null build keys", nullRows)
     if (nullRows == 0L) then (sides, None)
     else

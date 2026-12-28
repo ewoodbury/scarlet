@@ -47,7 +47,13 @@ private[scarlet] object StringHashOuter:
             StringHashCount.dictionaryBytes(side.batch),
           )
       }.sum
-      if (estimate > buildBudgetBytes) then HashOuterGen.refuseBuild("string shuffle-hash", total, estimate, buildBudgetBytes)
+      if (estimate > buildBudgetBytes) then
+        HashOuterGen.refuseBuild(
+          "string shuffle-hash build piece",
+          total,
+          estimate,
+          buildBudgetBytes,
+        )
       else
         val flat = copyBuild(checked, total)
         val table = StringBuild(flat)
@@ -346,7 +352,9 @@ private[scarlet] object StringHashOuter:
     else
       val columns = sides.map(checkedSide)
       val nullRows =
-        HashOuterGen.nullRowCount(columns.map(side => (side.keys.length, side.keys.validity.words)))
+        HashOuterGen.nullRowCount(
+          columns.map(side => (side.keys.length, side.keys.validity.words)),
+        )
       HashOuterGen.requireRowCount("null build keys", nullRows)
       if (nullRows == 0L) then (sides, None)
       else
