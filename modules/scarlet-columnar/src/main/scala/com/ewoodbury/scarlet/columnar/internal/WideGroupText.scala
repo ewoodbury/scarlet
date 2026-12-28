@@ -153,7 +153,7 @@ private[scarlet] object WideGroupText:
           k = 0
           while k < width do
             read.textCols(k) = columns(k)
-            read.textIds(k) = DictCode.map(columns(k), 0)(intern.idOf)
+            read.textIds(k) = intern.idsOf(columns(k))
             k += 1
           rowSlots.feed(batch, ordinals) { row =>
             val known = found(at(row))
@@ -242,7 +242,7 @@ private[scarlet] object WideGroupText:
       while k < width do
         if text(k) then
           val column = textColumn(batch, keyOrds(k))
-          val ids = DictCode.map(column, 0)(intern.idOf)
+          val ids = intern.idsOf(column)
           read.textCols(k) = column
           read.textIds(k) = ids
           val codes = column.codes

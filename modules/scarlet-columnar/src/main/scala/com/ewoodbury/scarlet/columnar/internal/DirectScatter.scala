@@ -63,7 +63,7 @@ private[scarlet] object DirectScatter:
    */
   def destSelectedUtf8(selected: Selected, keyOrdinal: Int, parts: Int): (Array[Int], Array[Int]) =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(selected.batch, keyOrdinal), keyOrdinal)
-    val hashes = StringHash.hashDictionary(keys.dictionary)
+    val hashes = keys.hashes
     val codes = keys.codes
     destSelected(selected, keys.validity.words, parts)(row =>
       Math.floorMod(hashes(codes(row)), parts),
@@ -147,8 +147,8 @@ private[scarlet] object DirectScatter:
     val fills = Vector.tabulate(schema.size)(ordinal => fillOf(batches, layout, ordinal))
     val width = if totals.sum < SerialRows then 1 else parallelism
     val copies = fills.flatMap(fill => Vector.tabulate(fill.pieces)(piece => (fill, piece)))
-    val _ = MorselScheduler.map(copies, width) { case (_, (fill, piece)) => fill.copy(piece) }
-    MorselScheduler.map(Vector.range(0, parts), width) { (_, part) =>
+    val _ = MorselScheduler.mapSteps(copies, width) { case (_, (fill, piece)) => fill.copy(piece) }
+    MorselScheduler.mapSteps(Vector.range(0, parts), width) { (_, part) =>
       new ColumnBatch(schema, fills.map(_.column(part)), totals(part))
     }
 
@@ -420,10 +420,10 @@ private[scarlet] object DirectScatter:
       val validity = present.merge(part)
       // An empty part keeps the head dictionary, as the slice-then-concat `concat` of empty
       // slices did; non-empty parts keep only interned strings.
-      val dictionary = if shared || total == 0 then head else recode(part, validity)
-      DictUtf8Column.of(dictionary, outputs(part), validity, total)
+      if shared || total == 0 then columns(0).withCodes(outputs(part), validity, total)
+      else recode(part, validity).column(outputs(part), validity, total)
 
-    private def recode(part: Int, validity: Validity): Array[String] =
+    private def recode(part: Int, validity: Validity): DictUtf8Column.Words =
       val codes = outputs(part)
       val bits = validity.words
       val longest = columns.iterator.map(_.dictionary.length).max
@@ -436,6 +436,7 @@ private[scarlet] object DirectScatter:
           if b + 1 < layout.batches then layout.starts(b + 1)(part) else layout.totals(part)
         if (from < until) then
           val dictionary = columns(b).dictionary
+          val hashes = columns(b).hashesFor(until - from)
           java.util.Arrays.fill(remap, 0, dictionary.length, 0)
           var at = from
           while (at < until) {
@@ -443,7 +444,10 @@ private[scarlet] object DirectScatter:
               val code = codes(at)
               var mapped = remap(code)
               if (mapped == 0) then
-                mapped = words.intern(dictionary(code)) + 1
+                mapped = words.intern(
+                  dictionary(code),
+                  DictUtf8Column.hashAt(hashes, dictionary, code),
+                ) + 1
                 remap(code) = mapped
               codes(at) = mapped - 1
             else codes(at) = 0
@@ -451,7 +455,7 @@ private[scarlet] object DirectScatter:
           }
         b += 1
       }
-      words.toArray
+      words
 
   /** Variable-width bytes. One piece: the byte offsets of a batch depend on those before it. */
   private final class BinaryFill(layout: Layout, columns: Array[BinaryColumn]) extends Fill:

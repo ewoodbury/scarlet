@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.{Utf8Codes, WideInput}
+import com.ewoodbury.scarlet.core.internal.{DictHashes, Utf8Codes, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -539,6 +539,7 @@ private[parquet] final class Utf8Buffer(
   private val valuesRef = new Array[Array[String]](1)
   valuesRef(0) = new Array[String](math.max(16, initial))
   private val dictionaryStore = Array[Array[String]](Array.empty[String])
+  private val hashStore = Array(new DictHashes(Array.empty[String]))
   private val hasDictionary = Array(false)
   private val codedStore = Array(true)
   // Slot-aligned with the values while coded, and allocated by the first dictionary, so a PLAIN
@@ -599,6 +600,7 @@ private[parquet] final class Utf8Buffer(
   private def adopt(dictionary: Array[String]): Unit =
     if !hasDictionary(0) then
       dictionaryStore(0) = dictionary
+      hashStore(0) = new DictHashes(dictionary)
       hasDictionary(0) = true
       codeStore(0) = new Array[Int](capacity)
     else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
@@ -626,7 +628,7 @@ private[parquet] final class Utf8Buffer(
       codes: => Array[Int],
       dense: Boolean,
   ): WideInput =
-    val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0))) else None
+    val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0), hashStore(0))) else None
     if dense then WideInput.ownedCodedStrings(name, values, present, view, fullyPresent = true)
     else WideInput.ownedCodedStrings(name, values, present, view)
 

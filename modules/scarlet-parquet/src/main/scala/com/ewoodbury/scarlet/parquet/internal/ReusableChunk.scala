@@ -534,8 +534,8 @@ private[parquet] final class ReusableChunk(
     // Fast path for dictionary-encoded UTF-8: keep codes without expanding to String[].
     if field.kind == ColumnKind.Utf8 then
       dictionary match
-        case Some(Dictionary.Strings(dictVals))
-            if codes.length >= length && dictVals.length <= math.max(1024, selCount.toLong * 4) =>
+        case Some(found @ Dictionary.Strings(dictVals))
+            if codes.length >= length && Utf8Codes.indexes(dictVals.length, selCount) =>
           val outCodes =
             if dense then java.util.Arrays.copyOf(codes, selCount)
             else
@@ -551,7 +551,7 @@ private[parquet] final class ReusableChunk(
             field.name,
             ReusableChunk.emptyStrings(selCount),
             bits,
-            Some(Utf8Codes(outCodes, dictVals)),
+            Some(Utf8Codes(outCodes, dictVals, found.textHashes)),
             keptAll,
           )
         case _ => ()

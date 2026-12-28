@@ -34,111 +34,141 @@ private[scarlet] object WideGroupPair:
     table.absorb(batches, key, key2, ordinals)
     table.emit(picks)
 
+  /** The values of one key column. `present` is empty when no row is null. */
+  private def pairKey(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
+    WideGroup.columnAt(batch, ordinal) match
+      case column: Int64Column if Validity.livePresent(column.validity, batch.length) =>
+        new KeyLongs(column.values, Array.empty[String], Array.emptyBooleanArray)
+      case column =>
+        val read = readKeys(batch, ordinal, kind)
+        if Validity.livePresent(column.validity, batch.length) then
+          new KeyLongs(read.values, read.texts, Array.emptyBooleanArray)
+        else read
+
+  /**
+   * Groups are numbered as they are first seen, and every group array is indexed by that number.
+   * `index` is an open-addressed table of the number and the top half of the key's hash, so most
+   * probes read nothing else, and growing it moves no key and no measure.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class PairKeys(
       sides: Vector[Measures],
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
-    private var cap = 16
-    private var keys0 = new Array[Long](cap)
-    private var keys1 = new Array[Long](cap)
-    private var present0 = new Array[Boolean](cap)
-    private var present1 = new Array[Boolean](cap)
-    private var used = new Array[Boolean](cap)
+    private var index = new Array[Long](16)
+    private var groups = 16
+    private var keys0 = new Array[Long](groups)
+    private var keys1 = new Array[Long](groups)
+    // Bit 0 is a present first key and bit 1 a present second key.
+    private var flags = new Array[Byte](groups)
     private var size = 0
 
     def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, ordinals: Vector[Int]): Unit =
+      val rows = batches.foldLeft(0L)(_ + _.length)
+      reserve(math.min(rows, FirstGroups).toInt)
+      index = new Array[Long](slotsFor(groups))
+      var slots = Array.emptyIntArray
       batches.foreach { batch =>
-        val left = readKeys(batch, key, leftKind)
-        val right = readKeys(batch, key2, rightKind)
-        sides.lazyZip(ordinals).foreach { (side, ordinal) =>
-          side.take(batch, ordinal) { row =>
-            slotOf(
-              left.values(row),
-              right.values(row),
-              left.present(row),
-              right.present(row),
-            )
-          }
-        }
+        val left = pairKey(batch, key, leftKind)
+        val right = pairKey(batch, key2, rightKind)
+        if slots.length < batch.length then slots = new Array[Int](batch.length)
+        find(left, right, slots, batch.length)
+        val found = slots
+        sides.lazyZip(ordinals).foreach((side, ordinal) => side.take(batch, ordinal)(found(_)))
       }
+
+    private def find(left: KeyLongs, right: KeyLongs, slots: Array[Int], rows: Int): Unit =
+      val (values0, values1) = (left.values, right.values)
+      if left.present.isEmpty && right.present.isEmpty then
+        var row = 0
+        while row < rows do
+          slots(row) = slotOf(values0(row), values1(row), 3)
+          row += 1
+      else
+        var row = 0
+        while row < rows do
+          val first = if left.present.isEmpty || left.present(row) then 1 else 0
+          val second = if right.present.isEmpty || right.present(row) then 2 else 0
+          slots(row) = slotOf(values0(row), values1(row), first | second)
+          row += 1
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val rows = size
-      val out0 = new Array[Long](rows)
-      val out1 = new Array[Long](rows)
-      val presentOut0 = new Array[Boolean](rows)
-      val presentOut1 = new Array[Boolean](rows)
-      val slots = new Array[Int](rows)
-      var cursor = 0
-      var index = 0
-      while (index < cap) {
-        if (used(index)) then
-          out0(cursor) = keys0(index)
-          out1(cursor) = keys1(index)
-          presentOut0(cursor) = present0(index)
-          presentOut1(cursor) = present1(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
-      }
       val none = Array.empty[String]
-      val keys = Vector(
-        keyColumn(leftKind, out0, none, rows, present = presentOut0),
-        keyColumn(rightKind, out1, none, rows, present = presentOut1),
+      def column(kind: ColumnKind, values: Array[Long], bit: Int): Column =
+        val present = new Array[Boolean](size)
+        var row = 0
+        while row < size do
+          present(row) = (flags(row) & bit) != 0
+          row += 1
+        keyColumn(kind, Arrays.copyOf(values, size), none, size, present = present)
+      WideGroup.laidPrefix(
+        Vector(column(leftKind, keys0, 1), column(rightKind, keys1, 2)),
+        sides,
+        size,
+        picks,
       )
-      WideGroup.laid(keys, sides, slots, picks)
 
-    private def slotOf(left: Long, right: Long, leftPresent: Boolean, rightPresent: Boolean): Int =
-      if ((size + 1) * 10 > cap * 7) then grow()
-      place(left, right, leftPresent, rightPresent)
-
-    private def place(left: Long, right: Long, leftPresent: Boolean, rightPresent: Boolean): Int =
-      var index = mix(left, right) & (cap - 1)
-      while (
-        used(index) && (keys0(index) != left || keys1(index) != right ||
-          present0(index) != leftPresent || present1(index) != rightPresent)
-      ) {
-        index = (index + 1) & (cap - 1)
-      }
-      if (!used(index)) then
-        used(index) = true
-        keys0(index) = left
-        keys1(index) = right
-        present0(index) = leftPresent
-        present1(index) = rightPresent
+    private def slotOf(left: Long, right: Long, present: Int): Int =
+      val hash = mix(left, right)
+      val mask = index.length - 1
+      var at = hash.toInt & mask
+      var entry = index(at)
+      while entry != 0L && !(((entry ^ hash) & TagBits) == 0L &&
+          same((entry & GroupBits).toInt - 1, left, right, present))
+      do
+        at = (at + 1) & mask
+        entry = index(at)
+      if entry != 0L then (entry & GroupBits).toInt - 1
+      else
+        val group = size
+        if group == groups then reserve(group + 1)
         size += 1
-      index
+        keys0(group) = left
+        keys1(group) = right
+        flags(group) = present.toByte
+        index(at) = (hash & TagBits) | size.toLong
+        if size * 2 > index.length then growIndex()
+        group
 
-    private def grow(): Unit =
-      val oldCap = cap
-      val old0 = keys0
-      val old1 = keys1
-      val oldPresent0 = present0
-      val oldPresent1 = present1
-      val oldUsed = used
-      val mapping = new Array[Int](oldCap)
-      Arrays.fill(mapping, -1)
-      cap *= 2
-      keys0 = new Array[Long](cap)
-      keys1 = new Array[Long](cap)
-      present0 = new Array[Boolean](cap)
-      present1 = new Array[Boolean](cap)
-      used = new Array[Boolean](cap)
-      size = 0
-      var row = 0
-      while (row < oldCap) {
-        if (oldUsed(row)) then
-          mapping(row) = place(old0(row), old1(row), oldPresent0(row), oldPresent1(row))
-        row += 1
-      }
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+    private def same(group: Int, left: Long, right: Long, present: Int): Boolean =
+      keys0(group) == left && keys1(group) == right && flags(group) == present
 
-    private def mix(left: Long, right: Long): Int =
+    /** Room for `wanted` groups, at least doubling. */
+    private def reserve(wanted: Int): Unit =
+      if wanted > groups then
+        groups = math.max(wanted, Math.multiplyExact(groups, 2))
+        keys0 = Arrays.copyOf(keys0, groups)
+        keys1 = Arrays.copyOf(keys1, groups)
+        flags = Arrays.copyOf(flags, groups)
+      sides.foreach(_.resizeTo(groups))
+
+    private def growIndex(): Unit =
+      index = new Array[Long](Math.multiplyExact(index.length, 4))
+      val mask = index.length - 1
+      var group = 0
+      while group < size do
+        val hash = mix(keys0(group), keys1(group))
+        var at = hash.toInt & mask
+        while index(at) != 0L do at = (at + 1) & mask
+        index(at) = (hash & TagBits) | (group + 1).toLong
+        group += 1
+
+    /** The low half picks the slot and the high half is the tag. */
+    private def mix(left: Long, right: Long): Long =
       val mixed = (left * 0x9e3779b97f4a7c15L) ^ (right * 0xbf58476d1ce4e5b9L)
-      val folded = mixed ^ (mixed >>> 32)
-      folded.toInt
+      val folded = (mixed ^ (mixed >>> 32)) * 0x94d049bb133111ebL
+      folded ^ (folded >>> 29)
+
+  private val TagBits = 0xffffffff00000000L
+  private val GroupBits = 0xffffffffL
+
+  /** The most groups given room before any row is read. */
+  private val FirstGroups = 1L << 14
+
+  /** A power of two that keeps `groups` groups under half full. */
+  private def slotsFor(groups: Int): Int =
+    Integer.highestOneBit(math.max(groups, 16) * 2 - 1) << 1
 
   /**
    * One key column of a batch: longs (msb for a uuid), seconds (lsb for a uuid), strings for a
