@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules, DictHashes}
+import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules, DictHashes, Utf8Codes}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is
@@ -295,7 +295,18 @@ private[scarlet] final class DictUtf8Column private (
     new DictUtf8Column(dictionary, codes, validity, length, hashStore)
 
   /** Returns the dictionary code for `value`, or `-1` when this batch does not contain it. */
-  private[columnar] def codeOf(value: String): Int = dictionary.indexOf(value)
+  private[columnar] def codeOf(value: String): Int = hashStore.codeOf(value)
+
+  /**
+   * The same rows over a dictionary no longer than `count`. Work done once per entry then costs no
+   * more than work done once per row, however many entries these rows leave unused.
+   */
+  private[columnar] def fitted(count: Int): DictUtf8Column =
+    if dictionary.length <= math.max(count, 1) then this
+    else
+      val present = Array.tabulate(length)(validity.isValid)
+      val live = if codes.length == length then codes else Arrays.copyOf(codes, length)
+      DictCode.recode(new Utf8Codes(live, dictionary, hashStore), present, length, false)
 
 private[scarlet] object DictUtf8Column:
 

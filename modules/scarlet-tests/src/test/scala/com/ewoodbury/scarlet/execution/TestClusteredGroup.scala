@@ -9,7 +9,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.columnar.internal.KeyRanges
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  Int64Column,
+  KeyRanges,
+  LogicalType,
+  Validity,
+}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
@@ -86,6 +92,22 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val (found, expected, _) =
       both(i => (if i < 90000 then i else i % 90000) / 7L, _ => true, 270000, 30000, sql)
     found shouldBe expected
+  }
+
+  it should "not be chosen when the rows start over within the file" in {
+    // Each 30,000 rows run through every key, as users do within each day of a log.
+    val keys = (i: Int) => (i % 30000) / 7L
+    val (found, expected, clustered) = both(keys, _ => true, 300000, 100000, sql)
+    clustered shouldBe 0
+    found shouldBe expected
+    val sample = Vector.tabulate(4) { piece =>
+      val rows = Array.tabulate(4096)(row => keys(piece * 4096 + row))
+      val column = Int64Column.of(rows, Validity.allValid(rows.length), rows.length)
+      new ColumnBatch(Vector(LogicalType.Int64), Vector(column), rows.length)
+    }
+    ClusteredGroup.key(sample, Vector(0)) shouldBe Some(0)
+    ClusteredGroup.follows(sample, 0, 16384L, 30000 / 7.0, 300000L) shouldBe false
+    ClusteredGroup.follows(sample, 0, 16384L, 300000 / 7.0, 300000L) shouldBe true
   }
 
   it should "merge one key that spans whole row groups" in {

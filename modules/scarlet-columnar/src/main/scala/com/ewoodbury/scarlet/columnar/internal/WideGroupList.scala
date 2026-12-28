@@ -284,6 +284,7 @@ private[scarlet] object WideGroupList:
       feed(sides, sources, batch, slots)
     }
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def absorbText(
       batches: Seq[ColumnBatch],
       key: Int,
@@ -291,14 +292,18 @@ private[scarlet] object WideGroupList:
       sides: Array[Measures],
       sources: Array[Int],
   ): Unit =
+    var last = Array.empty[String]
+    var mapped = Array.emptyIntArray
     batches.foreach { batch =>
       val column = WideGroupText.textColumn(batch, key)
       val dictionary = column.dictionary
       val codes = column.codes
       val words = column.validity.words
       val rows = batch.length
-      val mapped = new Array[Int](dictionary.length)
-      Arrays.fill(mapped, -1)
+      if !(last eq dictionary) then
+        last = dictionary
+        mapped = new Array[Int](dictionary.length)
+        Arrays.fill(mapped, -1)
       val slots = new Array[Int](rows)
       @tailrec
       def note(row: Int): Unit =
@@ -337,7 +342,7 @@ private[scarlet] object WideGroupList:
     @tailrec
     def take(index: Int): Unit =
       if index < sides.length then
-        sides(index).take(batch, sources(index))(slots(_))
+        sides(index).takeFound(batch, sources(index), slots)
         take(index + 1)
     take(0)
 
@@ -836,6 +841,8 @@ private[scarlet] object WideGroupList:
     private val emptyInts = new Array[Int](0)
     private val emptyLongs = new Array[Long](0)
     private val emptyText = new Array[String](0)
+    private val lastDict = Array.fill(width)(emptyText)
+    private val lastIds = Array.fill(width)(emptyInts)
 
     def absorb(batch: ColumnBatch): Unit =
       val prepared = prepare(batch)
@@ -966,8 +973,12 @@ private[scarlet] object WideGroupList:
           codes(key) = emptyInts
         else
           val text = WideGroupText.textColumn(batch, ordinals(key))
-          // The id of each code this batch has used, zero for the rest.
-          ints(key) = new Array[Int](text.dictionary.length)
+          // The id of each code used so far, zero for the rest. Ids never change, so batches over
+          // one dictionary share them.
+          if !(lastDict(key) eq text.dictionary) then
+            lastDict(key) = text.dictionary
+            lastIds(key) = new Array[Int](text.dictionary.length)
+          ints(key) = lastIds(key)
           longs(key) = emptyLongs
           dict(key) = text.dictionary
           codes(key) = text.codes

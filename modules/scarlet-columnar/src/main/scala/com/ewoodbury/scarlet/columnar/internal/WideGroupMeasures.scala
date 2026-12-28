@@ -114,8 +114,28 @@ private[columnar] final class Measures(
     textMin = Array.empty[String]
     textMax = Array.empty[String]
 
+  // No decimal sum is further from zero than this. Negative when another path has added since.
+  private var sumBound = 0L
+
+  /** [[take]] for slots already found, so no key table grows while the rows are read. */
+  def takeFound(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
+    val onlySum = decimal && sumWanted && !wantMin && !wantMax && !countOnly
+    WideGroup.columnAt(batch, ordinal) match
+      case column: DecimalColumn
+          if onlySum && Validity.livePresent(column.validity, batch.length) =>
+        val rows = batch.length
+        val held = if (sumBound >= 0L) then sumBound else DecimalGroup.magnitude(longSums, cap)
+        val next = DecimalGroup.reach(held, DecimalGroup.magnitude(column.values, rows), rows)
+        if (next < 0L) then take(batch, ordinal)(found(_))
+        else
+          DecimalGroup.addAll(column.values, found, rows, counts, seen, longSums)
+          if (keepPresent) then DecimalGroup.countAll(found, rows, presents)
+          sumBound = next
+      case _ => take(batch, ordinal)(found(_))
+
   /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
   inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
+    sumBound = -1L
     if (countOnly) then
       var row = 0
       while (row < batch.length) {
@@ -362,6 +382,7 @@ private[columnar] final class Measures(
           if (keepInt) then
             if (high.toInt > intMax(into)) then intMax(into) = high.toInt
           else if (high > longMax(into)) then longMax(into) = high
+      sumBound = -1L
       if (sumWanted) then longSums(into) = checkedAdd(longSums(into), other.longSums(from))
 
   def noteInt(slot: Int, value: Int): Unit =

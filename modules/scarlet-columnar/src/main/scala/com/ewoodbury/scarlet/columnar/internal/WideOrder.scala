@@ -173,10 +173,11 @@ private[scarlet] object WideOrder:
       case texts: DictUtf8Column => texts
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
-    val dictionary = column.dictionary
+    val fitted = column.fitted(batch.length)
+    val dictionary = fitted.dictionary
     val order = DictCode.rank(dictionary)
-    val codes = column.codes
-    val words = column.validity.words
+    val codes = fitted.codes
+    val words = fitted.validity.words
     val rows = batch.length
     val size = dictionary.length
     val heap = new RowHeap(count, (left, right) => left < right)

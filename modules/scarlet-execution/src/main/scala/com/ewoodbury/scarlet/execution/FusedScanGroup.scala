@@ -46,6 +46,9 @@ private[execution] object FusedScanGroup:
   /** Maximum total partial rows on a worker to trigger an intermediate collapse. */
   private val MaxCollapseRows = 16384
 
+  /** Rows of the file in one chunk a worker is handed, before any filter. */
+  private val ChunkRows = 4096L
+
   private val ModeUndecided = 0
   private val ModeLocal = 1
   private val ModeDirect = 2
@@ -129,7 +132,35 @@ private[execution] object FusedScanGroup:
           val mode = new AtomicInteger(if keys.isEmpty then ModeLocal else ModeUndecided)
           val modeLock = new Object
 
-          def decideMode(sampleBatches: Vector[ColumnBatch], sampleRows: Int): Int =
+          /* Rows can follow a key for a while and then start over, as users do within each day of
+           * a */
+          // log. The footer tells that apart from a key the whole file is ordered by.
+          def followsFile(sampleBatches: Vector[ColumnBatch], positions: Vector[Long]): Boolean =
+            // The filters may have dropped most rows of these chunks, and whole chunks between.
+            val read = positions
+              .groupMap(_ >>> 32)(_ & 0xffffffffL)
+              .valuesIterator
+              .map { chunks =>
+                val first = chunks.foldLeft(Long.MaxValue)(math.min(_, _))
+                (chunks.foldLeft(first)(math.max(_, _)) - first + 1L) * ChunkRows
+              }
+              .sum
+            ClusteredGroup.key(sampleBatches, keys).exists { at =>
+              val whole = for
+                field <- postFields.lift(at)
+                (low, high) <- sp.footerRange(schema.indexWhere(_.name == field.name))
+                rows <- sp.footerRows
+              yield (high - low + 1.0, rows)
+              whole.exists((span, rows) =>
+                ClusteredGroup.follows(sampleBatches, at, read, span, rows),
+              )
+            }
+
+          def decideMode(
+              sampleBatches: Vector[ColumnBatch],
+              sampleRows: Int,
+              positions: Vector[Long],
+          ): Int =
             val current = mode.get()
             if current != ModeUndecided then current
             else
@@ -139,7 +170,7 @@ private[execution] object FusedScanGroup:
                 else
                   val chosen =
                     if LocalGroup.shrinks(sampleBatches, keys, sampleRows, par) then ModeLocal
-                    else if ClusteredGroup.key(sampleBatches, keys).isDefined then ModeClustered
+                    else if followsFile(sampleBatches, positions) then ModeClustered
                     else ModeDirect
                   mode.set(chosen)
                   chosen
@@ -219,7 +250,8 @@ private[execution] object FusedScanGroup:
                   else
                     var currentMode = mode.get()
                     if currentMode == ModeUndecided && pendingRows >= SampleRows then
-                      currentMode = decideMode(pending.toVector, pendingRows)
+                      currentMode =
+                        decideMode(pending.toVector, pendingRows, pendingPositions.toVector)
                     if (currentMode == ModeLocal || currentMode == ModeClustered) &&
                       pendingRows >= FlushRows
                     then flushPending()

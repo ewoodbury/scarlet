@@ -111,7 +111,7 @@ private[sql] object SqlConvert:
     parsed.synchronized {
       explaining.withValue(explainOnly) {
         SqlShared.cache.withValue(
-          Option.when(!explainOnly)(new SqlShared.Cache(SqlShared.renderingOf(parsed))),
+          Option.when(!explainOnly)(new SqlShared.Cache(SqlMentions.of(parsed))),
         ) {
           parsed match
             case plain: PlainSelect => convert(plain, tables, explainOnly)
