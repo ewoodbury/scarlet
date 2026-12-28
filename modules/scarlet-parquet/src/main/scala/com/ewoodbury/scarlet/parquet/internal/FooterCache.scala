@@ -28,11 +28,25 @@ private[parquet] object FooterCache:
   )(parse: Array[Byte] => ParquetMeta.FileMeta): ParquetMeta.FileMeta =
     if bytes.length > MaxBytes then parse(bytes)
     else
-      val hash = java.util.Arrays.hashCode(bytes)
-      val slot = (hash ^ (hash >>> 16)) & (Slots - 1)
+      val slot = slotOf(bytes)
       Option(slots.get(slot)).flatMap(held => Option(held.get())) match
         case Some(entry) if java.util.Arrays.equals(entry.bytes, bytes) => entry.meta
         case _ =>
           val meta = parse(bytes)
           slots.set(slot, new SoftReference(new Entry(bytes, meta)))
           meta
+
+  /**
+   * A slot from the length and a sample of the bytes. The whole footer is compared afterwards, so
+   * two footers that share a slot only take turns in it.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def slotOf(bytes: Array[Byte]): Int =
+    val step = math.max(1, bytes.length / 256)
+    var hash = bytes.length
+    var at = 0
+    while at < bytes.length do
+      hash = hash * 31 + bytes(at)
+      at += step
+    val mixed = hash * 0x9e3779b1
+    (mixed ^ (mixed >>> 16)) & (Slots - 1)

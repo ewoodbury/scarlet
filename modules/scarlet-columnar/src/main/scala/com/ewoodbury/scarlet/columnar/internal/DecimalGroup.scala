@@ -114,6 +114,36 @@ private[columnar] object DecimalGroup:
       row += 1
     }
 
+  /** [[addAll]] for an int column. */
+  def addInts(
+      values: Array[Int],
+      slots: Array[Int],
+      rows: Int,
+      counts: Array[Long],
+      seen: Array[Boolean],
+      sums: Array[Long],
+  ): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        seen(slot) = true
+        sums(slot) += values(row)
+      row += 1
+    }
+
+  /** [[addAll]] for values that are all zero. */
+  def noteAll(slots: Array[Int], rows: Int, counts: Array[Long], seen: Array[Boolean]): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        seen(slot) = true
+      row += 1
+    }
+
   def countAll(slots: Array[Int], rows: Int, counts: Array[Long]): Unit =
     var row = 0
     while (row < rows) {

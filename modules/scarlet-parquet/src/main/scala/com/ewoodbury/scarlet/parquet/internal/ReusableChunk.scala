@@ -185,22 +185,14 @@ private[parquet] final class ReusableChunk(
     (field.kind, dict) match
       case (ColumnKind.Int32 | ColumnKind.Date, Dictionary.Ints(values, _)) =>
         val out = ensureInts()
-        var i = 0
-        while i < count do
-          val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at)).toInt
-          else out(at) = 0
-          i += 1
+        if chunkAllPresent then pickInts(values, srcCodes, out, dstOffset, dstOffset + count)
+        else pickPresentInts(values, srcCodes, out, dstOffset, dstOffset + count)
       case (ColumnKind.Int64 | ColumnKind.Decimal(_, _), Dictionary.Ints(values, valid)) =>
-        val out = ensureLongs()
         if dstOffset == 0 then decimalValidated = valid
         else decimalValidated = decimalValidated && valid
-        var i = 0
-        while i < count do
-          val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
-          else out(at) = 0L
-          i += 1
+        val out = ensureLongs()
+        if chunkAllPresent then pickLongs(values, srcCodes, out, dstOffset, dstOffset + count)
+        else pickPresentLongs(values, srcCodes, out, dstOffset, dstOffset + count)
       case (ColumnKind.Timestamp, Dictionary.Ints(values, _)) =>
         val out = ensureLongs()
         val millis = leaf.timestampMillis
@@ -278,6 +270,55 @@ private[parquet] final class ReusableChunk(
         throw new IllegalArgumentException(
           s"column '${field.name}': unsupported dictionary kind for ${field.kind}",
         )
+
+  // Short methods, so that each compiles early in a first run.
+  private def pickInts(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Int],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = values(codes(at)).toInt
+      at += 1
+
+  private def pickPresentInts(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Int],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = if present(at) then values(codes(at)).toInt else 0
+      at += 1
+
+  private def pickLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Long],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = values(codes(at))
+      at += 1
+
+  private def pickPresentLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Long],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = if present(at) then values(codes(at)) else 0L
+      at += 1
 
   private def scaleMillis(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
