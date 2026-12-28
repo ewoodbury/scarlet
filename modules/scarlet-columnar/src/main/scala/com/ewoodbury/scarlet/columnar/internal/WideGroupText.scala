@@ -245,34 +245,64 @@ private[scarlet] object WideGroupText:
           val ids = intern.idsOf(column)
           read.textCols(k) = column
           read.textIds(k) = ids
-          val codes = column.codes
-          val words = column.validity.words
-          var row = 0
-          while row < rows do
-            val one =
-              if !Validity.isSet(words, row) then ColumnHash.mixLong(0L)
-              else intern.hashOf(ids(codes(row)))
-            rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
-            row += 1
+          hashTexts(column, ids, k, rowHash)
         else
           val side = WideGroupPair.readKeys(batch, keyOrds(k), kindAt(k))
           read.values(k) = side.values
           read.seconds(k) = side.seconds
           read.binaries(k) = side.binaries
           read.present(k) = side.present
-          var row = 0
-          while row < rows do
-            val one =
-              if !side.present(row) then ColumnHash.mixLong(0L)
-              else if binary(k) then ColumnHash.mixLong(side.binaries(row).hashCode.toLong)
-              else if uuid(k) then mixUuid(side.values(row), side.seconds(row))
-              else ColumnHash.mixLong(side.values(row))
-            rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
-            row += 1
+          if binary(k) || uuid(k) then hashWide(side, k, rowHash)
+          else hashNumbers(side, k, rowHash)
         k += 1
+      findMixed(batch, read, rowHash, ordinals)
+
+    private def findMixed(
+        batch: ColumnBatch,
+        read: BatchKeys,
+        rowHash: Array[Int],
+        ordinals: Vector[Int],
+    ): Unit =
       rowSlots.feed(batch, ordinals) { row =>
         slotOfMixed(read, row, rowHash(row))
       }
+
+    // One loop to a method. The first query to reach a loop inside a larger method waits for all
+    // of that method to compile.
+    private def hashTexts(
+        column: DictUtf8Column,
+        ids: Array[Int],
+        k: Int,
+        rowHash: Array[Int],
+    ): Unit =
+      val codes = column.codes
+      val words = column.validity.words
+      val none = ColumnHash.mixLong(0L)
+      var row = 0
+      while row < rowHash.length do
+        val one = if Validity.isSet(words, row) then intern.hashOf(ids(codes(row))) else none
+        rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
+        row += 1
+
+    private def hashNumbers(side: WideGroupPair.KeyLongs, k: Int, rowHash: Array[Int]): Unit =
+      val values = side.values
+      val present = side.present
+      val none = ColumnHash.mixLong(0L)
+      var row = 0
+      while row < rowHash.length do
+        val one = if present(row) then ColumnHash.mixLong(values(row)) else none
+        rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
+        row += 1
+
+    private def hashWide(side: WideGroupPair.KeyLongs, k: Int, rowHash: Array[Int]): Unit =
+      var row = 0
+      while row < rowHash.length do
+        val one =
+          if !side.present(row) then ColumnHash.mixLong(0L)
+          else if binary(k) then ColumnHash.mixLong(side.binaries(row).hashCode.toLong)
+          else mixUuid(side.values(row), side.seconds(row))
+        rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
+        row += 1
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val slots = new Array[Int](size)
