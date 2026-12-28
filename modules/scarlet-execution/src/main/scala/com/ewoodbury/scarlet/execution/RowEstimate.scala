@@ -1,14 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnExpr,
-  ColumnLiteral,
-  CompareOp,
-  Expr,
-  StreamedPartitions,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * What the planner believes about one column. `distinct` is an upper bound on the distinct values
