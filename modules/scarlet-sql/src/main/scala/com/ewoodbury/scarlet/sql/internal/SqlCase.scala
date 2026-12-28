@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * runs. The arms are one kind. A null condition is not true, so that arm is skipped and a later
  * arm or the ELSE runs. A null arm yields null when that arm is chosen. An int arm beside a
  * decimal arm takes that scale, at a precision that holds every int32. An int arm is not widened
- * to long. A missing ELSE is rejected.
+ * to long. A missing ELSE yields NULL when no arm matches.
  */
 private[sql] object SqlCase:
 
@@ -32,8 +32,6 @@ private[sql] object SqlCase:
     val switch = searched.getSwitchExpression
     val clauses = searched.getWhenClauses
     if clauses == null || clauses.isEmpty then SqlConvert.unsupported(searched)
-    val otherwise = searched.getElseExpression
-    if otherwise == null then SqlConvert.unsupported(searched)
     val parsed = clauses.asScala.toVector.map { clause =>
       if clause == null then SqlConvert.unsupported(searched)
       val whenExpr = clause.getWhenExpression
@@ -44,7 +42,9 @@ private[sql] object SqlCase:
     val (conditioned, arms) =
       if switch == null then searchedArms(searched, parsed, frame)
       else simpleArms(switch, parsed, frame)
-    val (withElse, elseArm) = arm(otherwise, conditioned)
+    val (withElse, elseArm) = Option(searched.getElseExpression).fold((conditioned, None)) {
+      otherwise => arm(otherwise, conditioned)
+    }
     val (aligned, alignedArms, elseAt) = alignAll(searched, withElse, arms, elseArm)
     nest(searched, aligned, alignedArms, elseAt)
 
