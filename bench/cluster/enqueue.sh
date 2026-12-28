@@ -7,6 +7,8 @@ BASE=${1:?base sha}
 HEAD=${2:?head sha}
 PART=${3:-all}
 QUERY=${4:-}
+# Results print an empty list as query=all, so accept that spelling.
+if [ "$QUERY" = all ]; then QUERY=""; fi
 MODE=${5:-full}
 ID=${6:-${BENCH_ID:-}}
 QUEUE_DIR=${QUEUE_DIR:-/data/opencode-state/scarlet-bench-queue/pending}
