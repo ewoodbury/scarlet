@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.io.internal
 
-import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.internal.WideInput
@@ -22,25 +21,39 @@ private[io] trait ColumnBuilder:
   def input: WideInput
 
 // The builders grow by doubling while the parse appends; see the file scaladoc for why.
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+@SuppressWarnings(
+  Array("org.wartremover.warts.MutableDataStructures", "org.wartremover.warts.Var"),
+)
+private[io] final class Growable[A: ClassTag]:
+  private var array = new Array[A](16)
+  private var size = 0
+
+  def count: Int = size
+  def reset(): Unit = size = 0
+  def append(value: A): Unit =
+    if size == array.length then array = Array.copyOf(array, array.length * 2)
+    array(size) = value
+    size += 1
+  def exact: Array[A] = if array.length == size then array else Array.copyOf(array, size)
+
 private[io] abstract class ValueBuilder[A: ClassTag](
     val field: ColumnField,
     absent: A,
 ) extends ColumnBuilder:
-  private val values = ArrayBuffer.empty[A]
-  private val present = ArrayBuffer.empty[Boolean]
+  private val values = Growable[A]()
+  private val present = Growable[Boolean]()
 
-  final def rows: Int = present.size
+  final def rows: Int = values.count
   final def reset(): Unit =
-    values.clear()
-    present.clear()
+    values.reset()
+    present.reset()
   final def addAbsent(): Unit =
-    values += absent
-    present += false
+    values.append(absent)
+    present.append(false)
   final def add(value: A): Unit =
-    values += value
-    present += true
-  final def input: WideInput = build(field.name, values.toArray, present.toArray)
+    values.append(value)
+    present.append(true)
+  final def input: WideInput = build(field.name, values.exact, present.exact)
 
   protected def build(name: String, values: Array[A], present: Array[Boolean]): WideInput
 
@@ -99,27 +112,25 @@ private[io] final class DecimalBuilder(
   protected def build(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.nullableDecimals(name, precision, scale, values, present)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[io] final class UuidBuilder(val field: ColumnField) extends ColumnBuilder:
-  private val msbs = ArrayBuffer.empty[Long]
-  private val lssbs = ArrayBuffer.empty[Long]
-  private val present = ArrayBuffer.empty[Boolean]
+  private val msbs = Growable[Long]()
+  private val lssbs = Growable[Long]()
+  private val present = Growable[Boolean]()
 
-  def rows: Int = present.size
+  def rows: Int = msbs.count
   def reset(): Unit =
-    msbs.clear()
-    lssbs.clear()
-    present.clear()
-  def addAbsent(): Unit =
-    msbs += 0L
-    lssbs += 0L
-    present += false
-  def add(msb: Long, lsb: Long): Unit =
-    msbs += msb
-    lssbs += lsb
-    present += true
+    msbs.reset()
+    lssbs.reset()
+    present.reset()
+  def addAbsent(): Unit = append(0L, 0L, false)
+  def add(msb: Long, lsb: Long): Unit = append(msb, lsb, true)
   def input: WideInput =
-    WideInput.nullableUuids(field.name, msbs.toArray, lssbs.toArray, present.toArray)
+    WideInput.nullableUuids(field.name, msbs.exact, lssbs.exact, present.exact)
+
+  private def append(msb: Long, lsb: Long, flag: Boolean): Unit =
+    msbs.append(msb)
+    lssbs.append(lsb)
+    present.append(flag)
 
 /**
  * The validated read plan: one builder and converter per projected column, in schema order, with a
