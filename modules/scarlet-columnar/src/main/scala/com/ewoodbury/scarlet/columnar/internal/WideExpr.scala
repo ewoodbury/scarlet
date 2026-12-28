@@ -150,6 +150,10 @@ private[scarlet] object WideExpr:
         WideDate.makeDate(at(batch, year), at(batch, month), at(batch, day), length)
       case ColumnExpr.LastDay(input) =>
         WideDate.lastDay(at(batch, input), length)
+      case ColumnExpr.MicrosOf(input) =>
+        WideDate.epochMicros(at(batch, input), length)
+      case ColumnExpr.ToTimestamp(input) =>
+        WideDate.epochTimestamp(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>
