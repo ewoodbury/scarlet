@@ -570,9 +570,13 @@ private[columnar] final class Measures(
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax
-        DictUtf8Column.fromNullable(
-          Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(row))),
-        )
+        val out = new Array[String](rows)
+        var row = 0
+        while (row < rows) {
+          if (validity.isValid(row)) then out(row) = source(row)
+          row += 1
+        }
+        DictUtf8Column.fromIterable(out)
 
   private def presentColumn(slots: Array[Int]): Column =
     // Bound to a local first: a loop expanded in argument position leaves a non-empty operand
@@ -616,6 +620,10 @@ private[columnar] final class Measures(
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax
-        DictUtf8Column.fromNullable(
-          Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(slots(row)))),
-        )
+        val out = new Array[String](rows)
+        var row = 0
+        while (row < rows) {
+          if (validity.isValid(row)) then out(row) = source(slots(row))
+          row += 1
+        }
+        DictUtf8Column.fromIterable(out)

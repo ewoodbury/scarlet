@@ -345,11 +345,10 @@ private[execution] object CountSumByGroup:
       ColumnField("count", ColumnKind.Int64),
       ColumnField("sum", ColumnKind.Int64),
     )
-    val split =
-      if merged.length == 0 then Vector.empty[ColumnBatch]
-      else ColumnGroup.splitByKey(Vector(trimmed), out, 0, width, workers)
-    ColumnGroup.padded(
-      split,
+    GroupPublish.publish(
+      trimmed,
+      out,
       width,
+      workers,
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums,
     )

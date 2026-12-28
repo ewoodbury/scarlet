@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import java.util.Locale
 
 import scala.annotation.tailrec
+import scala.reflect.ClassTag
 
 import net.sf.jsqlparser.statement.Statement
 import net.sf.jsqlparser.statement.select.Select
@@ -143,20 +144,213 @@ private[sql] object SqlShared:
   /**
    * Executes `rows` once and caches it as column arrays. When the plan lowers to the column
    * executor, the batches become `WideInput`s directly, with no `Cell` round trip; any other shape
-   * falls back to collecting rows and rebuilding through `WideInput.ofCells`.
+   * falls back to filling one preallocated primitive array per column in a single pass over the
+   * collected rows, so no per-column `Vector` of boxed `Cell`s is built during the rebuild.
    */
   private[sql] def materialize(rows: Dataset[Row]): Dataset[Row] =
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
       .map(inputs => DatasetPlans.ofColumns(inputs, 1))
       .getOrElse {
-        val collected = rows.collect().toVector
+        val collected = rows.collect()
         val fields = SqlConvert.fieldsOf(rows)
-        val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-          WideInput.ofCells(
-            field,
-            collected.map(row => row.cells.lift(ordinal).getOrElse(Cell.Null)),
-          )
-        }
-        DatasetPlans.ofColumns(inputs, 1)
+        val columns = fields.map(field => ColumnAcc.of(field, collected.size)).toArray
+        @tailrec
+        def fillRows(iterator: Iterator[Row], row: Int): Unit =
+          if iterator.hasNext then
+            val current = iterator.next()
+            @tailrec
+            def fill(ordinal: Int): Unit =
+              if ordinal < columns.length then
+                columns(ordinal).add(current.cells.lift(ordinal).getOrElse(Cell.Null), row)
+                fill(ordinal + 1)
+            fill(0)
+            fillRows(iterator, row + 1)
+        fillRows(collected.iterator, 0)
+        DatasetPlans.ofColumns(
+          columns.zip(fields).map { (column, field) => column.build(field) }.toVector,
+          1,
+        )
       }
+
+  /** One fallback column under construction: primitive values plus a presence flag per row. */
+  private sealed trait ColumnAcc:
+    def add(cell: Cell, row: Int): Unit
+    def build(field: ColumnField): WideInput
+
+  private final class PrimitiveAcc[A](
+      field: ColumnField,
+      length: Int,
+      empty: A,
+      read: Cell => Option[A],
+      buildWith: (Array[A], Array[Boolean]) => WideInput,
+  )(using ClassTag[A])
+      extends ColumnAcc:
+    private val values: Array[A] = new Array[A](length)
+    private val present: Array[Boolean] = new Array[Boolean](length)
+    def add(cell: Cell, row: Int): Unit =
+      read(cell) match
+        case Some(value) =>
+          present(row) = true
+          values(row) = value
+        case None =>
+          cell match
+            case Cell.Null =>
+              present(row) = false
+              values(row) = empty
+            case other =>
+              throw new IllegalArgumentException(
+                s"${field.name} is $other, expected ${field.kind}",
+              )
+    def build(field: ColumnField): WideInput = buildWith(values, present)
+
+  private final class UuidAcc(field: ColumnField, length: Int) extends ColumnAcc:
+    private val msbs: Array[Long] = new Array[Long](length)
+    private val lssbs: Array[Long] = new Array[Long](length)
+    private val present: Array[Boolean] = new Array[Boolean](length)
+    def add(cell: Cell, row: Int): Unit =
+      cell match
+        case Cell.Uuid(msb, lsb) =>
+          present(row) = true
+          msbs(row) = msb
+          lssbs(row) = lsb
+        case Cell.Null =>
+          present(row) = false
+          msbs(row) = 0L
+          lssbs(row) = 0L
+        case other =>
+          throw new IllegalArgumentException(s"${field.name} is $other, expected ${field.kind}")
+    def build(field: ColumnField): WideInput =
+      WideInput.nullableUuids(field.name, msbs, lssbs, present)
+
+  private object ColumnAcc:
+    def of(field: ColumnField, length: Int): ColumnAcc =
+      if field.kind == ColumnKind.Uuid then new UuidAcc(field, length)
+      else primitive(field, length)
+
+    private def primitive(field: ColumnField, length: Int): ColumnAcc =
+      field.kind match
+        case ColumnKind.Int32 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0,
+            cell =>
+              cell match
+                case Cell.Int32(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableInts(field.name, values, present),
+          )
+        case ColumnKind.Int64 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Int64(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableLongs(field.name, values, present),
+          )
+        case ColumnKind.Float64 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0.0,
+            cell =>
+              cell match
+                case Cell.Float64(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableDoubles(field.name, values, present),
+          )
+        case ColumnKind.Float32 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0.0f,
+            cell =>
+              cell match
+                case Cell.Float32(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableFloats(field.name, values, present),
+          )
+        case ColumnKind.Bool =>
+          new PrimitiveAcc(
+            field,
+            length,
+            false,
+            cell =>
+              cell match
+                case Cell.Bool(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableBools(field.name, values, present),
+          )
+        case ColumnKind.Utf8 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            "",
+            cell =>
+              cell match
+                case Cell.Utf8(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableStrings(field.name, values, present),
+          )
+        case ColumnKind.Decimal(precision, scale) =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Decimal(_, _, value) => Some(value);
+                case _ => None,
+            (values, present) =>
+              WideInput.nullableDecimals(field.name, precision, scale, values, present),
+          )
+        case ColumnKind.Date =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0,
+            cell =>
+              cell match
+                case Cell.Date(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableDates(field.name, values, present),
+          )
+        case ColumnKind.Timestamp =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Timestamp(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableTimestamps(field.name, values, present),
+          )
+        case ColumnKind.Time =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Time(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableTimes(field.name, values, present),
+          )
+        case ColumnKind.Binary =>
+          new PrimitiveAcc(
+            field,
+            length,
+            BinaryBytes.empty,
+            cell =>
+              cell match
+                case Cell.Binary(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableBinaries(field.name, values, present),
+          )
+        case other =>
+          throw new IllegalArgumentException(s"${field.name} kind $other is not supported")
