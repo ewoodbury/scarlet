@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
  *
  * A null separator is null. Null values are skipped. When every value is null the result is the
  * empty string. An empty value is kept and still takes a separator. A lone value is that string,
- * or empty if it is null, unless the separator is null. An int, long, decimal, or bool value is
- * cast to text as a varchar cast does; a float, date, timestamp, or time value names the kind. A
- * non-string separator names the kind. A call with no value is unsupported.
+ * or empty if it is null, unless the separator is null. An int, long, decimal, bool, float, date,
+ * timestamp, or time value is cast to text as a varchar cast does. A non-string separator names
+ * the kind. A call with no value is unsupported, as DuckDB refuses it.
  */
 private[sql] object SqlConcatWs:
 
@@ -39,8 +39,8 @@ private[sql] object SqlConcatWs:
       case _ => SqlConvert.unsupported(function)
 
   /**
-   * A `concat_ws` value: text stays text, an int, long, decimal, or bool is cast to text as a
-   * varchar cast does, and anything else is refused naming the kind.
+   * A `concat_ws` value: text stays text, an int, long, decimal, bool, float, date, timestamp, or
+   * time is cast to text as a varchar cast does, and anything else is refused naming the kind.
    */
   private def asText(
       expr: Expression,
@@ -49,6 +49,8 @@ private[sql] object SqlConcatWs:
     val (placed, ordinal) = SqlString.sideText(expr, frame)
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Utf8 => (placed, ordinal)
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Bool =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Bool |
+          ColumnKind.Float32 | ColumnKind.Float64 | ColumnKind.Date | ColumnKind.Timestamp |
+          ColumnKind.Time =>
         placed.bind(ColumnExpr.Cast(ordinal, ColumnKind.Utf8))
       case other => throw ScarletFailure.unsupported(s"concat_ws of $other is not supported")
