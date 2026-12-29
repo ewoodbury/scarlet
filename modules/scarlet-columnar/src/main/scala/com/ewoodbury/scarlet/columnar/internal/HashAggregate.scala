@@ -377,11 +377,15 @@ private[scarlet] object HashAggregate:
 
   private val SumOnly = Int32Aggs(sum = true, count = false, min = false, max = false)
 
-  /** Smallest power of two `HashAggregateScans.GroupTable` accepts. The worker table grows from here. */
+  /**
+   * Smallest power of two `HashAggregateScans.GroupTable` accepts. The worker table grows from
+   * here.
+   */
   private[columnar] val SumTableStart: Int = 16
 
   private final class SumWorker:
-    val table: HashAggregateScans.GroupTable = new HashAggregateScans.GroupTable(SumTableStart, SumOnly)
+    val table: HashAggregateScans.GroupTable =
+      new HashAggregateScans.GroupTable(SumTableStart, SumOnly)
     val slot: PairSlot = new PairSlot
     val dense: DenseSum.Accumulator = new DenseSum.Accumulator
 
@@ -531,7 +535,8 @@ private[scarlet] object HashAggregate:
       else
         val table = new HashAggregateScans.GroupTable(capacity, aggs)
         if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
-          if (filtered) then HashAggregateScans.scanMeasureDenseFiltered(table, keys, values, keep, map)
+          if (filtered) then
+            HashAggregateScans.scanMeasureDenseFiltered(table, keys, values, keep, map)
           else HashAggregateScans.scanMeasureDense(table, keys, values)
         else HashAggregateScans.scanMeasureSparse(table, keys, values, filtered, keep, map)
         table.compact()

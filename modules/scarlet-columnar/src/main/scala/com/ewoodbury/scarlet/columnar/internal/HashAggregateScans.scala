@@ -20,7 +20,11 @@ private[scarlet] object HashAggregateScans:
   ): Unit =
     table.addPresentSums(keys.values, values.values, keys.length, remember)
 
-  private[scarlet] def scanSumLongSparse(table: GroupTable, keys: Int32Column, values: Int64Column): Unit =
+  private[scarlet] def scanSumLongSparse(
+      table: GroupTable,
+      keys: Int32Column,
+      values: Int64Column,
+  ): Unit =
     val keyValues = keys.values
     val keyWords = keys.validity.words
     val valueValues = values.values
@@ -34,7 +38,11 @@ private[scarlet] object HashAggregateScans:
       row += 1
     }
 
-  private[scarlet] def scanMeasureDense(table: GroupTable, keys: Int32Column, values: Int32Column): Unit =
+  private[scarlet] def scanMeasureDense(
+      table: GroupTable,
+      keys: Int32Column,
+      values: Int32Column,
+  ): Unit =
     val keyValues = keys.values
     val valueValues = values.values
     val rows = keys.length
@@ -375,4 +383,3 @@ private[scarlet] object HashAggregateScans:
         slots = Arrays.copyOf(slots, grown)
       slots(occupied) = slot
       occupied += 1
-
