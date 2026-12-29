@@ -243,7 +243,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       "delete from items" -> "DELETE is not supported",
       "select cast(id as varchar(3)) from items" -> "CAST is not supported",
       "select count(*) from items limit 1" -> "LIMIT is not supported",
-      "select sum(distinct id) from items" -> "that function is not supported",
+      "select sum(distinct id) from items" -> "sum(distinct) is not supported",
       "select id from (select id from items)" -> "a parenthesized query is not supported",
     )
     samples.foreach { (sql, expected) =>
