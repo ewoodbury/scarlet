@@ -57,19 +57,16 @@ private[scarlet] final class MemoryAccount(
    * limit or of the pool, which is left for what cannot be written out.
    */
   def tryReserve(bytes: Long): Boolean =
-    val next = saturatingAdd(usedBytes, bytes)
-    val tight = saturatingAdd(spillable.get(), bytes) > budgetBytes ||
-      limitOf().exists(limit => next > limit - limit / 4L) ||
-      drawing.synchronized(pool.exists { shared =>
-        val capacity = shared.capacity
-        next > granted && shared.usedBytes + (next - granted) > capacity - capacity / 4L
-      })
-    !tight && {
+    fitsSpillable(bytes) && {
       try
         reserveSpillable(bytes)
         true
       catch case _: MemoryLimitExceededException => false
     }
+
+  /** Whether [[tryReserve]] would take `bytes` now. */
+  def fitsSpillable(bytes: Long): Boolean =
+    saturatingAdd(spillable.get(), bytes) <= budgetBytes && bytes <= free - limit / 4L
 
   /** Reserves `bytes` that count as spillable, past the spill budget too. */
   def reserveSpillable(bytes: Long): Unit =
@@ -122,6 +119,16 @@ private[scarlet] final class MemoryAccount(
   def attach(shared: MemoryPool, inside: Boolean, check: () => Unit): Unit =
     if inside then shared.join() else shared.enter(check)
     drawing.synchronized { pool = Some(shared) }
+
+  def limit: Long =
+    val pooled = drawing.synchronized(pool.fold(Long.MaxValue)(_.capacity))
+    math.min(limitOf().getOrElse(Long.MaxValue), pooled)
+
+  def free: Long =
+    val pooled = drawing.synchronized {
+      pool.fold(Long.MaxValue)(shared => shared.capacity - shared.usedBytes + granted - usedBytes)
+    }
+    math.min(limitOf().fold(Long.MaxValue)(_ - usedBytes), pooled)
 
   private def redraw(added: Long): Unit =
     try draw(used.get())

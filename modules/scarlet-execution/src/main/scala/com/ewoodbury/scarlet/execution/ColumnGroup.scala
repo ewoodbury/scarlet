@@ -59,10 +59,7 @@ private[execution] object ColumnGroup:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val merge = LocalGroup.mergeOf(keys.size, measures)
     val built = LocalGroup.Partials(partials, outFields, merge)
-    def merged(bucket: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) =
-      ColumnSpill.group(bucket, outFields, merge.keys, merge.measures, query) {
-        built.finish(bucket)
-      }
+    def merged(bucket: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) = built.finish(bucket)
     if partials.iterator.map(_.length).sum <= FewRows then
       val (doneFields, batch) = merged(partials)
       splitDone(partials, merge.keys, doneFields, batch, query)

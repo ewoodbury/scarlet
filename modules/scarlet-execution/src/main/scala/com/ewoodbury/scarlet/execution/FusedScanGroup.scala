@@ -612,8 +612,13 @@ private[execution] object FusedScanGroup:
 
           workerResult.map { finished =>
             val finalMode = mode.get()
-            if spill.used then
-              if finalMode == ModeDirect then
+            // The split and the tables that finish it take about as much again as the rows.
+            def large = spills && {
+              val left = finished.iterator.flatMap(own => own._2.iterator ++ own._3.iterator)
+              !query.memory.fitsSpillable(3L * HeldBytes.of(left))
+            }
+            if spill.used || large then
+              if finalMode == ModeDirect || finalMode == ModeUndecided then
                 finished.foreach(own => spill.addRaw(own._3, keys)(foldRaw))
               else finished.foreach(own => spill.add(own._2))
               // The end of the query closes it when something fails before this.

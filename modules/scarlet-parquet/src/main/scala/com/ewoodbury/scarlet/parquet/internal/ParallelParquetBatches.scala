@@ -54,6 +54,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val dones = new AtomicInteger(0)
   private val exhausted = new AtomicBoolean(false)
   private val window = 2 * workers
+  private val room = new AtomicReference[Option[ScanRoom]](None)
+
+  private def running: Int = room.get().fold(workers)(_.workers)
 
   def hasNext: Boolean =
     if exhausted.get() then false
@@ -94,7 +97,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           Step.Skipped
     else if closedFlag.get() then Step.Closed
     else
-      val finished = dones.get() >= workers
+      val finished = dones.get() >= running
       failure.get() match
         case Some((failedAt, error)) if expected >= failedAt || finished => Step.Fail(error)
         case _ =>
@@ -122,7 +125,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   /** Called with [[lock]] held: whether [[decide]] would not wait. */
   private def settled(): Boolean =
     val expected = nextExpected.get()
-    arrived.containsKey(expected) || closedFlag.get() || dones.get() >= workers ||
+    arrived.containsKey(expected) || closedFlag.get() || dones.get() >= running ||
     failure.get().exists((failedAt, _) => expected >= failedAt)
 
   def next(): Vector[WideInput] =
@@ -162,10 +165,15 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       // QueryOptions.current is not bound.
       limit.set(QueryOptions.current.memoryLimitBytes)
       val probe = new RandomAccessFile(path.toFile, "r")
-      try groupCount.set(ParquetMeta.readFooter(probe).rowGroups.size)
+      try
+        val meta = ParquetMeta.readFooter(probe)
+        val leaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
+        val columns = ParquetGroupDecode.readColumns(schema, indices, predicate, leaf)
+        room.set(Some(ScanRoom.of(meta, columns, workers)))
+        groupCount.set(meta.rowGroups.size)
       finally probe.close()
       val snapshot = WorkerLocals.snapshot()
-      threads.set((0 until workers).toVector.map { worker =>
+      threads.set((0 until running).toVector.map { worker =>
         val thread = new Thread(
           () => WorkerLocals.using(snapshot)(runWorker()),
           s"scarlet-parquet-decode-$worker",
@@ -207,7 +215,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   @tailrec
   private def decodeLoop(reader: ParquetFileReader): Unit =
-    if !stopping.get() then
+    if !stopping.get() && room.get().forall(_.stays()) then
       val group = nextClaim.getAndIncrement()
       if group < groupCount.get() && awaitWindow(group) then
         decodeOne(reader, group)

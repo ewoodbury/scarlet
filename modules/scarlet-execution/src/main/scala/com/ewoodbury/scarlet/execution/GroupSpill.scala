@@ -61,15 +61,22 @@ private[execution] final class GroupSpill(
   def finish(): Vector[ColumnBatch] =
     synchronized(rows.zip(store)).fold(Vector.empty[ColumnBatch]) { (rows, store) =>
       val results = new Results
-      val par = math.max(query.conf.threadPoolSize, 1)
       try
+        val files = publish(rows.parts)
         query
-          .mapMorsels(publish(rows.parts), par) { (_, file) =>
+          .mapMorsels(files, together(files)) { (_, file) =>
             finishPart(store, file, rows.folded, 0, results)
           }
           .flatten
       finally results.close()
     }
+
+  /** How many parts to read at once: as many as fit, so that they need not be split again. */
+  private def together(files: Vector[SpillFile]): Int =
+    val memory = query.memory
+    val room = math.min(memory.free - memory.limit / 4L, memory.budgetBytes)
+    val each = GroupSpill.FileGrowth * files.iterator.map(_.size).foldLeft(1L)(math.max)
+    math.max(math.min(room / each, query.conf.threadPoolSize.toLong), 1L).toInt
 
   private def publish(parts: SpillParts): Vector[SpillFile] =
     SpillPublish.using("group") {
@@ -111,10 +118,8 @@ private[execution] final class GroupSpill(
 
     def add(batch: ColumnBatch): Unit =
       hold(batch)
-      if rows >= math.max(GroupSpill.MergeRows, 2 * merged) then mergeHeld()
-      if !fits(bytes.total) then
-        mergeHeld()
-        if !fits(bytes.total) then writeHeld()
+      if rows >= math.max(GroupSpill.MergeRows, 2 * merged) || !fits(bytes.total) then
+        if fits(merging) then mergeHeld() else writeHeld()
 
     private def hold(batch: ColumnBatch): Unit =
       held += batch
@@ -127,12 +132,20 @@ private[execution] final class GroupSpill(
       rows = 0
       merged = 0
 
+    /** What the rows, the table that merges them and the groups it gives take together. */
+    private def merging: Long =
+      val columns = held.headOption.fold(0)(_.columns.size)
+      if held.sizeIs <= 1 then bytes.total
+      else 2L * bytes.total + GroupSpill.tableBytes(rows, columns)
+
+    /** Call this once [[merging]] fits. */
     private def mergeHeld(): Unit =
       if held.sizeIs > 1 then
         val one = merge(held.toVector)
         clear()
         hold(one)
       merged = rows
+      reserved.set(bytes.total)
 
     /**
      * Reserves `want`. False when it does not fit and the part can still be split. A small part is
@@ -157,8 +170,7 @@ private[execution] final class GroupSpill(
 
     /** All groups of the part, or the files it was split into. */
     def finish(): Either[ColumnBatch, Vector[SpillFile]] =
-      // The table that merges them takes about as much as the groups themselves.
-      if split.isEmpty && !fits(2L * bytes.total) then writeHeld()
+      if split.isEmpty && !fits(merging) then writeHeld()
       split match
         case None =>
           mergeHeld()
@@ -195,3 +207,14 @@ private[execution] object GroupSpill:
 
   /** Partial groups that one merge takes at least. */
   private val MergeRows = 65536
+
+  /** What merging a part takes for each byte of its file, roughly. */
+  private val FileGrowth = 6L
+
+  /**
+   * A hash table of `rows` groups. It is at most 70% full and its size is a power of two. A slot
+   * takes a value and a mark for each key and measure.
+   */
+  private def tableBytes(rows: Int, columns: Int): Long =
+    val slots = java.lang.Long.highestOneBit(math.max(rows * 10L / 7L, 16L)) * 2L
+    slots * 9L * columns

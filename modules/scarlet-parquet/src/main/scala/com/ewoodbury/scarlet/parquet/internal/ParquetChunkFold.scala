@@ -37,20 +37,25 @@ private[parquet] object ParquetChunkFold:
   ): Vector[S] =
     val indices = ParquetReaderInternal.projected(schema, projection)
     val bloomLeaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
-    val groupCount =
+    val (groupCount, meta) =
       val probe = new RandomAccessFile(path.toFile, "r")
       try
         val meta = ParquetMeta.readFooter(probe)
         ParquetReaderInternal.validate(meta.leaves, schema)
-        meta.rowGroups.size
+        (meta.rowGroups.size, meta)
       finally probe.close()
 
     if groupCount == 0 then Vector.empty[S]
     else
-      val workerCount = math.min(
-        math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
-        groupCount,
+      val room = ScanRoom.of(
+        meta,
+        ParquetGroupDecode.readColumns(schema, indices, predicate, bloomLeaf),
+        math.min(
+          math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
+          groupCount,
+        ),
       )
+      val workerCount = room.workers
       val nextClaim = new AtomicInteger(0)
       val stopping = new AtomicBoolean(false)
       val failure = new AtomicReference[Option[Throwable]](None)
@@ -90,7 +95,9 @@ private[parquet] object ParquetChunkFold:
             ): Unit =
               if !stopping.get() then gather.add(columns, sel, selCount, group, chunk)
 
-          var group = nextClaim.getAndIncrement()
+          def claim(): Int = if room.stays() then nextClaim.getAndIncrement() else groupCount
+
+          var group = claim()
           while group < groupCount && !stopping.get() do
             CancellationToken.checkCurrent()
             if ParquetGroupDecode.kept(reader, group, schema, predicate) then
@@ -106,7 +113,7 @@ private[parquet] object ParquetChunkFold:
                 compares,
               )
             if !stopping.get() then gather.flush()
-            group = nextClaim.getAndIncrement()
+            group = claim()
           results(slot) = state.asInstanceOf[AnyRef]
         catch
           case error: Throwable =>

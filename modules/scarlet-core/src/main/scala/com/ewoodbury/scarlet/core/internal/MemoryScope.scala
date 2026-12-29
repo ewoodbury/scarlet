@@ -11,6 +11,12 @@ private[scarlet] trait MemoryScope:
 
   def release(bytes: Long): Long
 
+  /** The most the query may hold, or `Long.MaxValue` when nothing limits it. */
+  def limit: Long
+
+  /** What the query may still reserve before a limit refuses it. */
+  def free: Long
+
 private[scarlet] object MemoryScope:
   private val scoped = new ThreadLocal[Option[MemoryScope]]:
     override def initialValue(): Option[MemoryScope] = None
