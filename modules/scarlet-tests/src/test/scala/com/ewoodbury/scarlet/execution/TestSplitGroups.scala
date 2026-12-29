@@ -72,7 +72,9 @@ class TestSplitGroups
     try
       files.foreach { (name, options) =>
         val path = dir.resolve(s"$name.parquet")
-        connection.createStatement().execute(s"COPY ($select) TO '$path' (FORMAT PARQUET, $options)")
+        connection
+          .createStatement()
+          .execute(s"COPY ($select) TO '$path' (FORMAT PARQUET, $options)")
       }
       // Pages of 20000 rows, which do not end where a piece does.
       val whole = Dataset.fromSource(ParquetReader.source(dir.resolve("one group.parquet"), fields))
@@ -144,7 +146,15 @@ class TestSplitGroups
     Vector(row, s"w${row % 37}", row % 7 == 0, row % 3 == 0, math.sqrt(row.toDouble), row % 2 == 0)
 
   private def shape(cells: Vector[Cell]): Vector[Any] = cells match
-    case Vector(Cell.Int32(id), Cell.Utf8(word), _, gap, note, Cell.Float64(part), Cell.Bool(flag)) =>
+    case Vector(
+          Cell.Int32(id),
+          Cell.Utf8(word),
+          _,
+          gap,
+          note,
+          Cell.Float64(part),
+          Cell.Bool(flag),
+        ) =>
       Vector(id, word, gap == Cell.Null, note == Cell.Null, part, flag)
     case other => fail(s"unexpected $other")
 
@@ -161,9 +171,10 @@ class TestSplitGroups
     val like = TablePredicate.Compare("line", TableCompareOp.Like, Cell.Utf8("%needle%"))
     val word = TablePredicate.Compare("word", TableCompareOp.Eq, Cell.Utf8("w5"))
     val late = TablePredicate.Compare("id", TableCompareOp.Ge, Cell.Int32(81920))
+    val both = TablePredicate.And(word, like)
     for
       name <- names
-      predicate <- Vector(None, Some(like), Some(word), Some(late), Some(TablePredicate.And(word, like)))
+      predicate <- Vector(None, Some(like), Some(word), Some(late), Some(both))
     do
       withClue(s"$name $predicate") {
         val one = fold(name, all, predicate, 1)

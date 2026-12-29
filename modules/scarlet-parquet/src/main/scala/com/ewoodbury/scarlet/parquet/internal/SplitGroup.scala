@@ -91,7 +91,7 @@ private[parquet] final class SplitGroup(val group: Int, rows: Int, val pieces: I
     page.close()
 
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[parquet] object SplitGroup:
+private[scarlet] object SplitGroup:
 
   /** One page, which other pages do not wait for while it is opened. */
   private final class Shared(val from: Long, val until: Long):
@@ -123,7 +123,7 @@ private[parquet] object SplitGroup:
    * How many pieces each row group is read in. Only the file and the columns decide it, never the
    * number of workers, so that the batches of a query are the same with any number of them.
    */
-  def piecesOf(meta: ParquetMeta.FileMeta, columns: Vector[Int]): Vector[Int] =
+  private[parquet] def piecesOf(meta: ParquetMeta.FileMeta, columns: Vector[Int]): Vector[Int] =
     val sizes = meta.rowGroups.map(group =>
       columns.flatMap(group.chunks.lift(_)).map(_.totalUncompressedSize).sum,
     )
