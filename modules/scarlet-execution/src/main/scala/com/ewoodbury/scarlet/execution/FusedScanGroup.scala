@@ -78,19 +78,68 @@ private[execution] object FusedScanGroup:
     fusedRuns.set(0)
     directExchangeRuns.set(0)
 
+  /** Groups the scan's rows. Groups that the filters in `having` drop may be left out. */
   def foldGroupList(
       scan: PhysicalOp.Scan,
       steps: Vector[Executor.Step],
       keys: Vector[Int],
       measures: Vector[Measure],
+      having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    val cut = cutFor(scan, steps, keys ++ measures.map(_.source))
-    cut match
+    countingKeys(scan, steps, keys, measures) match
+      case Some((counted, fields)) =>
+        foldCut(scan, steps, keys, counted, having, query).map(_.map { part =>
+          Partition(WideColumnExchange.slicesOf(part).map(_.copy(fields = fields)))
+        })
+      case None => foldCut(scan, steps, keys, measures, having, query)
+
+  /**
+   * The measures with each count of a column that is never null turned into a count of a key that
+   * is never null, and the fields the group gives. The two counts are equal, and the column does
+   * not have to be read or moved. None when there is nothing to turn.
+   */
+  private def countingKeys(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[(Vector[Measure], Vector[ColumnField])] =
+    scan.partitions match
+      case sp: TableScanStream.ScanPartitions =>
+        def full(at: Int): Boolean =
+          ScanCut.source(steps, sp.schema.size, at).exists(sp.neverNull)
+        val counts = measures.exists {
+          case Measure.Present(at) => !keys.contains(at)
+          case _ => false
+        }
+        for
+          key <- if counts then keys.find(full) else None
+          counted = measures.map {
+            case Measure.Present(at) if !keys.contains(at) && full(at) => Measure.Present(key)
+            case other => other
+          }
+          if counted != measures
+          fields = ChunkPipe.of(sp.schema).narrow(steps).fields
+          before <- GroupShape.output(fields, keys, measures)
+          after <- GroupShape.output(fields, keys, counted)
+          if before.map(_.kind) == after.map(_.kind)
+        yield (counted, before)
+      case _ => None
+
+  private def foldCut(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      having: Vector[Executor.Step],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    cutFor(scan, steps, keys ++ measures.map(_.source)) match
       case Some(ScanCut(fields, moved, at)) =>
-        foldGroupList(scan, fields, moved, keys.map(at), measures.map(_.moved(at)), query)
+        foldGroupList(scan, fields, moved, keys.map(at), measures.map(_.moved(at)), having, query)
       case None =>
-        schemaOf(scan).flatMap(foldGroupList(scan, _, steps, keys, measures, query))
+        schemaOf(scan).flatMap(foldGroupList(scan, _, steps, keys, measures, having, query))
 
   private def schemaOf(scan: PhysicalOp.Scan): Option[Vector[ColumnField]] =
     scan.partitions match
@@ -105,7 +154,7 @@ private[execution] object FusedScanGroup:
   ): Option[ScanCut] =
     scan.partitions match
       case sp: TableScanStream.ScanPartitions =>
-        ScanCut.of(sp.schema, sp.projection, steps).filter(cut => used.forall(cut.at(_) >= 0))
+        ScanCut.of(sp.schema, sp.projection, steps, used)
       case _ => None
 
   private def foldGroupList(
@@ -114,9 +163,10 @@ private[execution] object FusedScanGroup:
       steps: Vector[Executor.Step],
       keys: Vector[Int],
       measures: Vector[Measure],
+      having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    foldPiped(scan, ChunkPipe.of(schema).narrow(steps), keys, measures, query)
+    foldPiped(scan, ChunkPipe.of(schema).narrow(steps), keys, measures, having, query)
 
   /** Groups what `pipe` makes of the scan's rows. */
   def foldPiped(
@@ -124,9 +174,10 @@ private[execution] object FusedScanGroup:
       pipe: ChunkPipe,
       keys: Vector[Int],
       measures: Vector[Measure],
+      having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    runFused(scan, pipe, keys, _ => measures, query) { (batches, fields) =>
+    runFused(scan, pipe, keys, _ => measures, having, query) { (batches, fields) =>
       val ungrouped =
         if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
       ungrouped
@@ -141,6 +192,7 @@ private[execution] object FusedScanGroup:
       measure: Int,
       key2: Option[Int],
       textMin: Option[Int],
+      having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     val cut = cutFor(scan, steps, Vector(key, measure) ++ key2 ++ textMin)
@@ -154,11 +206,12 @@ private[execution] object FusedScanGroup:
           at(measure),
           key2.map(at),
           textMin.map(at),
+          having,
           query,
         )
       case None =>
         schemaOf(scan).flatMap(
-          foldClassicGroup(scan, _, steps, key, measure, key2, textMin, query),
+          foldClassicGroup(scan, _, steps, key, measure, key2, textMin, having, query),
         )
 
   private def foldClassicGroup(
@@ -169,6 +222,7 @@ private[execution] object FusedScanGroup:
       measure: Int,
       key2: Option[Int],
       textMin: Option[Int],
+      having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     foldPipedClassic(
@@ -178,6 +232,7 @@ private[execution] object FusedScanGroup:
       measure,
       key2,
       textMin,
+      having,
       query,
     )
 
@@ -189,12 +244,13 @@ private[execution] object FusedScanGroup:
       measure: Int,
       key2: Option[Int],
       textMin: Option[Int],
+      having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     val keys = Vector(key) ++ key2.toVector
     def measuresOf(fields: Vector[ColumnField]): Vector[Measure] =
       ColumnSpill.classicMeasures(fields, measure, None, textMin)
-    runFused(scan, pipe, keys, measuresOf, query) { (batches, fields) =>
+    runFused(scan, pipe, keys, measuresOf, having, query) { (batches, fields) =>
       WideGroup.aggregate(batches, fields, key, measure, key2, None, textMin)
     }
 
@@ -203,6 +259,7 @@ private[execution] object FusedScanGroup:
       pipe: ChunkPipe,
       keys: Vector[Int],
       measuresOf: Vector[ColumnField] => Vector[Measure],
+      having: Vector[Executor.Step],
       query: QueryContext,
   )(
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
@@ -496,6 +553,7 @@ private[execution] object FusedScanGroup:
           val workerResult =
             try
               sp.foldChunks(
+                aligned.names,
                 par,
                 () => {
                   val acc = new WorkerAcc
@@ -552,7 +610,7 @@ private[execution] object FusedScanGroup:
                 )
                 val clustered =
                   if finalMode == ModeClustered then
-                    ClusteredGroup.finish(allPartials, f, keys.size, measures, query)
+                    ClusteredGroup.finish(allPartials, f, keys.size, measures, having, query)
                   else None
                 clustered match
                   case Some(done) =>

@@ -18,14 +18,27 @@ private[scarlet] object KeyRanges:
   final class Shared private[KeyRanges] (lows: Array[Long], highs: Array[Long]):
     def isEmpty: Boolean = lows.length == 0
 
-    def contains(key: Long): Boolean =
+    def contains(key: Long): Boolean = holds(firstTo(key), key)
+
+    /** The first range that does not end before `key`, or how many there are. */
+    private[KeyRanges] def firstTo(key: Long): Int =
       var from = 0
       var until = lows.length
       while from < until do
         val middle = (from + until) >>> 1
         if highs(middle) < key then from = middle + 1
         else until = middle
-      from < lows.length && lows(from) <= key
+      from
+
+    private[KeyRanges] def holds(at: Int, key: Long): Boolean = at < lows.length && lows(at) <= key
+
+    /** The least key of range `at`, or of the gap before it. */
+    private[KeyRanges] def lowOf(at: Int, inside: Boolean): Long =
+      if inside then lows(at) else if at == 0 then Long.MinValue else highs(at - 1) + 1L
+
+    /** The greatest key of range `at`, or of the gap before it. */
+    private[KeyRanges] def highOf(at: Int, inside: Boolean): Long =
+      if inside then highs(at) else if at == lows.length then Long.MaxValue else lows(at) - 1L
 
   /** Whether `column` has a kind these ranges read. */
   def covers(column: Column): Boolean = column match
@@ -113,40 +126,62 @@ private[scarlet] object KeyRanges:
 
   /** Rows whose key is in one batch only, then rows whose key is absent or shared. */
   def split(batch: ColumnBatch, key: Int, shared: Shared): (ColumnBatch, ColumnBatch) =
+    (alone(batch, key, shared), common(batch, key, shared))
+
+  /** The rows whose key is in one batch only. */
+  def alone(batch: ColumnBatch, key: Int, shared: Shared): ColumnBatch =
+    rowsOf(batch, key, shared, wanted = false)
+
+  /** The rows whose key is absent or shared. */
+  def common(batch: ColumnBatch, key: Int, shared: Shared): ColumnBatch =
+    rowsOf(batch, key, shared, wanted = true)
+
+  /** The rows of which it is `wanted` that the key is absent or shared. */
+  private def rowsOf(
+      batch: ColumnBatch,
+      key: Int,
+      shared: Shared,
+      wanted: Boolean,
+  ): ColumnBatch =
     val rows = batch.length
-    val alone = new Array[Int](rows)
-    val common = new Array[Int](rows)
-    var aloneCount = 0
-    var commonCount = 0
-    def place(row: Int, present: Boolean, value: Long): Unit =
-      if present && !shared.contains(value) then
-        alone(aloneCount) = row
-        aloneCount += 1
-      else
-        common(commonCount) = row
-        commonCount += 1
     batch.columns.lift(key) match
       case Some(ints: Int32Column) =>
-        var row = 0
-        while row < rows do
-          place(row, Validity.isSet(ints.validity.words, row), ints.values(row).toLong)
-          row += 1
+        kept(batch, ints.validity.words, shared, wanted)(row => ints.values(row).toLong)
       case Some(days: DateColumn) =>
-        var row = 0
-        while row < rows do
-          place(row, Validity.isSet(days.validity.words, row), days.values(row).toLong)
-          row += 1
+        kept(batch, days.validity.words, shared, wanted)(row => days.values(row).toLong)
       case Some(longs: Int64Column) =>
-        var row = 0
-        while row < rows do
-          place(row, Validity.isSet(longs.validity.words, row), longs.values(row))
-          row += 1
-      case _ =>
-        var row = 0
-        while row < rows do
-          place(row, present = false, 0L)
-          row += 1
-    (taken(batch, alone, aloneCount), taken(batch, common, commonCount))
+        kept(batch, longs.validity.words, shared, wanted)(row => longs.values(row))
+      case _ => if wanted then batch else taken(batch, new Array[Int](rows), 0)
+
+  private inline def kept(
+      batch: ColumnBatch,
+      words: Array[Long],
+      shared: Shared,
+      wanted: Boolean,
+  )(inline keyAt: Int => Long): ColumnBatch =
+    val rows = batch.length
+    val out = new Array[Int](rows)
+    var count = 0
+    // The keys around the last one that have its answer. Rows near each other have near keys.
+    var low = 0L
+    var high = -1L
+    var inside = false
+    var row = 0
+    while row < rows do
+      val held =
+        if !Validity.isSet(words, row) then true
+        else
+          val value = keyAt(row)
+          if value < low || value > high then
+            val at = shared.firstTo(value)
+            inside = shared.holds(at, value)
+            low = shared.lowOf(at, inside)
+            high = shared.highOf(at, inside)
+          inside
+      out(count) = row
+      count += (if held == wanted then 1 else 0)
+      row += 1
+    taken(batch, out, count)
 
   private def taken(batch: ColumnBatch, rows: Array[Int], count: Int): ColumnBatch =
     if count == batch.length then batch
