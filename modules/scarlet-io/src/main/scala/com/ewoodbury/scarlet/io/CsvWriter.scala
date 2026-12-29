@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.io
 
+import scala.annotation.nowarn
+
 import java.io.{BufferedWriter, OutputStream}
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
 
@@ -24,6 +26,7 @@ import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOu
  */
 object CsvWriter:
 
+  @nowarn("id=E235") // Must clean up the temp file even on OOM before rethrowing.
   def write(
       collection: Dataset[Row],
       path: Path,
