@@ -120,6 +120,7 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
       directory: Path,
       budget: Long,
       maxBytes: Long = 1L << 30,
+      maxFiles: Int = 1024,
       options: QueryOptions = QueryOptions.default,
   ): QueryContext =
     QueryContext.of(
@@ -129,6 +130,7 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
         spillDirectory = directory.toString,
         spillFanIn = fan,
         spillMaxBytes = maxBytes,
+        spillMaxFiles = maxFiles,
         columnarBatchSize = 300,
       ),
       ScarletRuntime.get,
@@ -252,6 +254,14 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
     merged(directory, Vector(input(10L, 1000)))
   }
 
+  "many runs" should "stay far below the cap on files" in inDirectory { directory =>
+    val batches = input(30L, 9000)
+    val keys = Vector(SortKey(1, true))
+    val context = query(directory, 1L, maxFiles = 16)
+    cells(spilled(batches, keys, context)) shouldBe cells(Vector(WideOrder.sort(batches, keys)))
+    files(context) should be > 36L
+  }
+
   "runs of many lengths" should "merge in passes" in inDirectory { directory =>
     merged(directory, Vector(1, 900, 3, 3, 1200, 299, 300, 301, 1, 40).map(n => input(n + 11L, n)))
   }
@@ -262,8 +272,8 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
     SpillStore.withSpill(directory) { store =>
       val schema = runs.flatten.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector)
       val sort =
-        new SortRuns(store, schema, keys, 300, Int.MaxValue, _ => (), _ => (), () => ())
-      sort.merge(runs.map(sort.write(_, 1)), fan) { batch =>
+        new SortRuns(store, schema, keys, 300, 1L, Int.MaxValue, _ => (), _ => (), () => ())
+      sort.sort(runs.iterator, 1, fan) { batch =>
         val _ = made.add(batch)
       }
       // The merge deletes what it has read, before the store closes.
@@ -297,8 +307,8 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
     val runs = Vector.tabulate(8)(at => input(20L + at, 900))
     val schema = runs.flatten.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector)
     val held = new java.util.concurrent.atomic.AtomicLong
-    // The runs take 24 checks to write, so this one falls into the first pass of the merge.
-    val left = new java.util.concurrent.atomic.AtomicInteger(30)
+    // Three runs take 9 checks to write, so this one falls into their merge.
+    val left = new java.util.concurrent.atomic.AtomicInteger(11)
     def check(): Unit =
       if left.decrementAndGet() < 0 then throw new IllegalStateException("cancelled")
     intercept[IllegalStateException] {
@@ -308,14 +318,13 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
           schema,
           Vector(SortKey(2, false)),
           300,
+          1L,
           Int.MaxValue,
           _ => (),
           held.set,
           () => check(),
         )
-        val files = runs.map(sort.write(_, 1))
-        left.get() shouldBe 6
-        sort.merge(files, fan)(_ => ())
+        sort.sort(runs.iterator, 1, fan)(_ => fail("the merge was to stop first"))
       }
     }.getMessage shouldBe "cancelled"
     held.get() shouldBe 0L

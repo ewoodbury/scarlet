@@ -7,8 +7,9 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey, TextRule}
  * time. The order is that of [[WideOrder.sort]] over all rows: runs are sent in input order, and
  * rows with equal keys come from the earlier run first.
  *
- * Only the first `limit` rows are kept. `published` sees each finished file, `holds` the bytes of
- * the batches being merged whenever they change, and `check` throws when the query was cancelled.
+ * Only the first `limit` rows are kept. `published` sees each finished file, and `check` throws
+ * when the query was cancelled. `holds` hears what is in memory whenever it changes: `runBytes`
+ * while a piece is sorted, and the batches being merged after that.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] final class SortRuns(
@@ -16,6 +17,7 @@ private[scarlet] final class SortRuns(
     schema: IndexedSeq[LogicalType],
     keys: Vector[SortKey],
     batchRows: Int,
+    runBytes: Long,
     limit: Int,
     published: SpillFile => Unit,
     holds: Long => Unit,
@@ -23,31 +25,50 @@ private[scarlet] final class SortRuns(
 ):
   require(batchRows > 0, s"a run needs a positive batch size, got $batchRows")
 
-  /** Sorts `rows`, which hold at least one, into one file. */
-  def write(rows: Vector[ColumnBatch], parallelism: Int): SpillFile =
+  /**
+   * Sorts each of `pieces`, which follow the input and hold a row each, and gives `emit` all rows
+   * in order. Runs are merged while others are still written, so few files exist at once.
+   */
+  def sort(pieces: Iterator[Vector[ColumnBatch]], parallelism: Int, fanIn: Int)(
+      emit: ColumnBatch => Unit,
+  ): Unit =
+    require(fanIn >= 2, s"a merge needs at least two runs at once, got $fanIn")
+    // Each run with how often its rows were merged. The counts never rise from one to the next.
+    var runs = Vector.empty[(SpillFile, Int)]
+    pieces.foreach { piece =>
+      var full = true
+      while full do
+        val tail = runs.takeRight(fanIn)
+        full = tail.sizeIs == fanIn && tail.map(_._2).distinct.sizeIs == 1
+        if full then
+          val merges = tail.headOption.fold(0)(_._2)
+          runs = runs.dropRight(fanIn) :+ (mergedFile(tail.map(_._1)), merges + 1)
+      runs = runs :+ (write(piece, parallelism), 0)
+    }
+    merge(runs.map(_._1), fanIn)(emit)
+
+  private def write(rows: Vector[ColumnBatch], parallelism: Int): SpillFile =
+    holds(runBytes)
     val sorted = WideOrder.sort(rows, keys, parallelism)
     val kept = math.min(sorted.length, limit)
-    file { writer =>
+    val written = file { writer =>
       var from = 0
       while from < kept do
         check()
         val count = math.min(batchRows, kept - from)
-        // A cut shares the texts of the whole run, and only its own go to disk.
-        writer.write(
-          ColumnBatches.compactDictionaries(ColumnBatches.copyRange(sorted, from, count)),
-        )
+        writer.write(ColumnBatches.copyRange(sorted, from, count))
         from += count
     }
+    holds(0L)
+    written
 
   /** Gives `emit` all rows of `runs` in order, and deletes the runs. */
-  def merge(runs: Vector[SpillFile], fanIn: Int)(emit: ColumnBatch => Unit): Unit =
-    require(fanIn >= 2, s"a merge needs at least two runs at once, got $fanIn")
+  private def merge(runs: Vector[SpillFile], fanIn: Int)(emit: ColumnBatch => Unit): Unit =
     var left = runs
     while left.sizeIs > fanIn do
-      left = left.grouped(fanIn).toVector.flatMap { group =>
-        if group.sizeIs == 1 then group
-        else Vector(mergedFile(group))
-      }
+      // The last runs are the shortest. Just enough of them are merged for one more merge to do.
+      val now = math.min(fanIn, left.size - fanIn + 1)
+      left = left.dropRight(now) :+ mergedFile(left.takeRight(now))
     mergeOnce(left)(emit)
 
   private def mergedFile(group: Vector[SpillFile]): SpillFile =

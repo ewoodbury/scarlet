@@ -11,10 +11,7 @@ import com.ewoodbury.scarlet.core.internal.SortKey
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object SortSpill:
 
-  /** Runs that a sort is cut into at most, so that a tiny budget does not write a file per row. */
-  private val MaxRuns = 512
-
-  /** Rows a merge reads of each run at least. */
+  /** Rows of a piece, and of a batch in a merge, at least, whatever the budget. */
   private val LeastRows = 256
 
   /**
@@ -54,7 +51,7 @@ private[execution] object SortSpill:
     var want = need / 2L
     while want > query.memory.leastSpill && !own.fits(want) do want /= 2L
     val share = math.ceil(rows.toDouble * want / need).toLong
-    val runRows = math.min(math.max(share, rows / MaxRuns + 1L), Int.MaxValue.toLong).toInt
+    val runRows = math.min(math.max(share, LeastRows.toLong), Int.MaxValue.toLong).toInt
     val batchRows =
       math.min(math.max(runRows / conf.spillFanIn, LeastRows), math.max(conf.columnarBatchSize, 1))
     val results = new Results(query)
@@ -70,16 +67,15 @@ private[execution] object SortSpill:
             input.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector),
             keys,
             batchRows,
+            (need.toDouble / rows * runRows).toLong,
             limit,
             file => query.metrics.spillPublished(file.size),
             own.set,
             () => query.token.foreach(_.throwIfCancelled()),
           )
-          own.set((need.toDouble / rows * runRows).toLong)
-          val files = cut(input, runRows)
-            .map(runs.write(_, math.max(conf.threadPoolSize, 1)))
-            .toVector
-          runs.merge(files, conf.spillFanIn)(results.add)
+          runs.sort(cut(input, runRows), math.max(conf.threadPoolSize, 1), conf.spillFanIn)(
+            results.add,
+          )
         }
       }
       results.batches
