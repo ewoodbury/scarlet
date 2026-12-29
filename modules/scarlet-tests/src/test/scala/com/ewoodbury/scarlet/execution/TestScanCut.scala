@@ -10,12 +10,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  Int64Column,
-  NarrowPipeline,
-  Validity,
-}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, Int64Column, NarrowPipeline, Validity}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, EngineConfig}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
@@ -59,7 +54,8 @@ class TestScanCut extends AnyFlatSpec with Matchers with BeforeAndAfterEach with
     val random = new Random(11)
     val cuts = (1 to 500).count { _ =>
       val steps = randomSteps(random)
-      val (fields, whole) = NarrowPipeline.run(table, batch(Vector.range(0, Width), 40), steps, 0, 40)
+      val (fields, whole) =
+        NarrowPipeline.run(table, batch(Vector.range(0, Width), 40), steps, 0, 40)
       val used = Vector.fill(1 + random.nextInt(2))(random.nextInt(fields.size))
       val cut = ScanCut.of(table, None, steps, used)
       cut.foreach { found =>
@@ -78,7 +74,9 @@ class TestScanCut extends AnyFlatSpec with Matchers with BeforeAndAfterEach with
   }
 
   it should "refuse a reader of a column the scan does not give" in {
-    ScanCut.of(table, Some(Vector("c1", "c2")), Vector.empty, Vector(1, 3)).isDefined shouldBe false
+    ScanCut
+      .of(table, Some(Vector("c1", "c2")), Vector.empty, Vector(1, 3))
+      .isDefined shouldBe false
     ScanCut.of(table, Some(Vector("c1", "c2")), Vector.empty, Vector(2)).map(_.fields) shouldBe
       Some(Vector(ColumnField("c2", ColumnKind.Int64)))
   }
