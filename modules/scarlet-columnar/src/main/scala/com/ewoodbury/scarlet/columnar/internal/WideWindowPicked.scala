@@ -271,4 +271,3 @@ private[scarlet] object WideWindowPicked:
         throw new IllegalArgumentException(
           s"lag default $other is not a decimal($precision, $scale)",
         )
-
