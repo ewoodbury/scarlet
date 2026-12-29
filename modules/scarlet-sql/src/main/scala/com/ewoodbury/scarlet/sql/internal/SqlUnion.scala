@@ -307,6 +307,9 @@ private[sql] object SqlUnion:
       rows: Dataset[Row],
       width: Int,
   ): (Dataset[Row], (Int, Boolean)) =
+    // Name the NULLS FIRST refusal here; SqlOrder.refuseTail refuses it only generically.
+    if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) then
+      throw ScarletFailure.unsupported("NULLS FIRST is not supported")
     SqlOrder.refuseTail(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
