@@ -32,26 +32,28 @@ class TestSharedTextMemory extends AnyFlatSpec with Matchers:
     ExecutionModuleSupport.initialize()
     // 4 MB of names. Charged for each batch of 4096 rows they would be 400 MB.
     val texts = Array.tabulate(names)(i => s"$i-" + "x" * 2000)
-    written("scarlet-big", Vector(Column.int64("k", Array.tabulate(rows)(i => (i % names).toLong)))) {
-      big =>
-        written(
-          "scarlet-small",
-          Vector(Column.int64("id", Array.tabulate(names)(_.toLong)), Column.utf8("name", texts)),
-        ) { small =>
-          val tables = Map(
-            "big" -> table(big, ColumnField("k", ColumnKind.Int64)),
-            "small" -> table(
-              small,
-              ColumnField("id", ColumnKind.Int64),
-              ColumnField("name", ColumnKind.Utf8),
-            ),
-          )
-          StreamedJoin.resetRunsForTest()
-          Sql.run("SELECT k, name FROM big JOIN small ON k = id", tables) match
-            case QueryResult.Rows(found) =>
-              found.collect(QueryOptions(memoryLimitBytes = Some(100 * MB))).size shouldBe rows
-            case other => fail(s"not rows: $other")
-          StreamedJoin.runsForTest should be > 0
-        }
+    written(
+      "scarlet-big",
+      Vector(Column.int64("k", Array.tabulate(rows)(i => (i % names).toLong))),
+    ) { big =>
+      written(
+        "scarlet-small",
+        Vector(Column.int64("id", Array.tabulate(names)(_.toLong)), Column.utf8("name", texts)),
+      ) { small =>
+        val tables = Map(
+          "big" -> table(big, ColumnField("k", ColumnKind.Int64)),
+          "small" -> table(
+            small,
+            ColumnField("id", ColumnKind.Int64),
+            ColumnField("name", ColumnKind.Utf8),
+          ),
+        )
+        StreamedJoin.resetRunsForTest()
+        Sql.run("SELECT k, name FROM big JOIN small ON k = id", tables) match
+          case QueryResult.Rows(found) =>
+            found.collect(QueryOptions(memoryLimitBytes = Some(100 * MB))).size shouldBe rows
+          case other => fail(s"not rows: $other")
+        StreamedJoin.runsForTest should be > 0
+      }
     }
   }

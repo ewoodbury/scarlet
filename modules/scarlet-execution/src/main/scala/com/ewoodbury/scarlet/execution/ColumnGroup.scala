@@ -63,8 +63,7 @@ private[execution] object ColumnGroup:
     if partials.iterator.map(_.length).sum <= FewRows then
       val (doneFields, batch) = merged(partials)
       splitDone(partials, merge.keys, doneFields, batch, query)
-    else
-      exchanged(partials, outFields, merge.keys, query)(reserving(outFields, query)(merged))
+    else exchanged(partials, outFields, merge.keys, query)(reserving(outFields, query)(merged))
 
   /**
    * The finished groups of `rows`, in the partitions and the order that splitting the rows first
