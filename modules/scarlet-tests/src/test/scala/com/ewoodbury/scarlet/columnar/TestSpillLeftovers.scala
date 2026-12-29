@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 
@@ -39,6 +40,21 @@ class TestSpillLeftovers extends AnyFlatSpec with Matchers:
       SpillStore.listForTest(directory) shouldBe empty
     finally
       val _ = process.destroyForcibly()
+      SpillStore.listForTest(directory).foreach(path => Files.deleteIfExists(path))
+      val _ = Files.deleteIfExists(directory)
+  }
+
+  "a file of an earlier process with the same pid" should "go too" in {
+    val directory = Files.createTempDirectory("scarlet-leftovers")
+    val pid = ProcessHandle.current.pid
+    try
+      val old = Vector(s"old.$pid.spill", s"old.$pid.tmp").map(directory.resolve(_))
+      val fresh = directory.resolve(s"fresh.$pid.spill")
+      (old :+ fresh).foreach(Files.createFile(_))
+      old.foreach(Files.setLastModifiedTime(_, FileTime.fromMillis(1000000000000L)))
+      SpillStore.withSpill(directory)(_ => ())
+      SpillStore.listForTest(directory) shouldBe Vector(fresh)
+    finally
       SpillStore.listForTest(directory).foreach(path => Files.deleteIfExists(path))
       val _ = Files.deleteIfExists(directory)
   }

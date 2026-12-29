@@ -45,7 +45,8 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOpt
  * the store never tightens a directory that is more permissive. On a file system without the
  * `posix` attribute view the directory and the files keep the platform defaults.
  *
- * [[sweep]] removes every `*.tmp` file and every spill file whose pid fails `pidIsAlive`. The
+ * [[sweep]] removes every `*.tmp` file and every spill file whose pid fails `pidIsAlive`, or
+ * belongs to a process that started after the file was written. The
  * constructor runs that sweep before the first write, so opening a store drops temp files and
  * files left by a dead process.
  *
@@ -178,7 +179,10 @@ private[scarlet] final class SpillStore private (
    */
   def sweep(pidIsAlive: Long => Boolean): Unit = synchronized {
     val removed = SpillStore.listFiles(directory).filter { path =>
-      Files.isRegularFile(path) && SpillStore.condemned(path.getFileName.toString, pidIsAlive)
+      Files.isRegularFile(path) &&
+      SpillStore.pidOf(path.getFileName.toString).exists { pid =>
+        !pidIsAlive(pid) || SpillStore.startedAfter(pid, path)
+      }
     }
     // A temp file belongs to the process in its name; a live writer keeps it.
     val gone = removed.filter { path =>
@@ -435,7 +439,22 @@ private[scarlet] object SpillStore:
     batches.foreach(batch => require(batch.schema == schema, "spill batches must share a schema"))
     schema
 
-  private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
+  /**
+   * Whether the process that has `pid` now started after `path` was last written, so that another
+   * one with the same pid wrote it. In a container the first process has the same pid every time.
+   */
+  private def startedAfter(pid: Long, path: Path): Boolean =
+    try
+      val written = Files.getLastModifiedTime(path).toInstant
+      val started = ProcessHandle.of(pid).flatMap(_.info.startInstant)
+      started.isPresent && written.plusSeconds(ClockSlack).isBefore(started.get)
+    catch case _: java.io.IOException => false
+
+  /** Seconds that the start of a process and the time of a file may be apart in error. */
+  private val ClockSlack = 5L
+
+  /** The pid in the name of a file that a store wrote. */
+  private def pidOf(name: String): Option[Long] =
     val digits =
       if (name.endsWith(".tmp")) then
         val trimmed = name.dropRight(4)
@@ -447,7 +466,7 @@ private[scarlet] object SpillStore:
           case FinalName(_, found) => Some(found)
           case _ => None
     // A file without a parseable pid cannot be attributed; leave it for a human.
-    digits.flatMap(parsePid).exists(pid => !pidIsAlive(pid))
+    digits.flatMap(parsePid)
 
   private def parsePid(digits: String): Option[Long] =
     if (digits.length > 19) then None
