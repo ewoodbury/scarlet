@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.core.MemoryLimitExceededException
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] final class SpillReservation(memory: MemoryAccount) extends AutoCloseable:
   private var held = 0L
+  private var pinned = 0L
 
   /** Reserves `bytes` in all. False, with nothing changed, when the owner should write instead. */
   def fits(bytes: Long): Boolean =
@@ -37,4 +38,16 @@ private[execution] final class SpillReservation(memory: MemoryAccount) extends A
     else if bytes < held then memory.releaseSpillable(held - bytes)
     held = bytes
 
-  def close(): Unit = set(0L)
+  /**
+   * Keeps what is reserved until [[close]], for rows that stay in memory from here on. They leave
+   * the spill budget to those that can still be written.
+   */
+  def pin(): Unit =
+    memory.pin(held)
+    pinned += held
+    held = 0L
+
+  def close(): Unit =
+    set(0L)
+    val _ = memory.release(pinned)
+    pinned = 0L

@@ -73,6 +73,12 @@ private[scarlet] final class MemoryAccount(
     val _ = reserve(bytes)
     val _ = spillable.addAndGet(bytes)
 
+  /**
+   * Counts `bytes` as spillable no longer. They stay reserved, and [[release]] gives them back.
+   */
+  def pin(bytes: Long): Unit =
+    val _ = spillable.addAndGet(-bytes)
+
   def releaseSpillable(bytes: Long): Unit =
     val _ = spillable.addAndGet(-bytes)
     val _ = release(bytes)

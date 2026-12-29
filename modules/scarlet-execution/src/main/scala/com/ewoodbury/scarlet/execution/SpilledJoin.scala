@@ -76,7 +76,10 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
         val left =
           side(flow, columns, join.leftKey, join.outer, None)((bytes, _) => bytes)
         left match
-          case JoinSide.Held(parts, _) => JoinFilters.intoRight(target, parts, join.leftKey)
+          case JoinSide.Held(parts, room) =>
+            // The group on the right needs the spill budget now.
+            room.pin()
+            JoinFilters.intoRight(target, parts, join.leftKey)
           case files: JoinSide.Filed =>
             withKeys(files, join.leftKey, fields)(JoinFilters.intoRight(target, _, 0))
         val (right, rightFields) = rightSide(join, wantedBy(left))

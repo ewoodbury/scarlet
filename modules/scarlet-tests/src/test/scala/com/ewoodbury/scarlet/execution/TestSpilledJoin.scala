@@ -269,11 +269,11 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
   }
 
   "a side in files" should "still keep the other scan from reading rows without a partner" in {
-    // The keys of 3000 left rows go to files, and only their groups of `r` are made.
+    // The keys of 12000 left rows go to files, and only their groups of `r` are made.
     val group = "(select r_three, count(*) as n, max(r_size) as m from r group by r_three)"
     Vector(
-      s"select l_id, n, m from l join $group g on l_k = r_three where l_id < 3000",
-      s"select l_id, n, m from l left join $group g on l_k = r_three where l_id < 3000",
+      s"select l_id, n, m from l join $group g on l_k = r_three where l_id < 12000",
+      s"select l_id, n, m from l left join $group g on l_k = r_three where l_id < 12000",
       "select l_id, r_name from l join r on l_long = r_long where r_size < 9000",
     ).foreach { sql =>
       val wanted = answer(sql, base)
