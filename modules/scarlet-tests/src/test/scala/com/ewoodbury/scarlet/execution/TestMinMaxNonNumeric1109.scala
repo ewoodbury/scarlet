@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1109: MIN and MAX over strings, dates and timestamps. Global and grouped min/max
