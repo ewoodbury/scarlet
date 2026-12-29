@@ -791,4 +791,3 @@ private[scarlet] object ColumnBatches:
       count: Int,
       capacity: Int,
   ): Column = ColumnGather.gather(column, rows, count, capacity)
-
