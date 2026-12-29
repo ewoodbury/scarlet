@@ -129,8 +129,7 @@ private[scarlet] final class SpillStore private (
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)
           throw thrown
-      try
-        Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
+      try Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
       catch
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)

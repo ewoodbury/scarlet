@@ -162,7 +162,9 @@ private[execution] final class GroupSpill(
       split match
         case None =>
           mergeHeld()
-          Left[ColumnBatch, Vector[SpillFile]](held.headOption.getOrElse(throw new IllegalStateException("a spilled part is empty")))
+          Left[ColumnBatch, Vector[SpillFile]](
+            held.headOption.getOrElse(throw new IllegalStateException("a spilled part is empty")),
+          )
         case Some(parts) =>
           if held.nonEmpty then writeHeld()
           Right[ColumnBatch, Vector[SpillFile]](publish(parts))
