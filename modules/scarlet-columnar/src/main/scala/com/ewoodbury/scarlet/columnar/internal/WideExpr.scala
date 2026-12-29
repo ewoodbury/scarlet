@@ -74,6 +74,8 @@ private[scarlet] object WideExpr:
         compare(batch, op, left, right, length)
       case ColumnExpr.Cast(input, to) =>
         cast(at(batch, input), to, length)
+      case ColumnExpr.TryCast(input, to) =>
+        WideTryCast.tryCast(at(batch, input), to, length)
       case ColumnExpr.Len(input) =>
         WideText.length(at(batch, input), length)
       case ColumnExpr.Substr(input, start, units) =>
@@ -986,10 +988,7 @@ private[scarlet] object WideExpr:
   private def whole(text: String): java.math.BigDecimal =
     val body = trimmed(text)
     if body.isEmpty then notNumber(text)
-    try new java.math.BigDecimal(body).setScale(0, java.math.RoundingMode.HALF_UP)
-    catch
-      case _: NumberFormatException => notNumber(text)
-      case _: ArithmeticException => notNumber(text)
+    WideNumberText.wholeOf(body).getOrElse(notNumber(text))
 
   private inline def parseOf[A](text: String)(inline parse: String => A): A =
     try parse(bodyOf(text))

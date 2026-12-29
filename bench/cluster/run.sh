@@ -73,6 +73,9 @@ export PROFILE_SF=1
 export PROFILE_HITS_PATH="$ROOT/data/hits1m.parquet"
 export PROFILE_PART="$PART"
 export PROFILE_QUERY="$QUERY"
+# Fill the DuckDB peak column by default: one child process per query. Set
+# PROFILE_DUCK_PEAK=0 (or any value other than 1) to skip it and save that pass.
+export PROFILE_DUCK_PEAK="${PROFILE_DUCK_PEAK:-1}"
 export BENCH_CPUS="$CPUS"
 
 if [ -n "${BENCH_JAVA:-}" ]; then
