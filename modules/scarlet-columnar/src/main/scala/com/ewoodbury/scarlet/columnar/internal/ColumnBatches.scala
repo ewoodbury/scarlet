@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.Texts
+
 /**
  * A row range of a shared batch. `start` is the first absolute row and `length` is the row count.
  * Nothing is copied. An empty range has length zero.
@@ -72,13 +74,13 @@ private[scarlet] object Morsels:
 private[columnar] final class DictionaryMemo:
 
   private var slots: Array[Int] = new Array[Int](64)
-  private var lefts: Array[Array[String]] = new Array[Array[String]](32)
-  private var rights: Array[Array[String]] = new Array[Array[String]](32)
+  private var lefts: Array[Texts] = new Array[Texts](32)
+  private var rights: Array[Texts] = new Array[Texts](32)
   private var answers: Array[Boolean] = new Array[Boolean](32)
   private var size: Int = 0
 
   /** `1` when the pair was stored as equal, `0` when stored as different, `-1` when unseen. */
-  def lookup(left: Array[String], right: Array[String]): Int =
+  def lookup(left: Texts, right: Texts): Int =
     var slot = hashSlot(left, right)
     var found = -1
     var probing = true
@@ -92,11 +94,11 @@ private[columnar] final class DictionaryMemo:
     found
 
   /** Remember the answer for the ordered pair. A stored pair keeps its stored answer. */
-  def store(left: Array[String], right: Array[String], equal: Boolean): Unit =
+  def store(left: Texts, right: Texts, equal: Boolean): Unit =
     if (size * 2 >= slots.length) then grow()
     place(left, right, equal)
 
-  private def place(left: Array[String], right: Array[String], equal: Boolean): Unit =
+  private def place(left: Texts, right: Texts, equal: Boolean): Unit =
     var slot = hashSlot(left, right)
     var placed = false
     while (!placed) do
@@ -111,7 +113,7 @@ private[columnar] final class DictionaryMemo:
       else if ((lefts(at - 1) eq left) && (rights(at - 1) eq right)) then placed = true
       else slot = (slot + 1) & (slots.length - 1)
 
-  private def hashSlot(left: Array[String], right: Array[String]): Int =
+  private def hashSlot(left: Texts, right: Texts): Int =
     val mixed = System.identityHashCode(left) * 31 + System.identityHashCode(right)
     (mixed ^ (mixed >>> 15)) & (slots.length - 1)
 
@@ -120,8 +122,8 @@ private[columnar] final class DictionaryMemo:
     val oldRights = rights
     val oldAnswers = answers
     val oldSize = size
-    lefts = new Array[Array[String]](lefts.length * 2)
-    rights = new Array[Array[String]](rights.length * 2)
+    lefts = new Array[Texts](lefts.length * 2)
+    rights = new Array[Texts](rights.length * 2)
     answers = new Array[Boolean](answers.length * 2)
     slots = new Array[Int](slots.length * 2)
     size = 0
@@ -594,7 +596,7 @@ private[scarlet] object ColumnBatches:
     }
     val codes = new Array[Int](total)
     val words = Validity.allocate(total)
-    if (columns.forall(column => sameDictionary(column.dictionary, head.dictionary, memo))) then
+    if (columns.forall(column => sameDictionary(column.texts, head.texts, memo))) then
       val written = columns.foldLeft(0) { (offset, column) =>
         val length = column.length
         System.arraycopy(column.codes, 0, codes, offset, length)
@@ -612,7 +614,7 @@ private[scarlet] object ColumnBatches:
    * at a time.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Var"))
-  private[columnar] def sameDictionary(left: Array[String], right: Array[String]): Boolean =
+  private[columnar] def sameDictionary(left: Texts, right: Texts): Boolean =
     if (left eq right) then true
     else if (left.length != right.length) then false
     else
@@ -620,7 +622,7 @@ private[scarlet] object ColumnBatches:
       var same = true
       val live = left.length
       while (row < live && same) do
-        same = java.util.Objects.equals(left(row), right(row))
+        same = left.same(row, right, row)
         row += 1
       same
 
@@ -632,8 +634,8 @@ private[scarlet] object ColumnBatches:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def sameDictionary(
-      left: Array[String],
-      right: Array[String],
+      left: Texts,
+      right: Texts,
       memo: DictionaryMemo,
   ): Boolean =
     if (left eq right) then true
@@ -661,11 +663,11 @@ private[scarlet] object ColumnBatches:
     val pieces = columns.toArray
     // Batches of one dictionary follow each other, so a repeat is counted once.
     val distinctBound = pieces.indices.iterator
-      .filter(at => at == 0 || !(pieces(at).dictionary eq pieces(at - 1).dictionary))
-      .map(at => pieces(at).dictionary.length.toLong)
+      .filter(at => at == 0 || !(pieces(at).texts eq pieces(at - 1).texts))
+      .map(at => pieces(at).texts.length.toLong)
       .sum
     val acc = DictUtf8Column.Words.withExpected(math.min(distinctBound, total.toLong).toInt)
-    val seenDicts = new Array[Array[String]](pieces.length)
+    val seenDicts = new Array[Texts](pieces.length)
     val seenRemaps = new Array[Array[Int]](pieces.length)
     var seenCount = 0
     val allValid = columns.forall(column => Validity.livePresent(column.validity, column.length))
@@ -675,7 +677,7 @@ private[scarlet] object ColumnBatches:
       val column = pieces(index)
       val live = column.length
       if (live > 0) then
-        val dictionary = column.dictionary
+        val dictionary = column.texts
         val hashes = column.hashesFor(live)
         var remap: Array[Int] = null
         var k = 0
@@ -695,7 +697,7 @@ private[scarlet] object ColumnBatches:
             val oldCode = src(row)
             var mapped = remap(oldCode)
             if (mapped == 0) then
-              mapped = acc.intern(dictionary(oldCode), hashAt(hashes, dictionary, oldCode)) + 1
+              mapped = acc.intern(dictionary, oldCode, hashAt(hashes, dictionary, oldCode)) + 1
               remap(oldCode) = mapped
             codes(offset + row) = mapped - 1
             row += 1
@@ -709,7 +711,7 @@ private[scarlet] object ColumnBatches:
               val oldCode = src(row)
               var mapped = remap(oldCode)
               if (mapped == 0) then
-                mapped = acc.intern(dictionary(oldCode), hashAt(hashes, dictionary, oldCode)) + 1
+                mapped = acc.intern(dictionary, oldCode, hashAt(hashes, dictionary, oldCode)) + 1
                 remap(oldCode) = mapped
               codes(offset + row) = mapped - 1
             row += 1

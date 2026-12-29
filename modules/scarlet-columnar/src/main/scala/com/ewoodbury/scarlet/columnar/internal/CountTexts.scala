@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.Texts
+
 /**
  * Counts the rows of each string of one column. The id a table gives a string is also the number
  * of its group, so a row adds one to an array element and nothing is hashed twice.
@@ -25,7 +27,7 @@ private[columnar] object CountTexts:
    * A dictionary no longer than its batch becomes the first ids of an empty `words` as it is.
    */
   def freshIds(column: DictUtf8Column, words: DictUtf8Column.Words, rows: Int): Array[Int] =
-    val ids = new Array[Int](column.dictionary.length)
+    val ids = new Array[Int](column.texts.length)
     if ids.length <= rows && words.adopt(column) then
       var code = 0
       while code < ids.length do
@@ -37,12 +39,12 @@ private[columnar] object CountTexts:
     private val words = DictUtf8Column.Words.empty
     // Counts by id plus one. Nulls are at zero.
     private var counts = new Array[Long](16)
-    private var dictionary = Array.empty[String]
+    private var dictionary = Texts.empty
     private var ids = Array.emptyIntArray
 
     def absorb(column: DictUtf8Column, rows: Int): Unit =
-      if !(dictionary eq column.dictionary) then
-        dictionary = column.dictionary
+      if !(dictionary eq column.texts) then
+        dictionary = column.texts
         ids = freshIds(column, words, rows)
       val bits = column.validity.words
       val present = Validity.livePresent(bits, rows)
@@ -61,7 +63,7 @@ private[columnar] object CountTexts:
           val code = codes(row)
           if ids(code) == 0 then
             val hash = DictUtf8Column.hashAt(hashes, dictionary, code)
-            ids(code) = words.intern(dictionary(code), hash) + 1
+            ids(code) = words.intern(dictionary, code, hash) + 1
         row += 1
 
     private def add(codes: Array[Int], ids: Array[Int], counts: Array[Long], rows: Int): Unit =

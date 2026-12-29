@@ -42,7 +42,7 @@ private[scarlet] object StringGroupByKeySpill
   protected def groupCount(grouped: GroupedStringBatch): Int = grouped.groups
   protected def offsetsOf(grouped: GroupedStringBatch): Array[Int] = grouped.offsets
   protected def keyAt(grouped: GroupedStringBatch, group: Int): String =
-    grouped.keys.dictionary(grouped.keys.codes(group))
+    grouped.keys.texts(grouped.keys.codes(group))
   protected def valueAt(grouped: GroupedStringBatch, row: Int): Int = grouped.values(row)
 
   /**

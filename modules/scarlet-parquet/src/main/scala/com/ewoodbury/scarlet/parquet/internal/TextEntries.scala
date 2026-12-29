@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.core.TableCompareOp
-import com.ewoodbury.scarlet.core.internal.{ByteLike, LikeMatch}
+import com.ewoodbury.scarlet.core.internal.{ByteLike, LikeMatch, TextGather, Texts}
 
 /**
  * The entries of one UTF-8 dictionary page. An entry becomes a `String` when it is first read, and
@@ -18,31 +18,22 @@ private[parquet] final class TextEntries private (page: Array[Byte], starts: Arr
 
   val size: Int = starts.length - 1
 
-  private val made = new Array[String](size)
-  private var complete = size == 0
   private var askedOp: TableCompareOp = TableCompareOp.Eq
   private var askedText: String = null
   private var answer: Array[Boolean] = Array.emptyBooleanArray
 
   private def end(code: Int): Int = starts(code + 1) - 4
 
-  def apply(code: Int): String =
-    val known = made(code)
-    if known ne null then known
-    else
-      val text = new String(page, starts(code), end(code) - starts(code), StandardCharsets.UTF_8)
-      made(code) = text
-      text
+  def apply(code: Int): String = texts(code)
+
+  /** The entries, still as bytes unless one of them is not valid UTF-8. */
+  lazy val texts: Texts = Texts.checked(page, starts, 4, size)
 
   /** Every entry. The array does not change once it is given out. */
-  def all: Array[String] =
-    if !complete then
-      var code = 0
-      while code < size do
-        val _ = apply(code)
-        code += 1
-      complete = true
-    made
+  def all: Array[String] = texts.all
+
+  /** Adds entry `code` to `gather`, and returns its code there. */
+  def addTo(gather: TextGather, code: Int): Int = gather.add(page, starts(code), end(code))
 
   /** Which entries pass one comparison. The caller does not change the mask. */
   def matching(op: TableCompareOp, text: String): Array[Boolean] =

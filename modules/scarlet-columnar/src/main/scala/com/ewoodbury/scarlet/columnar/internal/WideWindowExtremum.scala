@@ -128,11 +128,11 @@ private[scarlet] object WideWindowExtremum:
       extends PrimitiveWriter[Int](
         source.length,
         minimum,
-        (values, validity, count) => DictUtf8Column.of(source.dictionary, values, validity, count),
+        (values, validity, count) => DictUtf8Column.of(source.texts, values, validity, count),
       ):
     protected var best: Int = 0
     override protected def better(value: Int, current: Int): Boolean =
-      val order = TextRule.compare(source.dictionary(value), source.dictionary(current))
+      val order = TextRule.compare(source.texts(value), source.texts(current))
       if minimum then order < 0 else order > 0
     def add(row: Int): Unit =
       if source.isValid(row) then consider(source.codes(row))
