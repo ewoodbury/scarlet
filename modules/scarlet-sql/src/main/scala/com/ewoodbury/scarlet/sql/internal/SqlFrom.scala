@@ -11,9 +11,10 @@ import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideInput}
 
 /**
  * Left-deep equi-joins in the written order, plus exists.
@@ -51,6 +52,22 @@ private[sql] object SqlFrom:
    * The same joins. A comma join consumes one where-clause equality, and that equality is not
    * applied again after its right key is dropped. An alias publishes each input's columns.
    */
+  /**
+   * A one-row input for a query with no FROM, behind a dummy column the projection never exposes
+   * unless the query is a bare star, which DuckDB refuses. A bare boolean where clause decides
+   * the row here, since `SqlPred` takes comparisons; the rest stays a filter.
+   */
+  private[sql] def oneRow(tables: Map[String, Dataset[Row]], where: Expression): Read =
+    SqlConvert.unwrap(where) match
+      case value: BooleanValue =>
+        val rows =
+          if value.getValue then DatasetPlans.ofColumns(Vector(WideInput.ints("_one_row", Array(1))))
+          else DatasetPlans.ofColumns(Vector(WideInput.ints("_one_row", Array.empty[Int])))
+        Read(SqlConvert.Frame(rows, 0, Set("_one_row"), tables), None)
+      case _ =>
+        val rows = DatasetPlans.ofColumns(Vector(WideInput.ints("_one_row", Array(1))))
+        Read(SqlConvert.Frame(rows, 0, Set("_one_row"), tables), Option(where))
+
   private[sql] def read(
       from: FromItem,
       joins: java.util.List[Join],

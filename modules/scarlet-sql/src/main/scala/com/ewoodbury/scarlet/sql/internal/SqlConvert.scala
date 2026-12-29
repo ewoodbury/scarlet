@@ -152,8 +152,12 @@ private[sql] object SqlConvert:
     val joins = plain.getJoins
     if plain.getTop != null then unsupported(plain.getTop)
     val from = plain.getFromItem
-    if from == null then unsupported(plain)
-    val read = SqlFrom.read(from, joins, bound, plain.getWhere)
+    val read =
+      if from == null then
+        if joins != null && !joins.isEmpty then unsupported(joins.get(0))
+        else if bareStar(itemsOf(plain)) then unsupported(plain)
+        else SqlFrom.oneRow(bound, plain.getWhere)
+      else SqlFrom.read(from, joins, bound, plain.getWhere)
     val filtered =
       read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
     val scoped = filtered.copy(windows = SqlWindow.windowsOf(plain))
