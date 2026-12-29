@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.internal.*
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindowExtremum:
 
-  def writer(column: Column, length: Int, minimum: Boolean): WideWindow.Writer =
+  def writer(column: Column, length: Int, minimum: Boolean): WideWindowWriters.Writer =
     column match
       case ints: Int32Column =>
         IntWriter(ints.values, ints.validity, length, minimum, Int32Column.of)
@@ -45,7 +45,7 @@ private[scarlet] object WideWindowExtremum:
       protected val length: Int,
       protected val minimum: Boolean,
       protected val build: (Array[A], Validity, Int) => Column,
-  ) extends WideWindow.Writer:
+  ) extends WideWindowWriters.Writer:
     protected val out: Array[A] = new Array[A](length)
     protected val present: Array[Boolean] = new Array[Boolean](length)
     protected var best: A

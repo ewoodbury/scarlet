@@ -321,7 +321,7 @@ private[sql] object SqlPred:
   ): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case parameter: JdbcParameter => SqlParams.place(parameter, peer, frame)
-      case value: StringValue if textPeer(peer, frame) =>
+      case value: StringValue if textPeer(peer, frame) || stringPeer(peer) =>
         val text = value.getValue
         if text == null then SqlConvert.unsupported(value)
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
@@ -370,3 +370,8 @@ private[sql] object SqlPred:
     SqlConvert.plainColumn(peer, frame).exists { ordinal =>
       SqlConvert.kindAt(frame, ordinal) == ColumnKind.Utf8
     }
+
+  private def stringPeer(peer: Expression): Boolean =
+    SqlConvert.unwrap(peer) match
+      case _: StringValue => true
+      case _ => false

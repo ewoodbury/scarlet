@@ -152,7 +152,9 @@ private[sql] object SqlSubquery:
     plain
 
   private def open(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
-    SqlConvert.bind(frame.tables, plain.getFromItem)
+    val bound =
+      SqlWith.bind(plain, frame.tables, explainOnly = SqlConvert.explaining.value)
+    SqlConvert.bind(bound, plain.getFromItem)
 
   /**
    * The one IN key. A column stays put. An uncorrelated scalar, or any other expression the binder
