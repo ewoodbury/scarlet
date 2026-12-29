@@ -45,7 +45,7 @@ private[scarlet] object WideText:
       while row < count do
         if texts.isValid(row) then
           present(row) = true
-          values(row) = TextRule.slice(texts.dictionary(texts.codes(row)), start, units)
+          values(row) = TextRule.slice(texts.texts(texts.codes(row)), start, units)
         row += 1
       internPresent(values, present, count)
     case other =>
@@ -76,11 +76,11 @@ private[scarlet] object WideText:
   def md5(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
       val digest = java.security.MessageDigest.getInstance("MD5")
-      val hashes = new Array[String](texts.dictionary.length)
+      val hashes = new Array[String](texts.texts.length)
       var code = 0
       while code < hashes.length do
         digest.reset()
-        digest.update(texts.dictionary(code).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        digest.update(texts.texts(code).getBytes(java.nio.charset.StandardCharsets.UTF_8))
         hashes(code) = hexDigest(digest.digest())
         code += 1
       val values = new Array[String](count)
@@ -127,9 +127,9 @@ private[scarlet] object WideText:
           if texts.isValid(row) && cuts.isValid(row) then
             present(row) = true
             values(row) = TextRule.trim(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               end,
-              cuts.dictionary(cuts.codes(row)),
+              cuts.texts(cuts.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
@@ -154,15 +154,15 @@ private[scarlet] object WideText:
           if leftOn && rightOn then
             present(row) = true
             values(row) = TextRule.concat(
-              leftText.dictionary(leftText.codes(row)),
-              rightText.dictionary(rightText.codes(row)),
+              leftText.texts(leftText.codes(row)),
+              rightText.texts(rightText.codes(row)),
             )
           else if skipNull && leftOn then
             present(row) = true
-            values(row) = leftText.dictionary(leftText.codes(row))
+            values(row) = leftText.texts(leftText.codes(row))
           else if skipNull && rightOn then
             present(row) = true
-            values(row) = rightText.dictionary(rightText.codes(row))
+            values(row) = rightText.texts(rightText.codes(row))
           else if skipNull then
             present(row) = true
             values(row) = ""
@@ -186,7 +186,7 @@ private[scarlet] object WideText:
             while parts.hasNext do
               val text = parts.next()
               if text.isValid(row) then
-                picked(pickedCount) = text.dictionary(text.codes(row))
+                picked(pickedCount) = text.texts(text.codes(row))
                 pickedCount += 1
             values(row) = TextRule.concatWs(
               sepText.dictionary(sepText.codes(row)),
@@ -380,14 +380,14 @@ private[scarlet] object WideText:
             cut(
               texts,
               count,
-              row => take(texts.dictionary(texts.codes(row)), units.values(row)),
+              row => take(texts.texts(texts.codes(row)), units.values(row)),
               units.isValid,
             )
           case units: Int64Column =>
             cut(
               texts,
               count,
-              row => take(texts.dictionary(texts.codes(row)), unitsOf(units.values(row))),
+              row => take(texts.texts(texts.codes(row)), unitsOf(units.values(row))),
               units.isValid,
             )
           case other =>
@@ -431,7 +431,7 @@ private[scarlet] object WideText:
       while row < count do
         if texts.isValid(row) then
           present(row) = true
-          values(row) = map(texts.dictionary(texts.codes(row)))
+          values(row) = map(texts.texts(texts.codes(row)))
         row += 1
       internPresent(values, present, count)
     case other =>
@@ -458,11 +458,11 @@ private[scarlet] object WideText:
         val compiled = java.util.regex.Pattern.compile(pattern)
         val values = new Array[Byte](count)
         val present = new Array[Boolean](count)
-        if texts.dictionary.length <= count then
-          val hits = new Array[Boolean](texts.dictionary.length)
+        if texts.texts.length <= count then
+          val hits = new Array[Boolean](texts.texts.length)
           var code = 0
           while code < hits.length do
-            hits(code) = compiled.matcher(texts.dictionary(code)).find()
+            hits(code) = compiled.matcher(texts.texts(code)).find()
             code += 1
           var row = 0
           while row < count do
@@ -475,7 +475,7 @@ private[scarlet] object WideText:
           while row < count do
             if texts.isValid(row) then
               present(row) = true
-              if compiled.matcher(texts.dictionary(texts.codes(row))).find() then
+              if compiled.matcher(texts.texts(texts.codes(row))).find() then
                 values(row) = 1.toByte
             row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
@@ -494,8 +494,8 @@ private[scarlet] object WideText:
           if texts.isValid(row) && parts.isValid(row) then
             present(row) = true
             values(row) = TextRule.position(
-              texts.dictionary(texts.codes(row)),
-              parts.dictionary(parts.codes(row)),
+              texts.texts(texts.codes(row)),
+              parts.texts(parts.codes(row)),
             )
           row += 1
         Int32Column.of(values, Validity.pack(count, at => present(at)), count)
@@ -512,9 +512,9 @@ private[scarlet] object WideText:
           if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
             present(row) = true
             values(row) = TextRule.replace(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               search.dictionary(search.codes(row)),
-              put.dictionary(put.codes(row)),
+              put.texts(put.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
@@ -531,9 +531,9 @@ private[scarlet] object WideText:
           if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
             present(row) = true
             values(row) = TextRule.translate(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               search.dictionary(search.codes(row)),
-              put.dictionary(put.codes(row)),
+              put.texts(put.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
@@ -548,7 +548,7 @@ private[scarlet] object WideText:
       while row < count do
         if texts.isValid(row) then
           present(row) = true
-          values(row) = TextRule.ascii(texts.dictionary(texts.codes(row)))
+          values(row) = TextRule.ascii(texts.texts(texts.codes(row)))
         row += 1
       Int32Column.of(values, Validity.pack(count, at => present(at)), count)
     case other =>
@@ -597,7 +597,7 @@ private[scarlet] object WideText:
       if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
         present(row) = true
         values(row) = TextRule.splitPart(
-          texts.dictionary(texts.codes(row)),
+          texts.texts(texts.codes(row)),
           sep.dictionary(sep.codes(row)),
           index(row),
         )
@@ -612,14 +612,14 @@ private[scarlet] object WideText:
             cut(
               texts,
               count,
-              row => TextRule.repeat(texts.dictionary(texts.codes(row)), units.values(row).toLong),
+              row => TextRule.repeat(texts.texts(texts.codes(row)), units.values(row).toLong),
               units.isValid,
             )
           case units: Int64Column =>
             cut(
               texts,
               count,
-              row => TextRule.repeat(texts.dictionary(texts.codes(row)), units.values(row)),
+              row => TextRule.repeat(texts.texts(texts.codes(row)), units.values(row)),
               units.isValid,
             )
           case other =>
@@ -646,9 +646,9 @@ private[scarlet] object WideText:
           if texts.isValid(row) && units.isValid(row) && fill.isValid(row) then
             present(row) = true
             values(row) = take(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               units.values(row),
-              fill.dictionary(fill.codes(row)),
+              fill.texts(fill.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
@@ -674,7 +674,7 @@ private[scarlet] object WideText:
         while row < count do
           if texts.isValid(row) && parts.isValid(row) then
             present(row) = true
-            if test(texts.dictionary(texts.codes(row)), parts.dictionary(parts.codes(row))) then
+            if test(texts.texts(texts.codes(row)), parts.texts(parts.codes(row))) then
               values(row) = 1.toByte
           row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)

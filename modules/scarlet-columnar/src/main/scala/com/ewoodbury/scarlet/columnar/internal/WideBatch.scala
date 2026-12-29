@@ -410,7 +410,7 @@ private[scarlet] object WideBatch:
         case (float32: Float32Column, ColumnKind.Float32) => Cell.Float32(float32.values(row))
         case (bool: BoolColumn, ColumnKind.Bool) => Cell.Bool(boolBit(bool.values(row)))
         case (utf8: DictUtf8Column, ColumnKind.Utf8) =>
-          Cell.Utf8(utf8.dictionary(utf8.codes(row)))
+          Cell.Utf8(utf8.texts(utf8.codes(row)))
         case (decimal: DecimalColumn, ColumnKind.Decimal(precision, scale))
             if decimal.precision == precision && decimal.scale == scale =>
           Cell.Decimal(precision, scale, decimal.values(row))

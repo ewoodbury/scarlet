@@ -334,7 +334,7 @@ private[scarlet] object WideUnique:
     case floats: Float32Column =>
       java.lang.Integer.hashCode(java.lang.Float.floatToIntBits(floats.values(row)))
     case bools: BoolColumn => bools.values(row).toInt
-    case text: DictUtf8Column => text.dictionary(text.codes(row)).hashCode
+    case text: DictUtf8Column => text.texts(text.codes(row)).hashCode
     case decimals: DecimalColumn =>
       31 * decimals.scale + java.lang.Long.hashCode(decimals.values(row))
     case binary: BinaryColumn =>
@@ -370,7 +370,7 @@ private[scarlet] object WideUnique:
             java.lang.Float.floatToIntBits(r.values(rightRow))
         case (l: BoolColumn, r: BoolColumn) => l.values(leftRow) == r.values(rightRow)
         case (l: DictUtf8Column, r: DictUtf8Column) =>
-          l.dictionary(l.codes(leftRow)) == r.dictionary(r.codes(rightRow))
+          l.texts(l.codes(leftRow)) == r.texts(r.codes(rightRow))
         case (l: DecimalColumn, r: DecimalColumn) =>
           l.scale == r.scale && l.values(leftRow) == r.values(rightRow)
         case (l: BinaryColumn, r: BinaryColumn) =>

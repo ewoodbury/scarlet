@@ -246,7 +246,7 @@ private[scarlet] object ColumnKernel:
       if (selectsAny(mask)) then countMasked(column, mask) else 0L
 
   private def literalCodes(column: DictUtf8Column, values: Iterable[String]): Array[Boolean] =
-    val mask = new Array[Boolean](column.dictionary.length)
+    val mask = new Array[Boolean](column.texts.length)
     values.iterator.foreach { value =>
       val code = column.codeOf(value)
       if (code >= 0) then mask(code) = true
@@ -736,7 +736,7 @@ private[scarlet] object ColumnKernel:
 
   /** An empty cell does not index the dictionary. */
   private[columnar] def utf8String(column: DictUtf8Column, row: Int): String =
-    if (Validity.isSet(column.validity.words, row)) then column.dictionary(column.codes(row))
+    if (Validity.isSet(column.validity.words, row)) then column.texts(column.codes(row))
     else BatchCodec.stringElement(None)
 
   private def assemble(
