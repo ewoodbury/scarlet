@@ -87,8 +87,8 @@ private[scarlet] object LikeMatch:
 
   /**
    * A pattern with no `_` matches by literal segments between `%` wildcards: anchored prefix and
-   * suffix use `regionMatches`, and each middle segment is searched with `regionMatches` from the
-   * previous match. No per-call segment array is allocated.
+   * suffix use `regionMatches`, and each middle segment is searched from the previous match, one
+   * `regionMatches` per occurrence of its first character. No per-call segment array is allocated.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def simpleNoUnderscore(text: String, pattern: String): Boolean =
@@ -124,12 +124,13 @@ private[scarlet] object LikeMatch:
       val end = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent
       val length = end - at
       if length > 0 then
-        var from = textAt
         val last = limit - length
-        var found = -1
-        while found < 0 && from <= last do
-          if text.regionMatches(from, pattern, at, length) then found = from
-          else from += 1
+        // `indexOf` jumps to the next first character; the literal itself is not copied out.
+        val first = pattern.charAt(at)
+        var found = text.indexOf(first, textAt)
+        while found >= 0 && found <= last && !text.regionMatches(found, pattern, at, length) do
+          found = text.indexOf(first, found + 1)
+        if found > last then found = -1
         if found < 0 then return false
         textAt = found + length
       at = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent + 1
@@ -168,10 +169,11 @@ private[scarlet] object LikeMatch:
   /**
    * `matches(new String(bytes, offset, length, UTF_8), pattern)`. An ASCII pattern with no `_`
    * searches the raw bytes: an ASCII byte is never consumed by a multibyte or invalid sequence, so
-   * the literal segments line up with the decoded string. Any other pattern decodes one string.
+   * the literal segments line up with the decoded string. Any other pattern decodes one string. A
+   * caller with many values keeps one [[ByteLike]].
    */
   def matchesUtf8(bytes: Array[Byte], offset: Int, length: Int, pattern: String): Boolean =
-    if asciiNoUnderscore(pattern) then matchesAsciiUtf8(bytes, offset, length, pattern)
+    if asciiNoUnderscore(pattern) then new ByteLike(pattern).matches(bytes, offset, length)
     else matches(new String(bytes, offset, length, StandardCharsets.UTF_8), pattern)
 
   /** True when every character is ASCII and the pattern has no `_`. `%` is allowed. */
@@ -183,66 +185,3 @@ private[scarlet] object LikeMatch:
       if c == '_' || c > 127 then ok = false
       i += 1
     ok
-
-  /**
-   * [[simpleNoUnderscore]] on a byte window. `pattern` must be ASCII and contain no `_`. Offsets
-   * are into the decoded window of `length` bytes starting at `offset`.
-   */
-  def matchesAsciiUtf8(bytes: Array[Byte], offset: Int, length: Int, pattern: String): Boolean =
-    val patternLength = pattern.length
-    if patternLength == 0 then return length == 0
-    val firstPercent = pattern.indexOf('%')
-    if firstPercent < 0 then
-      return length == patternLength && regionBytes(bytes, offset, pattern, 0, patternLength)
-    val anchoredStart = firstPercent != 0
-    val anchoredEnd = pattern.charAt(patternLength - 1) != '%'
-    var textAt = 0
-    var patternAt = 0
-    if anchoredStart then
-      if firstPercent > length then return false
-      if !regionBytes(bytes, offset, pattern, 0, firstPercent) then return false
-      textAt = firstPercent
-      patternAt = firstPercent + 1
-    var limit = length
-    val middleEnd =
-      if anchoredEnd then
-        val lastPercent = pattern.lastIndexOf('%')
-        val tailStart = lastPercent + 1
-        val tailLength = patternLength - tailStart
-        if tailLength > length then return false
-        val tailAt = offset + length - tailLength
-        if !regionBytes(bytes, tailAt, pattern, tailStart, tailLength) then return false
-        limit = length - tailLength
-        lastPercent
-      else patternLength
-    if textAt > limit then return false
-    var at = patternAt
-    while at < middleEnd do
-      val nextPercent = pattern.indexOf('%', at)
-      val end = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent
-      val seg = end - at
-      if seg > 0 then
-        var from = textAt
-        val last = limit - seg
-        var found = -1
-        while found < 0 && from <= last do
-          if regionBytes(bytes, offset + from, pattern, at, seg) then found = from
-          else from += 1
-        if found < 0 then return false
-        textAt = found + seg
-      at = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent + 1
-    true
-
-  private def regionBytes(
-      bytes: Array[Byte],
-      textFrom: Int,
-      pattern: String,
-      patternFrom: Int,
-      n: Int,
-  ): Boolean =
-    var i = 0
-    var same = true
-    while i < n && same do
-      same = (bytes(textFrom + i) & 0xff) == pattern.charAt(patternFrom + i)
-      i += 1
-    same

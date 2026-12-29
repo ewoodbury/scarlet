@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.GroupByKey
 import com.ewoodbury.scarlet.core.internal.Partition
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 
 /**
  * Represents a stage: a sequence of narrow transformations that can be executed together. Each
@@ -12,6 +13,19 @@ private[scarlet] sealed trait Stage[A, B] {
 }
 
 private[scarlet] object Stage {
+
+  /**
+   * Refuses a local grouped or sorted working set that exceeds `memoryLimitBytes`. The query's
+   * `MemoryAccount` is not visible on a task thread (`WorkerLocals` carries only the options), so
+   * the bound is enforced against [[QueryOptions.current]] here, not shared with the query
+   * account. An empty input estimates zero and succeeds under any limit. No limit keeps today's
+   * behavior.
+   */
+  private def checkWorkingSet(records: Int, copies: Int): Unit =
+    val estimate = records.toLong * 32L * copies.toLong
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
 
   /** A stage that applies a single transformation */
   case class SingleOpStage[A, B](operation: Partition[A] => Partition[B]) extends Stage[A, B] {
@@ -99,6 +113,7 @@ private[scarlet] object Stage {
    */
   def groupByKeyLocal[K, V]: Stage[(K, V), (K, Iterable[V])] = {
     SingleOpStage { p =>
+      checkWorkingSet(p.data.size, 2)
       val grouped = NullKeys.drop(p.data).groupMap(_._1)(_._2).toSeq
       GroupByKey.noteValueLists(grouped.size)
       Partition(grouped)
@@ -113,6 +128,7 @@ private[scarlet] object Stage {
    */
   def countByKeyLocal[K, V]: Stage[(K, V), (K, Int)] = {
     SingleOpStage { p =>
+      checkWorkingSet(p.data.size, 2)
       Partition(
         NullKeys
           .drop(p.data)
@@ -161,6 +177,7 @@ private[scarlet] object Stage {
    */
   def reduceByKeyLocal[K, V](op: (V, V) => V): Stage[(K, V), (K, V)] = {
     SingleOpStage { p =>
+      checkWorkingSet(p.data.size, 2)
       Partition(NullKeys.drop(p.data).groupMapReduce(_._1)(_._2)(op).toSeq)
     }
   }
@@ -172,6 +189,7 @@ private[scarlet] object Stage {
    */
   def sortLocal[S, A](ordering: Ordering[S]): Stage[(S, A), A] = {
     SingleOpStage { p =>
+      checkWorkingSet(p.data.size, 2)
       Partition(p.data.toSeq.sortBy(_._1)(using ordering).map(_._2))
     }
   }

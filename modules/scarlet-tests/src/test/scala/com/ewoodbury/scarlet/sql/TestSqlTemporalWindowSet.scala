@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
  *
  * Ranking, partition aggregates, and set equality match optimize off and the row path. The DuckDB
  * oracle does not bind these kinds, so rows are pinned by hand. Null keys sort last in both
- * directions and compare equal under DISTINCT, UNION, INTERSECT, and EXCEPT. A `min` or `max`
- * window, and `sum` of a temporal column, name the refusal.
+ * directions and compare equal under DISTINCT, UNION, INTERSECT, and EXCEPT. `min` and `max`
+ * windows keep the temporal kind and skip nulls; `sum` of a temporal column names the refusal.
  */
 class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -192,10 +192,25 @@ class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCh
     )
   }
 
-  "a min or max window" should "name the node" in {
-    refused("select min(d) over (partition by k) from marks", "a window function", tables)
-    refused("select max(ts) over (order by k) from marks", "a window function", tables)
-    refused("select max(t) over (partition by k) from marks", "a window function", tables)
+  "a min or max window" should "keep the temporal kind and skip nulls" in {
+    val sql =
+      """select k,
+        |  min(ts) over (partition by d) as mts,
+        |  max(t) over (partition by d) as mt,
+        |  max(d) over (partition by ts) as md
+        |from marks
+        |order by k""".stripMargin
+    pinned(
+      sql,
+      List(
+        Vector(Cell.Int32(1), stampTie, timeTie, dayTie),
+        Vector(Cell.Int32(2), stampTie, timeTie, dayTie),
+        Vector(Cell.Int32(3), stampEarly, timeEarly, dayEarly),
+        Vector(Cell.Int32(4), Cell.Null, Cell.Null, Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null, Cell.Null, Cell.Null),
+      ),
+      "WideWindow",
+    )
   }
 
   "a sum of a temporal column" should "name the kind" in {

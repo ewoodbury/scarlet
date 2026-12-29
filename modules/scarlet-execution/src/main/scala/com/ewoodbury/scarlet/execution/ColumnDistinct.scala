@@ -35,15 +35,18 @@ private[execution] object ColumnDistinct:
         else
           // The grouped path above reserves through ColumnSpill.group; the first-seen path
           // builds a hash table and a kept-index array here, so reserve that working set once.
+          // An empty input allocates neither, so it needs no reservation under any limit.
           val total = input.map(_.length).sum
-          val estimate =
-            WideOrderSpill.retainedBytes(total, fields.size) + 8L * ColumnHash.tableSize(total)
-          ColumnSlices.one(
-            fields,
-            PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
-              WideUnique(input)
-            },
-          )
+          if total == 0 then ColumnSlices.one(fields, WideUnique(input))
+          else
+            val estimate =
+              WideOrderSpill.retainedBytes(total, fields.size) + 8L * ColumnHash.tableSize(total)
+            ColumnSlices.one(
+              fields,
+              PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
+                WideUnique(input)
+              },
+            )
 
   private def dense(input: Seq[ColumnBatch]): Boolean =
     input.forall { batch =>

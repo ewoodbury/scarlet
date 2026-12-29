@@ -361,22 +361,63 @@ private[scarlet] object DistinctKernel:
         index += 1
 
   /**
+   * The open-addressed slot table shared by the intern tables below: ids are stored by mixed hash,
+   * id 0 is the null slot, and every payload lives in the subclass's own arrays indexed by
+   * `id - 1`. The probe, empty-slot walk, and rehash live here; only the stored value and its
+   * equality test differ between subclasses.
+   */
+  private[columnar] abstract class InternTable:
+    protected var cap = 16
+    protected var size = 0
+    protected var slots = new Array[Int](cap)
+    protected var hashes = new Array[Int](cap)
+
+    def count: Long = size.toLong
+
+    protected inline def findWithHash(hash: Int, inline matches: Int => Boolean): Int =
+      var slot = ColumnHash.mixHash(hash) & (cap - 1)
+      var found = 0
+      while found == 0 && slots(slot) != 0 do
+        val id = slots(slot)
+        if hashes(id - 1) == hash && matches(id) then found = id
+        else slot = (slot + 1) & (cap - 1)
+      found
+
+    protected def emptySlot(hash: Int): Int =
+      var slot = ColumnHash.mixHash(hash) & (cap - 1)
+      while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
+      slot
+
+    protected def insert(id: Int, hash: Int): Unit =
+      hashes(id - 1) = hash
+      slots(emptySlot(hash)) = id
+      size += 1
+
+    protected def grow(): Unit =
+      cap *= 2
+      slots = new Array[Int](cap)
+      growPayload()
+      var id = 0
+      while id < size do
+        slots(emptySlot(hashes(id))) = id + 1
+        id += 1
+
+    /**
+     * Copies `hashes` and the subclass payload arrays to `cap`, preserving every id below `size`.
+     */
+    protected def growPayload(): Unit
+
+  /**
    * Canonical ids for binary values, compared by bytes. Id 0 is reserved for a null slot; equal
    * bytes from any batch share one id. The table copies each distinct value once into a flat byte
    * arena, so a grouped distinct count stores only an int id per group and allocates nothing per
    * row.
    */
-  private[columnar] final class BinaryIntern:
-    private var cap = 16
-    private var size = 0
-    private var slots = new Array[Int](cap)
-    private var hashes = new Array[Int](cap)
+  private[columnar] final class BinaryIntern extends InternTable:
     private var starts = new Array[Int](cap)
     private var lengths = new Array[Int](cap)
     private var bytes = new Array[Byte](64)
     private var usedBytes = 0
-
-    def count: Long = size.toLong
 
     def idOf(column: BinaryColumn, row: Int): Int =
       val start = column.offsets(row)
@@ -388,7 +429,7 @@ private[scarlet] object DistinctKernel:
 
     def idOf(source: Array[Byte], sourceStart: Int, length: Int): Int =
       val hash = hashBytes(source, sourceStart, length)
-      val found = findWithHash(hash, source, sourceStart, length)
+      val found = findWithHash(hash, id => sameBytes(id, source, sourceStart, length))
       if found != 0 then found
       else
         if (size + 1) * 10 > cap * 7 then grow()
@@ -397,34 +438,16 @@ private[scarlet] object DistinctKernel:
         if usedBytes + length > bytes.length then growBytes(usedBytes + length)
         System.arraycopy(source, sourceStart, bytes, start, length)
         usedBytes += length
-        hashes(id - 1) = hash
         starts(id - 1) = start
         lengths(id - 1) = length
-        slots(emptySlot(hash)) = id
-        size += 1
+        insert(id, hash)
         id
 
     def find(source: Array[Byte], sourceStart: Int, length: Int): Int =
-      findWithHash(hashBytes(source, sourceStart, length), source, sourceStart, length)
-
-    private def findWithHash(
-        hash: Int,
-        source: Array[Byte],
-        sourceStart: Int,
-        length: Int,
-    ): Int =
-      var slot = ColumnHash.mixHash(hash) & (cap - 1)
-      var found = 0
-      while found == 0 && slots(slot) != 0 do
-        val id = slots(slot)
-        if hashes(id - 1) == hash && sameBytes(id, source, sourceStart, length) then found = id
-        else slot = (slot + 1) & (cap - 1)
-      found
-
-    private def emptySlot(hash: Int): Int =
-      var slot = ColumnHash.mixHash(hash) & (cap - 1)
-      while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
-      slot
+      findWithHash(
+        hashBytes(source, sourceStart, length),
+        id => sameBytes(id, source, sourceStart, length),
+      )
 
     private def sameBytes(
         id: Int,
@@ -450,18 +473,10 @@ private[scarlet] object DistinctKernel:
         index += 1
       hash
 
-    private def grow(): Unit =
-      cap *= 2
-      slots = new Array[Int](cap)
+    protected override def growPayload(): Unit =
       hashes = java.util.Arrays.copyOf(hashes, cap)
       starts = java.util.Arrays.copyOf(starts, cap)
       lengths = java.util.Arrays.copyOf(lengths, cap)
-      var id = 0
-      while id < size do
-        var slot = ColumnHash.mixHash(hashes(id)) & (cap - 1)
-        while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
-        slots(slot) = id + 1
-        id += 1
 
     private def growBytes(needed: Int): Unit =
       var next = math.max(64, bytes.length * 2)
@@ -469,15 +484,9 @@ private[scarlet] object DistinctKernel:
       bytes = java.util.Arrays.copyOf(bytes, next)
 
   /** Canonical ids for UUID values; equal pairs of longs share one id. Id 0 is a null slot. */
-  private[columnar] final class UuidIntern:
-    private var cap = 16
-    private var size = 0
-    private var slots = new Array[Int](cap)
-    private var hashes = new Array[Int](cap)
+  private[columnar] final class UuidIntern extends InternTable:
     private var msbs = new Array[Long](cap)
     private var lssbs = new Array[Long](cap)
-
-    def count: Long = size.toLong
 
     def idOf(column: UuidColumn, row: Int): Int = idOf(column.msbs(row), column.lssbs(row))
 
@@ -485,34 +494,18 @@ private[scarlet] object DistinctKernel:
 
     def idOf(msb: Long, lsb: Long): Int =
       val hash = hashPair(msb, lsb)
-      val found = findWithHash(hash, msb, lsb)
+      val found = findWithHash(hash, id => msbs(id - 1) == msb && lssbs(id - 1) == lsb)
       if found != 0 then found
       else
         if (size + 1) * 10 > cap * 7 then grow()
         val id = size + 1
-        hashes(id - 1) = hash
         msbs(id - 1) = msb
         lssbs(id - 1) = lsb
-        slots(emptySlot(hash)) = id
-        size += 1
+        insert(id, hash)
         id
 
     def find(msb: Long, lsb: Long): Int =
-      findWithHash(hashPair(msb, lsb), msb, lsb)
-
-    private def findWithHash(hash: Int, msb: Long, lsb: Long): Int =
-      var slot = ColumnHash.mixHash(hash) & (cap - 1)
-      var found = 0
-      while found == 0 && slots(slot) != 0 do
-        val id = slots(slot)
-        if hashes(id - 1) == hash && msbs(id - 1) == msb && lssbs(id - 1) == lsb then found = id
-        else slot = (slot + 1) & (cap - 1)
-      found
-
-    private def emptySlot(hash: Int): Int =
-      var slot = ColumnHash.mixHash(hash) & (cap - 1)
-      while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
-      slot
+      findWithHash(hashPair(msb, lsb), id => msbs(id - 1) == msb && lssbs(id - 1) == lsb)
 
     private def hashPair(msb: Long, lsb: Long): Int =
       val first = msb * 0x9e3779b97f4a7c15L
@@ -520,15 +513,7 @@ private[scarlet] object DistinctKernel:
       val mixed = (first ^ (first >>> 32)) * 31L + (second ^ (second >>> 32))
       (mixed ^ (mixed >>> 32)).toInt
 
-    private def grow(): Unit =
-      cap *= 2
-      slots = new Array[Int](cap)
+    protected override def growPayload(): Unit =
       hashes = java.util.Arrays.copyOf(hashes, cap)
       msbs = java.util.Arrays.copyOf(msbs, cap)
       lssbs = java.util.Arrays.copyOf(lssbs, cap)
-      var id = 0
-      while id < size do
-        var slot = ColumnHash.mixHash(hashes(id)) & (cap - 1)
-        while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
-        slots(slot) = id + 1
-        id += 1

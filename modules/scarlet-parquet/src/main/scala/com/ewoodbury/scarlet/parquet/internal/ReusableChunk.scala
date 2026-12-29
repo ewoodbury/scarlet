@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.{LikeMatch, Utf8Codes, WideColumn, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -38,11 +38,16 @@ private[parquet] final class ReusableChunk(
   var likeCount: Int = 0
   var likePatterns: Array[String] = Array.empty[String]
   var likeNegated: Array[Boolean] = Array.emptyBooleanArray
-  var likeFast: Array[Boolean] = Array.emptyBooleanArray
   var likeRequested: Boolean = false
   var likeApply: Boolean = false
   var likeMasked: Boolean = false
   var likeMask: Array[Boolean] = Array.emptyBooleanArray
+
+  /** Nothing but the `LIKE` reads this column, so no `String` is made for a row that passes. */
+  var likeOnly: Boolean = false
+
+  /** Pattern `i` on the bytes of a value, when it can be matched there. */
+  private var likeBytes: Array[Option[ByteLike]] = Array.empty[Option[ByteLike]]
 
   var ints: Array[Int] = Array.emptyIntArray
   var longs: Array[Long] = Array.emptyLongArray
@@ -69,30 +74,66 @@ private[parquet] final class ReusableChunk(
     likePatterns = patterns
     likeNegated = negated
     likeCount = n
-    if likeFast.length < n then likeFast = new Array[Boolean](n)
-    var i = 0
-    while i < n do
-      likeFast(i) = LikeMatch.asciiNoUnderscore(patterns(i))
-      i += 1
+    likeBytes = patterns.map(pattern =>
+      Option.when(LikeMatch.asciiNoUnderscore(pattern))(new ByteLike(pattern)),
+    )
 
   def ensureLikeMask(): Array[Boolean] =
     if likeMask.length < capacity then likeMask = new Array[Boolean](capacity)
     likeMask
 
-  /** Every armed pattern must pass. A null row never reaches this. */
-  def likeKeep(bytes: Array[Byte], offset: Int, length: Int): Boolean =
+  /**
+   * Every armed pattern must pass. A null row never reaches this. `hits(i)` is where pattern `i`'s
+   * first text was last found in this page: the page is searched once from end to end, and a value
+   * that ends before the next hit cannot match. Only the bytes before `ready` are known yet, and
+   * they hold the whole value. Without a hit there, the next one starts at the first index where
+   * the text would pass `ready`, or later.
+   */
+  def likeKeep(
+      bytes: Array[Byte],
+      ready: Int,
+      offset: Int,
+      length: Int,
+      hits: Array[Int],
+  ): Boolean =
     var i = 0
     var pass = true
     while i < likeCount && pass do
-      val pattern = likePatterns(i)
-      val hit =
-        if likeFast(i) then LikeMatch.matchesAsciiUtf8(bytes, offset, length, pattern)
-        else
+      val hit = likeBytes(i) match
+        case Some(like) =>
+          like.first match
+            case Some(text) =>
+              // The pattern starts with `%`, so it matches from its first text on.
+              val from = nextHit(bytes, ready, offset, text, hits, i)
+              val end = offset + length
+              from <= end - text.length && like.matches(bytes, from, end - from)
+            case None => like.matches(bytes, offset, length)
+        case None =>
           val text = new String(bytes, offset, length, StandardCharsets.UTF_8)
-          LikeMatch.matches(text, pattern)
+          LikeMatch.matches(text, likePatterns(i))
       pass = if likeNegated(i) then !hit else hit
       i += 1
     pass
+
+  private def nextHit(
+      bytes: Array[Byte],
+      ready: Int,
+      offset: Int,
+      first: ByteSearch,
+      hits: Array[Int],
+      i: Int,
+  ): Int =
+    val known = hits(i)
+    if known >= offset then known
+    else
+      val last = ready - first.length
+      val found = if offset > last then -1 else first.indexOf(bytes, offset, last)
+      val next =
+        if found >= 0 then found
+        else if ready == bytes.length then Int.MaxValue
+        else math.max(last + 1, offset)
+      hits(i) = next
+      next
 
   def ensurePresent(): Array[Boolean] =
     if present.length < capacity then present = new Array[Boolean](capacity)
@@ -143,6 +184,37 @@ private[parquet] final class ReusableChunk(
       }
       codesOnly = false
 
+  /** [[materialize]] for a reader of rows `sel(0 until selCount)` only, all of them present. */
+  def materializeAt(sel: Array[Int], selCount: Int): Unit =
+    val from = codes
+    (field.kind, dictionary) match
+      case (ColumnKind.Int32 | ColumnKind.Date, Some(Dictionary.Ints(values, _))) =>
+        val out = ensureInts()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row)).toInt
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Int64 | ColumnKind.Decimal(_, _), Some(Dictionary.Ints(values, valid))) =>
+        val out = ensureLongs()
+        decimalValidated = valid
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row))
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Float64, Some(Dictionary.Doubles(values))) =>
+        val out = ensureDoubles()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row))
+          i += 1
+        codesOnly = false
+      case _ => materialize()
+
   private[parquet] def expandDictionary(
       dict: Dictionary,
       srcCodes: Array[Int],
@@ -154,22 +226,14 @@ private[parquet] final class ReusableChunk(
     (field.kind, dict) match
       case (ColumnKind.Int32 | ColumnKind.Date, Dictionary.Ints(values, _)) =>
         val out = ensureInts()
-        var i = 0
-        while i < count do
-          val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at)).toInt
-          else out(at) = 0
-          i += 1
+        if chunkAllPresent then pickInts(values, srcCodes, out, dstOffset, dstOffset + count)
+        else pickPresentInts(values, srcCodes, out, dstOffset, dstOffset + count)
       case (ColumnKind.Int64 | ColumnKind.Decimal(_, _), Dictionary.Ints(values, valid)) =>
-        val out = ensureLongs()
         if dstOffset == 0 then decimalValidated = valid
         else decimalValidated = decimalValidated && valid
-        var i = 0
-        while i < count do
-          val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
-          else out(at) = 0L
-          i += 1
+        val out = ensureLongs()
+        if chunkAllPresent then pickLongs(values, srcCodes, out, dstOffset, dstOffset + count)
+        else pickPresentLongs(values, srcCodes, out, dstOffset, dstOffset + count)
       case (ColumnKind.Timestamp, Dictionary.Ints(values, _)) =>
         val out = ensureLongs()
         val millis = leaf.timestampMillis
@@ -205,12 +269,12 @@ private[parquet] final class ReusableChunk(
           if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
           else out(at) = false
           i += 1
-      case (ColumnKind.Utf8, Dictionary.Strings(values)) =>
+      case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
         val out = ensureStrings()
         var i = 0
         while i < count do
           val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
+          if chunkAllPresent || pres(at) then out(at) = entries(srcCodes(at))
           else out(at) = ""
           i += 1
       case (ColumnKind.Utf8, Dictionary.Texts(values)) =>
@@ -247,6 +311,55 @@ private[parquet] final class ReusableChunk(
         throw new IllegalArgumentException(
           s"column '${field.name}': unsupported dictionary kind for ${field.kind}",
         )
+
+  // Short methods, so that each compiles early in a first run.
+  private def pickInts(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Int],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = values(codes(at)).toInt
+      at += 1
+
+  private def pickPresentInts(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Int],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = if present(at) then values(codes(at)).toInt else 0
+      at += 1
+
+  private def pickLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Long],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = values(codes(at))
+      at += 1
+
+  private def pickPresentLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Long],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = if present(at) then values(codes(at)) else 0L
+      at += 1
 
   private def scaleMillis(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
@@ -380,7 +493,8 @@ private[parquet] final class ReusableChunk(
           val r = sel(i)
           if all || pres(r) then typed.add(values(srcCodes(r))) else typed.addAbsent()
           i += 1
-      case (Dictionary.Strings(values), typed: Utf8Buffer) =>
+      case (Dictionary.Strings(entries), typed: Utf8Buffer) =>
+        val values = entries.all
         var i = 0
         while i < selCount do
           val r = sel(i)
@@ -477,7 +591,8 @@ private[parquet] final class ReusableChunk(
       case typed: Utf8Buffer =>
         val src = strings
         dictionary match
-          case Some(Dictionary.Strings(dictVals)) if codes.length >= length =>
+          case Some(Dictionary.Strings(entries)) if codes.length >= length =>
+            val dictVals = entries.all
             val srcCodes = codes
             var i = 0
             while i < selCount do
@@ -506,192 +621,11 @@ private[parquet] final class ReusableChunk(
           val r = sel(i)
           if all || pres(r) then typed.add(sm(r), sl(r)) else typed.addAbsent()
           i += 1
-
-  /**
-   * Builds a `selCount`-row [[WideInput]] for `sel(0 until selCount)` without materializing a full
-   * row-group [[ColumnBuffer]]. Keeps dictionary codes on small-dictionary UTF-8 chunks so
-   * [[WideBatch]] skips string expansion and per-row hashing.
-   */
-  def toSelectedWideInput(sel: Array[Int], selCount: Int): WideInput =
-    val dense = selCount == length
-    val srcPres = present
-    var keptAll = allPresent
-    val bits: Array[Boolean] =
-      if allPresent then ReusableChunk.allTrue(selCount)
-      else if dense then java.util.Arrays.copyOf(srcPres, selCount)
-      else
-        val b = new Array[Boolean](selCount)
-        var all = true
-        var i = 0
-        while i < selCount do
-          val p = srcPres(sel(i))
-          b(i) = p
-          if !p then all = false
-          i += 1
-        keptAll = all
-        b
-
-    // Fast path for dictionary-encoded UTF-8: keep codes without expanding to String[].
-    if field.kind == ColumnKind.Utf8 then
-      dictionary match
-        case Some(Dictionary.Strings(dictVals))
-            if codes.length >= length && dictVals.length <= math.max(1024, selCount.toLong * 4) =>
-          val outCodes =
-            if dense then java.util.Arrays.copyOf(codes, selCount)
-            else
-              val c = new Array[Int](selCount)
-              val sc = codes
-              var i = 0
-              while i < selCount do
-                val r = sel(i)
-                c(i) = if allPresent || srcPres(r) then sc(r) else 0
-                i += 1
-              c
-          return WideInput.ownedCodedStrings(
-            field.name,
-            ReusableChunk.emptyStrings(selCount),
-            bits,
-            Some(Utf8Codes(outCodes, dictVals)),
-            keptAll,
-          )
-        case _ => ()
-
-    // Materialize if still codesOnly (for dense chunks or non-fast-path kinds).
-    if codesOnly then materialize()
-
-    field.kind match
-      case ColumnKind.Int32 =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(ints, selCount)
-          else compactInts(ints, sel, selCount)
-        WideInput.ownedInts(field.name, vals, bits, keptAll)
-      case ColumnKind.Int64 =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(longs, selCount)
-          else compactLongs(longs, sel, selCount)
-        WideInput.ownedLongs(field.name, vals, bits, keptAll)
-      case ColumnKind.Float64 =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(doubles, selCount)
-          else compactDoubles(doubles, sel, selCount)
-        WideInput.ownedDoubles(field.name, vals, bits, keptAll)
-      case ColumnKind.Float32 =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(floats, selCount)
-          else compactFloats(floats, sel, selCount)
-        WideInput.ownedFloats(field.name, vals, bits, keptAll)
-      case ColumnKind.Bool =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(bools, selCount)
-          else compactBools(bools, sel, selCount)
-        WideInput.ownedBools(field.name, vals, bits, keptAll)
-      case ColumnKind.Utf8 =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(strings, selCount)
-          else compactStrings(strings, sel, selCount)
-        WideInput.ownedCodedStrings(field.name, vals, bits, None, keptAll)
-      case ColumnKind.Decimal(p, s) =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(longs, selCount)
-          else compactLongs(longs, sel, selCount)
-        if decimalValidated then
-          WideInput.trustedNullableDecimals(field.name, p, s, vals, bits, keptAll)
-        else WideInput.ownedDecimals(field.name, p, s, vals, bits, keptAll)
-      case ColumnKind.Date =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(ints, selCount)
-          else compactInts(ints, sel, selCount)
-        WideInput.ownedNullableDates(field.name, vals, bits, keptAll)
-      case ColumnKind.Timestamp =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(longs, selCount)
-          else compactLongs(longs, sel, selCount)
-        WideInput.ownedNullableTimestamps(field.name, vals, bits, keptAll)
-      case ColumnKind.Binary =>
-        val vals =
-          if dense then java.util.Arrays.copyOf(binaries, selCount)
-          else compactBinaries(binaries, sel, selCount)
-        WideInput.ownedNullableBinaries(field.name, vals, bits, keptAll)
-      case ColumnKind.Uuid =>
-        val outMsbs =
-          if dense then java.util.Arrays.copyOf(msbs, selCount)
-          else compactLongs(msbs, sel, selCount)
-        val outLssbs =
-          if dense then java.util.Arrays.copyOf(lssbs, selCount)
-          else compactLongs(lssbs, sel, selCount)
-        WideInput.ownedNullableUuids(field.name, outMsbs, outLssbs, bits, keptAll)
-      case ColumnKind.Time =>
-        throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
-
-  private def compactInts(src: Array[Int], sel: Array[Int], n: Int): Array[Int] =
-    val out = new Array[Int](n)
-    var i = 0
-    while i < n do
-      out(i) = src(sel(i))
-      i += 1
-    out
-
-  private def compactLongs(src: Array[Long], sel: Array[Int], n: Int): Array[Long] =
-    val out = new Array[Long](n)
-    var i = 0
-    while i < n do
-      out(i) = src(sel(i))
-      i += 1
-    out
-
-  private def compactDoubles(src: Array[Double], sel: Array[Int], n: Int): Array[Double] =
-    val out = new Array[Double](n)
-    var i = 0
-    while i < n do
-      out(i) = src(sel(i))
-      i += 1
-    out
-
-  private def compactFloats(src: Array[Float], sel: Array[Int], n: Int): Array[Float] =
-    val out = new Array[Float](n)
-    var i = 0
-    while i < n do
-      out(i) = src(sel(i))
-      i += 1
-    out
-
-  private def compactBools(src: Array[Boolean], sel: Array[Int], n: Int): Array[Boolean] =
-    val out = new Array[Boolean](n)
-    var i = 0
-    while i < n do
-      out(i) = src(sel(i))
-      i += 1
-    out
-
-  private def compactStrings(src: Array[String], sel: Array[Int], n: Int): Array[String] =
-    val out = new Array[String](n)
-    var i = 0
-    while i < n do
-      val s = src(sel(i))
-      out(i) = if s == null then "" else s
-      i += 1
-    out
-
-  private def compactBinaries(
-      src: Array[BinaryBytes],
-      sel: Array[Int],
-      n: Int,
-  ): Array[BinaryBytes] =
-    val out = new Array[BinaryBytes](n)
-    var i = 0
-    while i < n do
-      val b = src(sel(i))
-      out(i) = if b == null then BinaryBytes.empty else b
-      i += 1
-    out
 end ReusableChunk
 
 private[parquet] object ReusableChunk:
-  private val FullTrue4096: Array[Boolean] = Array.fill(ParquetChunkDecode.ChunkSize)(true)
-  private val EmptyStrings4096: Array[String] = Array.fill(ParquetChunkDecode.ChunkSize)("")
+  private val AllTrue: Array[Boolean] = Array.fill(ParquetChunkDecode.ChunkSize)(true)
 
+  /** At least `n` set flags. Shared and never written. */
   def allTrue(n: Int): Array[Boolean] =
-    if n == FullTrue4096.length then FullTrue4096 else Array.fill(n)(true)
-
-  def emptyStrings(n: Int): Array[String] =
-    if n == EmptyStrings4096.length then EmptyStrings4096 else Array.fill(n)("")
+    if n <= AllTrue.length then AllTrue else Array.fill(n)(true)

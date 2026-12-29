@@ -1,12 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnLiteral,
-  CompareOp,
-  StreamedPartitions,
-}
+import com.ewoodbury.scarlet.core.internal.StreamedPartitions
 
 /**
  * Picks broadcast for an unhinted inner join when the build side's row count is already known.
@@ -51,34 +46,11 @@ private[execution] object JoinCost:
     case _ => 8L
 
   /**
-   * Post-filter row estimate for build-side choice: a known scan count scaled by each
-   * [[PhysicalOp.WideFilter]] on the path (equality one in twenty, a range one in three, anything
-   * else one in ten), and the larger side for a join. Unknown when no scan count is known.
-   * [[knownRows]] stays the unfiltered count for the broadcast budget.
+   * Post-filter row estimate for build-side choice, from [[RowEstimate]]. Unknown when no scan
+   * count is known. [[knownRows]] stays the unfiltered count for the broadcast budget.
    */
-  private[execution] def estimatedRows(op: PhysicalOp): Option[Long] = op match
-    case PhysicalOp.WideFilter(child, _, compare) =>
-      estimatedRows(child).map(rows => math.max(1L, math.round(rows * selectivity(compare))))
-    case PhysicalOp.WideProject(child, _, _) => estimatedRows(child)
-    case PhysicalOp.WideJoin(left, right, _, _, _) =>
-      for
-        leftRows <- estimatedRows(left)
-        rightRows <- estimatedRows(right)
-      yield math.max(leftRows, rightRows)
-    case other => knownRows(other)
-
-  private def selectivity(compare: ColumnCompare): Double =
-    // A computed boolean flag filter (`Eq(Bool(true))` on an appended flag column) is the
-    // materialized form of an underlying predicate already counted elsewhere; charging the
-    // equality rate here double-counts it and flips build sides. Leave the count unchanged.
-    if compare.op == CompareOp.Eq || compare.op == CompareOp.Ne then
-      compare.literal match
-        case _: ColumnLiteral.Bool => 1.0
-        case _ => if compare.op == CompareOp.Eq then 0.05 else 0.1
-    else if compare.op == CompareOp.Gt || compare.op == CompareOp.Ge ||
-      compare.op == CompareOp.Lt || compare.op == CompareOp.Le
-    then 1.0 / 3.0
-    else 0.1
+  private[execution] def estimatedRows(op: PhysicalOp): Option[Long] =
+    RowEstimate.of(op).map(found => math.max(1L, math.round(found.rows)))
 
   /**
    * Row count of a scan whose every partition stores its size. Wrappers that never add rows reuse

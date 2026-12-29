@@ -3,10 +3,27 @@ package com.ewoodbury.scarlet.core.internal
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
-private[scarlet] final class WideColumns private (private val buffers: Vector[WideColumn])
-    extends Iterable[Row]:
-  val fields: Vector[ColumnField] = buffers.map(_.field)
-  val length: Int = buffers.headOption.map(_.length).getOrElse(0)
+private[scarlet] final class WideColumns private (
+    val fields: Vector[ColumnField],
+    val length: Int,
+    held: Vector[Option[WideColumn]],
+) extends Iterable[Row]:
+
+  private def this(buffers: Vector[WideColumn]) =
+    this(
+      buffers.map(_.field),
+      buffers.headOption.map(_.length).getOrElse(0),
+      buffers.map(Some(_)),
+    )
+
+  // A column that was not read gets its nulls when a reader of rows asks for them.
+  private lazy val buffers: Vector[WideColumn] =
+    held.lazyZip(fields).map((found, field) => found.getOrElse(nulls(field)))
+
+  private def nulls(field: ColumnField): WideColumn = WideInput.allNull(field, length).toColumn
+
+  /** Each column, or None for one that was not read and is null in every row. */
+  private[scarlet] def read: Vector[Option[WideColumn]] = held
 
   override def knownSize: Int = length
 
@@ -55,6 +72,25 @@ private[scarlet] final class WideColumns private (private val buffers: Vector[Wi
       )
 
 private[scarlet] object WideColumns:
+
+  /** A table of `fields` where `read` has the columns by ordinal, and all others are null. */
+  private[scarlet] def ofRead(
+      fields: Vector[ColumnField],
+      length: Int,
+      read: Vector[Option[WideInput]],
+  ): WideColumns =
+    require(fields.nonEmpty && fields.size == read.size, "a wide row needs a field per column")
+    require(fields.map(_.name).distinct.size == fields.size, "column names must be unique")
+    val held = read.map(_.map(_.toColumn))
+    fields.lazyZip(held).foreach { (field, found) =>
+      found.foreach { column =>
+        require(
+          column.field == field && column.length == length,
+          s"column ${column.field.name} has length ${column.length}, expected $length",
+        )
+      }
+    }
+    new WideColumns(fields, length, held)
 
   private[scarlet] def apply(inputs: Vector[WideInput]): WideColumns =
     require(inputs.nonEmpty, "a wide row needs at least one column")
@@ -154,7 +190,17 @@ private[scarlet] final class WideBool private[scarlet] (
 private[scarlet] final class Utf8Codes(
     private[scarlet] val codes: Array[Int],
     private[scarlet] val dictionary: Array[String],
-)
+    private[scarlet] val hashes: DictHashes,
+):
+  def this(codes: Array[Int], dictionary: Array[String]) =
+    this(codes, dictionary, new DictHashes(dictionary))
+
+private[scarlet] object Utf8Codes:
+  /**
+   * Whether `rows` rows go through a dictionary of `entries` rather than through their strings. It
+   * costs one array of `entries` ints, against reading each row's string.
+   */
+  def indexes(entries: Int, rows: Int): Boolean = entries <= math.max(1024L, rows.toLong * 16)
 
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
@@ -163,7 +209,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
     private[scarlet] val fullyPresent: Boolean,
     private[scarlet] val coded: Option[Utf8Codes] = None,
 ) extends WideColumn:
-  def length: Int = values.length
+  def length: Int = coded.fold(values.length)(_.codes.length)
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
@@ -177,7 +223,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
       case Some(view) =>
         val codes = new Array[Int](count)
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
-        Some(new Utf8Codes(codes, view.dictionary))
+        Some(new Utf8Codes(codes, view.dictionary, view.hashes))
       case None => None
     new WideUtf8(field, out, bits, all, kept)
 

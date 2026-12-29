@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
 import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.runtime.ScarletLogger
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
@@ -24,6 +25,16 @@ private[scarlet] object Task:
 
   /** Times [[SortMergeJoinTask.run]] has been entered since the last reset. */
   private[execution] def sortMergeJoinRunsForTest: Int = sortMergeJoinRuns.get
+
+  /**
+   * Refuses a join or cogroup working set that exceeds `memoryLimitBytes`. The query's
+   * `MemoryAccount` is not visible on a task thread (`WorkerLocals` carries only the options), so
+   * the bound is enforced against [[QueryOptions.current]] here, not shared with the query
+   * account. An empty input estimates zero and succeeds under any limit. No limit keeps today's
+   * behavior.
+   */
+  private def checkWorkingSet(records: Int, copies: Int): Unit =
+    MemoryLimitCheck.check(records.toLong * 32L * copies.toLong)
 
   /** Creates a shuffle-hash left outer join task. */
   def createShuffleHashLeftOuterJoinTask[K, L, R](
@@ -70,6 +81,7 @@ private[scarlet] object Task:
   ) extends RunnableTask[Any, (K, (Iterable[L], Iterable[R]))]:
     override def run(): Partition[(K, (Iterable[L], Iterable[R]))] = {
       logger.debug(s"[${Thread.currentThread().getName}] CogroupTask on partition")
+      checkWorkingSet(leftData.size + rightData.size, 2)
       val leftGrouped = NullKeys.drop(leftData).groupMap(_._1)(_._2)
       val rightGrouped = NullKeys.drop(rightData).groupMap(_._1)(_._2)
       val result = (leftGrouped.keySet union rightGrouped.keySet).iterator.map { key =>
@@ -94,6 +106,7 @@ private[scarlet] object Task:
   ) extends RunnableTask[Any, (K, (L, R))]:
     override def run(): Partition[(K, (L, R))] = {
       logger.debug(s"[${Thread.currentThread().getName}] ShuffleHashJoinTask on partition")
+      checkWorkingSet(leftData.size + rightData.size, 2)
 
       // Build hash maps for both sides to avoid unsafe casting
       val leftGrouped = NullKeys.drop(leftData).groupBy(_._1).view.mapValues(_.map(_._2)).toMap
@@ -215,6 +228,7 @@ private[scarlet] object Task:
     override def run(): Partition[(K, (L, R))] = {
       val _ = sortMergeJoinRuns.incrementAndGet()
       logger.debug(s"[${Thread.currentThread().getName}] SortMergeJoinTask on partition")
+      checkWorkingSet(leftData.size + rightData.size, 4)
 
       // Sort both sides by key if they're not already sorted. Null keys are dropped first.
       val sortedLeft = NullKeys.drop(leftData).toSeq.sortBy(_._1)

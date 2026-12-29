@@ -23,7 +23,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  *
  * A group over an inner join reads only its key and measure columns, so the join drops the rest.
  *
- * There is no join reorder and no cost model. Unused group measures stay in place.
+ * A project over a group drops the measures nothing reads.
+ *
+ * There is no join reorder and no cost model.
  */
 private[scarlet] object Optimize:
 
@@ -77,9 +79,15 @@ private[scarlet] object Optimize:
             keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == Expr.Col(key.ordinal))))
           Rel.Sort(simplify(Rel.Project(inner, spec)), moved)
         case other =>
-          dropUnreadUnder(other, spec.flatMap(o => Expr.columns(o._1)).toSet) match
+          val read = spec.flatMap(o => Expr.columns(o._1)).toSet
+          dropUnreadUnder(other, read) match
             case Some(pruned) => simplify(Rel.Project(pruned, spec))
-            case None => Rel.Project(other, spec)
+            case None =>
+              dropUnreadMeasures(other, read) match
+                case Some((pruned, at)) =>
+                  val moved = spec.map((e, n) => Expr.substitute(e, o => Expr.Col(at(o))) -> n)
+                  if identity(pruned, moved) then pruned else Rel.Project(pruned, moved)
+                case None => Rel.Project(other, spec)
     case Rel.Filter(input, column, raw) =>
       val compare = ExprFold.tighten(raw)
       simplify(input) match
@@ -527,6 +535,51 @@ private[scarlet] object Optimize:
         .filter(_ + 1 < spec.size)
         .map(top => simplify(Rel.Project(inner, spec.take(top + 1))))
     case _ => None
+
+  /**
+   * Drops the group measures that neither `needed` nor a filter or sort over the group reads. The
+   * second result moves an output ordinal to its place in the smaller output.
+   */
+  private def dropUnreadMeasures(rel: Rel, needed: Set[Int]): Option[(Rel, Int => Int)] = rel match
+    case Rel.Sort(inner, keys, None) =>
+      dropUnreadMeasures(inner, needed ++ keys.map(_.ordinal)).map((pruned, at) =>
+        (Rel.Sort(pruned, keys.map(key => key.copy(ordinal = at(key.ordinal))), None), at),
+      )
+    case Rel.Limit(inner, count, skip) =>
+      dropUnreadMeasures(inner, needed).map((pruned, at) => (Rel.Limit(pruned, count, skip), at))
+    case Rel.Filter(inner, column, compare) =>
+      dropUnreadMeasures(inner, needed + column).map((pruned, at) =>
+        (Rel.Filter(pruned, at(column), compare), at),
+      )
+    case Rel.Aggregate(inner, keys, measures, None) =>
+      val first = keys.size + 1
+      for
+        shown <- emitted(rel, inner, measures)
+        kept = shown.indices.filter(index => needed.contains(first + index)).toVector
+        if kept.size < measures.size
+        smaller = Rel.Aggregate(inner, keys, kept.flatMap(shown.lift(_)), None)
+        fields <- WideFields.knownRel(smaller)
+        if fields.size == first + kept.size
+      yield (smaller, (o: Int) => if o < first then o else first + kept.indexOf(o - first))
+    case _ => None
+
+  /** The measures of `group` that have an output column: a kernel leaves out the sum of a text. */
+  private def emitted(group: Rel, input: Rel, measures: Vector[Measure]): Option[Vector[Measure]] =
+    for
+      fields <- WideFields.knownRel(group)
+      from <- WideFields.knownRel(input)
+      keys <- group match
+        case Rel.Aggregate(_, keys, _, _) => Some(keys.size)
+        case _ => None
+      text = (at: Int) => from.lift(at).exists(_.kind == ColumnKind.Utf8)
+      shown <- Vector(
+        measures,
+        measures.filter {
+          case Measure.Sum(at) => !text(at)
+          case _ => true
+        },
+      ).find(found => fields.size == keys + 1 + found.size)
+    yield shown
 
   private def fusedSkip(innerSkip: Int, outerSkip: Int): Int =
     val sum = innerSkip.toLong + outerSkip.toLong

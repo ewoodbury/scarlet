@@ -39,7 +39,7 @@ private[execution] object PlanParityChecksums:
    */
   val TypedGroupShape: String = "WideGroup(Scan)"
   val WideGroupShape: String = "WideGroup(Scan)"
-  val SqlGroupShape: String = "WideProject(WideGroup(Scan))"
+  val SqlGroupShape: String = "WideGroupList(Scan)"
   val TypedSortShape: String = "SortByIntKey(Scan)"
   val WideSortShape: String = "WideSort(Scan)"
   val WideLimitShape: String = "WideLimit(WideSort(Scan))"

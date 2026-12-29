@@ -111,7 +111,7 @@ private[sql] object SqlConvert:
     parsed.synchronized {
       explaining.withValue(explainOnly) {
         SqlShared.cache.withValue(
-          Option.when(!explainOnly)(new SqlShared.Cache(SqlShared.renderingOf(parsed))),
+          Option.when(!explainOnly)(new SqlShared.Cache(SqlMentions.of(parsed))),
         ) {
           parsed match
             case plain: PlainSelect => convert(plain, tables, explainOnly)
@@ -672,7 +672,7 @@ private[sql] object SqlConvert:
       Option(wrapped.get(0)) match
         case Some(inner: Expression) => unwrap(inner)
         case _ => expr
-    case _ => expr
+    case _ => SqlRegroup(expr)
 
   private[sql] def itemsOf(plain: PlainSelect): List[SelectItem[?]] =
     val items = plain.getSelectItems

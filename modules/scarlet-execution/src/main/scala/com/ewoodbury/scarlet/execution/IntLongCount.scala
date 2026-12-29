@@ -22,7 +22,8 @@ import RunColumns.interpretAt
  * [[HashCount.byKey]] counts ordinal 0. A join on that path still writes its match columns. A key
  * or value slot without that hashed join throws [[ColumnarFallback]] before a count is published.
  * A result that is not `(Int, Long)` throws [[ColumnarFallback]] from the offer or the project,
- * before a count is published.
+ * before a count is published. Each call reserves its retained working set against the active
+ * query's memory account once, before the hash tables are built, and releases it on return.
  */
 @SuppressWarnings(
   Array(
@@ -43,7 +44,11 @@ private[execution] object IntLongCount:
     // not run. A triple project stays on the match below.
     widenedKeys(child) match
       case Some(under) =>
-        RunCount.columns(under, selectedPartition, preserveAbsence, ordinals)
+        // The int-pair count table is built inside RunCount.columns, so reserve a one-row
+        // floor for it here; the batch lengths are not visible at this boundary.
+        reserved(floorEstimate) {
+          RunCount.columns(under, selectedPartition, preserveAbsence, ordinals)
+        }
       case None =>
         countedProject(child, selectedPartition, preserveAbsence, ordinals)
 
@@ -65,25 +70,24 @@ private[execution] object IntLongCount:
         val adapted = TripleToIntLong.adapt(found.mapper)
         probedJoin(found.inputOp) match
           case Some(hit) =>
-            Columns.Pairs(counted(hit, absence, ordinals, adapted, found.slot))
-          case None if found.slot.isEmpty =>
             Columns.Pairs(
-              HashCount.byKey(
-                project(
-                  tripleBatches(
-                    interpretAt(
-                      found.inputOp,
-                      selectedPartition,
-                      absence,
-                      ordinals,
-                    ),
-                  ),
-                  adapted,
-                ),
-                PhysicalPlanner.shuffleWidth,
-                PhysicalPlanner.parallelism,
-                PhysicalPlanner.batchSize,
-              ),
+              reserved(floorEstimate) {
+                counted(hit, absence, ordinals, adapted, found.slot)
+              },
+            )
+          case None if found.slot.isEmpty =>
+            val batches = tripleBatches(
+              interpretAt(found.inputOp, selectedPartition, absence, ordinals),
+            )
+            Columns.Pairs(
+              reserved(retainedEstimate(batches.iterator.map(_.length).sum)) {
+                HashCount.byKey(
+                  project(batches, adapted),
+                  PhysicalPlanner.shuffleWidth,
+                  PhysicalPlanner.parallelism,
+                  PhysicalPlanner.batchSize,
+                )
+              },
             )
           case None =>
             throw new ColumnarFallback("int-long countByKey expected a hashed join under the slot")
@@ -242,6 +246,17 @@ private[execution] object IntLongCount:
     MorselScheduler.map(groups.flatten, PhysicalPlanner.parallelism) { (_, morsel) =>
       TripleToIntLong.project(morsel.batch, morsel.start, morsel.length, mapper)
     }
+
+  /** Runs `body` with one reservation against the active query's memory account. */
+  private def reserved[A](estimate: Long)(body: => A): A =
+    PhysicalPlanner.activeQueryContext.memory.withReservation(estimate)(body)
+
+  /** Retained bytes for `rows` int-long rows plus the partial hash tables over them. */
+  private def retainedEstimate(rows: Int): Long =
+    WideGroupSpill.retainedBytes(rows, 2) + 8L * ColumnHash.tableSize(rows)
+
+  /** Floor for a call whose input batches are built inside the kernel: one row's worth. */
+  private def floorEstimate: Long = retainedEstimate(1)
 
   private def tripleBatches(columns: Columns): Vector[ColumnBatch] =
     columns match

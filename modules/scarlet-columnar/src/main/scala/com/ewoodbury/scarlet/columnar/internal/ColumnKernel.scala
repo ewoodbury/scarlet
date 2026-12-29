@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import scala.reflect.ClassTag
+
 /**
  * Filter and project over columns.
  *
@@ -92,12 +94,12 @@ private[scarlet] object ColumnKernel:
     Ranges.check(start, length, column.length)
     if (batch.columns.length == 1) then
       val scanned =
-        scanInt32(column, start, length, predicate, record = false, selection = noSelection)
+        scanInt32(column, start, length, predicate, noSelection)
       publish(batch, scanned.column, scanned.count)
     else
       val selection = new Array[Int](length)
       val scanned =
-        scanInt32(column, start, length, predicate, record = true, selection = selection)
+        scanInt32(column, start, length, predicate, selection)
       assemble(batch, ordinal, scanned.column, selection, scanned.count, capacity)
 
   def filterInt64(batch: ColumnBatch, ordinal: Int, predicate: Int64Predicate): ColumnBatch =
@@ -115,12 +117,12 @@ private[scarlet] object ColumnKernel:
     Ranges.check(start, length, column.length)
     if (batch.columns.length == 1) then
       val scanned =
-        scanInt64(column, start, length, predicate, record = false, selection = noSelection)
+        scanInt64(column, start, length, predicate, noSelection)
       publish(batch, scanned.column, scanned.count)
     else
       val selection = new Array[Int](length)
       val scanned =
-        scanInt64(column, start, length, predicate, record = true, selection = selection)
+        scanInt64(column, start, length, predicate, selection)
       assemble(batch, ordinal, scanned.column, selection, scanned.count, batch.length)
 
   def filterFloat64(
@@ -142,12 +144,12 @@ private[scarlet] object ColumnKernel:
     Ranges.check(start, length, column.length)
     if (batch.columns.length == 1) then
       val scanned =
-        scanFloat64(column, start, length, predicate, record = false, selection = noSelection)
+        scanFloat64(column, start, length, predicate, noSelection)
       publish(batch, scanned.column, scanned.count)
     else
       val selection = new Array[Int](length)
       val scanned =
-        scanFloat64(column, start, length, predicate, record = true, selection = selection)
+        scanFloat64(column, start, length, predicate, selection)
       assemble(batch, ordinal, scanned.column, selection, scanned.count, batch.length)
 
   def filterUtf8(batch: ColumnBatch, ordinal: Int, predicate: Utf8Predicate): ColumnBatch =
@@ -204,12 +206,12 @@ private[scarlet] object ColumnKernel:
     val codeColumn = Int32Column.of(column.codes, column.validity, column.length)
     if (batch.columns.length == 1) then
       val scanned =
-        scanInt32(codeColumn, start, length, keep, record = false, selection = noSelection)
+        scanInt32(codeColumn, start, length, keep, noSelection)
       publish(batch, filteredUtf8(column, scanned, ordinal), scanned.count)
     else
       val selection = new Array[Int](length)
       val scanned =
-        scanInt32(codeColumn, start, length, keep, record = true, selection = selection)
+        scanInt32(codeColumn, start, length, keep, selection)
       assemble(
         batch,
         ordinal,
@@ -483,83 +485,63 @@ private[scarlet] object ColumnKernel:
 
   private final case class Scanned(column: Column, count: Int)
 
-  private inline def scanInt32(
-      column: Int32Column,
+  /**
+   * Shared scan for the numeric kinds; `build` is the kind's column constructor. A non-empty
+   * selection array records absolute row indexes; `noSelection` records nothing.
+   */
+  private inline def scanNumeric[A](
+      values: Array[A],
+      words: Array[Long],
       start: Int,
       length: Int,
-      predicate: Int32Predicate,
-      inline record: Boolean,
+      inline predicate: A => Boolean,
       selection: Array[Int],
-  ): Scanned =
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Int](length)
+      inline build: (Array[A], Validity, Int) => Column,
+  )(using ClassTag[A]): Scanned =
+    val out = new Array[A](length)
     val end = start + length
     var written = 0
     var row = start
     while (row < end) {
       if (Validity.isSet(words, row)) then
-        val value = in(row)
+        val value = values(row)
         if (predicate(value)) then
-          inline if (record) then selection(written) = row
+          if (selection ne noSelection) then selection(written) = row
           out(written) = value
           written += 1
       row += 1
     }
-    val built = Int32Column.of(out, Validity.prefixValid(length, written), written)
-    Scanned(built, written)
+    Scanned(build(out, Validity.prefixValid(length, written), written), written)
+
+  private inline def scanInt32(
+      column: Int32Column,
+      start: Int,
+      length: Int,
+      predicate: Int32Predicate,
+      selection: Array[Int],
+  ): Scanned =
+    val w = column.validity.words
+    scanNumeric(column.values, w, start, length, predicate.apply, selection, Int32Column.of)
 
   private inline def scanInt64(
       column: Int64Column,
       start: Int,
       length: Int,
       predicate: Int64Predicate,
-      inline record: Boolean,
       selection: Array[Int],
   ): Scanned =
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Long](length)
-    val end = start + length
-    var written = 0
-    var row = start
-    while (row < end) {
-      if (Validity.isSet(words, row)) then
-        val value = in(row)
-        if (predicate(value)) then
-          inline if (record) then selection(written) = row
-          out(written) = value
-          written += 1
-      row += 1
-    }
-    val built = Int64Column.of(out, Validity.prefixValid(length, written), written)
-    Scanned(built, written)
+    val w = column.validity.words
+    scanNumeric(column.values, w, start, length, predicate.apply, selection, Int64Column.of)
 
   private inline def scanFloat64(
       column: Float64Column,
       start: Int,
       length: Int,
       predicate: Float64Predicate,
-      inline record: Boolean,
       selection: Array[Int],
   ): Scanned =
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Double](length)
-    val end = start + length
-    var written = 0
-    var row = start
-    while (row < end) {
-      if (Validity.isSet(words, row)) then
-        val value = in(row)
-        if (predicate(value)) then
-          inline if (record) then selection(written) = row
-          out(written) = value
-          written += 1
-      row += 1
-    }
-    val built = Float64Column.of(out, Validity.prefixValid(length, written), written)
-    Scanned(built, written)
+    val w = column.validity.words
+    scanNumeric(column.values, w, start, length, predicate.apply, selection, Float64Column.of)
 
   private inline def scanBool(
       column: BoolColumn,
@@ -619,112 +601,86 @@ private[scarlet] object ColumnKernel:
     )
     Scanned(built, written)
 
-  private def mapInt32(column: Int32Column, mapper: Int32Map): Int32Column =
-    val live = column.length
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Int](in.length)
+  /** Shared whole-column map for the numeric kinds; `build` is the kind's column constructor. */
+  private inline def mapNumeric[A, C](
+      values: Array[A],
+      validity: Validity,
+      live: Int,
+      inline mapper: A => A,
+      inline build: (Array[A], Validity, Int) => C,
+  )(using ClassTag[A]): C =
+    val out = new Array[A](values.length)
+    val words = validity.words
     var row = 0
     while (row < live) {
-      if (Validity.isSet(words, row)) then out(row) = mapper(in(row))
+      if (Validity.isSet(words, row)) then out(row) = mapper(values(row))
       row += 1
     }
-    Int32Column.of(out, column.validity, live)
+    build(out, validity, live)
 
-  /** Writes the range at indexes `[0, length)`. Null slots stay 0 and are left invalid. */
+  /**
+   * Shared range map for the numeric kinds, writing `[start, start + length)` from index 0. Null
+   * slots stay `zero` and are left invalid.
+   */
+  private inline def mapNumericRange[A, C](
+      values: Array[A],
+      words: Array[Long],
+      start: Int,
+      length: Int,
+      inline mapper: A => A,
+      inline zero: A,
+      inline build: (Array[A], Validity, Int) => C,
+  )(using ClassTag[A]): C =
+    val out = new Array[A](length)
+    val dstWords = Validity.allocate(length)
+    val end = start + length
+    var row = start
+    var written = 0
+    while (row < end) {
+      if (Validity.isSet(words, row)) then
+        out(written) = mapper(values(row))
+        Validity.setBit(dstWords, written)
+      else out(written) = zero
+      written += 1
+      row += 1
+    }
+    build(out, Validity.fromWords(dstWords, length), length)
+
+  private def mapInt32(column: Int32Column, mapper: Int32Map): Int32Column =
+    mapNumeric(column.values, column.validity, column.length, mapper.apply, Int32Column.of)
+
   private def mapInt32Range(
       column: Int32Column,
       start: Int,
       length: Int,
       mapper: Int32Map,
   ): Int32Column =
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Int](length)
-    val dstWords = Validity.allocate(length)
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (Validity.isSet(words, row)) then
-        out(written) = mapper(in(row))
-        Validity.setBit(dstWords, written)
-      else out(written) = 0
-      written += 1
-      row += 1
-    }
-    Int32Column.of(out, Validity.fromWords(dstWords, length), length)
+    val w = column.validity.words
+    mapNumericRange(column.values, w, start, length, mapper.apply, 0, Int32Column.of)
 
   private def mapInt64(column: Int64Column, mapper: Int64Map): Int64Column =
-    val live = column.length
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Long](in.length)
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(words, row)) then out(row) = mapper(in(row))
-      row += 1
-    }
-    Int64Column.of(out, column.validity, live)
+    mapNumeric(column.values, column.validity, column.length, mapper.apply, Int64Column.of)
 
-  /** Writes the range at indexes `[0, length)`. Null slots stay 0 and are left invalid. */
   private def mapInt64Range(
       column: Int64Column,
       start: Int,
       length: Int,
       mapper: Int64Map,
   ): Int64Column =
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Long](length)
-    val dstWords = Validity.allocate(length)
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (Validity.isSet(words, row)) then
-        out(written) = mapper(in(row))
-        Validity.setBit(dstWords, written)
-      else out(written) = 0
-      written += 1
-      row += 1
-    }
-    Int64Column.of(out, Validity.fromWords(dstWords, length), length)
+    val w = column.validity.words
+    mapNumericRange(column.values, w, start, length, mapper.apply, 0L, Int64Column.of)
 
   private def mapFloat64(column: Float64Column, mapper: Float64Map): Float64Column =
-    val live = column.length
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Double](in.length)
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(words, row)) then out(row) = mapper(in(row))
-      row += 1
-    }
-    Float64Column.of(out, column.validity, live)
+    mapNumeric(column.values, column.validity, column.length, mapper.apply, Float64Column.of)
 
-  /** Writes the range at indexes `[0, length)`. Null slots stay 0 and are left invalid. */
   private def mapFloat64Range(
       column: Float64Column,
       start: Int,
       length: Int,
       mapper: Float64Map,
   ): Float64Column =
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Double](length)
-    val dstWords = Validity.allocate(length)
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (Validity.isSet(words, row)) then
-        out(written) = mapper(in(row))
-        Validity.setBit(dstWords, written)
-      written += 1
-      row += 1
-    }
-    Float64Column.of(out, Validity.fromWords(dstWords, length), length)
+    val w = column.validity.words
+    mapNumericRange(column.values, w, start, length, mapper.apply, 0.0, Float64Column.of)
 
   private def mapBool(column: BoolColumn, mapper: BoolMap): BoolColumn =
     val live = column.length

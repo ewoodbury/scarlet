@@ -19,23 +19,13 @@ private[scarlet] final case class GroupedIntBatch(
     offsets: Array[Int],
     values: Array[Int],
     valueBits: Validity,
-):
+) extends ArrayGroupedBatch[Int, Int]:
   GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
-  def length: Int = keys.length
+  def keyAt(group: Int): Int = keys.values(group)
 
-  def groups: Int = keys.length
-
-  /** View of `values[offsets(group) until offsets(group + 1))`. Does not copy. */
-  def valuesFor(group: Int): IndexedSeq[Int] =
-    require(group >= 0 && group < groups, s"group $group outside 0 until $groups")
-    new IntGroupView(values, offsets(group), offsets(group + 1))
-
-  /** One `(key, values)` row per group, in key order. A clear value bit stays null. */
-  def rows: Seq[(Int, Iterable[Int])] =
-    Seq.tabulate(groups)(group =>
-      (keys.values(group), intGroupValues(values, valueBits, offsets, group)),
-    )
+  def groupValues(group: Int): Iterable[Int] =
+    intGroupValues(values, valueBits, offsets, group)
 
 private[scarlet] object GroupedIntBatch:
 
@@ -47,18 +37,6 @@ private[scarlet] object GroupedIntBatch:
       Array.emptyIntArray,
       Validity.allValid(0),
     )
-
-/**
- * One group's values. `apply` and `length` read `values(start + i)`. The array is not copied.
- */
-private final class IntGroupView(values: Array[Int], start: Int, end: Int) extends IndexedSeq[Int]:
-
-  def length: Int = end - start
-
-  def apply(index: Int): Int =
-    if (index < 0 || index >= length) then
-      throw new IndexOutOfBoundsException(s"index $index outside length $length")
-    else values(start + index)
 
 /**
  * One shuffle partition of string `groupByKey`.
@@ -79,23 +57,13 @@ private[scarlet] final case class GroupedStringBatch(
     offsets: Array[Int],
     values: Array[Int],
     valueBits: Validity,
-):
+) extends ArrayGroupedBatch[String, Int]:
   GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
-  def length: Int = keys.length
+  def keyAt(group: Int): String = keys.dictionary(keys.codes(group))
 
-  def groups: Int = keys.length
-
-  /** View of `values[offsets(group) until offsets(group + 1))`. Does not copy. */
-  def valuesFor(group: Int): IndexedSeq[Int] =
-    require(group >= 0 && group < groups, s"group $group outside 0 until $groups")
-    new IntGroupView(values, offsets(group), offsets(group + 1))
-
-  /** One `(key, values)` row per group, in key order. A clear value bit stays null. */
-  def rows: Seq[(String, Iterable[Int])] =
-    Seq.tabulate(groups) { group =>
-      (keys.dictionary(keys.codes(group)), intGroupValues(values, valueBits, offsets, group))
-    }
+  def groupValues(group: Int): Iterable[Int] =
+    intGroupValues(values, valueBits, offsets, group)
 
 private[scarlet] object GroupedStringBatch:
 
@@ -129,28 +97,16 @@ private[scarlet] final case class GroupedLongBatch(
     offsets: Array[Int],
     values: Array[Long],
     valueBits: Validity,
-):
+) extends ArrayGroupedBatch[Long, Long]:
   GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
-  def length: Int = keys.length
+  def keyAt(group: Int): Long = keys.values(group)
 
-  def groups: Int = keys.length
-
-  /** View of `values[offsets(group) until offsets(group + 1))`. Does not copy. */
-  def valuesFor(group: Int): IndexedSeq[Long] =
-    require(group >= 0 && group < groups, s"group $group outside 0 until $groups")
-    new LongGroupView(values, offsets(group), offsets(group + 1))
-
-  /** One `(key, values)` row per group, in key order. A clear value bit stays null. */
-  def rows: Seq[(Long, Iterable[Long])] =
-    Seq.tabulate(groups) { group =>
-      val from = offsets(group)
-      val until = offsets(group + 1)
-      val grouped =
-        if (Validity.rangePresent(valueBits, from, until - from)) then valuesFor(group)
-        else new NullableLongValues(values, valueBits, from, until)
-      (keys.values(group), grouped)
-    }
+  def groupValues(group: Int): Iterable[Long] =
+    val from = offsets(group)
+    val until = offsets(group + 1)
+    if (Validity.rangePresent(valueBits, from, until - from)) then valuesFor(group)
+    else new NullableLongValues(values, valueBits, from, until)
 
 private[scarlet] object GroupedLongBatch:
 
@@ -164,20 +120,53 @@ private[scarlet] object GroupedLongBatch:
     )
 
 /**
- * One group's long values. `apply` and `length` read `values(start + i)`. The array is not copied.
+ * Shared shape of a grouped batch whose values live in a plain array: `length`/`groups` come from
+ * the keys, [[valuesFor]] is a non-copying [[IndexedSeq]] view over the value array, and [[rows]]
+ * pairs each key with [[groupValues]] for its group. The key type and the null-value row form
+ * differ, so [[keyAt]] and [[groupValues]] are left to each batch.
  */
-private final class LongGroupView(values: Array[Long], start: Int, end: Int)
-    extends IndexedSeq[Long]:
+private trait ArrayGroupedBatch[K, A]:
+  def keys: Column
+  def offsets: Array[Int]
+  def values: Array[A]
+  def valueBits: Validity
+
+  def length: Int = keys.length
+
+  def groups: Int = keys.length
+
+  /** View of `values[offsets(group) until offsets(group + 1))`. Does not copy. */
+  def valuesFor(group: Int): IndexedSeq[A] =
+    val (from, until) = groupRange(offsets, group, groups)
+    new GroupView(values, from, until)
+
+  def keyAt(group: Int): K
+
+  def groupValues(group: Int): Iterable[A]
+
+  /** One `(key, values)` row per group, in key order. A clear value bit stays null. */
+  def rows: Seq[(K, Iterable[A])] =
+    Seq.tabulate(groups)(group => (keyAt(group), groupValues(group)))
+
+/** Bounds check shared by the `valuesFor` accessors. */
+private def groupRange(offsets: Array[Int], group: Int, groups: Int): (Int, Int) =
+  require(group >= 0 && group < groups, s"group $group outside 0 until $groups")
+  (offsets(group), offsets(group + 1))
+
+/**
+ * One group's values. `apply` and `length` read `values(start + i)`. The array is not copied.
+ */
+private final class GroupView[A](values: Array[A], start: Int, end: Int) extends IndexedSeq[A]:
 
   def length: Int = end - start
 
-  def apply(index: Int): Long =
+  def apply(index: Int): A =
     if (index < 0 || index >= length) then
       throw new IndexOutOfBoundsException(s"index $index outside length $length")
     else values(start + index)
 
 /**
- * Values of one int group. A fully present slice is [[IntGroupView]]. A hole is
+ * Values of one int group. A fully present slice is [[GroupView]]. A hole is
  * [[NullableIntGroupView]], so [[GroupedIntBatch.rows]] and [[GroupedStringBatch.rows]] keep null.
  */
 private def intGroupValues(
@@ -188,7 +177,7 @@ private def intGroupValues(
 ): Iterable[Int] =
   val from = offsets(group)
   val until = offsets(group + 1)
-  if (Validity.rangePresent(bits, from, until - from)) then new IntGroupView(values, from, until)
+  if (Validity.rangePresent(bits, from, until - from)) then new GroupView(values, from, until)
   else new NullableIntGroupView(values, bits, from, until)
 
 /**
@@ -287,8 +276,8 @@ private[scarlet] final case class GroupedIntLongBatch(
 
   /** View of the values in this group. A clear bit is a null `Long`. Does not copy. */
   def valuesFor(group: Int): Iterable[Long] =
-    require(group >= 0 && group < groups, s"group $group outside 0 until $groups")
-    new NullableLongGroupView(values, offsets(group), offsets(group + 1))
+    val (from, until) = groupRange(offsets, group, groups)
+    new NullableLongGroupView(values, from, until)
 
   /** One `(key, values)` row per group, in key order. Each value side is [[valuesFor]]. */
   def rows: Seq[(Int, Iterable[Long])] =
@@ -324,8 +313,7 @@ private final class NullableLongGroupView(values: Int64Column, start: Int, end: 
     extends Iterable[Long]:
 
   /**
-   * Named erasure boundary. `Iterator[Long].next` unboxes, so this iterator yields references and
-   * the cast keeps a clear bit as null.
+   * Named erasure boundary. `Iterator[Long].next` unboxes, so the cast keeps a clear bit as null.
    */
   override def iterator: Iterator[Long] =
     val refs = new Iterator[AnyRef]:

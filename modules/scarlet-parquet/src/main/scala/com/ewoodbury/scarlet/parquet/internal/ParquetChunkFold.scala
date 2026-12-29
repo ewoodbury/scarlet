@@ -35,7 +35,7 @@ private[parquet] object ParquetChunkFold:
       compares: Vector[ScanColumnCompare],
       workers: Int,
       newState: () => S,
-      consume: (S, Vector[WideInput], Int) => Unit,
+      consume: (S, Vector[WideInput], ChunkSpan) => Boolean,
   ): Vector[S] =
     val indices = ParquetReaderInternal.projected(schema, projection)
     val bloomLeaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
@@ -71,19 +71,23 @@ private[parquet] object ParquetChunkFold:
           )
           opened.set(Some(reader))
           val state = newState()
+          val gather = new ChunkGather((columns, span) => consume(state, columns, span))
           val consumer = new DecodedChunkConsumer:
             override def onChunk(
                 columns: Array[ReusableChunk],
                 sel: Array[Int],
                 selCount: Int,
             ): Unit =
-              if !stopping.get() then
-                val arr = new Array[WideInput](columns.length)
-                var i = 0
-                while i < columns.length do
-                  arr(i) = columns(i).toSelectedWideInput(sel, selCount)
-                  i += 1
-                consume(state, arr.toVector, selCount)
+              onChunk(columns, sel, selCount, -1, -1)
+
+            override def onChunk(
+                columns: Array[ReusableChunk],
+                sel: Array[Int],
+                selCount: Int,
+                group: Int,
+                chunk: Int,
+            ): Unit =
+              if !stopping.get() then gather.add(columns, sel, selCount, group, chunk)
 
           var group = nextClaim.getAndIncrement()
           while group < groupCount && !stopping.get() do
@@ -100,6 +104,7 @@ private[parquet] object ParquetChunkFold:
                 consumer,
                 compares,
               )
+            if !stopping.get() then gather.flush()
             group = nextClaim.getAndIncrement()
           results(slot) = state.asInstanceOf[AnyRef]
         catch
