@@ -409,8 +409,7 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
       dec9,
       "select v from d union all select v from other order by v",
       Vector(-7500L, -5000L, 10000L, 10000L, 15000L, 15000L, 25000L, 27500L)
-        .map(unscaled => Vector(common(unscaled)))
-        .toList ++
+        .map(unscaled => Vector(common(unscaled))).toList ++
         List.fill(4)(Vector(Cell.Null)),
       input = Some(scales),
     )
@@ -418,8 +417,7 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
       dec9,
       "select v from d union select v from other order by v",
       Vector(-7500L, -5000L, 10000L, 15000L, 25000L, 27500L)
-        .map(unscaled => Vector(common(unscaled)))
-        .toList ++
+        .map(unscaled => Vector(common(unscaled))).toList ++
         List(Vector(Cell.Null)),
       input = Some(scales),
     )
@@ -441,16 +439,14 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
       dec9,
       "select v from d union all select id from d order by v",
       Vector(-75L, 100L, 150L, 150L, 200L, 250L, 300L, 400L, 500L, 600L)
-        .map(unscaled => Vector(intDecimal(unscaled)))
-        .toList ++
+        .map(unscaled => Vector(intDecimal(unscaled))).toList ++
         List.fill(2)(Vector(Cell.Null)),
     )
     checked(
       dec9,
       "select v from d union select id from d order by v",
       Vector(-75L, 100L, 150L, 200L, 250L, 300L, 400L, 500L, 600L)
-        .map(unscaled => Vector(intDecimal(unscaled)))
-        .toList ++
+        .map(unscaled => Vector(intDecimal(unscaled))).toList ++
         List(Vector(Cell.Null)),
     )
   }

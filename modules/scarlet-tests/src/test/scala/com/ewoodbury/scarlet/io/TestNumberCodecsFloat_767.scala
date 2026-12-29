@@ -105,9 +105,7 @@ final class TestNumberCodecsFloat_767 extends AnyFlatSpec with Matchers:
     val until = 2 + text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
     java.lang.Double.doubleToLongBits(NumberCodecs.double(bytes, from, until)) shouldBe
       java.lang.Double.doubleToLongBits(java.lang.Double.parseDouble(text))
-    java.lang.Double.doubleToLongBits(
-      NumberCodecs.double("xx" + text + "yy", 2, 2 + text.length),
-    ) shouldBe
+    java.lang.Double.doubleToLongBits(NumberCodecs.double("xx" + text + "yy", 2, 2 + text.length)) shouldBe
       java.lang.Double.doubleToLongBits(java.lang.Double.parseDouble(text))
 
   private def checkFloat(text: String): Unit =
@@ -116,9 +114,7 @@ final class TestNumberCodecsFloat_767 extends AnyFlatSpec with Matchers:
     val until = 2 + text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
     java.lang.Float.floatToIntBits(NumberCodecs.float(bytes, from, until)) shouldBe
       java.lang.Float.floatToIntBits(java.lang.Float.parseFloat(text))
-    java.lang.Float.floatToIntBits(
-      NumberCodecs.float("xx" + text + "yy", 2, 2 + text.length),
-    ) shouldBe
+    java.lang.Float.floatToIntBits(NumberCodecs.float("xx" + text + "yy", 2, 2 + text.length)) shouldBe
       java.lang.Float.floatToIntBits(java.lang.Float.parseFloat(text))
 
   private def checkInvalid(text: String): Unit =

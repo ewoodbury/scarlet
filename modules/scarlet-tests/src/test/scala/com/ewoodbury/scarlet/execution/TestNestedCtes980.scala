@@ -92,13 +92,7 @@ final class TestNestedCtes980 extends AnyFlatSpec with SqlBatch with SqlQueryChe
     agreePaths(
       "with a(x, y) as (with b as (select k, v from t where k > 3) select * from b) " +
         "select x, y from a order by x",
-      kv(
-        4 -> Cell.Int32(40),
-        5 -> Cell.Int32(50),
-        6 -> Cell.Int32(60),
-        7 -> Cell.Int32(10),
-        8 -> Cell.Null,
-      ),
+      kv(4 -> Cell.Int32(40), 5 -> Cell.Int32(50), 6 -> Cell.Int32(60), 7 -> Cell.Int32(10), 8 -> Cell.Null),
       tables,
     )
   }

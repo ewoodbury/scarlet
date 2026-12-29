@@ -11,11 +11,12 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 969: conditional aggregates against the DuckDB oracle through
  * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle):
- * SUM/COUNT/AVG/MIN/MAX over CASE expressions, `COUNT(CASE WHEN ... THEN 1 END)`, aggregate
- * `FILTER (WHERE ...)` with and without `GROUP BY`, `FILTER` together with `DISTINCT`, and these
- * in `HAVING` and `ORDER BY`. NULLs, empty inputs, and duplicate keys are included. Gaps that the
- * binder refuses by name are pinned with `refused`/`refusedAtCollect` and recorded in the
- * assignment's Results rather than dropped.
+ * SUM/COUNT/AVG/MIN/MAX over CASE expressions, `COUNT(CASE WHEN ... THEN 1 END)`,
+ * aggregate `FILTER (WHERE ...)` with and without `GROUP BY`, `FILTER` together with
+ * `DISTINCT`, and these in `HAVING` and `ORDER BY`. NULLs, empty inputs, and duplicate
+ * keys are included. Gaps that the binder refuses by name are pinned with
+ * `refused`/`refusedAtCollect` and recorded in the assignment's Results rather than
+ * dropped.
  */
 final class TestConditionalAggregates969 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -23,16 +24,8 @@ final class TestConditionalAggregates969 extends AnyFlatSpec with SqlBatch with 
     "s" -> DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3, 4, 5, 6, 7, 8), Array.fill(8)(true)),
-        WideInput.nullableStrings(
-          "region",
-          Array("eu", "eu", "eu", "us", "us", "us", "us", "eu"),
-          Array.fill(8)(true),
-        ),
-        WideInput.nullableInts(
-          "amt",
-          Array(10, 20, 0, 30, 40, 5, 15, 25),
-          Array(true, true, false, true, true, true, true, true),
-        ),
+        WideInput.nullableStrings("region", Array("eu", "eu", "eu", "us", "us", "us", "us", "eu"), Array.fill(8)(true)),
+        WideInput.nullableInts("amt", Array(10, 20, 0, 30, 40, 5, 15, 25), Array(true, true, false, true, true, true, true, true)),
         WideInput.nullableInts("qty", Array(1, 2, 3, 4, 5, 6, 7, 8), Array.fill(8)(true)),
       ),
       1,
@@ -48,10 +41,8 @@ final class TestConditionalAggregates969 extends AnyFlatSpec with SqlBatch with 
     ),
   )
 
-  /**
-   * Ungrouped `sum`/`count` return [[QueryResult.Value]] (a `Long`), not rows, so compare the
-   * columnar and row paths against the DuckDB oracle directly.
-   */
+  /** Ungrouped `sum`/`count` return [[QueryResult.Value]] (a `Long`), not rows, so
+    * compare the columnar and row paths against the DuckDB oracle directly. */
   private def longScalar(sql: String, expected: Long): Unit =
     def run(columnar: Boolean): Option[Long] =
       EngineConfig.set(EngineConfig.get.copy(optimize = true, columnarExecution = columnar))

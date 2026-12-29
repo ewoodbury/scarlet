@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 792: `COALESCE` binds a string-literal argument as text beside a string column, and
- * `IFNULL(a, b)` lowers as `COALESCE(a, b)`, matching DuckDB. A string literal beside a non-string
- * argument stays refused. Table `w`: k 1..4; `i` is 10, null, 30, null; `s` is "a", "b", null,
- * null.
+ * `IFNULL(a, b)` lowers as `COALESCE(a, b)`, matching DuckDB. A string literal beside a
+ * non-string argument stays refused. Table `w`: k 1..4; `i` is 10, null, 30, null; `s` is
+ * "a", "b", null, null.
  */
 class TestSqlCoalesceStringIfnull792 extends AnyFlatSpec with Matchers:
 
