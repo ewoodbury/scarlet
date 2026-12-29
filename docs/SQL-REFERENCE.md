@@ -12,6 +12,12 @@ The parser is JSQLParser behind `SqlSubstring.parse` (`SqlConvert.scala:82-86`,
 (`SqlSubstring.scala:40-42`). The converter is a closed set: anything it does not bind throws a classified
 `IllegalArgumentException` naming the node (`SqlConvert.scala:727-728`).
 
+One call takes one statement. A trailing semicolon is accepted, and text after it is
+`more than one statement is not supported` (`SqlParse.scala`). A clause the parser accepts and the
+converter does not read, such as `SELECT INTO` or `FOR UPDATE`, is refused by name, not dropped
+(`SqlClauses.scala`). A parse over the parser's time limit is
+`the statement did not parse within <n> ms`.
+
 ## Entry points
 
 The six materialized-table entry points live in `Sql.scala`
@@ -177,8 +183,9 @@ window definitions, group, then finish with order, project, limit (`SqlConvert.s
 
 Joins form a left-deep chain in the written order; each inner join drops its right key column, so
 earlier columns keep their ordinals, and a later reference to a dropped right key reads the
-surviving left key (`SqlFrom.scala:16-31`, `:235-244`, `:861-877`). A left outer join does not drop
-the key (`SqlFrom.scala:242-244`).
+surviving left key (`SqlFrom.scala:16-31`, `:235-244`, `:861-877`). A left outer join
+keeps both keys apart: the right key is null on an unmatched row, and the join carries a second
+copy of it when the statement names it or selects `*` (`SqlReads.scala`).
 
 - One `ON` equality is the join key; the other `ON` conjuncts must name one side and filter that
   side before the join (`SqlFrom.scala:268-282`, `:284-312`). A conjunct naming neither side is
@@ -191,9 +198,10 @@ the key (`SqlFrom.scala:242-244`).
   `:161-209`). An `OR` whose every arm holds the same comma equality joins on it
   (`SqlFrom.scala:30-31`, `:528-544`).
 - Joining the same table name twice is `table <name> is already joined` (`SqlFrom.scala:155-156`).
-- When an alias is present, each input keeps its own columns and the alias is the qualifier; an
-  unqualified tie across aliased sides is `column <name> is on both sides of the join`
-  (`SqlFrom.scala:836-859`, `:873-876`).
+- Each input keeps its own columns, and its alias, or its table name, is the qualifier; an
+  unqualified name that two inputs have is `column <name> is on both sides of the join`
+  (`SqlFrom.scala:836-859`, `:873-876`). A repeated output name takes the next free `name2`,
+  `name3`.
 
 ## WHERE and predicates
 
@@ -514,6 +522,9 @@ The named refusals the converter raises deliberately:
 | --- | --- | --- |
 | `requirement failed: sql must not be empty` | an empty statement | `Sql.scala:34-35`, `:64-65`, `:93-94` |
 | `Function is not supported` | `substring(s FOR n)` without `FROM`, at parse time | `SqlSubstring.scala:40-42` |
+| `more than one statement is not supported` | text after the first semicolon | `SqlParse.scala` |
+| `<clause> is not supported` | a clause the parser accepts and the converter does not read | `SqlClauses.scala` |
+| `the statement did not parse within <n> ms` | the parser's time limit | `SqlParse.scala` |
 | `table <name> is not registered` | an unknown `FROM` name | `SqlConvert.scala:725` |
 | `column <name> is not in the table` | an unknown column | `SqlConvert.scala:648`, `:657`; `SqlFrom.scala:411` |
 | `the table has no wide schema` | a table whose plan carries no wide schema | `SqlConvert.scala:672` |
@@ -522,7 +533,7 @@ The named refusals the converter raises deliberately:
 | `table <name> is already joined` | the same table joined twice | `SqlFrom.scala:156`, `:173`, `:195` |
 | `Join is not supported` | an `ON` conjunct naming neither side | `SqlFrom.scala:305` |
 | `a left join filter must name the right side` | a left-side `ON` conjunct on an outer join | `SqlFrom.scala:301` |
-| `column <name> is on both sides of the join` | an unqualified tie across aliased sides | `SqlFrom.scala:858`, `:876` |
+| `column <name> is on both sides of the join` | an unqualified name two inputs have | `SqlFrom.scala:858`, `:876` |
 | `<op> on <kind> is not supported` | a filter the kernel cannot run on the kind | `SqlConvert.scala:751`; `SqlSubquery.scala:357` |
 | `ilike of <kind> is not supported` | an `ILIKE` side that is not text | `SqlPred.scala:132` |
 | `a group needs a column` | an empty key list after binding | `SqlConvert.scala:127` |
