@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 936: set operations under GROUP BY and correlated subqueries over nulls. A
  * UNION/EXCEPT in a derived table that is then grouped, GROUP BY results combined by UNION ALL,
  * and correlated EXISTS / scalar subqueries whose correlation key is null. Every query runs
- * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
- * oracle). Sale 4 has a null key and sale 5 a null group.
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
+ * Sale 4 has a null key and sale 5 a null group.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 final class TestSetOpGroupCorrelated936 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -97,7 +97,7 @@ final class TestSetOpGroupCorrelated936 extends AnyFlatSpec with SqlBatch with S
   "exists" should "be refused in a select list" in {
     refused(
       "select s.id, exists (select * from other o where o.k = s.k) as hit from sales s",
-      "that SQL syntax is not supported",
+      "EXISTS is not supported",
       tables,
     )
   }
