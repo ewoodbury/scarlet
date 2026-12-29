@@ -9,9 +9,9 @@ import WideExpr.*
  * Casts for [[WideExpr]]: the `cast` arm and its helpers.
  *
  * Casts are the same Java conversions the row path uses. A cast to DATE or TIMESTAMP parses the
- * I/O text forms, midnight-izes a date, and truncates a timestamp toward its day, flooring
- * before the epoch. A decimal beside an int or a long is promoted, and a decimal beside a float
- * becomes a double. A null input leaves the result null, and that slot is unread.
+ * I/O text forms, midnight-izes a date, and truncates a timestamp toward its day, flooring before
+ * the epoch. A decimal beside an int or a long is promoted, and a decimal beside a float becomes a
+ * double. A null input leaves the result null, and that slot is unread.
  */
 private[scarlet] object WideCast:
 
@@ -277,4 +277,3 @@ private[scarlet] object WideCast:
       row += 1
     }
     Int64Column.of(out, Validity.packed(live), length)
-
