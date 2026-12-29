@@ -117,8 +117,10 @@ private[sql] object SqlClauses:
       refuse(brackets.getUnPivot != null, "UNPIVOT")
     case _ => ()
 
+  /** The parser gives an empty name for a part that was not written. */
   private def qualifiedTable(table: Table): Boolean =
-    table.getSchemaName != null || table.getDatabaseName != null || table.getDBLinkName != null
+    List(table.getSchemaName, table.getDatabaseName, table.getDBLinkName)
+      .exists(part => Option(part).exists(_.nonEmpty))
 
   private def join(node: Join): Unit =
     val on = node.getOnExpressions
