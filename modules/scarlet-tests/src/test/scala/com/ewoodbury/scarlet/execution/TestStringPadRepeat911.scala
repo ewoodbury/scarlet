@@ -7,12 +7,11 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 911: LPAD, RPAD, REPEAT, and REVERSE against the DuckDB oracle. All four already
- * bind (LPAD, RPAD, and REPEAT in `SqlTextCall`, REVERSE in `SqlString`); 882 covers literal
- * arguments. This suite pins the column-driven cases: widths and counts from int and bigint
- * columns, null widths, counts, pads, and inputs, and multi-byte truncation by code point.
- * Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path,
- * and the DuckDB oracle).
+ * Assignment 911: LPAD, RPAD, REPEAT, and REVERSE against the DuckDB oracle. All four already bind
+ * (LPAD, RPAD, and REPEAT in `SqlTextCall`, REVERSE in `SqlString`); 882 covers literal arguments.
+ * This suite pins the column-driven cases: widths and counts from int and bigint columns, null
+ * widths, counts, pads, and inputs, and multi-byte truncation by code point. Every query runs
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
  */
 final class TestStringPadRepeat911 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

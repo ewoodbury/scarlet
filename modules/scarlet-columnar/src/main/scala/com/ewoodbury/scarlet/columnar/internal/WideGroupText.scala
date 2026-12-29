@@ -192,16 +192,14 @@ private[scarlet] object WideGroupText:
         Arrays.fill(dictionarySlots, -1)
       val (codeSlots, slots, codes) = (dictionarySlots, rowSlots, column.codes)
       val words = column.validity.words
-      val hashes = column.hashesFor(column.length)
+      val ids = interns(0).idsOf(column)
       var row = 0
       while row < column.length do
         slots(row) =
           if !Validity.isSet(words, row) then groupOfNull()
           else
             val code = codes(row)
-            if codeSlots(code) < 0 then
-              val hash = DictUtf8Column.hashAt(hashes, dictionary, code)
-              codeSlots(code) = groupOfText(interns(0).idOf(dictionary, code, hash))
+            if codeSlots(code) < 0 then codeSlots(code) = groupOfText(ids(code))
             codeSlots(code)
         row += 1
 
@@ -233,7 +231,10 @@ private[scarlet] object WideGroupText:
       while k < flags do
         clear(rowCells, k, rows)
         k += 1
-      keys.lazyZip(kinds).lazyZip(kinds.indices).foreach((key, kind, k) => fill(batch, key, kind, k))
+      keys
+        .lazyZip(kinds)
+        .lazyZip(kinds.indices)
+        .foreach((key, kind, k) => fill(batch, key, kind, k))
       findCells(rowCells, rows, rowSlots)
 
     private def clear(out: Array[Long], cell: Int, rows: Int): Unit =

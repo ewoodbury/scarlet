@@ -480,8 +480,8 @@ class TestFusedPairFold
   /**
    * The span pieces the count route visits: the piece policy of [[Executor.inPieces]] — a
    * partition is cut when it is longer than the span, into pieces of about `rows / workers` rows,
-   * at least [[ExecutorBounded.PieceRows]] — over the same partition split. An empty partition is its one
-   * empty range, as in [[visitTotal]].
+   * at least [[ExecutorBounded.PieceRows]] — over the same partition split. An empty partition is
+   * its one empty range, as in [[visitTotal]].
    */
   private def spanVisits(rows: Int, parts: Int, workers: Int): Long =
     val span = spanOf(rows, workers)

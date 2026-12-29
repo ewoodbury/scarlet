@@ -980,7 +980,7 @@ private[scarlet] object WideGroupList:
           // one dictionary share them.
           if !(lastDict(key) eq text.texts) then
             lastDict(key) = text.texts
-            lastIds(key) = CountTexts.freshIds(text, texts(key), batch.length)
+            lastIds(key) = CountTexts.freshIds(text, texts(key))
           ints(key) = lastIds(key)
           longs(key) = emptyLongs
           dict(key) = text.texts

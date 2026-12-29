@@ -8,19 +8,30 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
- * Differential suite for dates, timestamps, times, and string functions against the DuckDB
- * oracle. Every query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row
- * path, and DuckDB on the same tables, so each case exercises both `columnarExecution`
- * settings. Date columns use the int32 day convention with `dates` set, so DuckDB reads them as
- * DATE while Scarlet reads them as days; only keys and extracted parts are projected, never the
- * date itself, because the two sides represent a bare date differently.
+ * Differential suite for dates, timestamps, times, and string functions against the DuckDB oracle.
+ * Every query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and
+ * DuckDB on the same tables, so each case exercises both `columnarExecution` settings. Date
+ * columns use the int32 day convention with `dates` set, so DuckDB reads them as DATE while
+ * Scarlet reads them as days; only keys and extracted parts are projected, never the date itself,
+ * because the two sides represent a bare date differently.
  */
-final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+final class TestTemporalStringDifferential_698
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
     WideInput.ofCells(ColumnField(name, kind), cells)
 
-  private def ts(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, micros: Int): Long =
+  private def ts(
+      year: Int,
+      month: Int,
+      day: Int,
+      hour: Int,
+      minute: Int,
+      second: Int,
+      micros: Int,
+  ): Long =
     val moment = java.time.LocalDateTime.of(year, month, day, hour, minute, second)
     moment.toInstant(java.time.ZoneOffset.UTC).toEpochMilli * 1000L + micros
 
@@ -28,7 +39,11 @@ final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch
     Map(
       "days" -> DatasetPlans.ofColumns(
         Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5))),
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5)),
+          ),
           input(
             "d",
             ColumnKind.Int32,
@@ -45,7 +60,11 @@ final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch
       ),
       "stamps" -> DatasetPlans.ofColumns(
         Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4))),
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4)),
+          ),
           input(
             "ts",
             ColumnKind.Timestamp,
@@ -76,7 +95,18 @@ final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch
       ),
       "words" -> DatasetPlans.ofColumns(
         Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5), Cell.Int32(6))),
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(4),
+              Cell.Int32(5),
+              Cell.Int32(6),
+            ),
+          ),
           input(
             "w",
             ColumnKind.Utf8,
@@ -148,7 +178,9 @@ final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch
 
   "string functions" should "upper, lower, length, substring, trim, position, concat, and replace" in {
     agree("select k, upper(w) as u, lower(w) as l, length(w) as n from words order by k")
-    agree("select k, substring(w, 2, 3) as slice, substring(w from 1 for 2) as head from words order by k")
+    agree(
+      "select k, substring(w, 2, 3) as slice, substring(w from 1 for 2) as head from words order by k",
+    )
     agree("select k, trim(w) as t, position('l' in w) as p from words order by k")
     agree("select k, concat(w, '!') as tagged, w || '!' as piped from words order by k")
     agree("select k, replace(w, 'a', 'A') as r from words order by k")

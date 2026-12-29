@@ -255,9 +255,11 @@ private[columnar] final class DictIntern:
     words.intern(texts, code, hash) + 1
 
   /**
-   * The id of each dictionary code of `column`. A dictionary longer than the column maps only the
-   * codes on valid rows, and leaves `0` for the rest. The array is kept with its dictionary, and a
-   * later column over the same one adds the codes it uses. Ids already in it never change.
+   * The id of each dictionary code of `column`. The first dictionary often is taken over whole, so
+   * the table can hold strings that no row uses. Another one that is longer than the column maps
+   * only the codes on valid rows, and leaves `0` for the rest. The array is kept with its
+   * dictionary, and a later column over the same one adds the codes it uses. Ids already in it
+   * never change.
    */
   def idsOf(column: DictUtf8Column): Array[Int] =
     val dictionary = column.texts
@@ -273,10 +275,10 @@ private[columnar] final class DictIntern:
         nextMapped = (nextMapped + 1) % DictIntern.Remembered
         made
     // A dictionary no longer than its batch gets every id the first time it is seen.
+    val adopted = known < 0 && words.adopt(column)
     if known >= 0 && mappedWhole(known) then ()
-    else if known < 0 && dictionary.length <= column.length then
+    else if adopted || known < 0 && dictionary.length <= column.length then
       mappedWhole((nextMapped + DictIntern.Remembered - 1) % DictIntern.Remembered) = true
-      val adopted = words.adopt(column)
       var code = 0
       while code < dictionary.length do
         out(code) = if adopted then code + 1 else idOf(dictionary, code, hashes(code))

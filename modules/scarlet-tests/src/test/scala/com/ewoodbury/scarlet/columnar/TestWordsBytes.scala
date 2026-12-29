@@ -5,7 +5,7 @@ import scala.util.Random
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.internal.{TextGather, Texts}
+import com.ewoodbury.scarlet.core.internal.{DictHashes, TextGather, Texts}
 
 /** The string table gives the same codes from bytes, from strings, and from a mix of the two. */
 @SuppressWarnings(Array("org.wartremover.warts.All"))
@@ -86,4 +86,38 @@ final class TestWordsBytes extends AnyFlatSpec with Matchers:
       table.toTexts.all.toVector shouldBe values :+ s"new $at"
     }
     column.dictionary.toVector shouldBe values
+  }
+
+  it should "share the index of a dictionary that was checked for repeats" in {
+    val values = Vector.tabulate(3000)(i => s"value $i")
+    val texts = bytesOf(values)
+    def column(dictionary: Texts, rows: Int): (DictHashes, DictUtf8Column) =
+      val store = new DictHashes(dictionary)
+      val codes = Array.tabulate(rows)(_ % dictionary.length)
+      (store, DictUtf8Column.hashed(dictionary, store, codes, Validity.allValid(rows), rows))
+    val (store, used) = column(texts, 500)
+    // Nothing has shown yet that no text repeats.
+    Words.empty.adopt(used) shouldBe false
+    store.distinct shouldBe true
+    val index = store.index.toVector
+    index.count(_ != 0) shouldBe 3000
+    val tables = Vector.fill(2)(Words.empty)
+    tables.foreach(_.adopt(used) shouldBe true)
+    val more = Vector.tabulate(9000)(i => s"value ${i * 2}")
+    val others = bytesOf(more)
+    tables.foreach { table =>
+      val ids = more.indices.map(at => table.intern(others, at, more(at).hashCode))
+      ids.take(1500) shouldBe (0 until 3000 by 2)
+      ids.drop(1500) shouldBe (3000 until 10500)
+      table.toTexts.all.toVector shouldBe values ++ more.drop(1500)
+    }
+    store.index.toVector shouldBe index
+
+    val (repeats, twice) = column(Texts.of(Array("a", "b", new String("a"))), 3)
+    repeats.distinct shouldBe false
+    Words.empty.adopt(twice) shouldBe false
+    // A few rows do not pay for a long dictionary.
+    val (long, few) = column(texts, 100)
+    long.distinct shouldBe true
+    Words.empty.adopt(few) shouldBe false
   }
