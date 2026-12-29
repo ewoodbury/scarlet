@@ -34,16 +34,20 @@ private[columnar] object SpillCodec:
     finally iterator.close()
 
   @nowarn("id=E235") // Must close the channel even on OOM before rethrowing.
-  def batches(location: Path): Iterator[ColumnBatch] & AutoCloseable =
+  def batches(
+      location: Path,
+      written: Option[Vector[Int]] = None,
+  ): Iterator[ColumnBatch] & AutoCloseable =
     require(Files.isRegularFile(location), s"spill file is missing: $location")
     val channel = FileChannel.open(location, StandardOpenOption.READ)
-    try open(channel)
+    try open(channel, written)
     catch
       case thrown: Throwable =>
         channel.close()
         throw thrown
 
-  private def open(channel: FileChannel): BatchIterator =
+  /** The header has no checksum, so the reader passes the column tags that were `written`. */
+  private def open(channel: FileChannel, written: Option[Vector[Int]]): BatchIterator =
     val size = channel.size()
     val prefix = readFully(channel, 0L, SpillLayout.headerSize(0))
     val columnCount = columnCountOf(prefix)
@@ -52,6 +56,10 @@ private[columnar] object SpillCodec:
       if (columnCount == 0) then prefix
       else concat(prefix, readFully(channel, prefix.length.toLong, headerSize - prefix.length))
     val parsed = parseHeader(header)
+    require(
+      written.forall(_ == parsed.tags),
+      "the columns of a spill file are not those that were written",
+    )
     val crcAt = parsed.footerOffset + parsed.footerLength.toLong
     require(crcAt >= parsed.footerOffset, "spill footer range overflows")
     require(crcAt + 4L == size, "spill file length does not match the footer")
@@ -454,7 +462,7 @@ private[columnar] object SpillCodec:
     bytes
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Writer(channel: FileChannel, tags: Vector[Int])
+  private[columnar] final class Writer(channel: FileChannel, val tags: Vector[Int])
       extends SpillBatchWriter:
 
     private val schema = tags.map(tag => SpillLayout.logicalType(tag, SpillLayout.Version))
