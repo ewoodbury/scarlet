@@ -1,7 +1,12 @@
 package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.relational.{Between, InExpression, LikeExpression}
+import net.sf.jsqlparser.expression.operators.relational.{
+  Between,
+  ExistsExpression,
+  InExpression,
+  LikeExpression,
+}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.delete.Delete
 import net.sf.jsqlparser.statement.select.*
@@ -41,5 +46,6 @@ private[sql] object SqlFault:
     case _: AnalyticExpression => "a window function"
     case _: LikeExpression => "LIKE"
     case _: InExpression => "IN"
+    case _: ExistsExpression => "EXISTS"
     case _: Pivot => "PIVOT"
     case _ => "that SQL syntax"

@@ -154,7 +154,7 @@ case ${1:-} in
   rm) shift; cmd_rm "$@" ;;
   queue) cmd_status ;;
   "")
-    echo "usage: bench-submit <base-sha> <head-sha> [all|tpch|click] [query] [full|check|target]" >&2
+    echo "usage: bench-submit <base-sha> <head-sha> [all|tpch|click|tpch-sf10] [query] [full|check|target]" >&2
     echo "       bench-submit status | logs [job] [tail|all] | rm <job>" >&2
     exit 1
     ;;

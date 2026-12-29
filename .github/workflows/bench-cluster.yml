@@ -39,6 +39,7 @@ on:
           - all
           - tpch
           - click
+          - tpch-sf10
       query:
         description: Comma-separated query names. Required for target.
         required: false
