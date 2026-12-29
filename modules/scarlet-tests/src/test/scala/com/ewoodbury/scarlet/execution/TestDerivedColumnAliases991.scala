@@ -207,7 +207,9 @@ final class TestDerivedColumnAliases991 extends AnyFlatSpec with SqlBatch with S
       tables,
     )
     agreePaths(
-      "select d.x from (select k from empty) d(x) order by d.x", List.empty, tables,
+      "select d.x from (select k from empty) d(x) order by d.x",
+      List.empty,
+      tables,
     )
   }
 

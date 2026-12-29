@@ -11,9 +11,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  *
  * A large input whose columns all hash-partition goes through the parallel grouped path
  * (`GroupList` over every column with no measures), which keeps one row per distinct key tuple.
- * That path adds a row count after the keys, which is dropped here.
- * Small inputs, and inputs with a kind the hash exchange cannot partition, keep the first-seen
- * `WideUnique` path, so their row order is unchanged.
+ * That path adds a row count after the keys, which is dropped here. Small inputs, and inputs with
+ * a kind the hash exchange cannot partition, keep the first-seen `WideUnique` path, so their row
+ * order is unchanged.
  */
 private[execution] object ColumnDistinct:
 

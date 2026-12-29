@@ -86,7 +86,8 @@ final class TestWideGroupDecimalKeys605 extends AnyFlatSpec with Matchers:
       case Some(column: Int32Column) => column
       case _ => fail("no int key column")
     val counts = int64Column(out, 2)
-    (0 until out.length).map(row => (keys.values(row), ints.values(row), counts.values(row)))
+    (0 until out.length)
+      .map(row => (keys.values(row), ints.values(row), counts.values(row)))
       .toVector shouldBe Vector((100L, 1, 2L), (100L, 2, 1L), (200L, 1, 1L))
   }
 

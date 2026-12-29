@@ -6,7 +6,6 @@ import net.sf.jsqlparser.statement.Statement
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletUserException
 import com.ewoodbury.scarlet.sql.internal.SqlParse
 
 /** The parser cache: what it shares, what it bounds, and what a slow parse may hold up. */
@@ -72,7 +71,7 @@ class TestSqlParseCache extends AnyFlatSpec with Matchers:
 
   "a parse that runs out of time" should "say so" in {
     val nested = "select " + "(" * 200 + "id" + ")" * 200 + " from t"
-    val failed = the[ScarletUserException] thrownBy {
+    val failed = the[IllegalArgumentException] thrownBy {
       val _ = SqlParse.parse(nested, timeoutMillis = Some(0L))
     }
     failed.getMessage shouldBe "the statement did not parse within 0 ms"
