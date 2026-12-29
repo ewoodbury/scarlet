@@ -868,24 +868,9 @@ private[scarlet] object WideInput:
 
   private[scarlet] def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
     val limit = DecimalRules.pow10(precision)
-    val low = -limit
-    @tailrec
-    def loop(index: Int): Boolean =
-      if index + 4 <= values.length then
-        val v0 = values(index)
-        val v1 = values(index + 1)
-        val v2 = values(index + 2)
-        val v3 = values(index + 3)
-        val ok0 = if v0 >= 0L then v0 < limit else v0 > low
-        val ok1 = if v1 >= 0L then v1 < limit else v1 > low
-        val ok2 = if v2 >= 0L then v2 < limit else v2 > low
-        val ok3 = if v3 >= 0L then v3 < limit else v3 > low
-        if ok0 && ok1 && ok2 && ok3 then loop(index + 4) else false
-      else if index >= values.length then true
-      else
-        val value = values(index)
-        (if value >= 0L then value < limit else value > low) && loop(index + 1)
-    loop(0)
+    val bits = DecimalRules.bitsOf(values, values.length)
+    // The bits together can pass the limit when no value does.
+    (bits >= 0L && bits < limit) || values.forall(value => value < limit && value > -limit)
 
   private def requireDecimalsFit(
       values: Array[Long],

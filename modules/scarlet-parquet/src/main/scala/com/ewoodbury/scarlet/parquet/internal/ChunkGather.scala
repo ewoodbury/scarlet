@@ -99,6 +99,22 @@ private[scarlet] object ChunkGather:
           case found @ Some(Dictionary.Strings(_)) if chunk.codes.length >= chunk.length => found
           case _ => None
 
+    /**
+     * The dictionary of a chunk of numbers that are still codes. The rows wanted are looked up as
+     * they are copied, so the others never are.
+     */
+    private def numbersOf(chunk: ReusableChunk): Option[Dictionary] =
+      if !chunk.codesOnly || !chunk.allPresent then None
+      else
+        (field.kind, chunk.dictionary) match
+          case (
+                ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Int64 | ColumnKind.Decimal(_, _),
+                found @ Some(Dictionary.Ints(_, _)),
+              ) =>
+            found
+          case (ColumnKind.Float64, found @ Some(Dictionary.Doubles(_))) => found
+          case _ => None
+
     /** Whether `chunk`'s rows can go behind the rows already held. */
     def follows(chunk: ReusableChunk): Boolean =
       field.kind != ColumnKind.Utf8 || ((coded, codesOf(chunk)) match
@@ -110,7 +126,6 @@ private[scarlet] object ChunkGather:
       coded = codesOf(chunk)
       allPresent = true
       validated = true
-      if coded.isEmpty then chunk.materialize()
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Date =>
           if ints.length < Size then ints = new Array[Int](Size)
@@ -134,8 +149,11 @@ private[scarlet] object ChunkGather:
           throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
 
     def append(chunk: ReusableChunk, sel: Array[Int], from: Int, rows: Int, at: Int): Unit =
-      if coded.isEmpty then chunk.materialize()
-      validated = validated && chunk.decimalValidated
+      val numbers = numbersOf(chunk)
+      if coded.isEmpty && numbers.isEmpty then chunk.materialize()
+      validated = validated && (numbers match
+        case Some(Dictionary.Ints(_, valid)) => valid
+        case _ => chunk.decimalValidated)
       if !chunk.allPresent then
         if present.length < Size then present = new Array[Boolean](Size)
         copyBools(chunk.present, sel, from, rows, present, at)
@@ -145,7 +163,10 @@ private[scarlet] object ChunkGather:
       else if !allPresent then java.util.Arrays.fill(present, at, at + rows, true)
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Date =>
-          copyInts(chunk.ints, sel, from, rows, ints, at)
+          numbers match
+            case Some(Dictionary.Ints(values, _)) =>
+              lookInts(values, chunk.codes, sel, from, rows, ints, at)
+            case _ => copyInts(chunk.ints, sel, from, rows, ints, at)
         case ColumnKind.Utf8 =>
           if coded.isEmpty then copyRefs(chunk.strings, sel, from, rows, strings, at)
           else
@@ -153,8 +174,15 @@ private[scarlet] object ChunkGather:
             // A null row's code is any number, so give it one that is in the dictionary.
             if !chunk.allPresent then clearAbsent(present, ints, at, at + rows)
         case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
-          copyLongs(chunk.longs, sel, from, rows, longs, at)
-        case ColumnKind.Float64 => copyDoubles(chunk.doubles, sel, from, rows, doubles, at)
+          numbers match
+            case Some(Dictionary.Ints(values, _)) =>
+              lookLongs(values, chunk.codes, sel, from, rows, longs, at)
+            case _ => copyLongs(chunk.longs, sel, from, rows, longs, at)
+        case ColumnKind.Float64 =>
+          numbers match
+            case Some(Dictionary.Doubles(values)) =>
+              lookDoubles(values, chunk.codes, sel, from, rows, doubles, at)
+            case _ => copyDoubles(chunk.doubles, sel, from, rows, doubles, at)
         case ColumnKind.Float32 => copyFloats(chunk.floats, sel, from, rows, floats, at)
         case ColumnKind.Bool => copyBools(chunk.bools, sel, from, rows, bools, at)
         case ColumnKind.Binary => copyRefs(chunk.binaries, sel, from, rows, binaries, at)
@@ -266,6 +294,48 @@ private[scarlet] object ChunkGather:
     var i = from
     while i < until && has(i) do i += 1
     i == until
+
+  private def lookInts(
+      values: Array[Long],
+      codes: Array[Int],
+      sel: Array[Int],
+      first: Int,
+      rows: Int,
+      to: Array[Int],
+      at: Int,
+  ): Unit =
+    var i = 0
+    while i < rows do
+      to(at + i) = values(codes(sel(first + i))).toInt
+      i += 1
+
+  private def lookLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      sel: Array[Int],
+      first: Int,
+      rows: Int,
+      to: Array[Long],
+      at: Int,
+  ): Unit =
+    var i = 0
+    while i < rows do
+      to(at + i) = values(codes(sel(first + i)))
+      i += 1
+
+  private def lookDoubles(
+      values: Array[Double],
+      codes: Array[Int],
+      sel: Array[Int],
+      first: Int,
+      rows: Int,
+      to: Array[Double],
+      at: Int,
+  ): Unit =
+    var i = 0
+    while i < rows do
+      to(at + i) = values(codes(sel(first + i)))
+      i += 1
 
   private def copyInts(
       from: Array[Int],

@@ -175,9 +175,8 @@ private[parquet] object GroupPass:
       var k = 0
       while k < slots.length do
         val slot = slots(k)
-        val keepCodes = pass.chunks(slot).field.kind == ColumnKind.Utf8
-        if !pass.loaded(slot) then pass.load(slot, false, keepCodes)
-        else if !keepCodes then pass.chunks(slot).materialize()
+        // The consumer looks up the codes of the rows it wants.
+        pass.load(slot, false, true)
         k += 1
       consumer.onChunk(chunks, pass.sel, pass.count, group, ordinal)
       ordinal += 1
