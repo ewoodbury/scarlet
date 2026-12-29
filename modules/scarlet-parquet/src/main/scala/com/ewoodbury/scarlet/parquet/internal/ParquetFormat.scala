@@ -35,13 +35,14 @@ private[parquet] object ParquetFormat:
   // Compression codecs this module reads and writes.
   final val Uncompressed: Int = 0
   final val Snappy: Int = 1
+  final val Gzip: Int = 2
   final val Zstd: Int = 6
 
   /** The Parquet CompressionCodec name, for clear refusals. */
   def codecName(codec: Int): String = codec match
     case Uncompressed => "UNCOMPRESSED"
     case Snappy => "SNAPPY"
-    case 2 => "GZIP"
+    case Gzip => "GZIP"
     case 3 => "LZO"
     case 4 => "BROTLI"
     case 5 => "LZ4"

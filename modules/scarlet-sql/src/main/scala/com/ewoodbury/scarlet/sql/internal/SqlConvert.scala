@@ -396,6 +396,8 @@ private[sql] object SqlConvert:
 
   private[sql] def aggregate(item: SelectItem[?]): Option[Aggregate] =
     unwrap(expressionOf(item)) match
+      case _: MySQLGroupConcat =>
+        throw ScarletFailure.unsupported("group_concat is not supported")
       case function: Function if SqlExpr.scalar(function) => None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))
@@ -405,7 +407,9 @@ private[sql] object SqlConvert:
 
   private def distinctAggregate(function: Function): Aggregate =
     val name = function.getName
-    if name == null || !name.equalsIgnoreCase("count") then unsupported(function)
+    if name != null && Set("string_agg", "listagg").contains(name.toLowerCase(Locale.ROOT)) then
+      throw ScarletFailure.unsupported(s"${name.toLowerCase(Locale.ROOT)} is not supported")
+    else if name == null || !name.equalsIgnoreCase("count") then unsupported(function)
     else if countStar(function) then unsupported(function)
     else
       arguments(function) match
@@ -428,6 +432,8 @@ private[sql] object SqlConvert:
       arguments(function) match
         case List(only) => Aggregate.Of(name.toLowerCase(Locale.ROOT), only)
         case _ => unsupported(function)
+    else if Set("string_agg", "listagg").contains(name.toLowerCase(Locale.ROOT)) then
+      throw ScarletFailure.unsupported(s"${name.toLowerCase(Locale.ROOT)} is not supported")
     else unsupported(function)
 
   private[sql] enum Aggregate:
