@@ -65,6 +65,9 @@ class TestGroupSpill extends AnyFlatSpec with Matchers:
     "SELECT url, id, COUNT(*), MIN(url) FROM t GROUP BY url, id",
     "SELECT near, COUNT(*), SUM(id) FROM t GROUP BY near",
     "SELECT few, COUNT(*), SUM(v) FROM t GROUP BY few",
+    // Most groups are dropped, and in the second one all of them.
+    "SELECT id, COUNT(*), SUM(v) FROM t GROUP BY id HAVING SUM(v) > 300000",
+    "SELECT url, COUNT(*) FROM t GROUP BY url HAVING COUNT(*) > 1000000",
     // Not over a scan, so these take the rows of a join and of another group.
     "SELECT a.url, COUNT(*), MAX(b.v) FROM t a JOIN t b ON a.v = b.v GROUP BY a.url",
     "SELECT n, COUNT(*) FROM (SELECT id, url, COUNT(*) AS n FROM t GROUP BY id, url) x GROUP BY n",

@@ -189,7 +189,7 @@ private[execution] object ColumnGroup:
     val (outFields, _) = fold(Seq(ColumnSlices.empty(fields)))
     val partials =
       LocalGroup.Partials(Vector.empty, outFields, LocalGroup.mergeOf(keys.size, measures))
-    val spill = new GroupSpill(keys.size, partials.finish(_)._2, query)
+    val spill = new GroupSpill(keys.size, partials.finish(_)._2, identity, query)
     try
       query.memory.holding(batches.iterator) {
         spill.addRaw(batches, keys)(batch => fold(Seq(batch))._2)

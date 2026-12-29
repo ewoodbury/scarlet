@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.columnar.internal.*
  * that still does not fit is written once more, split on other bits of the hash.
  *
  * The rows are partial groups, or rows as they were read when `folded` is given, which makes a
- * partial group of a batch of them. `merge` makes one batch of partial groups of several.
+ * partial group of a batch of them. `merge` makes one batch of partial groups of several. `wanted`
+ * gives the rows of a batch of finished groups that the query still needs.
  */
 @SuppressWarnings(
   Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -18,6 +19,7 @@ import com.ewoodbury.scarlet.columnar.internal.*
 private[execution] final class GroupSpill(
     keys: Int,
     merge: Vector[ColumnBatch] => ColumnBatch,
+    wanted: ColumnBatch => ColumnBatch,
     query: QueryContext,
 ) extends AutoCloseable:
 
@@ -100,9 +102,10 @@ private[execution] final class GroupSpill(
       file.delete()
       part.finish() match
         case Left(groups) =>
+          val kept = wanted(groups)
           part.close()
-          results.keep(groups)
-          Vector(groups)
+          results.keep(kept)
+          Vector(kept).filter(_.length > 0)
         case Right(files) =>
           files.flatMap(finishPart(store, _, None, level + 1, results))
     finally part.close()

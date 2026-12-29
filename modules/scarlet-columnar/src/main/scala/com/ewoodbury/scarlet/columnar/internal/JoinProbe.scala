@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.Reservation
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -42,6 +43,32 @@ private[scarlet] object JoinProbe:
     val columns = ordinals.map(ColumnKernel.columnAt(batch, _))
     new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
 
+  /**
+   * The columns at `read` of all rows of `right`, in one batch. Columns are copied one at a time,
+   * and the parts of each are let go before the next, so that only one of them is held twice.
+   */
+  private def gathered(
+      right: Seq[ColumnBatch],
+      read: Vector[Int],
+      fields: Vector[ColumnField],
+      held: Reservation,
+  ): ColumnBatch =
+    val live = right.filter(_.length > 0).toVector
+    held.add(HeldBytes.of(live.iterator.map(pick(_, read))))
+    if live.sizeIs < 2 then WideJoin.concat(live.map(pick(_, read)), fields, Vector.empty, -1)
+    else
+      val rows = Math.toIntExact(live.iterator.map(_.length.toLong).sum)
+      val parts = read.map(at => live.map(pick(_, Vector(at)))).toArray
+      val columns = parts.indices.toVector.map { at =>
+        val size = HeldBytes.of(parts(at).iterator)
+        held.add(size)
+        val whole = ColumnKernel.columnAt(ColumnBatches.concat(parts(at)), 0)
+        parts(at) = Vector.empty
+        held.add(-size)
+        whole
+      }
+      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+
   /** Whether a key of this kind has an index that is kept from batch to batch. */
   def keeps(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
@@ -49,7 +76,10 @@ private[scarlet] object JoinProbe:
       true
     case _ => false
 
-  /** `second` is another pair of keys that match in every row the caller will keep. */
+  /**
+   * `second` is another pair of keys that match in every row the caller will keep. `held` gets the
+   * bytes of everything the probe keeps. The caller can let go of `right` after this.
+   */
   def of(
       right: Seq[ColumnBatch],
       leftFields: Vector[ColumnField],
@@ -59,14 +89,14 @@ private[scarlet] object JoinProbe:
       second: Option[(Int, Int)],
       leftOut: Vector[Int],
       rightOut: Vector[Int],
+      held: Reservation,
   ): JoinProbe =
     val kind = WideJoin.keyKind(leftFields, rightFields, leftKey, rightKey)
     // The other columns are not read, so they are not copied.
     val read = (rightKey +: (second.map(_._2).toVector ++ rightOut)).distinct
-    val build =
-      WideJoin.concat(right.map(pick(_, read)), read.flatMap(rightFields.lift), Vector.empty, -1)
+    val build = gathered(right, read, read.flatMap(rightFields.lift), held)
     new JoinProbe(
-      JoinIndex.of(build, 0, kind, second.map((left, at) => (left, read.indexOf(at)))),
+      JoinIndex.of(build, 0, kind, second.map((left, at) => (left, read.indexOf(at))), held),
       build,
       pick(build, rightOut.map(read.indexOf(_))),
       kind,

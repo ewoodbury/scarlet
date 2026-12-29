@@ -60,9 +60,8 @@ private[execution] object StreamedJoin:
       wanted <- group
       plan <- joinsOf(tree)
     yield
-      val builds = buildsOf(plan, query)
-      holding(builds, query) {
-        val pipe = pipeOf(plan, builds).narrow(steps)
+      piped(plan, query) { joined =>
+        val pipe = joined.narrow(steps)
         val having = Executor.leadingFilters(rest.drop(1))
         val grouped = wanted match
           case Piece.GroupList(keys, measures) =>
@@ -126,24 +125,38 @@ private[execution] object StreamedJoin:
       }
       .reverse
 
-  private def pipeOf(plan: Plan, builds: Vector[Seq[Partition[ColumnSlice]]]): ChunkPipe =
-    val start = (ChunkPipe.of(plan.parts.schema), builds)
-    plan.stages
-      .foldLeft(start) {
-        case ((pipe, left), Stage.Narrow(steps)) => (pipe.narrow(steps), left)
-        case ((pipe, left), Stage.Probe(join)) =>
-          (
-            probed(pipe, join, left.headOption.getOrElse(Vector.empty[Partition[ColumnSlice]])),
-            left.drop(1),
-          )
+  /**
+   * Runs `body` with the joins of `plan`, and keeps what they hold reserved until it is done. Each
+   * right side is let go as soon as it is hashed, because the probe has its own copy.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def piped[A](plan: Plan, query: QueryContext)(body: ChunkPipe => A): A =
+    var builds = buildsOf(plan, query)
+    val waiting = new Reservation(Some(query.memory))
+    val hashed = new Reservation(Some(query.memory))
+    def reserveWaiting(): Unit =
+      waiting.set(HeldBytes.of(builds.iterator.flatMap(ExecutorBounded.batchesOf)))
+    try
+      reserveWaiting()
+      val pipe = plan.stages.foldLeft(ChunkPipe.of(plan.parts.schema)) {
+        case (pipe, Stage.Narrow(steps)) => pipe.narrow(steps)
+        case (pipe, Stage.Probe(join)) =>
+          val build = builds.headOption.getOrElse(Vector.empty[Partition[ColumnSlice]])
+          builds = builds.drop(1)
+          reserveWaiting()
+          probed(pipe, join, build, hashed)
       }
-      ._1
+      body(pipe)
+    finally
+      waiting.close()
+      hashed.close()
 
   /** Adds one probe that gives the columns `join.keep` names, in ascending order. */
   private def probed(
       pipe: ChunkPipe,
       join: Tree.Join,
       build: Seq[Partition[ColumnSlice]],
+      hashed: Reservation,
   ): ChunkPipe =
     val left = pipe.fields
     val right = ColumnSlices.fields(build, "wide join right has no schema")
@@ -163,26 +176,13 @@ private[execution] object StreamedJoin:
       join.sides.second,
       fromLeft,
       rightOut,
+      hashed,
     )
     pipe.probe(probe, kept.flatMap(all.lift))
 
   /** The rows of a whole tree of joins over a scan, or None when `tree` is not one. */
   def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
-    joinsOf(tree).map { plan =>
-      val builds = buildsOf(plan, query)
-      holding(builds, query)(collected(plan, pipeOf(plan, builds), query))
-    }
-
-  /** Runs `body` with the build sides reserved, and about what an index of each takes. */
-  private def holding[A](builds: Vector[Seq[Partition[ColumnSlice]]], query: QueryContext)(
-      body: => A,
-  ): A =
-    val indexes = builds.iterator
-      .map(parts => LongHashJoin.retainedBuildBytes(ColumnSlices.batches(parts).map(_.length).sum))
-      .sum
-    query.memory.holding(builds.iterator.flatMap(ExecutorBounded.batchesOf)) {
-      query.memory.withReservation(indexes)(body)
-    }
+    joinsOf(tree).map(plan => piped(plan, query)(collected(plan, _, query)))
 
   private def joinsOf(tree: Tree): Option[Plan] =
     planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))

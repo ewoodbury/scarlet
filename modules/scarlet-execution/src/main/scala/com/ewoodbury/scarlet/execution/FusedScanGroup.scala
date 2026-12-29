@@ -334,7 +334,14 @@ private[execution] object FusedScanGroup:
           lazy val partialFields = fold(Seq(ColumnSlices.empty(postFields)), postFields)._1
           def foldRaw(batch: ColumnBatch): ColumnBatch = fold(Seq(batch), postFields)._2
           val spill =
-            new GroupSpill(keys.size, mergePartialBatches(_, partialFields, merge), query)
+            new GroupSpill(
+              keys.size,
+              mergePartialBatches(_, partialFields, merge),
+              groups =>
+                if having.isEmpty then groups
+                else NarrowPipeline.run(partialFields, groups, having)._2,
+              query,
+            )
           val spills = query.memory.enabled && keys.nonEmpty
 
           val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
