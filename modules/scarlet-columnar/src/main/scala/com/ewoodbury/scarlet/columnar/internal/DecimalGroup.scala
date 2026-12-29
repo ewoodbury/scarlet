@@ -144,6 +144,26 @@ private[columnar] object DecimalGroup:
       row += 1
     }
 
+  /** Counts every row, and in `presents` each row whose bit is set. */
+  def notePresent(
+      words: Array[Long],
+      slots: Array[Int],
+      rows: Int,
+      counts: Array[Long],
+      seen: Array[Boolean],
+      presents: Array[Long],
+  ): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        if (Validity.isSet(words, row)) then
+          seen(slot) = true
+          presents(slot) += 1L
+      row += 1
+    }
+
   def countAll(slots: Array[Int], rows: Int, counts: Array[Long]): Unit =
     var row = 0
     while (row < rows) {

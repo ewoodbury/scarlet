@@ -1,5 +1,10 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import java.lang.ref.SoftReference
+import java.util.concurrent.atomic.AtomicReference
+
+import com.ewoodbury.scarlet.core.ColumnKind
+
 /**
  * Lazily allocated zero value arrays and zero validity bitmap shared by all-absent columns of one
  * result. Columns are immutable and readers never consult a value slot whose validity bit is
@@ -54,3 +59,33 @@ private[scarlet] final class AbsentColumns(val capacity: Int):
     case _: BinaryColumn =>
       BinaryColumn.of(new Array[Int](length + 1), Array.emptyByteArray, bits, length)
     case _: UuidColumn => UuidColumn.of(longsArray, uuidLow, bits, length)
+
+  /** [[column]] for a kind alone. */
+  def ofKind(kind: ColumnKind, length: Int): Column = kind match
+    case ColumnKind.Int32 => Int32Column.of(intsArray, bits, length)
+    case ColumnKind.Int64 => Int64Column.of(longsArray, bits, length)
+    case ColumnKind.Float64 => Float64Column.of(doublesArray, bits, length)
+    case ColumnKind.Float32 => Float32Column.of(floatsArray, bits, length)
+    case ColumnKind.Bool => BoolColumn.of(boolArray, bits, length)
+    case ColumnKind.Utf8 => DictUtf8Column.of(Array.empty[String], intsArray, bits, length)
+    case ColumnKind.Decimal(precision, scale) =>
+      DecimalColumn.trusted(precision, scale, longsArray, bits, length)
+    case ColumnKind.Date => DateColumn.of(intsArray, bits, length)
+    case ColumnKind.Timestamp => TimestampColumn.of(longsArray, bits, length)
+    case ColumnKind.Time => TimeColumn.of(longsArray, bits, length)
+    case ColumnKind.Binary =>
+      BinaryColumn.of(new Array[Int](length + 1), Array.emptyByteArray, bits, length)
+    case ColumnKind.Uuid => UuidColumn.of(longsArray, uuidLow, bits, length)
+
+private[scarlet] object AbsentColumns:
+  // Arrays that are never written, so all queries can share them. The collector may take them.
+  private val shared = new AtomicReference(new SoftReference(new AbsentColumns(0)))
+
+  /** A helper every scan shares, with room for `length` rows. */
+  def atLeast(length: Int): AbsentColumns =
+    Option(shared.get().get()).filter(_.capacity >= length).getOrElse {
+      val room = math.max(length, math.min(length.toLong * 2, 1L << 17).toInt)
+      val made = new AbsentColumns(room)
+      shared.set(new SoftReference(made))
+      made
+    }

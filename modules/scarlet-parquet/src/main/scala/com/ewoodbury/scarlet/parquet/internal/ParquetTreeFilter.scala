@@ -135,12 +135,14 @@ private[parquet] object ParquetTreeFilter:
       mask
 
     private def entries(dict: Dictionary): Option[WideColumn] = (field.kind, dict) match
-      case (ColumnKind.Utf8, Dictionary.Strings(values)) =>
-        Some(WideInput.ownedStrings(field.name, values).toColumn)
+      case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
+        Some(WideInput.ownedStrings(field.name, entries.all).toColumn)
       case (ColumnKind.Int64, Dictionary.Ints(values, _)) =>
         Some(WideInput.ownedLongs(field.name, values).toColumn)
       case (ColumnKind.Int32, Dictionary.Ints(values, _)) =>
         Some(WideInput.ownedInts(field.name, values.map(_.toInt)).toColumn)
+      case (ColumnKind.Date, Dictionary.Ints(values, _)) =>
+        Some(WideInput.dates(field.name, values.map(_.toInt)).toColumn)
       case _ => None
 
     def filter(load: Load, sel: Array[Int], count: Int, out: Array[Int]): Int =
@@ -152,12 +154,77 @@ private[parquet] object ParquetTreeFilter:
             if !chunk.codesOnly then null
             else chunk.dictionary.fold(null: Array[Boolean])(maskOf(_))
           if coded != null then byCode(chunk, coded, sel, count, out)
+          else if listed.length > 0 then byList(chunk, sel, count, out)
           else
             ParquetPredicateEval
               .rowStage(
                 ParquetPredicateEval.compiled(predicate, Map(field.name -> chunk.toWideColumn)),
               )
               .keep(sel, count, out)
+
+    /** The values of an `IN` list over ints or longs, else none. */
+    private val listed: Array[Long] =
+      val values = ors(predicate).map {
+        case TablePredicate.Compare(_, TableCompareOp.Eq, Cell.Int32(value))
+            if field.kind == ColumnKind.Int32 =>
+          Some(value.toLong)
+        case TablePredicate.Compare(_, TableCompareOp.Eq, Cell.Date(value))
+            if field.kind == ColumnKind.Date =>
+          Some(value.toLong)
+        case TablePredicate.Compare(_, TableCompareOp.Eq, Cell.Int64(value))
+            if field.kind == ColumnKind.Int64 =>
+          Some(value)
+        case _ => None
+      }
+      if values.forall(_.isDefined) then values.flatten.toArray else Array.emptyLongArray
+
+    /** A null row is in no list. */
+    private def byList(
+        chunk: ReusableChunk,
+        sel: Array[Int],
+        count: Int,
+        out: Array[Int],
+    ): Int =
+      chunk.materialize()
+      val present = if chunk.allPresent then null else chunk.present
+      if field.kind == ColumnKind.Int64 then longsIn(chunk.longs, present, sel, count, out)
+      else intsIn(chunk.ints, present, sel, count, out)
+
+    private def intsIn(
+        values: Array[Int],
+        present: Array[Boolean],
+        sel: Array[Int],
+        count: Int,
+        out: Array[Int],
+    ): Int =
+      var kept = 0
+      var i = 0
+      while i < count do
+        val row = sel(i)
+        out(kept) = row
+        if (present == null || present(row)) && inList(values(row).toLong, 0) then kept += 1
+        i += 1
+      kept
+
+    private def longsIn(
+        values: Array[Long],
+        present: Array[Boolean],
+        sel: Array[Int],
+        count: Int,
+        out: Array[Int],
+    ): Int =
+      var kept = 0
+      var i = 0
+      while i < count do
+        val row = sel(i)
+        out(kept) = row
+        if (present == null || present(row)) && inList(values(row), 0) then kept += 1
+        i += 1
+      kept
+
+    @scala.annotation.tailrec
+    private def inList(value: Long, at: Int): Boolean =
+      at < listed.length && (listed(at) == value || inList(value, at + 1))
 
     private def byCode(
         chunk: ReusableChunk,

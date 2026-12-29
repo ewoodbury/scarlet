@@ -246,7 +246,7 @@ object ParquetReaderInternal:
         compares: Vector[ScanColumnCompare],
         workers: Int,
         newState: () => S,
-        onChunk: (S, Vector[WideInput], Int, Int, Int) => Unit,
+        onChunk: (S, Vector[WideInput], ChunkSpan) => Boolean,
     ): Vector[S] =
       ParquetChunkFold.foldChunks(
         path,

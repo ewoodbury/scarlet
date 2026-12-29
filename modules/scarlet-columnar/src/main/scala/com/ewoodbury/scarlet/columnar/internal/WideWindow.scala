@@ -14,14 +14,14 @@ import com.ewoodbury.scarlet.core.internal.*
  * then skips. `dense_rank` shares a number and does not skip. `percent_rank` is `(rank - 1)` over
  * the partition size less one (0 for a single-row partition). `cume_dist` is the rows up to and
  * including the peer group over the partition size. Both are Float64, never null, and need no
- * ORDER BY. `sum`, `count`, and `avg` use the whole partition when there is no ORDER BY, otherwise
- * RANGE unbounded preceding to the current row, with peers included. An explicit ROWS frame can
- * use unbounded, current row, or a literal N preceding or following. A RANGE literal offset is a
- * value distance on a single numeric ORDER BY key, peers included. A sum or average is null when
- * no value was present. `lag` and `lead` use a literal offset in the partition order.
- * `first_value` and `last_value` use the frame, and are null when the frame is empty.
- * `IGNORE NULLS` skips null source rows on lag, lead, first_value, and last_value. This does not
- * spill.
+ * ORDER BY. `sum`, `count`, `avg`, `min`, and `max` use the whole partition when there is no ORDER
+ * BY, otherwise RANGE unbounded preceding to the current row, with peers included. An explicit
+ * ROWS frame can use unbounded, current row, or a literal N preceding or following. A RANGE
+ * literal offset is a value distance on a single numeric ORDER BY key, peers included. A sum,
+ * average, minimum, or maximum is null when no value was present. `lag` and `lead` use a literal
+ * offset in the partition order. `first_value` and `last_value` use the frame, and are null when
+ * the frame is empty. `IGNORE NULLS` skips null source rows on lag, lead, first_value, and
+ * last_value. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindow:
@@ -457,11 +457,38 @@ private[scarlet] object WideWindow:
       case WindowFn.Lead(column, offset, default, ignoreNulls) =>
         Some(offsetColumn(batch, partitions, column, offset, lag = false, default, ignoreNulls))
       case WindowFn.FirstValue(column, ignoreNulls) =>
-        Some(frameColumn(batch, partitions, keys, frame, column, first = true, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => edgeIn(source, lo, hi, true, ignoreNulls),
+          ),
+        )
       case WindowFn.LastValue(column, ignoreNulls) =>
-        Some(frameColumn(batch, partitions, keys, frame, column, first = false, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => edgeIn(source, lo, hi, false, ignoreNulls),
+          ),
+        )
       case WindowFn.NthValue(column, nth, ignoreNulls) =>
-        Some(nthColumn(batch, partitions, keys, frame, column, nth, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
+          ),
+        )
       case _ => None
 
   private def offsetColumn(
@@ -513,42 +540,6 @@ private[scarlet] object WideWindow:
           if need == 0 then found = from
         from = if lag then from - 1 else from + 1
       found
-
-  private def frameColumn(
-      batch: ColumnBatch,
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      frame: WindowFrame,
-      column: Int,
-      first: Boolean,
-      ignoreNulls: Boolean,
-  ): Column =
-    framePick(
-      batch,
-      partitions,
-      keys,
-      frame,
-      column,
-      (source, lo, hi) => edgeIn(source, lo, hi, first, ignoreNulls),
-    )
-
-  private def nthColumn(
-      batch: ColumnBatch,
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      frame: WindowFrame,
-      column: Int,
-      nth: Int,
-      ignoreNulls: Boolean,
-  ): Column =
-    framePick(
-      batch,
-      partitions,
-      keys,
-      frame,
-      column,
-      (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
-    )
 
   private def framePick(
       batch: ColumnBatch,
@@ -914,6 +905,10 @@ private[scarlet] object WideWindow:
         sumWriter(WideGroup.columnAt(batch, column), batch.length, average = false)
       case WindowFn.Avg(column) =>
         sumWriter(WideGroup.columnAt(batch, column), batch.length, average = true)
+      case WindowFn.Min(column) =>
+        WideWindowExtremum.writer(WideGroup.columnAt(batch, column), batch.length, minimum = true)
+      case WindowFn.Max(column) =>
+        WideWindowExtremum.writer(WideGroup.columnAt(batch, column), batch.length, minimum = false)
 
   private def sumWriter(column: Column, length: Int, average: Boolean): Writer =
     column match
@@ -1042,7 +1037,7 @@ private[scarlet] object WideWindow:
           throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")
       if key.descending then -compared else compared
 
-  private trait Writer:
+  private[scarlet] trait Writer:
     def reset(): Unit
     def add(row: Int): Unit
     def write(row: Int): Unit

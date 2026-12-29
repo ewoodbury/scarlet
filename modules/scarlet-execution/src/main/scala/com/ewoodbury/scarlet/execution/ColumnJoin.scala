@@ -39,12 +39,22 @@ private[execution] object ColumnJoin:
       outer: Boolean,
       query: QueryContext,
       keep: Option[Set[Int]] = None,
+      second: Option[(Int, Int)] = None,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
     val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
     val leftBatches = ColumnSlices.batches(left)
     val rightBatches = ColumnSlices.batches(right)
-    prunePlan(keep, leftFields, rightFields, leftKey, rightKey, leftBatches, rightBatches) match
+    prunePlan(
+      keep,
+      leftFields,
+      rightFields,
+      leftKey,
+      rightKey,
+      second,
+      leftBatches,
+      rightBatches,
+    ) match
       case Some(plan) =>
         val (_, out) = joinBatches(
           plan.leftBatches,
@@ -53,6 +63,7 @@ private[execution] object ColumnJoin:
           plan.rightFields,
           plan.leftKey,
           plan.rightKey,
+          second.map((l, r) => (plan.keptLeft.indexOf(l), plan.keptRight.indexOf(r))),
           broadcast,
           outer,
           query,
@@ -66,6 +77,7 @@ private[execution] object ColumnJoin:
           rightFields,
           leftKey,
           rightKey,
+          second,
           broadcast,
           outer,
           query,
@@ -90,10 +102,12 @@ private[execution] object ColumnJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
+      second: Option[(Int, Int)],
       leftBatches: Seq[ColumnBatch],
       rightBatches: Seq[ColumnBatch],
   ): Option[PrunePlan] = keep.flatMap { wanted =>
-    val keptLeft = (wanted.filter(_ < leftFields.size) + leftKey).toVector.sorted
+    val keptLeft =
+      (wanted.filter(_ < leftFields.size) + leftKey ++ second.map(_._1)).toVector.sorted
     val keptRight =
       (
         wanted
@@ -101,7 +115,7 @@ private[execution] object ColumnJoin:
           .map { output =>
             val r = output - leftFields.size
             r + (if r >= rightKey then 1 else 0)
-          } + rightKey
+          } + rightKey ++ second.map(_._2)
       ).toVector.sorted
     if keptLeft.size == leftFields.size && keptRight.size == rightFields.size then None
     else
@@ -130,6 +144,7 @@ private[execution] object ColumnJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
+      second: Option[(Int, Int)],
       broadcast: Boolean,
       outer: Boolean,
       query: QueryContext,
@@ -158,6 +173,7 @@ private[execution] object ColumnJoin:
             leftKey,
             rightKey,
             buckets(query),
+            second,
           )
       else if outer then
         WideJoin.hashLeft(
@@ -182,6 +198,7 @@ private[execution] object ColumnJoin:
           math.max(query.conf.defaultPartitions, 1),
           query.conf,
           buckets(query),
+          second,
         )
     }
 

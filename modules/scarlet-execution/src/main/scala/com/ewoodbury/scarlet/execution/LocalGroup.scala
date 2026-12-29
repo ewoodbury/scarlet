@@ -33,6 +33,15 @@ private[execution] object LocalGroup:
    */
   private val RepeatsPerWorker = 4
 
+  /** Rows of each key, on average, that make a fold of nearby rows worth its table. */
+  private val NearRepeats = 8.0
+
+  /** Rows of each key that make a fold per worker worth it when one table finishes them all. */
+  private val SomeRepeats = 4L
+
+  /** Bits that count the keys of nearby rows: a few for each row of a sample. */
+  private val MarkBits = 1 << 17
+
   /** Sampled first-key values per bucket at or above which a multi-key split uses it alone. */
   private val MinPerBucket = 8
 
@@ -117,6 +126,33 @@ private[execution] object LocalGroup:
     val need = math.max(MinShrink.toLong, par.toLong * RepeatsPerWorker)
     distinct(hashes).toLong * need <= hashes.length.toLong
 
+  /** Whether the sampled keys repeat [[SomeRepeats]] times each on average. */
+  def repeats(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Boolean =
+    val hashes = sample(batches, keys, rows)._1
+    distinct(hashes).toLong * SomeRepeats <= hashes.length.toLong
+
+  /**
+   * Whether the rows of `batches`, read one after another from the file, hold each key at least
+   * [[NearRepeats]] times. A fold of each such stretch then sends an exchange far fewer rows, even
+   * when the whole table has too many keys for one table per worker.
+   */
+  def repeatsNearby(batches: Vector[ColumnBatch], keys: Vector[Int]): Boolean =
+    val rows = batches.iterator.map(_.length).sum
+    val marks = new Array[Long](MarkBits >>> 6)
+    batches.foreach(batch => mark(KeyHash.of(batch, keys), batch.length, marks))
+    val clear = marks.iterator.map(word => 64 - java.lang.Long.bitCount(word)).sum
+    // Linear counting: the share of bits still clear tells how many keys were marked.
+    clear > 0 &&
+    -MarkBits.toDouble * math.log(clear.toDouble / MarkBits) * NearRepeats <= rows.toDouble
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mark(hashAt: Int => Int, rows: Int, marks: Array[Long]): Unit =
+    var row = 0
+    while row < rows do
+      val at = hashAt(row) & (MarkBits - 1)
+      marks(at >>> 6) |= 1L << at
+      row += 1
+
   /**
    * Whether the sampled values of `key` alone are numerous enough to fill `width` buckets evenly.
    * A split on that key then needs no hash of the other keys.
@@ -132,9 +168,26 @@ private[execution] object LocalGroup:
         cached.firstHashes
       case _ => sample(batches, Vector(key), rows)._1
 
-  private def distinct(hashes: Array[Int]): Int =
-    java.util.Arrays.sort(hashes)
-    hashes.indices.count(at => at == 0 || hashes(at) != hashes(at - 1))
+  /** How many different values `hashes` holds. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private[execution] def distinct(hashes: Array[Int]): Int =
+    val slots = Integer.highestOneBit(math.max(hashes.length, 8)) << 2
+    // Zero marks an empty slot, so a zero hash is counted apart.
+    val seen = new Array[Int](slots)
+    var zero = 0
+    var found = 0
+    var i = 0
+    while i < hashes.length do
+      val hash = hashes(i)
+      if hash == 0 then zero = 1
+      else
+        var at = (hash * 0x9e3779b9) >>> 7 & (slots - 1)
+        while seen(at) != 0 && seen(at) != hash do at = (at + 1) & (slots - 1)
+        if seen(at) == 0 then
+          seen(at) = hash
+          found += 1
+      i += 1
+    found + zero
 
   /**
    * The full-key hashes and first-key hashes of every row of a small input, else of [[Windows]]
@@ -255,7 +308,7 @@ private[execution] object LocalGroup:
    * At most about `par` runs of consecutive batches with near-equal rows. A batch longer than a
    * run is sliced, so one large input batch still folds on every worker.
    */
-  private def split(
+  private[execution] def split(
       batches: Vector[ColumnBatch],
       rows: Int,
       par: Int,

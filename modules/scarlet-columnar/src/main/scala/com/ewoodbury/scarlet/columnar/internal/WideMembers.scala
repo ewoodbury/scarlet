@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
@@ -27,12 +28,19 @@ private[scarlet] object WideMembers:
         ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
       false
 
+  /** Whether `value` is one of `list` from `at` on. */
+  @tailrec
+  private[scarlet] def holds(list: Array[Long], value: Long, at: Int): Boolean =
+    at < list.length && (list(at) == value || holds(list, value, at + 1))
+
   def filter(batch: ColumnBatch, ordinal: Int, literal: ColumnLiteral): ColumnBatch =
     literal match
       case ColumnLiteral.Int32s(values) =>
-        ColumnKernel.filterInt32(batch, ordinal, value => values.contains(value))
+        val list = values.map(_.toLong).toArray
+        ColumnKernel.filterInt32(batch, ordinal, value => holds(list, value.toLong, 0))
       case ColumnLiteral.Int64s(values) =>
-        ColumnKernel.filterInt64(batch, ordinal, value => values.contains(value))
+        val list = values.toArray
+        ColumnKernel.filterInt64(batch, ordinal, value => holds(list, value, 0))
       case ColumnLiteral.Float64s(values) =>
         ColumnKernel.filterFloat64(batch, ordinal, value => values.contains(value))
       case ColumnLiteral.Float32s(_) =>
@@ -45,11 +53,14 @@ private[scarlet] object WideMembers:
       case ColumnLiteral.Decimals(precision, scale, values) =>
         WideDecimal.oneOf(batch, ordinal, precision, scale, values)
       case ColumnLiteral.Dates(values) =>
-        filterDate(batch, ordinal, value => values.contains(value))
+        val list = values.map(_.toLong).toArray
+        filterDate(batch, ordinal, value => holds(list, value.toLong, 0))
       case ColumnLiteral.Timestamps(values) =>
-        filterTimestamp(batch, ordinal, value => values.contains(value))
+        val list = values.toArray
+        filterTimestamp(batch, ordinal, value => holds(list, value, 0))
       case ColumnLiteral.Times(values) =>
-        filterTime(batch, ordinal, value => values.contains(value))
+        val list = values.toArray
+        filterTime(batch, ordinal, value => holds(list, value, 0))
       case ColumnLiteral.Binaries(values) =>
         filterBinary(batch, ordinal, value => values.contains(value))
       case ColumnLiteral.Uuids(msbs, lssbs) =>

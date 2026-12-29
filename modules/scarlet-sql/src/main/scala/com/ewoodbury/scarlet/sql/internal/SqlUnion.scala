@@ -17,15 +17,16 @@ import com.ewoodbury.scarlet.sql.QueryResult
  * `UNION ALL`, `UNION` distinct, `INTERSECT`, `INTERSECT ALL`, `EXCEPT`, and `EXCEPT ALL` of two
  * or more compatible selects.
  *
- * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal. Names come
- * from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
- * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
- * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by
- * multiplicity, in left order. An ORDER BY expression is computed, then dropped from the output; a
- * bare integer is a 1-based output position. Date, timestamp, and time columns order with the
- * other comparable kinds. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH
- * together with LIMIT are refused. A non-recursive `WITH` binds named selects first. A scalar arm
- * is one row of that long; names come from an alias or `count`.
+ * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal, except
+ * int/long/decimal pairs, which widen to a common kind. Names come from the first arm. `UNION`
+ * distinct keeps the first copy of each tuple; nulls compare equal. `INTERSECT` keeps first-seen
+ * left tuples that appear on the right. `EXCEPT` keeps first-seen left tuples that do not.
+ * `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by multiplicity, in left order. An
+ * ORDER BY expression is computed, then dropped from the output; a bare integer is a 1-based
+ * output position. Date, timestamp, and time columns order with the other comparable kinds. FETCH
+ * FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH together with LIMIT are refused. A
+ * non-recursive `WITH` binds named selects first. A scalar arm is one row of that long; names come
+ * from an alias or `count`.
  */
 private[sql] object SqlUnion:
 
@@ -65,12 +66,13 @@ private[sql] object SqlUnion:
       op: net.sf.jsqlparser.statement.select.SetOperation,
       node: SetOperationList,
   ): Dataset[Row] =
-    val aligned = alignRight(left, right)
+    val (alignedLeft, alignedRight) = align(left, right)
     op match
-      case union: SqlUnionOp if union.isAll && !union.isDistinct => left.union(aligned)
-      case _: SqlUnionOp => left.union(aligned).distinct()
-      case intersect: IntersectOp => left.intersect(aligned, all = intersect.isAll)
-      case except: ExceptOp => left.except(aligned, all = except.isAll)
+      case union: SqlUnionOp if union.isAll && !union.isDistinct =>
+        alignedLeft.union(alignedRight)
+      case _: SqlUnionOp => alignedLeft.union(alignedRight).distinct()
+      case intersect: IntersectOp => alignedLeft.intersect(alignedRight, all = intersect.isAll)
+      case except: ExceptOp => alignedLeft.except(alignedRight, all = except.isAll)
       case _ => SqlConvert.unsupported(node)
 
   private def arm(
@@ -133,17 +135,140 @@ private[sql] object SqlUnion:
         Option(item.getAlias).flatMap(a => Option(a.getName)).filter(_.nonEmpty).getOrElse("count")
       case _ => "count"
 
-  private def alignRight(
+  /**
+   * Both arms onto one schema: the left names, with each column at the common kind of the two
+   * arms. An int beside a long becomes Int64; an int beside a decimal becomes that decimal's kind
+   * widened to hold the int; two decimals take the wider scale and the wider integer width. Any
+   * other kind pair still disagrees, as before.
+   */
+  private def align(
       left: Dataset[Row],
       right: Dataset[Row],
-  ): Dataset[Row] =
+  ): (Dataset[Row], Dataset[Row]) =
     val leftFields = SqlConvert.fieldsOf(left)
     val rightFields = SqlConvert.fieldsOf(right)
     if leftFields.size != rightFields.size then throw ScarletFailure.user("union columns disagree")
-    if !leftFields.zip(rightFields).forall((a, b) => Schema.sameKind(a.kind, b.kind)) then
-      throw ScarletFailure.user("union column kinds disagree")
-    if Schema.same(leftFields, rightFields) then right
-    else right.projectColumns(SqlConvert.identitySpec(leftFields))
+    val targets = leftFields.zip(rightFields).map { (a, b) =>
+      commonKind(a.kind, b.kind).getOrElse(
+        throw ScarletFailure.user("union column kinds disagree"),
+      )
+    }
+    (
+      widenTo(left, targets, leftFields.map(_.name)),
+      widenTo(right, targets, leftFields.map(_.name)),
+    )
+
+  private def commonKind(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =
+    if left == right then Some(left)
+    else
+      (left, right) match
+        case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
+          Some(ColumnKind.Int64)
+        case (int, decimal) if intDigits(int).isDefined =>
+          decimal match
+            case ColumnKind.Decimal(precision, scale) =>
+              Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+            case _ => None
+        case (decimal, int) if intDigits(int).isDefined =>
+          decimal match
+            case ColumnKind.Decimal(precision, scale) =>
+              Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+            case _ => None
+        case (
+              ColumnKind.Decimal(leftPrecision, leftScale),
+              ColumnKind.Decimal(rightPrecision, rightScale),
+            ) =>
+          val scale = math.max(leftScale, rightScale)
+          // One spare digit: rescaling by `10^gap` raises precision by `gap + 1`, so the
+          // common precision must leave room for it.
+          Some(
+            ColumnKind.Decimal(
+              math.min(
+                DecimalRules.MaxPrecision,
+                math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1,
+              ),
+              scale,
+            ),
+          )
+        case _ => None
+
+  /** Integer digits an int kind occupies, when it is an int kind. */
+  private def intDigits(kind: ColumnKind): Option[Int] = kind match
+    case ColumnKind.Int32 => Some(DecimalRules.Int32Precision)
+    case ColumnKind.Int64 => Some(DecimalRules.MaxPrecision)
+    case _ => None
+
+  /** Decimal precision that holds both the decimal arm and the int arm at its scale. */
+  private def intDecimalPrecision(int: ColumnKind, precision: Int, scale: Int): Int =
+    math.min(
+      DecimalRules.MaxPrecision,
+      math.max(precision, intDigits(int).getOrElse(0) + scale),
+    )
+
+  /**
+   * Cast or rescale each column onto its target kind, then project onto the given names. A column
+   * already at its target kind keeps its ordinal.
+   */
+  private def widenTo(
+      rows: Dataset[Row],
+      targets: Vector[ColumnKind],
+      names: Vector[String],
+  ): Dataset[Row] =
+    val (frame, ordinals) = targets.zipWithIndex.foldLeft(
+      (SqlConvert.frameOf(rows), Vector.empty[Int]),
+    ) { case ((current, done), (target, ordinal)) =>
+      if SqlConvert.kindAt(current, ordinal) == target then (current, done :+ ordinal)
+      else
+        val (next, widened) = widenColumn(current, ordinal, target)
+        (next, done :+ widened)
+    }
+    if ordinals == targets.indices.toVector && SqlConvert.fieldsOf(rows).map(_.name) == names then
+      rows
+    else frame.rows.projectColumns(ordinals.zip(names))
+
+  private def widenColumn(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      target: ColumnKind,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Int32 | ColumnKind.Int64 =>
+        frame.bind(ColumnExpr.Cast(ordinal, target))
+      case ColumnKind.Decimal(precision, scale) =>
+        target match
+          case ColumnKind.Decimal(targetPrecision, targetScale) =>
+            widenDecimal(frame, ordinal, scale, targetPrecision, targetScale)
+          case _ => throw ScarletFailure.user("union column kinds disagree")
+      case _ => throw ScarletFailure.user("union column kinds disagree")
+
+  /**
+   * A decimal onto a wider kind, in two steps when needed: multiply by `10^gap` raises the scale,
+   * then multiply by 1 raises the precision while keeping the unscaled value. `Cast` does not
+   * rescale a decimal column, so the multiplies carry the change.
+   */
+  private def widenDecimal(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      scale: Int,
+      targetPrecision: Int,
+      targetScale: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (rescaled, rescaledOrdinal) =
+      if scale < targetScale then
+        val gap = targetScale - scale
+        val (withOne, one) =
+          frame.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap + 1, gap, DecimalRules.pow10(gap))))
+        val (next, product) = withOne.bind(ColumnExpr.Mul(ordinal, one))
+        (next, product)
+      else (frame, ordinal)
+    val currentPrecision = SqlConvert.kindAt(rescaled, rescaledOrdinal) match
+      case ColumnKind.Decimal(found, _) => found
+      case _ => throw ScarletFailure.user("union column kinds disagree")
+    if currentPrecision >= targetPrecision then (rescaled, rescaledOrdinal)
+    else
+      val gap = targetPrecision - currentPrecision
+      val (withOne, one) = rescaled.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
+      withOne.bind(ColumnExpr.Mul(rescaledOrdinal, one))
 
   private def order(
       set: SetOperationList,

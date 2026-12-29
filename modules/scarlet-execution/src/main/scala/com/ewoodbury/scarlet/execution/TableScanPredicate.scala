@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.columnar.internal.WideMembers
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -470,8 +471,29 @@ private[execution] object TableScanPredicate:
         val absence = literal == ColumnLiteral.Bool(false) && compare.op == CompareOp.Ne &&
           field.kind != ColumnKind.Bool
         if absence then None
+        else if compare.op == CompareOp.Eq && WideMembers.accepts(literal) then
+          val values = members(literal).flatMap(convertLiteral(_)).distinct
+          // Longer lists cost a scan more than they drop.
+          if values.sizeIs > MostMembers then None
+          else
+            values
+              .map[TablePredicate](TablePredicate.Compare(field.name, op, _))
+              .reduceLeftOption(TablePredicate.Or(_, _))
         else convertLiteral(literal).map(value => TablePredicate.Compare(field.name, op, value))
     }
+
+  private val MostMembers = 32
+
+  /** The values of a list this scan may test one by one, or none. */
+  private def members(literal: ColumnLiteral): Vector[ColumnLiteral] = literal match
+    case ColumnLiteral.Int32s(values) => values.map(ColumnLiteral.Int32(_))
+    case ColumnLiteral.Int64s(values) => values.map(ColumnLiteral.Int64(_))
+    case ColumnLiteral.Utf8s(values) => values.map(ColumnLiteral.Utf8(_))
+    case ColumnLiteral.Dates(values) => values.map(ColumnLiteral.Date(_))
+    case ColumnLiteral.Timestamps(values) => values.map(ColumnLiteral.Timestamp(_))
+    case ColumnLiteral.Decimals(precision, scale, values) =>
+      values.map(ColumnLiteral.Decimal(precision, scale, _))
+    case _ => Vector.empty[ColumnLiteral]
 
   /** True for the two ways a plan keeps the rows whose computed flag is true. */
   private[execution] def positive(compare: ColumnCompare): Boolean = compare match

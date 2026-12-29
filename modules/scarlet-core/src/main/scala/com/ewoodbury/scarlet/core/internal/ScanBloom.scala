@@ -9,13 +9,20 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnKind}
  * rows whose key is definitely absent before payload columns are decoded. A null key is never
  * dropped by the scan; the join keeps its own null handling. This type is shared by the runtime
  * filter builder (columnar) and the scan-side evaluation (parquet), so both hash identically.
+ * `others` are filters of more joins, by the name of the column each one tests. A scan may leave
+ * them out.
  */
 private[scarlet] final class ScanBloom(
     val kind: ColumnKind,
     val blocks: Array[Long],
     bits: Array[Long] = Array.emptyLongArray,
     base: Long = 0L,
+    val others: Vector[(String, ScanBloom)] = Vector.empty,
 ):
+  /** The same filter with the filters of more joins. */
+  def and(more: Vector[(String, ScanBloom)]): ScanBloom =
+    if more.isEmpty then this else new ScanBloom(kind, blocks, bits, base, others ++ more)
+
   private val mask = blocks.length - 1
   private val exact = bits.length > 0
   private val span = bits.length.toLong * 64L
