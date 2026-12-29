@@ -215,39 +215,19 @@ private[scarlet] object WideCase:
       elseArm: Option[Int],
       length: Int,
   ): DictUtf8Column =
-    val arms = Vector(textArm(batch, thenArm), textArm(batch, elseArm))
-    val entries = arms.iterator.flatten.map(_.texts.length.toLong).sum
-    val words = Words.withExpected(math.min(entries, length.toLong).toInt)
-    val codes = new Array[Int](length)
-    val present = new Array[Boolean](length)
-    arms.zip(Vector(Then, Else)).foreach {
-      case (Some(column), arm) => take(column, choice, arm, words, codes, present)
-      case _ => ()
-    }
-    words.column(codes, Validity.packed(present), length)
-
-  /** Gives the rows that chose `arm` their text of `column`. No text is copied or decoded. */
-  private def take(
-      column: DictUtf8Column,
-      choice: Array[Byte],
-      arm: Byte,
-      words: Words,
-      codes: Array[Int],
-      present: Array[Boolean],
-  ): Unit =
-    val texts = column.texts
-    val hashes = column.hashesFor(codes.length)
-    // One more than the new code of each entry, or zero while no row has named it.
-    val renamed = new Array[Int](texts.length)
+    val thenColumn = textArm(batch, thenArm)
+    val elseColumn = textArm(batch, elseArm)
+    val values = new Array[String](length)
     var row = 0
-    while row < codes.length do
-      if choice(row) == arm && column.isValid(row) then
-        val code = column.codes(row)
-        if renamed(code) == 0 then
-          renamed(code) = words.intern(texts, code, DictUtf8Column.hashAt(hashes, texts, code)) + 1
-        codes(row) = renamed(code) - 1
-        present(row) = true
+    while row < length do
+      val source = picked(choice(row), thenColumn, elseColumn)
+      source match
+        case Some(column) if column.isValid(row) =>
+          values(row) = column.texts(column.codes(row))
+        case _ => ()
       row += 1
+    // Null slots are absent, as in BatchCodec.
+    DictUtf8Column.fromIterable(values)
 
   private def decimals(
       batch: ColumnBatch,

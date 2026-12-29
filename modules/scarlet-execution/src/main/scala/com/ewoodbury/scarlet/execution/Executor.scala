@@ -725,15 +725,7 @@ private[execution] object Executor:
              else None)
               .orElse(
                 FusedScanGroup
-                  .foldGroupList(
-                    scan,
-                    steps,
-                    keys,
-                    measures,
-                    leadingFilters(after),
-                    TopFirst.of(after, keys, measures),
-                    query,
-                  ),
+                  .foldGroupList(scan, steps, keys, measures, leadingFilters(after), query),
               )
               .map((2, _))
           case (
@@ -741,15 +733,7 @@ private[execution] object Executor:
                 Piece.GroupList(keys, measures) +: after,
               ) =>
             FusedScanGroup
-              .foldGroupList(
-                scan,
-                Vector.empty,
-                keys,
-                measures,
-                leadingFilters(after),
-                TopFirst.of(after, keys, measures),
-                query,
-              )
+              .foldGroupList(scan, Vector.empty, keys, measures, leadingFilters(after), query)
               .map((1, _))
           case (
                 Tree.Scan(scan),

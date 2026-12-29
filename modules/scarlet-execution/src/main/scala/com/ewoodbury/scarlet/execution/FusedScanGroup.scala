@@ -78,28 +78,21 @@ private[execution] object FusedScanGroup:
     fusedRuns.set(0)
     directExchangeRuns.set(0)
 
-  private type Fold =
-    (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch)
-
-  /**
-   * Groups the scan's rows. Groups that the filters in `having` drop, or that `top` does not keep,
-   * may be left out.
-   */
+  /** Groups the scan's rows. Groups that the filters in `having` drop may be left out. */
   def foldGroupList(
       scan: PhysicalOp.Scan,
       steps: Vector[Executor.Step],
       keys: Vector[Int],
       measures: Vector[Measure],
       having: Vector[Executor.Step],
-      top: Option[GroupTop],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     countingKeys(scan, steps, keys, measures) match
       case Some((counted, fields)) =>
-        foldCut(scan, steps, keys, counted, having, top, query).map(_.map { part =>
+        foldCut(scan, steps, keys, counted, having, query).map(_.map { part =>
           Partition(WideColumnExchange.slicesOf(part).map(_.copy(fields = fields)))
         })
-      case None => foldCut(scan, steps, keys, measures, having, top, query)
+      case None => foldCut(scan, steps, keys, measures, having, query)
 
   /**
    * The measures with each count of a column that is never null turned into a count of a key that
@@ -140,23 +133,13 @@ private[execution] object FusedScanGroup:
       keys: Vector[Int],
       measures: Vector[Measure],
       having: Vector[Executor.Step],
-      top: Option[GroupTop],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     cutFor(scan, steps, keys ++ measures.map(_.source)) match
       case Some(ScanCut(fields, moved, at)) =>
-        foldGroupList(
-          scan,
-          fields,
-          moved,
-          keys.map(at),
-          measures.map(_.moved(at)),
-          having,
-          top,
-          query,
-        )
+        foldGroupList(scan, fields, moved, keys.map(at), measures.map(_.moved(at)), having, query)
       case None =>
-        schemaOf(scan).flatMap(foldGroupList(scan, _, steps, keys, measures, having, top, query))
+        schemaOf(scan).flatMap(foldGroupList(scan, _, steps, keys, measures, having, query))
 
   private def schemaOf(scan: PhysicalOp.Scan): Option[Vector[ColumnField]] =
     scan.partitions match
@@ -181,10 +164,9 @@ private[execution] object FusedScanGroup:
       keys: Vector[Int],
       measures: Vector[Measure],
       having: Vector[Executor.Step],
-      top: Option[GroupTop],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    foldPiped(scan, ChunkPipe.of(schema).narrow(steps), keys, measures, having, top, query)
+    foldPiped(scan, ChunkPipe.of(schema).narrow(steps), keys, measures, having, query)
 
   /** Groups what `pipe` makes of the scan's rows. */
   def foldPiped(
@@ -193,15 +175,9 @@ private[execution] object FusedScanGroup:
       keys: Vector[Int],
       measures: Vector[Measure],
       having: Vector[Executor.Step],
-      top: Option[GroupTop],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    val ranked = top.map { _ => (batches: Seq[ColumnBatch], fields: Vector[ColumnField]) =>
-      WideGroup
-        .listed(batches, fields, keys, measures, top)
-        .getOrElse(WideGroupList.aggregate(batches, fields, keys, measures))
-    }
-    runFused(scan, pipe, keys, _ => measures, having, query, ranked) { (batches, fields) =>
+    runFused(scan, pipe, keys, _ => measures, having, query) { (batches, fields) =>
       val ungrouped =
         if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
       ungrouped
@@ -285,8 +261,6 @@ private[execution] object FusedScanGroup:
       measuresOf: Vector[ColumnField] => Vector[Measure],
       having: Vector[Executor.Step],
       query: QueryContext,
-      // `fold` for whole groups, when only the first of them are read.
-      ranked: Option[Fold] = None,
   )(
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
@@ -665,9 +639,7 @@ private[execution] object FusedScanGroup:
                   ColumnGroup.finishPartials(folded.map(_._2), f, keys, measures, query)
                 else
                   val _ = directExchangeRuns.incrementAndGet()
-                  ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(
-                    ranked.getOrElse(fold),
-                  )
+                  ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(fold)
           }
       case _ => None
 

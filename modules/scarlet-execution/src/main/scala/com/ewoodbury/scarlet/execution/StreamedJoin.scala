@@ -65,8 +65,7 @@ private[execution] object StreamedJoin:
       val having = Executor.leadingFilters(rest.drop(1))
       val grouped = wanted match
         case Piece.GroupList(keys, measures) =>
-          val top = TopFirst.of(rest.drop(1), keys, measures)
-          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, top, query)
+          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, query)
         case Piece.Group(key, measure, key2, _, textMin) =>
           FusedScanGroup
             .foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, having, query)
