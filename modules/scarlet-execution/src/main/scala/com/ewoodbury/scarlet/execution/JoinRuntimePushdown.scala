@@ -13,10 +13,11 @@ import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 private[execution] object JoinRuntimePushdown:
 
   /**
-   * The probe-side scan stream and its key field when the tree is a direct streamed scan, or a
-   * chain of filters, projects, and computes over one. The mapping follows the chain's ordinals
-   * back to the scan schema; a computed key, a limit, or any other barrier returns `None` and the
-   * join filters the probe batches after the scan instead.
+   * The streamed scan that column `key` of the tree comes from, and its field there. Filters,
+   * projects, computes, and joins between are followed back to the scan. Every row of the tree
+   * holds one row of that scan, so a scan row whose key the join above cannot match makes no row
+   * that join keeps. The optional side of an outer join, a computed key, a limit, or any other
+   * barrier returns `None`, and the join filters the probe batches after the scan instead.
    */
   def probeScanInfo(
       tree: Tree,
@@ -28,34 +29,48 @@ private[execution] object JoinRuntimePushdown:
           case stream: StreamedPartitions =>
             stream.schema.lift(key).map(field => (stream, field))
           case _ => None
-      case Tree.Chain(Tree.Scan(scan), pieces) =>
-        scan.partitions match
-          case stream: StreamedPartitions =>
-            val initial = Array.tabulate(stream.schema.length)(index => index)
-            walkPieces(pieces.toArray, 0, initial, stream, key)
-          case _ => None
+      case Tree.Chain(input, pieces) =>
+        width(input)
+          .flatMap(size => walkPieces(pieces.toArray, 0, Array.tabulate(size)(identity), key))
+          .flatMap(probeScanInfo(input, _))
+      case join: Tree.Join =>
+        for
+          (left, right) <- join.sides.names
+          output <- join.keep.fold(Option(key))(kept => kept.toVector.sorted.lift(key))
+          found <-
+            if output < left.size then probeScanInfo(join.left, output)
+            else if join.outer then None
+            else
+              val at = output - left.size
+              val input = if at >= join.rightKey then at + 1 else at
+              if input < right.size then probeScanInfo(join.right, input) else None
+        yield found
       case _ => None
+
+  private def width(tree: Tree): Option[Int] = tree match
+    case Tree.Scan(scan) =>
+      scan.partitions match
+        case stream: StreamedPartitions => Some(stream.schema.length)
+        case _ => None
+    case join: Tree.Join =>
+      join.keep
+        .map(_.size)
+        .orElse(join.sides.names.map((left, right) => left.size + right.size - 1))
+    case _ => None
 
   @tailrec
   private def walkPieces(
       pieces: Array[Piece],
       index: Int,
       mapping: Array[Int],
-      stream: StreamedPartitions,
       key: Int,
-  ): Option[(Seq[Partition[?]], ColumnField)] =
-    if index >= pieces.length then
-      if key >= 0 && key < mapping.length then
-        val scanOrdinal = mapping(key)
-        if scanOrdinal >= 0 && scanOrdinal < stream.schema.length then
-          stream.schema.lift(scanOrdinal).map(field => (stream, field))
-        else None
-      else None
+  ): Option[Int] =
+    if index >= pieces.length then mapping.lift(key).filter(_ >= 0)
     else
       pieces(index) match
         case Piece.Narrow(steps) =>
           walkSteps(steps.toArray, 0, mapping) match
-            case Some(next) => walkPieces(pieces, index + 1, next, stream, key)
+            case Some(next) => walkPieces(pieces, index + 1, next, key)
             case None => None
         case _ => None
 
@@ -80,6 +95,22 @@ private[execution] object JoinRuntimePushdown:
           System.arraycopy(mapping, 0, next, 0, mapping.length)
           next(mapping.length) = -1
           walkSteps(steps, index + 1, next)
+
+  /**
+   * The scan and key field of `right` when it is a large table read whole. Its own keys would
+   * filter next to nothing of `left`, so it is better read second, for the keys `left` has. Two
+   * whole tables stay as they are.
+   */
+  def largeTable(
+      right: Tree,
+      key: Int,
+      left: Tree,
+  ): Option[(Seq[Partition[?]], ColumnField)] =
+    if wholeTable(right, LargeRows) && !wholeTable(left, LargeRows) then probeScanInfo(right, key)
+    else None
+
+  /** Rows whose hash table no longer fits the first caches. */
+  private val LargeRows = 1L << 16
 
   /** True for a table of more than `least` rows with only projections and computes on it. */
   def wholeTable(tree: Tree, least: Long): Boolean = tree match

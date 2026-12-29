@@ -8,6 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.{
   ColumnBatch,
@@ -17,7 +18,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   Validity,
 }
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, ExecutionService}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -92,6 +93,32 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val (found, expected, _) =
       both(i => (if i < 90000 then i else i % 90000) / 7L, _ => true, 270000, 30000, sql)
     found shouldBe expected
+  }
+
+  it should "come in as many partitions as an exchange makes" in {
+    val rows = 120000
+    val table = Dataset.fromColumns(
+      Vector(
+        Column.int64("k", Array.tabulate(rows)(i => i / 7L)),
+        Column.int64("v", Array.tabulate(rows)(i => i % 101L)),
+      ),
+    )
+    val path = Files.createTempFile("scarlet-clustered", ".parquet")
+    try
+      ParquetWriter.write(table, path, rowGroupRows = 20000)
+      val fields = Vector(ColumnField("k", ColumnKind.Int64), ColumnField("v", ColumnKind.Int64))
+      for
+        source <- Vector(table, Dataset.fromSource(ParquetReader.source(path, fields)))
+        partitions <- Vector(1, 3, 40)
+      do
+        EngineConfig.set(
+          base.copy(columnarExecution = true, threadPoolSize = 2, defaultPartitions = partitions),
+        )
+        val parts = ExecutionService.get.executePartitions(source.groupColumns(0, 1).plan)
+        parts.size shouldBe partitions
+        parts.iterator.map(_.data.size).sum shouldBe (rows + 6) / 7
+    finally
+      val _ = Files.deleteIfExists(path)
   }
 
   it should "not be chosen when the rows start over within the file" in {

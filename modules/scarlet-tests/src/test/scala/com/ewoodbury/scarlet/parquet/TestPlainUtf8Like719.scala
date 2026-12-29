@@ -81,6 +81,22 @@ class TestPlainUtf8Like719 extends AnyFlatSpec with Matchers with BeforeAndAfter
     }
   }
 
+  "a match near the end of one page" should "not hide the first matches of a page reached by a skip" in {
+    val rows = 60000
+    // Pages hold 20,000 rows. Only the first chunk and rows from 24,576 on pass the id filter.
+    val ids = Array.tabulate(rows)(i => if i < 4096 || i >= 24576 then 1 else 0)
+    val names = Array.tabulate(rows) { i =>
+      if i == 19500 || i % 977 == 600 && i > 24576 then s"row google $i" else s"row number $i"
+    }
+    val present = Array.fill(rows)(true)
+    withFile(ids, names, present) { path =>
+      assertPlain(path)
+      val chosen = TablePredicate.Compare("id", TableCompareOp.Eq, Cell.Int32(1))
+      check(path, ids, names, present, TablePredicate.And(chosen, like("%google%")))
+      check(path, ids, names, present, TablePredicate.And(chosen, unlike("%google%")))
+    }
+  }
+
   "a PLAIN UTF-8 scan" should "match the in-memory filter" in {
     val (ids, names, present) = plainColumns(5000)
     withFile(ids, names, present) { path =>

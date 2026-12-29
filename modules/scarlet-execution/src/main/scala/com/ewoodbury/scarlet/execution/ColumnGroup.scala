@@ -47,6 +47,9 @@ private[execution] object ColumnGroup:
       }
     }
 
+  /** So few rows are grouped faster by one worker than split among several. */
+  private[execution] val FewRows = 8192
+
   private[execution] def finishPartials(
       partials: Vector[ColumnBatch],
       outFields: Vector[ColumnField],
@@ -58,14 +61,38 @@ private[execution] object ColumnGroup:
     val par = math.max(query.conf.threadPoolSize, 1)
     val merge = LocalGroup.mergeOf(keys.size, measures)
     val built = LocalGroup.Partials(partials, outFields, merge)
-    val split = splitByKeys(partials, outFields, merge.keys, width, par)
-    query.mapMorsels((0 until width).toVector, par) { (_, index) =>
-      val bucket = split.lift(index).getOrElse(ColumnSlices.empty(outFields))
-      val (doneFields, batch) =
-        ColumnSpill.group(Seq(bucket), outFields, merge.keys, merge.measures, query) {
-          built.finish(Seq(bucket))
-        }
-      Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, batch)))
+    def merged(bucket: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) =
+      ColumnSpill.group(bucket, outFields, merge.keys, merge.measures, query) {
+        built.finish(bucket)
+      }
+    if partials.iterator.map(_.length).sum <= FewRows then
+      val (doneFields, batch) = merged(partials)
+      splitDone(partials, merge.keys, doneFields, batch, query)
+    else
+      val split = splitByKeys(partials, outFields, merge.keys, width, par)
+      query.mapMorsels((0 until width).toVector, par) { (_, index) =>
+        val bucket = split.lift(index).getOrElse(ColumnSlices.empty(outFields))
+        val (doneFields, batch) = merged(Seq(bucket))
+        Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, batch)))
+      }
+
+  /**
+   * The finished groups of `rows`, in the partitions and the order that splitting the rows first
+   * would give them. `keys` lead the columns of `groups`.
+   */
+  private[execution] def splitDone(
+      rows: Vector[ColumnBatch],
+      keys: Vector[Int],
+      fields: Vector[ColumnField],
+      groups: ColumnBatch,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = math.max(query.conf.defaultPartitions, 1)
+    val lead = Vector.range(0, keys.size)
+    val split = splitByKeys(Vector(groups), fields, lead, width, 1, Some((rows, keys)))
+    Vector.tabulate(width) { at =>
+      val part = split.lift(at).getOrElse(ColumnSlices.empty(fields))
+      Partition(Seq(WideColumnExchange.ColumnSlice(fields, part)))
     }
 
   private[execution] def exchangeDirect(
@@ -116,7 +143,11 @@ private[execution] object ColumnGroup:
           val (outFields, batch) = finish(Seq(bucket))
           Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
         }
-      if batches.exists(_.length > 0) then
+      val rows = batches.iterator.map(_.length.toLong).sum
+      if rows > 0L && rows <= FewRows then
+        val (outFields, groups) = fold(batches, fields)
+        splitDone(batches, keys, outFields, groups, query)
+      else if rows > 0L then
         ClusteredGroup.rows(batches, keys, query)(fold(_, fields)).getOrElse {
           LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
             case Some(partials) =>
@@ -134,7 +165,8 @@ private[execution] object ColumnGroup:
 
   /**
    * Rows split on the first key with its typed kernel. Several keys whose first one is too skewed
-   * to fill the buckets split on a hash of all of them instead.
+   * to fill the buckets split on a hash of all of them instead. `judged` holds the rows and their
+   * keys to judge that by, when `batches` are not those rows.
    */
   private def splitByKeys(
       batches: Vector[ColumnBatch],
@@ -142,13 +174,17 @@ private[execution] object ColumnGroup:
       keys: Vector[Int],
       width: Int,
       par: Int,
+      judged: Option[(Vector[ColumnBatch], Vector[Int])] = None,
   ): Vector[ColumnBatch] =
     val kinds = keys.flatMap(at => fields.lift(at).map(_.kind))
     val first = keys.headOption.getOrElse(
       throw new IllegalStateException("a keyed group has no key"),
     )
     val hashable = kinds.size == keys.size && kinds.forall(KeyHash.supports)
-    if keys.size > 1 && hashable && !LocalGroup.spreads(batches, first, width) then
+    def spread: Boolean =
+      val (rows, by) = judged.getOrElse((batches, keys))
+      LocalGroup.spreads(rows, by.headOption.getOrElse(first), width)
+    if keys.size > 1 && hashable && !spread then
       // A GROUP BY split carries null first-key rows to partition 0 so the null group
       // reaches a fold; the groupByKey-family callers keep the dropping default.
       HashExchange.partitionAllKeys(batches, keys, width, par, carryNullKeys = true)

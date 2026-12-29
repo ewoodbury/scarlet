@@ -672,7 +672,7 @@ private[sql] object SqlConvert:
       Option(wrapped.get(0)) match
         case Some(inner: Expression) => unwrap(inner)
         case _ => expr
-    case _ => expr
+    case _ => SqlRegroup(expr)
 
   private[sql] def itemsOf(plain: PlainSelect): List[SelectItem[?]] =
     val items = plain.getSelectItems

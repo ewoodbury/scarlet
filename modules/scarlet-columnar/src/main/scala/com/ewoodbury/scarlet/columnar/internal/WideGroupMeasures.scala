@@ -128,14 +128,17 @@ private[columnar] final class Measures(
     val rows = batch.length
     if countOnly && tally.usable then countFound(tally, notes = false)
     else if countOnly then DecimalGroup.countAll(found, rows, counts)
+    else if !sumWanted && !wantMin && !wantMax && keepPresent then
+      notePresent(WideGroup.columnAt(batch, ordinal).validity, found, rows)
     else if !longSum || !sumWanted || wantMin || wantMax then takeEach(batch, ordinal, found)
     else
       val added = WideGroup.columnAt(batch, ordinal) match
         case column if !Validity.livePresent(column.validity, rows) => false
         case column: DecimalColumn if decimal =>
-          addLongs(column.values, found, rows, tally, DecimalGroup.MaxSum)
+          addLongs(column.values, column.magnitude, found, rows, tally, DecimalGroup.MaxSum)
         case column: Int64Column if keepLong && !decimal =>
-          addLongs(column.values, found, rows, tally, Long.MaxValue)
+          val magnitude = DecimalGroup.magnitude(column.values, rows)
+          addLongs(column.values, magnitude, found, rows, tally, Long.MaxValue)
         case column: Int32Column if keepInt =>
           val next = DecimalGroup.reach(held, 1L << 31, rows, Long.MaxValue)
           if next >= 0L then
@@ -150,6 +153,13 @@ private[columnar] final class Measures(
         case _ => false
       if !added then takeEach(batch, ordinal, found)
 
+  /** Counts the rows and the present values, for a column whose values are not read. */
+  private def notePresent(validity: Validity, found: Array[Int], rows: Int): Unit =
+    if Validity.livePresent(validity, rows) then
+      DecimalGroup.noteAll(found, rows, counts, seen)
+      DecimalGroup.countAll(found, rows, presents)
+    else DecimalGroup.notePresent(validity.words, found, rows, counts, seen, presents)
+
   private def takeEach(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
     take(batch, ordinal)(found(_))
 
@@ -159,12 +169,12 @@ private[columnar] final class Measures(
   /** Adds present values, or nothing when some sum might then pass `limit`. */
   private def addLongs(
       values: Array[Long],
+      magnitude: Long,
       found: Array[Int],
       rows: Int,
       tally: SlotTally,
       limit: Long,
   ): Boolean =
-    val magnitude = DecimalGroup.magnitude(values, rows)
     val next = DecimalGroup.reach(held, magnitude, rows, limit)
     if next >= 0L then
       // The high half of a small long is zero in every row, so there is nothing to add.
@@ -286,8 +296,7 @@ private[columnar] final class Measures(
         doubleSums(0) = ZeroSums.doubles(doubles.values, words, length, whole, doubleSums(0))
         Some(-1L)
       case decimals: DecimalColumn if decimal && whole =>
-        val magnitude = DecimalGroup.magnitude(decimals.values, length)
-        val next = DecimalGroup.reach(held, magnitude, length, DecimalGroup.MaxSum)
+        val next = DecimalGroup.reach(held, decimals.magnitude, length, DecimalGroup.MaxSum)
         Option.when(next >= 0L) {
           longSums(0) += ZeroSums.plain(decimals.values, length)
           next
@@ -542,8 +551,8 @@ private[columnar] final class Measures(
 
   def columns(slots: Array[Int]): IndexedSeq[Column] =
     val rows = slots.length
-    val outCounts = WideGroup.picked(slots, counts)
-    val present = WideGroup.picked(slots, seen)
+    val outCounts = Picked.of(slots, counts)
+    val present = Picked.of(slots, seen)
     val validity = Validity.packed(present)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
     if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
@@ -627,21 +636,21 @@ private[columnar] final class Measures(
   private def presentColumn(slots: Array[Int]): Column =
     // Bound to a local first: a loop expanded in argument position leaves a non-empty operand
     // stack, which HotSpot cannot OSR-compile, so it runs interpreted.
-    val values = WideGroup.picked(slots, presents)
+    val values = Picked.of(slots, presents)
     Int64Column.of(values, Validity.allValid(slots.length), slots.length)
 
   private def sumColumn(slots: Array[Int], validity: Validity): Column =
     val rows = slots.length
     if (decimal) then
-      val values = WideGroup.picked(slots, longSums)
+      val values = Picked.of(slots, longSums)
       DecimalColumn.of(DecimalRules.MaxPrecision, decimalScale, values, validity, rows)
     else
       familyKind match
         case Family.Ints | Family.Longs =>
-          val values = WideGroup.picked(slots, longSums)
+          val values = Picked.of(slots, longSums)
           Int64Column.of(values, validity, rows)
         case Family.Doubles | Family.Floats =>
-          val values = WideGroup.picked(slots, doubleSums)
+          val values = Picked.of(slots, doubleSums)
           Float64Column.of(values, validity, rows)
         case Family.Strings => dense(slots, validity, minimum = true)
 
@@ -649,20 +658,20 @@ private[columnar] final class Measures(
     val rows = slots.length
     familyKind match
       case Family.Ints =>
-        val values = WideGroup.picked(slots, if (minimum) then intMin else intMax)
+        val values = Picked.of(slots, if (minimum) then intMin else intMax)
         if (kind == ColumnKind.Date) then DateColumn.of(values, validity, rows)
         else Int32Column.of(values, validity, rows)
       case Family.Longs =>
-        val values = WideGroup.picked(slots, if (minimum) then longMin else longMax)
+        val values = Picked.of(slots, if (minimum) then longMin else longMax)
         if (decimal) then DecimalColumn.of(decimalPrecision, decimalScale, values, validity, rows)
         else if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
         else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
         else Int64Column.of(values, validity, rows)
       case Family.Doubles =>
-        val values = WideGroup.picked(slots, if (minimum) then doubleMin else doubleMax)
+        val values = Picked.of(slots, if (minimum) then doubleMin else doubleMax)
         Float64Column.of(values, validity, rows)
       case Family.Floats =>
-        val values = WideGroup.picked(slots, if (minimum) then floatMin else floatMax)
+        val values = Picked.of(slots, if (minimum) then floatMin else floatMax)
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax

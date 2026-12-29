@@ -308,7 +308,7 @@ object TpchSlice:
         "query 4",
         priorityPlan().plan,
         // 74: the build now runs Optimize, which keeps the projects around the join sides.
-        "WideGroup(WideProject(WideHashJoin(WideProject(WideFilter1(WideFilter1(Scan))),WideProject(WideGroup(WideFilter3(WideCompute(Scan)))))))",
+        "WideGroup(WideProject(WideHashJoin(WideProject(WideFilter1(WideFilter1(Scan))),WideProject(WideGroupList(WideFilter3(WideCompute(Scan)))))))",
       ),
       counted("query 4", priorityPlan().plan, priorityGroups),
       shaped("query 15", topPlan().plan, "WideFilter1(Scan)"),
@@ -316,7 +316,7 @@ object TpchSlice:
       shaped(
         "query 2",
         minCostPlan().plan,
-        "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideGroup(WideFilter1(Scan))))))",
+        "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideGroupList(WideFilter1(Scan))))))",
       ),
       counted("query 2", minCostPlan().plan, minCostRows),
     ).flatten

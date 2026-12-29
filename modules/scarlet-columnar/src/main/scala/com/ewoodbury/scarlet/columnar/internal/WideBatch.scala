@@ -29,16 +29,30 @@ private[scarlet] object WideBatch:
   def encode(table: WideColumns): ColumnBatch = table.encoded match
     case batch: ColumnBatch => batch
     case _ =>
-      val source = table.columns.toArray
-      val absent = absentFlags(source)
-      val shared = new AbsentArrays(table.length)
-      val columns = source.indices.map { index =>
-        if absent(index) then encodeAbsent(source(index), shared)
-        else encodeColumn(source(index))
-      }
-      val batch = new ColumnBatch(columns.map(_.logicalType), columns, table.length)
-      table.encoded = batch
-      batch
+      if table.read.exists(_.isEmpty) then encodeRead(table)
+      else encodeAll(table)
+
+  /** A scan's table. The columns it did not read share one array of zeros for each kind. */
+  private def encodeRead(table: WideColumns): ColumnBatch =
+    val zeros = AbsentColumns.atLeast(table.length)
+    val columns = table.read.lazyZip(table.fields).map { (found, field) =>
+      found.fold(zeros.ofKind(field.kind, table.length))(encodeColumn)
+    }
+    val batch = new ColumnBatch(columns.map(_.logicalType), columns, table.length)
+    table.encoded = batch
+    batch
+
+  private def encodeAll(table: WideColumns): ColumnBatch =
+    val source = table.columns.toArray
+    val absent = absentFlags(source)
+    val shared = new AbsentArrays(table.length)
+    val columns = source.indices.map { index =>
+      if absent(index) then encodeAbsent(source(index), shared)
+      else encodeColumn(source(index))
+    }
+    val batch = new ColumnBatch(columns.map(_.logicalType), columns, table.length)
+    table.encoded = batch
+    batch
 
   /**
    * Columns that share one all-clear presence array encode straight to an all-null column. A

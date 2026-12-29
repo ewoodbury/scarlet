@@ -97,6 +97,8 @@ private[scarlet] object WideGroupList:
       val column = Int64Column.of(count, Validity.allValid(1), 1)
       (out, new ColumnBatch(Vector(column.logicalType), Vector(column), 1))
     else if rows == 0 then (out, emptyCount(out))
+    else if keys.sizeIs == 1 && kinds.contains(ColumnKind.Utf8) then
+      (out, CountTexts.count(batches, keys.foldLeft(0)(_ + _)))
     else
       val tags = kinds.map {
         case ColumnKind.Int32 => 1
@@ -978,7 +980,7 @@ private[scarlet] object WideGroupList:
           // one dictionary share them.
           if !(lastDict(key) eq text.dictionary) then
             lastDict(key) = text.dictionary
-            lastIds(key) = new Array[Int](text.dictionary.length)
+            lastIds(key) = CountTexts.freshIds(text, texts(key), batch.length)
           ints(key) = lastIds(key)
           longs(key) = emptyLongs
           dict(key) = text.dictionary
@@ -1027,7 +1029,7 @@ private[scarlet] object WideGroupList:
         else
           val codes = new Array[Int](n)
           copyIds(key, codes, n, 0)
-          texts(key).column(codes, validity, n)
+          texts(key).column(codes, validity, n).fitted(2 * n)
         writeKeys(columns, n, key + 1)
 
     @tailrec

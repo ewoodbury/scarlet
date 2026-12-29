@@ -33,13 +33,13 @@ private[parquet] object ParquetPredicateEval:
    */
   def dictionaryMayMatch(
       predicate: TablePredicate,
-      dictionaries: Map[String, Array[String]],
+      dictionaries: Map[String, TextEntries],
   ): Boolean = predicate match
     case TablePredicate.Compare(column, op, value) =>
       value match
         case Cell.Utf8(constant) =>
           dictionaries.get(column) match
-            case Some(dictionary) => anyEntryMatches(dictionary, op, constant)
+            case Some(entries) => entries.matching(op, constant).contains(true)
             case None => true
         case _ => true
     case TablePredicate.IsNull(_) | TablePredicate.IsNotNull(_) => true
@@ -117,13 +117,6 @@ private[parquet] object ParquetPredicateEval:
             case True => False
             case _ => Unknown
       }
-
-  private def anyEntryMatches(
-      dictionary: Array[String],
-      op: TableCompareOp,
-      constant: String,
-  ): Boolean =
-    dictionary.exists(entry => textMatches(op, entry, constant))
 
   /** The literal inside `%...%` when that middle contains no other `%` or `_`. */
   private def substringNeedle(pattern: String): Option[String] =
@@ -227,13 +220,14 @@ private[parquet] object ParquetPredicateEval:
         at += 1
       kept
 
-  /** A closed long range for range compares on one ordered column, or None. */
-  @SuppressWarnings(Array("org.wartremover.warts.All"))
-  private[parquet] def rangeStage(
-      column: WideColumn,
+  /** The closed range `low` to `high`; empty when `low > high`. */
+  private[parquet] final case class Range(low: Long, high: Long)
+
+  /** The one range that `parts` leave of a column of `kind`, or None when they are not ranges. */
+  private[parquet] def rangeOf(
+      kind: ColumnKind,
       parts: Vector[(TableCompareOp, Cell)],
-  ): Option[Stage] =
-    val kind = column.field.kind
+  ): Option[Range] =
     def bound(cell: Cell): Option[Long] = (kind, cell) match
       case (ColumnKind.Int32, Cell.Int32(v)) => Some(v.toLong)
       case (ColumnKind.Int64, Cell.Int64(v)) => Some(v)
@@ -243,38 +237,41 @@ private[parquet] object ParquetPredicateEval:
         try Some(Math.multiplyExact(v, DecimalRules.pow10(s - t)))
         catch case _: ArithmeticException => None
       case _ => None
-    var low = Long.MinValue
-    var high = Long.MaxValue
-    var ok = true
-    var empty = false
-    parts.foreach { (op, cell) =>
-      bound(cell) match
-        case None => ok = false
-        case Some(v) =>
-          op match
-            case TableCompareOp.Ge => low = math.max(low, v)
-            case TableCompareOp.Le => high = math.min(high, v)
-            case TableCompareOp.Gt =>
-              if v == Long.MaxValue then empty = true else low = math.max(low, v + 1)
-            case TableCompareOp.Lt =>
-              if v == Long.MinValue then empty = true else high = math.min(high, v - 1)
-            case TableCompareOp.Eq =>
-              low = math.max(low, v)
-              high = math.min(high, v)
-            case _ => ok = false
+    val nothing = Range(Long.MaxValue, Long.MinValue)
+    def one(op: TableCompareOp, v: Long): Option[Range] = op match
+      case TableCompareOp.Ge => Some(Range(v, Long.MaxValue))
+      case TableCompareOp.Le => Some(Range(Long.MinValue, v))
+      case TableCompareOp.Gt =>
+        Some(if v == Long.MaxValue then nothing else Range(v + 1, Long.MaxValue))
+      case TableCompareOp.Lt =>
+        Some(if v == Long.MinValue then nothing else Range(Long.MinValue, v - 1))
+      case TableCompareOp.Eq => Some(Range(v, v))
+      case _ => None
+    parts.foldLeft(Option(Range(Long.MinValue, Long.MaxValue))) { case (found, (op, cell)) =>
+      for
+        range <- found
+        v <- bound(cell)
+        next <- one(op, v)
+      yield Range(math.max(range.low, next.low), math.min(range.high, next.high))
     }
-    if !ok then None
-    else if empty then Some((_, _, _) => 0)
-    else
+
+  /** A closed long range for range compares on one ordered column, or None. */
+  private[parquet] def rangeStage(
+      column: WideColumn,
+      parts: Vector[(TableCompareOp, Cell)],
+  ): Option[Stage] =
+    rangeOf(column.field.kind, parts).flatMap { range =>
+      val (low, high) = (range.low, range.high)
       column match
         case c: WideInt32 => Some(intRange(c.values, c.present, c.fullyPresent, low, high))
         case c: WideDate => Some(intRange(c.values, c.present, c.fullyPresent, low, high))
         case c: WideInt64 => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
         case c: WideTimestamp => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
         case _ => None
+    }
 
   @SuppressWarnings(Array("org.wartremover.warts.All"))
-  private def intRange(
+  private[parquet] def intRange(
       values: Array[Int],
       present: Array[Boolean],
       full: Boolean,
@@ -301,7 +298,7 @@ private[parquet] object ParquetPredicateEval:
       kept
 
   @SuppressWarnings(Array("org.wartremover.warts.All"))
-  private def longRange(
+  private[parquet] def longRange(
       values: Array[Long],
       present: Array[Boolean],
       full: Boolean,

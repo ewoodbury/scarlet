@@ -14,6 +14,12 @@ private[scarlet] final class DictHashes(dictionary: Array[String]):
 
   def known: Boolean = made ne null
 
+  /** True when the table that made the dictionary gave each string one entry. */
+  @volatile private var single = false
+
+  /** Whether every entry is known to be a different string. Never reads the dictionary. */
+  def knownDistinct: Boolean = single
+
   def values: Array[Int] =
     val found = made
     if found ne null then found
@@ -88,4 +94,10 @@ private[scarlet] object DictHashes:
     )
     val out = new DictHashes(dictionary)
     out.made = hashes
+    out
+
+  /** [[of]] for a dictionary in which no string repeats. */
+  def ofDistinct(dictionary: Array[String], hashes: Array[Int]): DictHashes =
+    val out = of(dictionary, hashes)
+    out.single = true
     out

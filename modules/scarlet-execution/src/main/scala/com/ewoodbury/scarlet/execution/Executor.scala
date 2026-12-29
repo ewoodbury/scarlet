@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -291,6 +293,19 @@ private[execution] object Executor:
     /** A sort cut to its first `count` rows. Built only by [[topped]], never compiled. */
     case Top(keys: Vector[SortKey], count: Int)
 
+  /**
+   * The column names of a join's two inputs, and a second pair of keys that a filter above the
+   * join compares, as input ordinals. A join may use that pair to match fewer rows. It does not
+   * have to, because the filter stays.
+   */
+  private[execution] final case class JoinSides(
+      names: Option[(Vector[String], Vector[String])],
+      second: Option[(Int, Int)],
+  )
+
+  private[execution] object JoinSides:
+    val unknown: JoinSides = JoinSides(None, None)
+
   private[execution] enum Tree:
     case Scan(scan: PhysicalOp.Scan)
     case Chain(input: Tree, pieces: Vector[Piece])
@@ -302,6 +317,7 @@ private[execution] object Executor:
         broadcast: Boolean,
         outer: Boolean,
         keep: Option[Set[Int]] = None,
+        sides: JoinSides = JoinSides.unknown,
     )
     case Union(left: Tree, right: Tree)
     case Distinct(input: Tree)
@@ -481,7 +497,11 @@ private[execution] object Executor:
   ): Option[Tree] =
     compiled(left).flatMap { l =>
       compiled(right).map { r =>
-        Tree.Join(l, r, leftKey, rightKey, broadcast, outer)
+        val names = for
+          leftFields <- WideLowering.fieldsOf(left)
+          rightFields <- WideLowering.fieldsOf(right)
+        yield (leftFields.map(_.name), rightFields.map(_.name))
+        Tree.Join(l, r, leftKey, rightKey, broadcast, outer, None, JoinSides(names, None))
       }
     }
 
@@ -623,6 +643,46 @@ private[execution] object Executor:
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
     case _ => pieces :+ Piece.Narrow(Vector(step))
 
+  /** Runs `pieces` over `parts`, one stage each. */
+  @tailrec
+  private def runPieces(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = parts.iterator.flatMap(WideColumnExchange.slicesOf).nextOption().map(_.fields.size)
+    width.flatMap(TopFirst.move(pieces, _)).getOrElse(pieces) match
+      case piece +: after => runPieces(runPiece(parts, piece, query), after, query)
+      case _ => parts
+
+  private def runPiece(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      piece: Piece,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    piece match
+      case Piece.Top(keys, count) =>
+        ColumnSort.top(parts, keys, count, query)
+      case Piece.Narrow(steps) =>
+        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
+          ExecutorBounded.narrowSlices(parts, steps, query)
+        }
+      case Piece.Limit(count, skip) =>
+        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
+          Seq(ExecutorBounded.limitSlices(parts, count, skip))
+        }
+      // Group and sort already reserve their working set in ColumnSpill.
+      case Piece.Group(key, measure, key2, distinct, textMin) =>
+        ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
+      case Piece.GroupList(keys, measures) =>
+        ColumnGroup.list(parts, keys, measures, query)
+      case Piece.Sort(keys) =>
+        ColumnSort.run(parts, keys, query)
+      case Piece.Pair(op) =>
+        throw new IllegalStateException(
+          s"a pair step $op runs only in a fused typed count, not the wide stage loop",
+        )
+
   private[execution] def eval(
       tree: Tree,
       query: QueryContext,
@@ -696,7 +756,7 @@ private[execution] object Executor:
                 .map(
                   (3 + after.size, _),
                 )
-          case _ => None
+          case _ => StreamedJoin.fold(input, pieces, query)
         val (rest, started) = (input, pieces.headOption) match
           case _ if folded.isDefined =>
             folded.fold((pieces, Seq.empty[Partition[WideColumnExchange.ColumnSlice]]))(
@@ -706,114 +766,16 @@ private[execution] object Executor:
             (pieces.drop(1), ExecutorBounded.narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>
             (pieces, ExecutorBounded.narrowSlices(scan.partitions, Vector.empty, query))
+          case (other: Tree.Join, Some(first @ Piece.Narrow(_))) =>
+            StreamedJoin
+              .collect(Tree.Chain(other, Vector(first)), query)
+              .map((pieces.drop(1), _))
+              .getOrElse((pieces, eval(other, query)))
           case (other, _) =>
             (pieces, eval(other, query))
-        topped(rest).foldLeft(started) { (parts, piece) =>
-          piece match
-            case Piece.Top(keys, count) =>
-              ColumnSort.top(parts, keys, count, query)
-            case Piece.Narrow(steps) =>
-              query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-                ExecutorBounded.narrowSlices(parts, steps, query)
-              }
-            case Piece.Limit(count, skip) =>
-              query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-                Seq(ExecutorBounded.limitSlices(parts, count, skip))
-              }
-            // Group and sort already reserve their working set in ColumnSpill.
-            case Piece.Group(key, measure, key2, distinct, textMin) =>
-              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
-            case Piece.GroupList(keys, measures) =>
-              ColumnGroup.list(parts, keys, measures, query)
-            case Piece.Sort(keys) =>
-              ColumnSort.run(parts, keys, query)
-            case Piece.Pair(op) =>
-              throw new IllegalStateException(
-                s"a pair step $op runs only in a fused typed count, not the wide stage loop",
-              )
-        }
-      case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep) =>
-        // A right side that groups a scan on the join key only needs groups that some left
-        // row can match, for inner and left joins alike (right/full outer joins never reach
-        // this tree). Evaluate the left first and push its keys into the right scan, so the
-        // group reads only the rows that can survive the join.
-        // A `HAVING` group against a whole table goes the other way: the few groups that are left
-        // filter the table's scan.
-        val sideways =
-          if !outer && JoinRuntimePushdown.having(right) &&
-            JoinRuntimePushdown.wholeTable(left, query.conf.broadcastJoinThreshold)
-          then None
-          else JoinRuntimePushdown.groupScanInfo(right, rightKey)
-        val (probeParts, buildParts) =
-          sideways match
-            case Some((parts, field)) =>
-              val leftParts = eval(left, query)
-              val slices = leftParts.iterator.flatMap(_.data.iterator).toVector
-              val leftKind = slices.headOption.flatMap(_.fields.lift(leftKey)).map(_.kind)
-              if leftKind.contains(field.kind) then
-                val built = RuntimeFilter.build(slices.map(_.batch), leftKey, field.kind)
-                built.foreach { found =>
-                  val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
-                }
-              (leftParts, eval(right, query))
-            case None =>
-              if outer then
-                val leftParts = eval(left, query)
-                val rightParts = eval(right, query)
-                (leftParts, rightParts)
-              else
-                val buildParts = eval(right, query)
-                val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
-                val buildFields = slices.headOption.map(_.fields)
-                val built = buildFields.flatMap(fields =>
-                  fields.lift(rightKey).flatMap { field =>
-                    RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
-                  },
-                )
-                // Rows of a group whose key cannot match are not needed either.
-                val probeScan = JoinRuntimePushdown
-                  .probeScanInfo(left, leftKey)
-                  .orElse(
-                    JoinRuntimePushdown
-                      .groupScanInfo(left, leftKey)
-                      .filter((_, field) => built.exists(_.kind == field.kind)),
-                  )
-                probeScan.foreach { (parts, field) =>
-                  built.foreach { found =>
-                    val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
-                  }
-                }
-                val leftParts = eval(left, query)
-                val probeKind =
-                  probeScan
-                    .map(_._2.kind)
-                    .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
-                val filtered =
-                  (built, probeKind) match
-                    case (Some(found), Some(kind)) =>
-                      JoinRuntimePushdown.filterProbeParts(
-                        leftParts,
-                        leftKey,
-                        kind,
-                        found,
-                        math.max(query.conf.threadPoolSize, 1),
-                      )
-                    case _ => leftParts
-                (filtered, buildParts)
-        query.memory.withReservation(
-          ExecutorBounded.liveBytes(probeParts) + ExecutorBounded.liveBytes(buildParts),
-        ) {
-          ColumnJoin.run(
-            probeParts,
-            buildParts,
-            leftKey,
-            rightKey,
-            broadcast,
-            outer,
-            query,
-            keep,
-          )
-        }
+        runPieces(started, topped(rest), query)
+      case join: Tree.Join =>
+        StreamedJoin.collect(join, query).getOrElse(evalJoin(join, query))
       case Tree.Union(left, right) =>
         val leftParts = eval(left, query)
         val rightParts = eval(right, query)
@@ -848,6 +810,102 @@ private[execution] object Executor:
         query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
           ColumnWindow.rank(parts, partitions, keys, calls, frame)
         }
+
+  /** A join whose sides are both read before it starts. */
+  private def evalJoin(
+      join: Tree.Join,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep, sides) = join
+    // A right side that groups a scan on the join key only needs groups that some left
+    // row can match, for inner and left joins alike (right/full outer joins never reach
+    // this tree). Evaluate the left first and push its keys into the right scan, so the
+    // group reads only the rows that can survive the join.
+    // A `HAVING` group against a whole table goes the other way: the few groups that are left
+    // filter the table's scan.
+    val sideways =
+      if !outer && JoinRuntimePushdown.having(right) &&
+        JoinRuntimePushdown.wholeTable(left, query.conf.broadcastJoinThreshold)
+      then None
+      else
+        JoinRuntimePushdown
+          .groupScanInfo(right, rightKey)
+          .orElse(JoinRuntimePushdown.largeTable(right, rightKey, left))
+    val (probeParts, buildParts) =
+      sideways match
+        case Some((parts, field)) =>
+          val leftParts = eval(left, query)
+          val slices = leftParts.iterator.flatMap(_.data.iterator).toVector
+          val leftKind = slices.headOption.flatMap(_.fields.lift(leftKey)).map(_.kind)
+          val leftRows = slices.iterator.map(_.batch.length.toLong).sum
+          // A filter of most of the table's keys would cost more than it saves.
+          if leftKind.contains(field.kind) &&
+            TableScanRun.streamedRows(parts).forall(_ > leftRows * 2L)
+          then
+            val built = RuntimeFilter.build(slices.map(_.batch), leftKey, field.kind)
+            built.foreach { found =>
+              val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
+            }
+          (leftParts, eval(right, query))
+        case None =>
+          if outer then
+            val leftParts = eval(left, query)
+            val rightParts = eval(right, query)
+            (leftParts, rightParts)
+          else
+            val buildParts = eval(right, query)
+            val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
+            val buildFields = slices.headOption.map(_.fields)
+            val built = buildFields.flatMap(fields =>
+              fields.lift(rightKey).flatMap { field =>
+                RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
+              },
+            )
+            // Rows of a group whose key cannot match are not needed either.
+            val probeScan = JoinRuntimePushdown
+              .probeScanInfo(left, leftKey)
+              .orElse(
+                JoinRuntimePushdown
+                  .groupScanInfo(left, leftKey)
+                  .filter((_, field) => built.exists(_.kind == field.kind)),
+              )
+            probeScan.foreach { (parts, field) =>
+              built.foreach { found =>
+                val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
+              }
+            }
+            val leftParts = eval(left, query)
+            val probeKind =
+              probeScan
+                .map(_._2.kind)
+                .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
+            val filtered =
+              (built, probeKind) match
+                case (Some(found), Some(kind)) =>
+                  JoinRuntimePushdown.filterProbeParts(
+                    leftParts,
+                    leftKey,
+                    kind,
+                    found,
+                    math.max(query.conf.threadPoolSize, 1),
+                  )
+                case _ => leftParts
+            (filtered, buildParts)
+    query.memory.withReservation(
+      ExecutorBounded.liveBytes(probeParts) + ExecutorBounded.liveBytes(buildParts),
+    ) {
+      ColumnJoin.run(
+        probeParts,
+        buildParts,
+        leftKey,
+        rightKey,
+        broadcast,
+        outer,
+        query,
+        keep,
+        sides.second,
+      )
+    }
 
   private[execution] def boundedInputRowsForTest: Long =
     ExecutorBounded.boundedInputRowsForTest
