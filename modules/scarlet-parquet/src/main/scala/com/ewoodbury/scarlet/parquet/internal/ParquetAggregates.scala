@@ -24,6 +24,34 @@ private[scarlet] object ParquetAggregates:
     meta(source).flatMap(extremum(_, source.schema, ordinal, least = false))
 
   /**
+   * The row groups' ranges of an integer-like column added up, over the range of the whole file.
+   * It is about 1 when the file is in the column's order, and near the number of groups when each
+   * group covers every value. `None` when a group lacks an exact bound.
+   */
+  def spread(source: TableSource, ordinal: Int): Option[Cell] =
+    meta(source).flatMap { found =>
+      def width(groups: Vector[ParquetMeta.RowGroupMeta]): Option[Double] =
+        val part = found.copy(rowGroups = groups)
+        for
+          low <- extremum(part, source.schema, ordinal, least = true).flatMap(position)
+          high <- extremum(part, source.schema, ordinal, least = false).flatMap(position)
+        yield high - low + 1.0
+      val groups = found.rowGroups.filter(_.numRows > 0L)
+      val parts = groups.map(group => width(Vector(group)))
+      width(groups)
+        .filter(_ => parts.forall(_.isDefined))
+        .map(whole => Cell.Float64(parts.flatten.sum / whole))
+    }
+
+  private def position(cell: Cell): Option[Double] = cell match
+    case Cell.Int32(value) => Some(value.toDouble)
+    case Cell.Int64(value) => Some(value.toDouble)
+    case Cell.Date(days) => Some(days.toDouble)
+    case Cell.Timestamp(micros) => Some(micros.toDouble)
+    case Cell.Decimal(_, _, value) => Some(value.toDouble)
+    case _ => None
+
+  /**
    * Min or max of one leaf from row-group statistics. `None` when a non-empty group lacks an exact
    * bound the engine can order. Every group empty or all-null is [[Cell.Null]].
    */

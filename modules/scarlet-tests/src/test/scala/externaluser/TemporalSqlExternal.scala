@@ -49,9 +49,9 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
       Vector(Cell.Date(18263)),
     )
     cells("select id, cast(ts as varchar) as txt from t order by id", tables) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Utf8("1970-01-01T00:00:00.000002")),
-      Vector(Cell.Int32(2), Cell.Utf8("1970-01-01T00:00:01.500000")),
-      Vector(Cell.Int32(3), Cell.Utf8("1969-12-31T23:59:59.500000")),
+      Vector(Cell.Int32(1), Cell.Utf8("1970-01-01 00:00:00.000002")),
+      Vector(Cell.Int32(2), Cell.Utf8("1970-01-01 00:00:01.5")),
+      Vector(Cell.Int32(3), Cell.Utf8("1969-12-31 23:59:59.5")),
     )
   }
 

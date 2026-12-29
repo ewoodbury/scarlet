@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.WideDistinct
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideDistinct}
 import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.core.{ColumnKind, Row}
 
@@ -15,6 +15,12 @@ private[execution] object WideDistinctCount:
   def count(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Long] =
     WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
+        // The group runs in the scan and on every worker. Its keys are the distinct values.
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+            ColumnKind.Timestamp if grouped(op, ordinal).isDefined =>
+          grouped(op, ordinal).map { group =>
+            Executor.batches(group, query).iterator.map(presentKeys).sum
+          }
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
             ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           val batches = Executor.batches(op, query)
@@ -28,4 +34,15 @@ private[execution] object WideDistinctCount:
             WideDistinct.count(batches, ordinal, kind)
           })
         case _ => None
+    }
+
+  private def grouped(op: PhysicalOp, ordinal: Int): Option[PhysicalOp] =
+    WideLowering
+      .fieldsOf(op)
+      .flatMap(fields => ColumnLower.lowerGroup(op, fields, Vector(ordinal), Vector.empty))
+
+  /** Groups whose key is present: every group but the null one. */
+  private def presentKeys(batch: ColumnBatch): Long =
+    batch.columns.headOption.fold(0L) { key =>
+      (0 until batch.length).count(key.isValid).toLong
     }

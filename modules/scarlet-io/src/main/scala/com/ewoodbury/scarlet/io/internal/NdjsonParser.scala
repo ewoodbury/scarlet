@@ -191,14 +191,14 @@ private[io] final class NdjsonParser(
     catch
       case error: IllegalArgumentException =>
         throw new IllegalArgumentException(
-          s"line $lineNo, column '$key': ${numberPreview(start, stop)}: ${error.getMessage}",
+          s"line $lineNo, column '$key': ${preview(line.substring(start, stop), quoted = false)}: ${error.getMessage}",
           error,
         )
 
-  /** The offending span, capped so one huge number cannot bury the message. */
-  private def numberPreview(start: Int, stop: Int): String =
-    val text = line.substring(start, stop)
-    if text.length <= 64 then text else text.take(64) + "..."
+  /** The offending text, capped so one huge value cannot bury the message. */
+  private def preview(text: String, quoted: Boolean): String =
+    val shown = if text.length <= 64 then text else text.take(64) + "..."
+    if quoted then s"'$shown'" else shown
 
   // The text codecs throw bare messages ("not a DATE, expected YYYY-MM-DD"); the CSV reader's
   // FieldConverter wraps them with the line and the column, and this makes the NDJSON reader
@@ -208,13 +208,9 @@ private[io] final class NdjsonParser(
     catch
       case error: IllegalArgumentException =>
         throw new IllegalArgumentException(
-          s"line $lineNo, column '$key': ${textPreview(text)}: ${error.getMessage}",
+          s"line $lineNo, column '$key': ${preview(text, quoted = true)}: ${error.getMessage}",
           error,
         )
-
-  /** The offending string, capped so one huge value cannot bury the message. */
-  private def textPreview(text: String): String =
-    if text.length <= 64 then s"'$text'" else s"'${text.take(64)}...'"
 
   private def refuse(key: => String, found: String, builder: ColumnBuilder): Unit =
     fail(s"column '$key' is ${builder.field.kind}, found $found")

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import java.util.{Arrays, HashMap}
 
 import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 
 /**
  * Inner shuffle-hash join of dictionary string keys and `Int32` values.
@@ -94,6 +95,7 @@ private[scarlet] object StringHashJoin:
     if (hasNoBatches(build) || hasNoBatches(probe)) then
       Vector.fill(numPartitions)(ColumnBatches.emptyStringJoin)
     else
+      checkWorkingSet(build, probe)
       val buildBuckets = exchange(build, numPartitions, parallelism)
       val probeBuckets = exchange(probe, numPartitions, parallelism)
       val conf = EngineConfig.get
@@ -122,6 +124,16 @@ private[scarlet] object StringHashJoin:
   private[scarlet] def joinBucket(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
     joinPartition(build, probe)
 
+  /** A build table inserted once and probed from many probe batches, as a broadcast join does. */
+  final class BuildOnce private[scarlet] (private val table: BuildTable):
+    def write(probe: ColumnBatch): ColumnBatch =
+      table.probe(utf8At(probe, 0), ColumnHash.int32At(probe, 1))
+
+  private[scarlet] def buildOnce(build: ColumnBatch): BuildOnce =
+    val table = new BuildTable(utf8At(build, 0), ColumnHash.int32At(build, 1))
+    table.insert()
+    new BuildOnce(table)
+
   private def exchange(
       input: StringJoinInput,
       numPartitions: Int,
@@ -136,6 +148,23 @@ private[scarlet] object StringHashJoin:
   private def hasNoBatches(input: StringJoinInput): Boolean = input match
     case StringJoinInput.Dense(batches) => batches.isEmpty
     case StringJoinInput.Selected(parts) => parts.isEmpty
+
+  /**
+   * Refuses a build table that exceeds `QueryOptions.current.memoryLimitBytes`. The table is built
+   * from the left side only, at 48 bytes a build row; an empty side publishes empty joins without
+   * a table and estimates zero. No limit keeps today's behavior.
+   */
+  private def checkWorkingSet(build: StringJoinInput, probe: StringJoinInput): Unit =
+    val estimate =
+      if (inputRows(build) == 0 || inputRows(probe) == 0) then 0L
+      else inputRows(build).toLong * 48L
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
+
+  private def inputRows(input: StringJoinInput): Int = input match
+    case StringJoinInput.Dense(batches) => batches.map(_.length).sum
+    case StringJoinInput.Selected(parts) => parts.map(_.count).sum
 
   private def joinPartition(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
     if (build.length == 0 || probe.length == 0) then ColumnBatches.emptyStringJoin
@@ -157,7 +186,7 @@ private[scarlet] object StringHashJoin:
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)
 
-  private final class BuildTable(buildKeys: DictUtf8Column, buildValues: Int32Column):
+  private[scarlet] final class BuildTable(buildKeys: DictUtf8Column, buildValues: Int32Column):
     private val rows: Int = buildKeys.length
     private val head: Array[Int] = new Array[Int](rows)
     private val next: Array[Int] = new Array[Int](rows)
@@ -171,6 +200,13 @@ private[scarlet] object StringHashJoin:
 
     def write(probeKeys: DictUtf8Column, probeValues: Int32Column): ColumnBatch =
       insert()
+      probe(probeKeys, probeValues)
+
+    /**
+     * Probes against the inserted table. The table is only read here, so probe batches can run on
+     * several workers at once.
+     */
+    def probe(probeKeys: DictUtf8Column, probeValues: Int32Column): ColumnBatch =
       val probeRows = probeKeys.length
       var outCapacity = math.max(16, probeRows)
       var filled = 0
@@ -225,7 +261,7 @@ private[scarlet] object StringHashJoin:
           filled,
         )
 
-    private def insert(): Unit =
+    private[scarlet] def insert(): Unit =
       val codeId = DictCode.map(buildKeys, Int.MinValue)(idOf)
       val codes = buildKeys.codes
       val keyWords = buildKeys.validity.words

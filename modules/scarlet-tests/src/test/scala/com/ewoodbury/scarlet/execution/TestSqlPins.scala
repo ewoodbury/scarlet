@@ -39,8 +39,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by c desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.regionHits()),
     )
-    shape shouldBe
-      "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(WideCompute(Scan))))))"
+    // The int average sums the column itself, so nothing is computed below the group.
+    shape shouldBe "WideProject(WideLimit(WideSort(WideCompute(WideProject(WideGroupList(WideGroupList(Scan)))))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 5
     rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3, 4)
@@ -95,7 +95,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |group by SearchPhrase order by c desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.searchHits()),
     )
-    shape shouldBe "WideProject(WideLimit(WideSort(WideGroupList(WideFilter3(WideFilter4(WideFilter5(Scan)))))))"
+    shape shouldBe "WideProject(WideLimit(WideSort(WideProject(WideGroupList(WideGroupList(WideFilter3(WideFilter4(WideFilter5(Scan)))))))))"
     sameOrder(rows, rowPath)
     rows.length should be >= 1
     rows.length should be <= 10
@@ -247,24 +247,18 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     ) shouldBe 1L
   }
 
-  "a month from the second" should "stay out" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny where id < date '1995-09-02' + interval '1' month",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("a month interval needs the first of the month")
+  "a month from the second" should "keep the day, as DuckDB does" in {
+    counted(
+      "select count(*) from tiny where id < date '1995-09-02' + interval '1' month",
+      Map("tiny" -> tiny()),
+    ) shouldBe 4L
   }
 
-  "a subtracted month" should "stay out" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny where id >= date '1995-07-01' - interval '1' month",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("that interval is not supported")
+  "a subtracted month" should "step back, as DuckDB does" in {
+    counted(
+      "select count(*) from tiny where id >= date '1995-07-01' - interval '1' month",
+      Map("tiny" -> tiny()),
+    ) shouldBe 0L
   }
 
   "a column plus a month" should "stay out" in {

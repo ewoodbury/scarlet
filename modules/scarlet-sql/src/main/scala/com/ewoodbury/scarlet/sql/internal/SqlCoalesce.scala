@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp, DecimalRules}
 
 /**
  * `COALESCE` of two or more arguments and `NULLIF` of two arguments, lowered onto
@@ -11,20 +11,25 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp
  *
  * `COALESCE` is `CASE WHEN a IS NOT NULL THEN a ELSE COALESCE(rest)`. A SQL `NULL` argument is
  * skipped. The arms are one kind; an int beside a decimal takes that scale, as in a searched case.
- * `NULLIF(a, b)` is `CASE WHEN a IS NOT NULL AND b IS NOT NULL AND a = b THEN NULL ELSE a`, so a
- * null compare does not make the case condition unknown. `NULLIF(a, NULL)` is `a`.
+ * An int beside a long becomes a long, a long beside a decimal becomes a decimal at the maximum
+ * precision, and a decimal beside a double becomes a double, as DuckDB widens them. An int or a
+ * long beside a double becomes a double. `NULLIF(a, b)` is
+ * `CASE WHEN a IS NOT NULL AND b IS NOT NULL AND a = b THEN NULL ELSE a`, so a null compare does
+ * not make the case condition unknown. `NULLIF(a, NULL)` is `a`.
  */
 private[sql] object SqlCoalesce:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    SqlString.named(name, "coalesce") || SqlString.named(name, "nullif")
+    SqlString.named(name, "coalesce") || SqlString.named(name, "nullif") ||
+    SqlString.named(name, "ifnull")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
     val name = function.getName
     if SqlString.named(name, "coalesce") then coalesce(function, frame)
     else if SqlString.named(name, "nullif") then nullIf(function, frame)
+    else if SqlString.named(name, "ifnull") then ifNull(function, frame)
     else SqlConvert.unsupported(function)
 
   private def coalesce(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -39,16 +44,23 @@ private[sql] object SqlCoalesce:
       node: Function,
   ): (SqlConvert.Frame, Int) =
     args match
-      case List(only) => SqlExpr.side(only, frame)
+      case List(only) => coalesceArg(only, frame)
       case head :: rest =>
-        val (leftFrame, leftOrd) = SqlExpr.side(head, frame)
+        val (leftFrame, leftOrd) = coalesceArg(head, frame)
         val (flagged, isNullAt) = leftFrame.bind(ColumnExpr.IsNull(leftOrd))
         val (presentFrame, presentAt) = flagged.bind(ColumnExpr.Not(isNullAt))
         val (rightFrame, rightOrd) = coalesceOf(rest, presentFrame, node)
-        val (aligned, thenAt, elseAt) = SqlCase.align(rightFrame, Some(leftOrd), Some(rightOrd))
-        if !SqlCase.sameKind(aligned, thenAt, aligned, elseAt) then SqlConvert.unsupported(node)
-        aligned.bind(ColumnExpr.Case(presentAt, thenAt, elseAt))
+        val (aligned0, thenAt, elseAt) = SqlCase.align(rightFrame, Some(leftOrd), Some(rightOrd))
+        val (aligned, widenedThen, widenedElse) = widenPair(aligned0, thenAt, elseAt)
+        if !SqlCase.sameKind(aligned, widenedThen, aligned, widenedElse) then
+          SqlConvert.unsupported(node)
+        aligned.bind(ColumnExpr.Case(presentAt, widenedThen, widenedElse))
       case Nil => SqlConvert.unsupported(node)
+
+  /** `IFNULL(a, b)` is `COALESCE(a, b)`. */
+  private def ifNull(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if SqlConvert.arguments(function).size != 2 then SqlConvert.unsupported(function)
+    else coalesce(function, frame)
 
   private def nullIf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function).map(SqlConvert.unwrap) match
@@ -81,10 +93,11 @@ private[sql] object SqlCoalesce:
   ): (SqlConvert.Frame, Int) =
     val (leftFrame, leftOrd) = bindArg(left, frame)
     val (rightFrame, rightOrd) = bindArg(right, leftFrame)
-    val (aligned, leftAt, rightAt) = SqlCase.align(rightFrame, Some(leftOrd), Some(rightOrd))
-    val leftCol = leftAt.getOrElse(SqlConvert.unsupported(node))
-    val rightCol = rightAt.getOrElse(SqlConvert.unsupported(node))
-    if !comparable(aligned, leftAt, rightAt) then SqlConvert.unsupported(node)
+    val (aligned0, leftAt, rightAt) = SqlCase.align(rightFrame, Some(leftOrd), Some(rightOrd))
+    val (aligned, widenedLeft, widenedRight) = widenPair(aligned0, leftAt, rightAt)
+    val leftCol = widenedLeft.getOrElse(SqlConvert.unsupported(node))
+    val rightCol = widenedRight.getOrElse(SqlConvert.unsupported(node))
+    if !comparable(aligned, widenedLeft, widenedRight) then SqlConvert.unsupported(node)
     val (eqFrame, eqAt) = aligned.bind(ColumnExpr.Compare(CompareOp.Eq, leftCol, rightCol))
     val (leftNullFrame, leftNull) = eqFrame.bind(ColumnExpr.IsNull(leftCol))
     val (leftPresentFrame, leftPresent) = leftNullFrame.bind(ColumnExpr.Not(leftNull))
@@ -99,6 +112,100 @@ private[sql] object SqlCoalesce:
     SqlConvert.unwrap(expr) match
       case value: StringValue => SqlCase.bindText(value, frame)
       case other => SqlExpr.side(other, frame)
+
+  /** As [[bindArg]], but a string literal stays text even when it looks like a date or time. */
+  private def coalesceArg(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue => bindTextLiteral(value, frame)
+      case other => SqlExpr.side(other, frame)
+
+  /** A string literal as text only, even when it looks like a date or time. */
+  private def bindTextLiteral(
+      value: StringValue,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val text = value.getValue
+    if text == null then SqlConvert.unsupported(value)
+    frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
+
+  /**
+   * Widen one numeric pair before the same-kind check, using existing `Cast` nodes: an Int32
+   * beside an Int64 becomes Int64, an Int64 beside a decimal becomes a decimal at the maximum
+   * precision, a decimal beside Float64 becomes Float64, and an Int32 or Int64 beside Float64
+   * becomes Float64. Every other pair stays as [[SqlCase.align]] left it.
+   */
+  private def widenPair(
+      frame: SqlConvert.Frame,
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+  ): (SqlConvert.Frame, Option[Int], Option[Int]) =
+    (thenArm, elseArm) match
+      case (Some(left), Some(right)) =>
+        (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
+          case (ColumnKind.Int32, ColumnKind.Int64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Int64))
+            (next, Some(cast), Some(right))
+          case (ColumnKind.Int64, ColumnKind.Int32) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Int64))
+            (next, Some(left), Some(cast))
+          case (ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
+            widenInt64Decimal(
+              frame,
+              intOrd = left,
+              decimalOrd = right,
+              precision,
+              scale,
+              intFirst = true,
+            )
+          case (ColumnKind.Decimal(precision, scale), ColumnKind.Int64) =>
+            widenInt64Decimal(
+              frame,
+              intOrd = right,
+              decimalOrd = left,
+              precision,
+              scale,
+              intFirst = false,
+            )
+          case (ColumnKind.Decimal(_, _), ColumnKind.Float64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+            (next, Some(cast), Some(right))
+          case (ColumnKind.Float64, ColumnKind.Decimal(_, _)) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+            (next, Some(left), Some(cast))
+          case (ColumnKind.Int32, ColumnKind.Float64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+            (next, Some(cast), Some(right))
+          case (ColumnKind.Float64, ColumnKind.Int32) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+            (next, Some(left), Some(cast))
+          case (ColumnKind.Int64, ColumnKind.Float64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+            (next, Some(cast), Some(right))
+          case (ColumnKind.Float64, ColumnKind.Int64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+            (next, Some(left), Some(cast))
+          case _ => (frame, thenArm, elseArm)
+      case _ => (frame, thenArm, elseArm)
+
+  /** An Int64 becomes the maximum-precision decimal at the decimal arm's scale. */
+  private def widenInt64Decimal(
+      frame: SqlConvert.Frame,
+      intOrd: Int,
+      decimalOrd: Int,
+      precision: Int,
+      scale: Int,
+      intFirst: Boolean,
+  ): (SqlConvert.Frame, Option[Int], Option[Int]) =
+    val target = ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
+    val (casted, cast) = frame.bind(ColumnExpr.Cast(intOrd, target))
+    val gap = DecimalRules.MaxPrecision - precision
+    val (done, widened) =
+      if gap > 0 then
+        val (withOne, one) = casted.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
+        val (next, product) = withOne.bind(ColumnExpr.Mul(decimalOrd, one))
+        (next, product)
+      else (casted, decimalOrd)
+    if intFirst then (done, Some(cast), Some(widened)) else (done, Some(widened), Some(cast))
 
   /** Same kind, or two decimals whose precision or scale may differ. */
   private def comparable(

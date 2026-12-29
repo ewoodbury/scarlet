@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch}
+import com.ewoodbury.scarlet.columnar.internal.{AbsentColumns, ColumnBatch}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.Partition
 
@@ -28,8 +28,11 @@ private[execution] object ColumnSlices:
     val found = batches(parts)
     if found.isEmpty then Seq(empty(schema)) else found
 
+  /** No rows of `schema`, in which two sides of a join may have used the same name. */
   def empty(schema: Vector[ColumnField]): ColumnBatch =
-    WideBatch.encode(WidePack.toColumns(Vector.empty, schema))
+    val none = new AbsentColumns(0)
+    val columns = schema.map(field => none.ofKind(field.kind, 0))
+    new ColumnBatch(columns.map(_.logicalType), columns, 0)
 
   def slice(
       schema: Vector[ColumnField],

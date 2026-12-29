@@ -122,7 +122,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
     // 74: the build now runs Optimize, which keeps the projects around the join sides; the
     // checksums below are the same.
     val shape =
-      "WideGroup(WideProject(WideHashJoin(WideProject(WideFilter1(WideFilter1(Scan))),WideProject(WideGroup(WideFilter3(WideCompute(Scan)))))))"
+      "WideGroup(WideProject(WideHashJoin(WideProject(WideFilter1(WideFilter1(Scan))),WideProject(WideGroupList(WideFilter3(WideCompute(Scan)))))))"
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.priorityGroups)
     TpchSlice.priorityChecksum(planned.collect()) shouldBe TpchSlice.priorityMix
@@ -133,7 +133,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
   "query 2" should "keep a cost equal to the minimum offer" in {
     val planned = TpchSlice.minCostPlan()
     val shape =
-      "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideGroup(WideFilter1(Scan))))))"
+      "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideGroupList(WideFilter1(Scan))))))"
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.minCostRows)
     TpchSlice.minCostChecksum(planned.collect()) shouldBe TpchSlice.minCostMix

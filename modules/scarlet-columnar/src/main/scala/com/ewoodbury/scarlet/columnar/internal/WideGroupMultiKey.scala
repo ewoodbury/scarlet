@@ -433,13 +433,8 @@ private final class MultiKeys(
         ints(key) = emptyInts
         longs(key) = emptyLongs
         val d = text.dictionary
-        val hashes = new Array[Int](d.length)
-        var i = 0
-        while i < d.length do
-          hashes(i) = d(i).hashCode
-          i += 1
         dict(key) = d
-        dictHashes(key) = hashes
+        dictHashes(key) = text.hashes
         codes(key) = text.codes
       fill(batch, words, ints, longs, dict, dictHashes, codes, key + 1)
 
@@ -466,10 +461,16 @@ private final class MultiKeys(
           n,
         )
       else
-        DictUtf8Column.fromNullable(
-          Vector.tabulate(n)(row => Option.when(presents(key)(row))(texts(key)(row))),
-        )
+        val out = new Array[String](n)
+        copyTexts(key, out, n, 0)
+        DictUtf8Column.fromIterable(out)
       writeKeys(columns, n, key + 1)
+
+  @tailrec
+  private def copyTexts(key: Int, into: Array[String], n: Int, row: Int): Unit =
+    if row < n then
+      if presents(key)(row) then into(row) = texts(key)(row)
+      copyTexts(key, into, n, row + 1)
 
   @tailrec
   private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =

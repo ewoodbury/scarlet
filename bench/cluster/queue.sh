@@ -1,0 +1,192 @@
+#!/bin/sh
+# Host drainer for the one-pod bench quota. Deletes a finished Job only
+# after its pod is gone from Running and Pending, saves the log first, and
+# then starts the oldest queued measurement. A running Job is left alone.
+set -eu
+
+NS=bench
+HARNESS=${HARNESS:-/data/opencode-state/home/.local/share/scarlet-bench}
+QUEUE=${QUEUE:-/data/opencode-state/scarlet-bench-queue}
+RESULTS=${RESULTS:-/data/opencode-state/scarlet-bench-results}
+LOCK=${LOCK:-/home/ethanw/scarlet-bench/drain.lock}
+KUBECTL=${KUBECTL:-kubectl}
+HOSTWATCH=${HOSTWATCH:-$(CDPATH= cd -- "$(dirname "$0")" && pwd)/hostwatch.pl}
+
+mkdir -p "$QUEUE/pending" "$QUEUE/inflight" "$QUEUE/done" "$RESULTS/_jobs" "$(dirname "$LOCK")"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "drainer already running"
+  exit 0
+fi
+echo "drainer $$"
+
+pod_count() {
+  $KUBECTL -n "$NS" get pods --no-headers 2>/dev/null | wc -l | tr -d ' '
+}
+
+reap() {
+  records=$($KUBECTL -n "$NS" get jobs -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.status.succeeded}{"|"}{.status.failed}{"|"}{.status.active}{"\n"}{end}')
+  printf '%s\n' "$records" | while IFS='|' read -r name succeeded failed active; do
+    [ -n "${name:-}" ] || continue
+    succeeded=${succeeded:-0}
+    failed=${failed:-0}
+    active=${active:-0}
+    case $succeeded in *[!0-9]*) continue ;; esac
+    case $failed in *[!0-9]*) continue ;; esac
+    case $active in *[!0-9]*) continue ;; esac
+    if [ "$active" -ge 1 ]; then
+      continue
+    fi
+    if [ "$succeeded" -lt 1 ] && [ "$failed" -lt 1 ]; then
+      continue
+    fi
+    phases=$($KUBECTL -n "$NS" get pods -l "job-name=$name" -o jsonpath='{range .items[*]}{.status.phase}{" "}{end}')
+    busy=0
+    for phase in $phases; do
+      case $phase in
+        Succeeded|Failed) ;;
+        *) busy=1 ;;
+      esac
+    done
+    if [ "$busy" -eq 1 ]; then
+      echo "keep $name phases=$phases"
+      continue
+    fi
+    echo "reap $name succeeded=$succeeded failed=$failed"
+    $KUBECTL -n "$NS" logs "job/$name" > "$RESULTS/_jobs/${name}.log" 2>/dev/null || true
+    # Read the id before the Job is gone.
+    jid=$($KUBECTL -n "$NS" get job "$name" -o jsonpath='{.metadata.labels.bench\.scarlet\.dev/id}' 2>/dev/null || true)
+    $KUBECTL -n "$NS" delete job "$name" --wait=false >/dev/null
+    if [ -n "$jid" ] && [ -e "$QUEUE/inflight/$jid" ]; then
+      mv "$QUEUE/inflight/$jid" "$QUEUE/done/$jid"
+      echo "job=$name" >> "$QUEUE/done/$jid"
+    fi
+  done
+}
+
+read_item() {
+  file=$1
+  item_id=""
+  item_base=""
+  item_head=""
+  item_part=""
+  item_query=""
+  item_mode=""
+  item_queued=""
+  while IFS='=' read -r key value; do
+    case $key in
+      id) item_id=$value ;;
+      base) item_base=$value ;;
+      head) item_head=$value ;;
+      part) item_part=$value ;;
+      query) item_query=$value ;;
+      mode) item_mode=$value ;;
+      queued_at) item_queued=$value ;;
+      starting|job) ;;
+      ""|\#*) ;;
+      *) echo "bad queue key $key in $file" >&2; return 1 ;;
+    esac
+  done < "$file"
+  case $item_id in *[!A-Za-z0-9._-]*|"") return 1 ;; esac
+  case $item_base in *[!0-9a-fA-F]*|"") return 1 ;; esac
+  case $item_head in *[!0-9a-fA-F]*|"") return 1 ;; esac
+  case $item_part in all|tpch|click) ;; *) return 1 ;; esac
+  case $item_mode in full|check|target) ;; *) return 1 ;; esac
+  case $item_query in *[!A-Za-z0-9,]*) return 1 ;; esac
+  case $item_queued in *[!0-9]*|"") return 1 ;; esac
+}
+
+install_script() {
+  if [ "$(pod_count)" != "0" ]; then
+    echo "refusing to replace the bench script while a pod exists"
+    return 1
+  fi
+  $KUBECTL -n "$NS" create configmap scarlet-profile-script \
+    --from-file=run.sh="$HARNESS/run.sh" \
+    --from-file=score.awk="$HARNESS/score.awk" \
+    --from-file=interference.sh="$HARNESS/interference.sh" \
+    --from-file=known-mismatch.txt="$HARNESS/known-mismatch.txt" \
+    --dry-run=client -o yaml | $KUBECTL apply -f -
+}
+
+recover_inflight() {
+  for file in "$QUEUE/inflight"/*; do
+    [ -e "$file" ] || continue
+    if grep -q '^job=' "$file"; then
+      continue
+    fi
+    if grep -q '^starting=' "$file" && [ "$(pod_count)" != "0" ]; then
+      continue
+    fi
+    echo "return $(basename "$file") to pending"
+    mv "$file" "$QUEUE/pending/$(basename "$file")"
+  done
+}
+
+submit_one() {
+  file=$1
+  read_item "$file" || { echo "skip bad item $file"; return 1; }
+  if [ "$(pod_count)" != "0" ]; then
+    echo "slot busy, leaving $(basename "$file")"
+    return 0
+  fi
+  mv "$file" "$QUEUE/inflight/$item_id"
+  if ! install_script; then
+    mv "$QUEUE/inflight/$item_id" "$QUEUE/pending/$item_id"
+    return 1
+  fi
+  if [ "$(pod_count)" != "0" ]; then
+    echo "slot filled while installing the script"
+    mv "$QUEUE/inflight/$item_id" "$QUEUE/pending/$item_id"
+    return 0
+  fi
+  echo "starting=1" >> "$QUEUE/inflight/$item_id"
+  sed \
+    -e "s|__BASE__|${item_base}|g" \
+    -e "s|__HEAD__|${item_head}|g" \
+    -e "s|__PART__|${item_part}|g" \
+    -e "s|__QUERY__|${item_query}|g" \
+    -e "s|__MODE__|${item_mode}|g" \
+    -e "s|__ID__|${item_id}|g" \
+    -e "s|__QUEUED_AT__|${item_queued}|g" \
+    "$HARNESS/job.yaml" > "$QUEUE/.job.yaml"
+  if ! name=$($KUBECTL create -f "$QUEUE/.job.yaml" -o jsonpath='{.metadata.name}'); then
+    mv "$QUEUE/inflight/$item_id" "$QUEUE/pending/$item_id"
+    return 1
+  fi
+  echo "job=$name" >> "$QUEUE/inflight/$item_id"
+  echo "started $name id=$item_id mode=$item_mode"
+  watch_host "$item_id" "$name"
+}
+
+# Record which containers use the benchmark CPUs. The pod cannot see them.
+# It runs off those CPUs, does not hold the drainer lock, and a failure here
+# does not affect the measurement.
+watch_host() {
+  [ -f "$HOSTWATCH" ] && command -v perl >/dev/null 2>&1 || return 0
+  mkdir -p "$RESULTS/$1"
+  taskset -c 0-7,16-23 perl "$HOSTWATCH" "$RESULTS/$1" "$2" \
+    > "$RESULTS/_jobs/$2.hostwatch.log" 2>&1 < /dev/null 9>&- &
+}
+
+while true; do
+  set +e
+  recover_inflight
+  reap
+  count=$(pod_count)
+  count_rc=$?
+  set -e
+  if [ "$count_rc" -eq 0 ] && [ "$count" = "0" ]; then
+    next=""
+    for file in "$QUEUE/pending"/*; do
+      [ -e "$file" ] || continue
+      next=$(basename "$file")
+      break
+    done
+    if [ -n "$next" ]; then
+      submit_one "$QUEUE/pending/$next" || echo "submit failed for $next"
+    fi
+  fi
+  # Without the lock, or a restart waits for this sleep to end.
+  sleep 15 9>&-
+done

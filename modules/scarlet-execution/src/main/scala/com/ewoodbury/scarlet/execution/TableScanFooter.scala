@@ -208,6 +208,10 @@ private[execution] object TableScanFooter:
       "maximum",
       MethodType.methodType(classOf[Option[Cell]], classOf[TableSource], Integer.TYPE),
     )
+    private lazy val spreadOf: Option[MethodHandle] = lookup(
+      "spread",
+      MethodType.methodType(classOf[Option[Cell]], classOf[TableSource], Integer.TYPE),
+    )
 
     def rows(source: TableSource): Option[Long] = longCall(rowsOf, Array[Object](source))
 
@@ -219,6 +223,9 @@ private[execution] object TableScanFooter:
 
     def maximum(source: TableSource, ordinal: Int): Option[Cell] =
       cellCall(maximumOf, Array[Object](source, Int.box(ordinal)))
+
+    def spread(source: TableSource, ordinal: Int): Option[Cell] =
+      cellCall(spreadOf, Array[Object](source, Int.box(ordinal)))
 
     private def lookup(name: String, shape: MethodType): Option[MethodHandle] =
       try
@@ -281,3 +288,27 @@ private[execution] object TableScanFooter:
         case _ => None
 
   private[execution] def footerRows(source: TableSource): Option[Long] = Footer.rows(source)
+
+  /** Rows of a column that are not null. */
+  private[execution] def footerPresent(source: TableSource, ordinal: Int): Option[Long] =
+    Footer.present(source, ordinal)
+
+  /** The row groups' ranges of a column added up, over the file's; 1 for a column in order. */
+  private[execution] def footerSpread(source: TableSource, ordinal: Int): Option[Double] =
+    Footer.spread(source, ordinal).collect { case Cell.Float64(value) => value }
+
+  /** Inclusive span of an integer-like column, or `None` when the footer cannot give one. */
+  private[execution] def footerRange(source: TableSource, ordinal: Int): Option[(Double, Double)] =
+    for
+      low <- Footer.minimum(source, ordinal).flatMap(magnitude)
+      high <- Footer.maximum(source, ordinal).flatMap(magnitude)
+      if low <= high
+    yield (low, high)
+
+  private def magnitude(cell: Cell): Option[Double] = cell match
+    case Cell.Int32(value) => Some(value.toDouble)
+    case Cell.Int64(value) => Some(value.toDouble)
+    case Cell.Date(days) => Some(days.toDouble)
+    case Cell.Timestamp(micros) => Some(micros.toDouble)
+    case Cell.Decimal(_, _, value) => Some(value.toDouble)
+    case _ => None

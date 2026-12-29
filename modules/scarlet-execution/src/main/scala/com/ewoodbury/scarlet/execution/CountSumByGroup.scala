@@ -153,13 +153,17 @@ private[execution] object CountSumByGroup:
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums
     if parts.isEmpty then Vector.fill(width)(empty)
     else
+      // Reserve the chunk key tables before filling them; an empty input estimates zero.
       publish(
-        CountByGroup.chunkedEmit(
-          parts,
-          workers,
-          () => new WideGroup.Keys(!longKey, measureKind),
-          Vector(1),
-        ),
+        PhysicalPlanner.activeQueryContext.memory
+          .withReservation(WideGroupSpill.retainedBytes(parts.map(_.length).sum, 2)) {
+            CountByGroup.chunkedEmit(
+              parts,
+              workers,
+              () => new WideGroup.Keys(!longKey, measureKind),
+              Vector(1),
+            )
+          },
         width,
         workers,
         longKey,
@@ -188,15 +192,20 @@ private[execution] object CountSumByGroup:
   ): Vector[ColumnBatch] =
     if parts.isEmpty then Vector.fill(width)(ColumnBatches.emptyStringCountSums)
     else
-      val partials = MorselScheduler.map(parts, workers) { (_, part) =>
-        partialStrings(part)
-      }
-      val buckets = HashExchange.partitionAllUtf8(partials, 0, width, workers)
-      val merged = MorselScheduler.map(buckets, workers) { (_, bucket) =>
-        if bucket.length == 0 then ColumnBatches.emptyStringCountSums
-        else trimStrings(mergeStrings(bucket))
-      }
-      ColumnGroup.padded(merged, width, ColumnBatches.emptyStringCountSums)
+      // Reserve the partial and merged key tables before building them; an empty input
+      // estimates zero.
+      PhysicalPlanner.activeQueryContext.memory
+        .withReservation(WideGroupSpill.retainedBytes(parts.map(_.length).sum, 2)) {
+          val partials = MorselScheduler.map(parts, workers) { (_, part) =>
+            partialStrings(part)
+          }
+          val buckets = HashExchange.partitionAllUtf8(partials, 0, width, workers)
+          val merged = MorselScheduler.map(buckets, workers) { (_, bucket) =>
+            if bucket.length == 0 then ColumnBatches.emptyStringCountSums
+            else trimStrings(mergeStrings(bucket))
+          }
+          ColumnGroup.padded(merged, width, ColumnBatches.emptyStringCountSums)
+        }
 
   /**
    * One batch's partial: the key column's dictionary codes as the int-keyed table's keys and the
@@ -345,11 +354,10 @@ private[execution] object CountSumByGroup:
       ColumnField("count", ColumnKind.Int64),
       ColumnField("sum", ColumnKind.Int64),
     )
-    val split =
-      if merged.length == 0 then Vector.empty[ColumnBatch]
-      else ColumnGroup.splitByKey(Vector(trimmed), out, 0, width, workers)
-    ColumnGroup.padded(
-      split,
+    GroupPublish.publish(
+      trimmed,
+      out,
       width,
+      workers,
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums,
     )

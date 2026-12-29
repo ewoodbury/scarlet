@@ -141,6 +141,11 @@ private[parquet] object Rle:
     java.nio.ByteOrder.LITTLE_ENDIAN,
   )
 
+  private[parquet] val IntView = java.lang.invoke.MethodHandles.byteArrayViewVarHandle(
+    classOf[Array[Int]],
+    java.nio.ByteOrder.LITTLE_ENDIAN,
+  )
+
   /** Whether a width-one section is a single run of ones covering `count` values. */
   def allOnes(bytes: Array[Byte], from: Int, count: Int): Boolean =
     var pos = from
@@ -179,20 +184,10 @@ private[parquet] final class Cursor(val bytes: Array[Byte], val start: Int):
     val start = pos
     if width == 8 then
       pos = start + 8
-      (bytes(start) & 0xff).toLong |
-        ((bytes(start + 1) & 0xff).toLong << 8) |
-        ((bytes(start + 2) & 0xff).toLong << 16) |
-        ((bytes(start + 3) & 0xff).toLong << 24) |
-        ((bytes(start + 4) & 0xff).toLong << 32) |
-        ((bytes(start + 5) & 0xff).toLong << 40) |
-        ((bytes(start + 6) & 0xff).toLong << 48) |
-        ((bytes(start + 7) & 0xff).toLong << 56)
+      Rle.LongView.get(bytes, start): Long
     else if width == 4 then
       pos = start + 4
-      (bytes(start) & 0xff).toLong |
-        ((bytes(start + 1) & 0xff).toLong << 8) |
-        ((bytes(start + 2) & 0xff).toLong << 16) |
-        ((bytes(start + 3) & 0xff).toLong << 24)
+      (Rle.IntView.get(bytes, start): Int).toLong & 0xffffffffL
     else
       var value = 0L
       var b = 0

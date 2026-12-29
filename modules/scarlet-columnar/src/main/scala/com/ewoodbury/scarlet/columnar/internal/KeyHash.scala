@@ -50,8 +50,9 @@ private[scarlet] object KeyHash:
       case c: TimestampColumn => row => java.lang.Long.hashCode(c.values(row))
       case c: TimeColumn => row => java.lang.Long.hashCode(c.values(row))
       case c: DecimalColumn => row => java.lang.Long.hashCode(c.values(row))
-      // String caches its hash code, so a repeated code costs one array read.
-      case c: DictUtf8Column => row => c.dictionary(c.codes(row)).hashCode
+      case c: DictUtf8Column =>
+        val hashes = c.hashesFor(c.length)
+        row => DictUtf8Column.hashAt(hashes, c.dictionary, c.codes(row))
       case c: BinaryColumn => row => bytesHash(c.bytes, c.offsets(row), c.offsets(row + 1), 1)
       case c: UuidColumn =>
         row => java.lang.Long.hashCode(c.msbs(row) * 31L + c.lssbs(row))

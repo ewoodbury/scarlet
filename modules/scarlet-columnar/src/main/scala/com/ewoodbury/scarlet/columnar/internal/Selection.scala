@@ -713,6 +713,25 @@ private[scarlet] object Selection:
     }
     written
 
+  private inline def seedValues[A](
+      values: Array[A],
+      words: Array[Long],
+      start: Int,
+      length: Int,
+      index: Array[Int],
+      inline keep: A => Boolean,
+  ): Int =
+    seedRows(start, length, index, row => Validity.isSet(words, row) && keep(values(row)))
+
+  private inline def restrictValues[A](
+      values: Array[A],
+      words: Array[Long],
+      index: Array[Int],
+      count: Int,
+      inline keep: A => Boolean,
+  ): Int =
+    restrictRows(index, count, row => Validity.isSet(words, row) && keep(values(row)))
+
   private def seedInt64(
       batch: ColumnBatch,
       ordinal: Int,
@@ -723,11 +742,13 @@ private[scarlet] object Selection:
   ): Int =
     val column = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
     Ranges.check(start, length, column.length)
-    seedRows(
+    seedValues(
+      column.values,
+      column.validity.words,
       start,
       length,
       index,
-      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
+      value => predicate(value),
     )
 
   private def restrictInt64(
@@ -738,11 +759,7 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val column = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    restrictRows(
-      index,
-      count,
-      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
-    )
+    restrictValues(column.values, column.validity.words, index, count, value => predicate(value))
 
   private def seedFloat64(
       batch: ColumnBatch,
@@ -754,11 +771,13 @@ private[scarlet] object Selection:
   ): Int =
     val column = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
     Ranges.check(start, length, column.length)
-    seedRows(
+    seedValues(
+      column.values,
+      column.validity.words,
       start,
       length,
       index,
-      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
+      value => predicate(value),
     )
 
   private def restrictFloat64(
@@ -769,11 +788,7 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val column = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    restrictRows(
-      index,
-      count,
-      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
-    )
+    restrictValues(column.values, column.validity.words, index, count, value => predicate(value))
 
   private def seedBool(
       batch: ColumnBatch,

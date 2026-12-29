@@ -317,17 +317,33 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
     }
   }
 
-  "a decimal min or max window" should "name the refusal" in {
+  "a decimal min or max window" should "preserve the decimal kind" in {
     fixtures.foreach { f =>
-      refused(
-        "select id, min(v) over (partition by grp) from d",
-        "a window function",
-        f.tables,
+      checked(
+        f,
+        "select id, min(v) over (partition by grp) as mn, max(v) over (partition by grp) as mx " +
+          "from d order by id",
+        List(
+          Vector(Cell.Int32(1), f.src(f.v3), f.src(f.v1)),
+          Vector(Cell.Int32(2), f.src(f.v3), f.src(f.v1)),
+          Vector(Cell.Int32(3), f.src(f.v3), f.src(f.v1)),
+          Vector(Cell.Int32(4), f.src(f.v4), f.src(f.v4)),
+          Vector(Cell.Int32(5), Cell.Null, Cell.Null),
+          Vector(Cell.Int32(6), f.src(f.v4), f.src(f.v4)),
+        ),
       )
-      refused(
-        "select id, max(v) over (partition by grp) from d",
-        "a window function",
-        f.tables,
+      checked(
+        f,
+        "select id, min(v) over (order by id rows between 1 preceding and current row) as mn " +
+          "from d order by id",
+        List(
+          Vector(Cell.Int32(1), f.src(f.v1)),
+          Vector(Cell.Int32(2), f.src(f.v1)),
+          Vector(Cell.Int32(3), f.src(f.v3)),
+          Vector(Cell.Int32(4), f.src(f.v3)),
+          Vector(Cell.Int32(5), f.src(f.v4)),
+          Vector(Cell.Int32(6), Cell.Null),
+        ),
       )
     }
   }
@@ -385,37 +401,53 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
     }
   }
 
-  "decimal set operations with mismatched arms" should "name the disagreement" in {
+  "decimal set operations with mismatched arms" should "widen to a common kind as DuckDB does" in {
     val scales = Map("d" -> dec9.table, "other" -> dec18.table)
-    refused(
-      "select v from d union all select v from other",
-      "union column kinds disagree",
-      scales,
+    // Decimal(9,2) beside Decimal(18,4) widens to Decimal(18,4): the dec9 arm rescales by 100.
+    def common(unscaled: Long): Cell = Cell.Decimal(18, 4, unscaled)
+    checked(
+      dec9,
+      "select v from d union all select v from other order by v",
+      Vector(-7500L, -5000L, 10000L, 10000L, 15000L, 15000L, 25000L, 27500L)
+        .map(unscaled => Vector(common(unscaled))).toList ++
+        List.fill(4)(Vector(Cell.Null)),
+      input = Some(scales),
     )
-    refused(
-      "select v from d union select v from other",
-      "union column kinds disagree",
-      scales,
+    checked(
+      dec9,
+      "select v from d union select v from other order by v",
+      Vector(-7500L, -5000L, 10000L, 15000L, 25000L, 27500L)
+        .map(unscaled => Vector(common(unscaled))).toList ++
+        List(Vector(Cell.Null)),
+      input = Some(scales),
     )
-    refused(
-      "select v from d intersect select v from other",
-      "union column kinds disagree",
-      scales,
+    checked(
+      dec9,
+      "select v from d intersect select v from other order by v",
+      List(Vector(Cell.Null)),
+      input = Some(scales),
     )
-    refused(
-      "select v from d except select v from other",
-      "union column kinds disagree",
-      scales,
+    checked(
+      dec9,
+      "select v from d except select v from other order by v",
+      Vector(-7500L, 15000L, 25000L).map(unscaled => Vector(common(unscaled))).toList,
+      input = Some(scales),
     )
-    refused(
-      "select v from d union all select id from d",
-      "union column kinds disagree",
-      dec9.tables,
+    // Decimal(9,2) beside an int widens the int to Decimal(12,2).
+    def intDecimal(unscaled: Long): Cell = Cell.Decimal(12, 2, unscaled)
+    checked(
+      dec9,
+      "select v from d union all select id from d order by v",
+      Vector(-75L, 100L, 150L, 150L, 200L, 250L, 300L, 400L, 500L, 600L)
+        .map(unscaled => Vector(intDecimal(unscaled))).toList ++
+        List.fill(2)(Vector(Cell.Null)),
     )
-    refused(
-      "select v from d union select id from d",
-      "union column kinds disagree",
-      dec9.tables,
+    checked(
+      dec9,
+      "select v from d union select id from d order by v",
+      Vector(-75L, 100L, 150L, 200L, 250L, 300L, 400L, 500L, 600L)
+        .map(unscaled => Vector(intDecimal(unscaled))).toList ++
+        List(Vector(Cell.Null)),
     )
   }
 

@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
+
 /**
  * Direct-index grouped sum for a bounded `Int` key range.
  *
@@ -406,6 +408,9 @@ private[columnar] object DenseSum:
       else compactPartial(rows)
 
     private def allocate(min: Int, range: Int): Unit =
+      // One check per allocation: the three slot arrays hold range * BytesPerSlot bytes, and
+      // re-preparing the same width does not allocate, so it is not charged again.
+      MemoryLimitCheck.check(range.toLong * BytesPerSlot)
       minKey = min
       keyRange = range
       sums = new Array[Long](range)

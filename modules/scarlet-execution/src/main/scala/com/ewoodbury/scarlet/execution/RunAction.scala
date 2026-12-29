@@ -185,19 +185,25 @@ private[execution] object RunAction:
    * false, and [[finishedCount]] runs them.
    */
   private[execution] def countsFilteredPairs(op: PhysicalOp): Boolean =
+    pairStack(op).exists((steps, _) => steps.forall(pairCountStep))
+
+  /** The raw selection steps and scan partitions of an admitted pair-slot filter stack. */
+  private def pairStack(op: PhysicalOp): Option[(List[Selection.Step], Seq[Partition[?]])] =
+    for
+      compiled <- PredicatePlan.compile(op)
+      steps <- PredicatePlan.selectionSteps(compiled).map(_.toList)
+      partitions <- pairScan(op)
+    yield (steps, partitions)
+
+  /** The partitions of the int-pair scan under `op`, or [[scala.None]] for any other shape. */
+  private def pairScan(op: PhysicalOp): Option[Seq[Partition[?]]] =
     PredicatePlan.childOf(op) match
-      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) =>
-        PredicatePlan.compile(op).flatMap(PredicatePlan.selectionSteps) match
-          case Some(steps) => steps.forall(pairCountStep)
-          case None => false
-      case _ => false
+      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => Some(scanned)
+      case _ => None
 
   private def pairCountStep(step: Selection.Step): Boolean = step match
     case Selection.Step.Int32(_, _) | Selection.Step.IntPair(_) => true
-    case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-        Selection.Step.Utf8(_, _) | Selection.Step.IntTriple(_, _) | Selection.Step.LongPair(_) |
-        Selection.Step.StringPair(_) =>
-      false
+    case _ => false
 
   /**
    * Counts the admitted stack over the source columns. A count does not read a copied batch, so
@@ -216,9 +222,7 @@ private[execution] object RunAction:
       .selectionSteps(PredicatePlan.encoded(compiled, ordinals))
       .getOrElse(missingPairCount)
       .toList
-    val partitions = PredicatePlan.childOf(op) match
-      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => scanned
-      case _ => missingPairCount
+    val partitions = pairScan(op).getOrElse(missingPairCount)
     val rows = partitions.iterator.map(_.data.size.toLong).sum
     val workers = math.max(parallelism, 1)
     // The piece policy of [[Executor.inPieces]] and [[RunColumns.foldPairGroup]]: a partition is
@@ -246,20 +250,11 @@ private[execution] object RunAction:
         Some(GroupedDecode.count(plan, child))
       case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(group))
-      case group if CountByGroup.decodes(group) =>
-        // A typed count over a pair stack counts the group rows the count route publishes, the
-        /* same arm a Pairs-kind count fell through to. The Columns arm below would count wide
-         * rows. */
-        Some(MatchCount.of(plan, group, activeQueryContext))
-      case group if ExtremumByGroup.decodes(group) =>
-        // A typed min or max over a pair stack counts the group rows the extremum route
-        // publishes — a key whose values are all null emits no row — the same arm a Pairs-kind
-        // count fell through to. The Columns arm below would count wide rows.
-        Some(MatchCount.of(plan, group, activeQueryContext))
-      case group if CountSumByGroup.decodes(group) =>
-        // A typed count-sum over a pair stack counts the group rows the count-sum route
-        // publishes — a key whose values are all null still emits a row — the same arm a
-        // Pairs-kind count fell through to. The Columns arm below would count wide rows.
+      case group
+          if CountByGroup.decodes(group) || ExtremumByGroup.decodes(group) ||
+            CountSumByGroup.decodes(group) =>
+        // A typed count over a pair stack counts the group rows the route publishes, not the
+        // wide rows the Columns arm below would publish.
         Some(MatchCount.of(plan, group, activeQueryContext))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))
@@ -277,85 +272,71 @@ private[execution] object RunAction:
           catch case _: ColumnarFallback => None
         case _ => None
 
-  private[execution] def sumInt(plan: Plan[?], op: PhysicalOp): Long =
+  /** Sum one morsel of an int filter arm. The keep is read once, before the fold. */
+  private def intFilterSum(op: PhysicalOp): Morsel => Long =
+    val keep = PredicatePlan.int32Filter(op)
+    morsel =>
+      val column = Int32Pipeline.singleInt(morsel.batch)
+      Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
+
+  /** Sum one morsel of a long filter arm. The keep is read once, before the fold. */
+  private def longFilterSum(op: PhysicalOp): Morsel => Long =
+    val keep = PredicatePlan.int64Filter(op)
+    morsel =>
+      val column = Int64Pipeline.single(morsel.batch)
+      Int64Pipeline.sum(
+        column,
+        morsel.start,
+        morsel.length,
+        List(Int64Pipeline.Step.Filter(keep)),
+      )
+
+  /**
+   * The scan, element-filter, and pipeline arms shared by the int and long sums. The kind's
+   * `scan`, `filter`, `piped`, and `fallback` supply the per-kind bodies; the filter and pipeline
+   * arms fold morsels. The int sum's pair-projection arms are its fallback.
+   */
+  private def sumArms(
+      plan: Plan[?],
+      op: PhysicalOp,
+      kind: PhysicalOp.Kind,
+      scan: Seq[Partition[?]] => Long,
+      filter: PhysicalOp => (Morsel => Long),
+      piped: (Morsel, List[PlanNarrow.ElementStep]) => Long,
+      fallback: (Plan[?], PhysicalOp) => Long,
+  ): Long =
     (plan, op) match
-      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, partitions)) =>
-        ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
-      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isInt(child) =>
-        val keep = PredicatePlan.int32Filter(op)
-        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
-          val column = Int32Pipeline.singleInt(morsel.batch)
-          Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
-        }
-      case (_, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
-        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
-          ColumnarQuery.sumInts(morsel, steps)
-        }
-      case (
-            Plan.RelOp(
-              Rel.Project(_, _, Some(ColumnPick.Value)),
-              Vector(Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_))),
-            ),
-            PhysicalOp.Column(PhysicalOp.MapValue(child, mapper), 1),
-          ) if spec.nonEmpty && (child.kind eq PhysicalOp.Kind.Pairs) =>
-        // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
-        // before lowering, so this cast is safe.
-        @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-        val fn = mapper.asInstanceOf[Int => Int]
-        foldSliced(RunNarrow.pairsOf(RunColumns.interpret(child))) { batch =>
-          ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
-        }
-      case (
-            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(grouped)),
-            PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey, _), 0),
-          ) if spec.isEmpty =>
-        grouped match
-          case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
-            // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
-            ColumnReduce.sumInt32(
-              RunNarrow.batchesOf(RunColumns.interpret(op)),
-            )
-          case _ =>
-            sumPairColumn(agg, ordinal = 0)
-      case (
-            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(_)),
-            PhysicalOp.Column(child, 0),
-          ) if spec.isEmpty =>
-        sumPairColumn(child, ordinal = 0)
-      case (
-            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_)),
-            PhysicalOp.Column(child, 1),
-          ) if spec.isEmpty && (child.kind ne PhysicalOp.Kind.StringPairs) =>
-        sumPairColumn(child, ordinal = 1)
-      case _ =>
-        ColumnReduce.sumInt32(
-          RunNarrow.batchesOf(RunColumns.interpret(op)),
+      case (Plan.Source(_, _), PhysicalOp.Scan(k, partitions)) if k eq kind =>
+        scan(partitions)
+      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if child.kind eq kind =>
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child)))(filter(op))
+      case (_, PhysicalOp.Pipeline(child, steps)) if child.kind eq kind =>
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child)))(morsel =>
+          piped(morsel, steps),
         )
+      case _ => fallback(plan, op)
+
+  private[execution] def sumInt(plan: Plan[?], op: PhysicalOp): Long =
+    sumArms(
+      plan,
+      op,
+      PhysicalOp.Kind.Ints,
+      partitions => ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions)),
+      intFilterSum,
+      ColumnarQuery.sumInts,
+      sumIntPairs,
+    )
 
   private[execution] def sumLong(plan: Plan[?], op: PhysicalOp): Long =
-    (plan, op) match
-      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, partitions)) =>
-        ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
-      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isLong(child) =>
-        val keep = PredicatePlan.int64Filter(op)
-        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
-          val column = Int64Pipeline.single(morsel.batch)
-          Int64Pipeline.sum(
-            column,
-            morsel.start,
-            morsel.length,
-            List(Int64Pipeline.Step.Filter(keep)),
-          )
-        }
-      case (_, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
-        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
-          ColumnarQuery.sumLongs(morsel, steps)
-        }
-      case _ =>
-        ColumnReduce.sumInt64(
-          RunNarrow.batchesOf(RunColumns.interpret(op)),
-          0,
-        )
+    sumArms(
+      plan,
+      op,
+      PhysicalOp.Kind.Longs,
+      partitions => ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0),
+      longFilterSum,
+      ColumnarQuery.sumLongs,
+      (_, op) => ColumnReduce.sumInt64(RunNarrow.batchesOf(RunColumns.interpret(op)), 0),
+    )
 
   private[execution] def sumDouble(plan: Plan[?], op: PhysicalOp): Double = (plan, op) match
     case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, partitions)) =>
@@ -373,6 +354,44 @@ private[execution] object RunAction:
       ColumnReduce.sumFloat64(
         RunNarrow.batchesOf(RunColumns.interpret(op)),
       )
+
+  /** The int pair-projection arms of [[sumInt]], plus its interpret fallback. */
+  private def sumIntPairs(plan: Plan[?], op: PhysicalOp): Long =
+    (plan, op) match
+      case (
+            Plan.RelOp(
+              Rel.Project(_, _, Some(ColumnPick.Value)),
+              Vector(Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_))),
+            ),
+            PhysicalOp.Column(PhysicalOp.MapValue(child, mapper), 1),
+          ) if spec.nonEmpty && (child.kind eq PhysicalOp.Kind.Pairs) =>
+        // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
+        // before lowering, so this cast is safe.
+        @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+        val fn = mapper.asInstanceOf[Int => Int]
+        foldSliced(RunNarrow.pairsOf(RunColumns.interpret(child))) { batch =>
+          ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
+        }
+      case (
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(grouped)),
+            PhysicalOp.Column(agg: PhysicalOp.Agg, 0),
+          ) if spec.isEmpty && (agg.form eq AggForm.CountByKey) =>
+        grouped match
+          case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
+            // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
+            ColumnReduce.sumInt32(RunNarrow.batchesOf(RunColumns.interpret(op)))
+          case _ => sumPairColumn(agg, ordinal = 0)
+      case (
+            Plan.RelOp(Rel.Project(_, spec, Some(pick)), Vector(_)),
+            PhysicalOp.Column(child, ordinal),
+          )
+          if spec.isEmpty &&
+            (((pick eq ColumnPick.Key) && ordinal == 0) ||
+              ((pick eq ColumnPick.Value) && ordinal == 1 &&
+                (child.kind ne PhysicalOp.Kind.StringPairs))) =>
+        sumPairColumn(child, ordinal)
+      case _ =>
+        ColumnReduce.sumInt32(RunNarrow.batchesOf(RunColumns.interpret(op)))
 
   private def runGroupedSum(source: Plan.Source[?], steps: List[PairStep]): Option[Long] =
     if (!groupedPairSource(source)) then None
@@ -416,31 +435,24 @@ private[execution] object RunAction:
     )
 
   /**
-   * True when [[countsFilteredPairs]] admits `plan` and `ordinal` is the projected pair column.
-   * Keys are ordinal 0 and values are ordinal 1.
-   */
-  private def sumsFilteredPairs(op: PhysicalOp, ordinal: Int): Boolean =
-    (ordinal == 0 || ordinal == 1) &&
-      countsFilteredPairs(op) &&
-      ColumnUse.ordinals(op).contains(ordinal)
-
-  /**
    * Sums the admitted stack over the source columns. The total is a `Long` and nothing downstream
    * reads a copied batch, so the scan is not encoded. A null component stays absent, so a null
    * measure adds nothing and a null filter slot still fails the row. Steps keep the logical
    * ordinals of the two source columns. A shape that admission rejects returns `None`, so the
-   * caller falls back rather than throwing.
+   * caller falls back rather than throwing. Admission is [[countsFilteredPairs]]'s: an int-pair
+   * stack whose steps are all int slots or int pairs, with `ordinal` a pair column the op projects
+   * (0 for keys, 1 for values).
    */
   private def sumFilteredPairs(op: PhysicalOp, ordinal: Int): Option[Long] =
-    if (!sumsFilteredPairs(op, ordinal)) then None
+    if (ordinal != 0 && ordinal != 1) then None
     else
-      for
-        compiled <- PredicatePlan.compile(op)
-        steps <- PredicatePlan.selectionSteps(compiled).map(_.toList)
-        partitions <- PredicatePlan.childOf(op) match
-          case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => Some(scanned)
-          case _ => None
-      yield pairSum(partitions, steps, ordinal, batchSize, parallelism)
+      pairStack(op)
+        .filter((steps, _) =>
+          steps.forall(pairCountStep) && ColumnUse.ordinals(op).contains(ordinal),
+        )
+        .map { case (steps, partitions) =>
+          pairSum(partitions, steps, ordinal, batchSize, parallelism)
+        }
 
   /**
    * Fold `fn` over morsels of the batches `op` produces. Each batch is cut with [[Morsels.of]] and
@@ -465,32 +477,39 @@ private[execution] object RunAction:
   private def batchesFor(op: PhysicalOp): Vector[ColumnBatch] =
     RunNarrow.batchesOf(RunColumns.interpret(op))
 
+  /**
+   * Map `fn` over the pieces `cut` makes from `parts`, on the scheduler, then fold the partials in
+   * piece order. An empty input folds to `zero` without dispatching.
+   */
+  private def foldPieces[A, P](parts: Vector[ColumnBatch])(
+      cut: Vector[ColumnBatch] => Vector[P],
+      fn: P => A,
+      zero: A,
+  )(add: (A, A) => A): A =
+    if (parts.isEmpty) then zero
+    else
+      val partials = MorselScheduler.map(cut(parts), parallelism)((_, piece) => fn(piece))
+      partials.foldLeft(zero)(add)
+
   /** Int and long element folds. Each morsel shares its batch. */
   private def foldMorsels(parts: Vector[ColumnBatch])(fn: Morsel => Long): Long =
-    if (parts.isEmpty) then 0L
-    else
-      val morsels = parts.flatMap(part => Morsels.of(part, batchSize))
-      val partials = MorselScheduler.map(morsels, parallelism)((_, morsel) => fn(morsel))
-      partials.foldLeft(0L)(_ + _)
+    foldPieces(parts)(parts => parts.flatMap(part => Morsels.of(part, batchSize)), fn, 0L)(_ + _)
 
   /**
    * Copied slices. Pair-column sums still use this, including [[ColumnReduce.sumMappedInt32]]. Int
    * and long element folds use [[foldMorsels]].
    */
   private def foldSliced(parts: Vector[ColumnBatch])(fn: ColumnBatch => Long): Long =
-    if (parts.isEmpty) then 0L
-    else
-      val slices = parts.flatMap(part => ColumnBatches.slice(part, batchSize))
-      val partials = MorselScheduler.map(slices, parallelism)((_, slice) => fn(slice))
-      partials.foldLeft(0L)(_ + _)
+    foldPieces(parts)(
+      parts => parts.flatMap(part => ColumnBatches.slice(part, batchSize)),
+      fn,
+      0L,
+    )(_ + _)
 
   private def foldDouble(parts: Vector[ColumnBatch])(fn: ColumnBatch => Double): Double =
-    if (parts.isEmpty) then 0.0
-    else
-      // One left fold per partition. Double addition is not associative, so morsel totals
-      // would not match a scan of the whole column.
-      val partials = MorselScheduler.map(parts, parallelism)((_, part) => fn(part))
-      partials.foldLeft(0.0)(_ + _)
+    // One left fold per partition. Double addition is not associative, so morsel totals
+    // would not match a scan of the whole column.
+    foldPieces(parts)(identity, fn, 0.0)(_ + _)
 
   /**
    * One cut range of a pair source. The fold sets the cut size: a sum cuts morsels, a count cuts
@@ -553,6 +572,12 @@ private[execution] object RunAction:
           Vector(PairPiece.Boxed(other))
     }
 
+  /** One pair component as `(present, value)`; a null stays absent, any other type rejects. */
+  private def pairComponent(found: Any, role: String): (Boolean, Int) = found match
+    case null => (false, 0)
+    case value: Int => (true, value)
+    case other => pairReject(other, role)
+
   /**
    * One pass over boxed pairs. `counting` adds one per survivor. Otherwise `measureOrdinal` is
    * widened before the add. A null component fails a step that reads it and is not passed to that
@@ -578,24 +603,8 @@ private[execution] object RunAction:
     var total = 0L
     while (iterator.hasNext) {
       val pair = PairRow.read(iterator.next())
-      var keyPresent = false
-      var key = 0
-      var valuePresent = false
-      var value = 0
-      pair.productElement(0) match
-        case null => keyPresent = false
-        case found: Int =>
-          keyPresent = true
-          key = found
-        case other =>
-          pairReject(other, "key")
-      pair.productElement(1) match
-        case null => valuePresent = false
-        case found: Int =>
-          valuePresent = true
-          value = found
-        case other =>
-          pairReject(other, "value")
+      val (keyPresent, key) = pairComponent(pair.productElement(0), "key")
+      val (valuePresent, value) = pairComponent(pair.productElement(1), "value")
       if (pairKeeps(steps, keyPresent, key, valuePresent, value)) then
         if (counting) then total += 1L
         else
@@ -648,9 +657,7 @@ private[execution] object RunAction:
         false
       case Selection.Step.IntPair(predicate) =>
         keyPresent && valuePresent && predicate(key, value)
-      case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-          Selection.Step.Utf8(_, _) | Selection.Step.IntTriple(_, _) | Selection.Step.LongPair(_) |
-          Selection.Step.StringPair(_) =>
+      case _ =>
         require(false, "count steps are int slots or int pairs")
         false
 
