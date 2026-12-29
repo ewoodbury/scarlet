@@ -987,13 +987,7 @@ private[scarlet] object WideExpr:
   private def whole(text: String): java.math.BigDecimal =
     val body = trimmed(text)
     if body.isEmpty then notNumber(text)
-    WideNumberText.hexInteger(body) match
-      case Some(value) => new java.math.BigDecimal(value)
-      case None =>
-        try
-          new java.math.BigDecimal(WideNumberText.dropUnderscores(body))
-            .setScale(0, java.math.RoundingMode.HALF_UP)
-        catch case _: NumberFormatException | _: ArithmeticException => notNumber(text)
+    WideNumberText.wholeOf(body).getOrElse(notNumber(text))
 
   private inline def parseOf[A](text: String)(inline parse: String => A): A =
     try parse(bodyOf(text))

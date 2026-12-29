@@ -232,14 +232,7 @@ private[scarlet] object WideTryCast:
           )
         case texts: DictUtf8Column =>
           val body = trimmed(texts.dictionary(texts.codes(row)))
-          WideNumberText.hexInteger(body) match
-            case Some(value) => scaled(new java.math.BigDecimal(value), precision, scale)
-            case None =>
-              scaled(
-                new java.math.BigDecimal(WideNumberText.dropUnderscores(body)),
-                precision,
-                scale,
-              )
+          WideNumberText.decimalOf(body).flatMap(value => scaled(value, precision, scale))
         case _ => None
     catch case _: IllegalArgumentException | _: ArithmeticException => None
 
@@ -361,15 +354,7 @@ private[scarlet] object WideTryCast:
   private def whole(text: String): java.math.BigDecimal =
     val body = trimmed(text)
     if body.isEmpty then throw new IllegalArgumentException(s"$text is not a number")
-    WideNumberText.hexInteger(body) match
-      case Some(value) => new java.math.BigDecimal(value)
-      case None =>
-        try
-          new java.math.BigDecimal(WideNumberText.dropUnderscores(body))
-            .setScale(0, java.math.RoundingMode.HALF_UP)
-        catch
-          case _: NumberFormatException | _: ArithmeticException =>
-            throw new IllegalArgumentException(s"$text is not a number")
+    WideNumberText.wholeOf(body).getOrElse(throw new IllegalArgumentException(s"$text is not a number"))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def textOf(column: Column, row: Int): String = column match

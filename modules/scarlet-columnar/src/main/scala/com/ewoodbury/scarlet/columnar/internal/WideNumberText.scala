@@ -18,3 +18,14 @@ private[scarlet] object WideNumberText:
     (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 
   def dropUnderscores(body: String): String = body.replace("_", "")
+
+  /** The `0x` integer or the decimal text as a BigDecimal, or None when neither parses. */
+  def decimalOf(body: String): Option[java.math.BigDecimal] =
+    hexInteger(body).map(new java.math.BigDecimal(_)) orElse {
+      try Some(new java.math.BigDecimal(dropUnderscores(body)))
+      catch case _: NumberFormatException | _: ArithmeticException => None
+    }
+
+  /** The whole-number form of [[decimalOf]], rounded to scale 0. */
+  def wholeOf(body: String): Option[java.math.BigDecimal] =
+    decimalOf(body).map(_.setScale(0, java.math.RoundingMode.HALF_UP))
