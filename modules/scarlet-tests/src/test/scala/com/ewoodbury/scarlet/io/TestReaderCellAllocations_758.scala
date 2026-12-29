@@ -178,6 +178,82 @@ class TestReaderCellAllocations_758 extends AnyFlatSpec with Matchers with Befor
     escapedDuplicate.getMessage should include("duplicate key 'id'")
   }
 
+  "NDJSON malformed fields" should "fail the way main does" in {
+    val schema = Vector(
+      ColumnField("id", ColumnKind.Int32),
+      ColumnField("amount", ColumnKind.Decimal(10, 2)),
+      ColumnField("flag", ColumnKind.Bool),
+      ColumnField("d", ColumnKind.Date),
+      ColumnField("ts", ColumnKind.Timestamp),
+      ColumnField("tm", ColumnKind.Time),
+      ColumnField("u", ColumnKind.Uuid),
+      ColumnField("name", ColumnKind.Utf8),
+      ColumnField("score", ColumnKind.Float64),
+    )
+    def bad(text: String, expected: String): Unit =
+      val thrown = the[IllegalArgumentException] thrownBy read(text, schema)
+      thrown.getMessage should include(expected)
+    // Bad numbers and wrong JSON types for a projected key.
+    bad("""{"id":2147483648}""" + "\n", "column 'id': 2147483648: outside the Int32 range")
+    bad("""{"id":1.5}""" + "\n", "column 'id': 1.5: not a decimal digit")
+    bad("""{"id":01}""" + "\n", "column 'id' is not a JSON number: 01")
+    bad("""{"id":1.}""" + "\n", "column 'id' is not a JSON number: 1.")
+    bad("""{"id":1e}""" + "\n", "column 'id' is not a JSON number: 1e")
+    bad("""{"id":"+1"}""" + "\n", "column 'id' is Int32, found a string")
+    bad("""{"id":"1"}""" + "\n", "column 'id' is Int32, found a string")
+    bad("""{"id":true}""" + "\n", "column 'id' is Int32, found a boolean")
+    bad("""{"id":{}}""" + "\n", "column 'id' is nested JSON, which Scarlet does not read")
+    bad("""{"id":[1]}""" + "\n", "column 'id' is nested JSON, which Scarlet does not read")
+    bad("""{"amount":1.234}""" + "\n", "column 'amount': 1.234: more than 2 fractional digits")
+    bad(
+      """{"amount":999999999999}""" + "\n",
+      "column 'amount': 999999999999: does not fit precision 10",
+    )
+    bad("""{"flag":"true"}""" + "\n", "column 'flag' is Bool, found a string")
+    bad("""{"flag":1}""" + "\n", "column 'flag' is Bool, found a number")
+    bad("""{"d":20240115}""" + "\n", "column 'd' is Date, found a number")
+    bad("""{"d":"2024-02-30"}""" + "\n", "column 'd': '2024-02-30': not a DATE")
+    bad("""{"ts":"2024-01-15T25:00:00"}""" + "\n", "not a TIMESTAMP")
+    bad("""{"tm":"24:00:00"}""" + "\n", "not a TIME, expected HH:MM:SS[.ffffff]")
+    bad(
+      """{"u":"550e8400-e29b-41d4-a716-44665544000z"}""" + "\n",
+      "is not a hex digit in a UUID text",
+    )
+    bad("""{"u":1}""" + "\n", "column 'u' is Uuid, found a number")
+    bad("""{"name":5}""" + "\n", "column 'name' is Utf8, found a number")
+    bad("""{"score":NaN}""" + "\n", "unexpected value 'N' for key 'score'")
+    bad("""{"score":Infinity}""" + "\n", "unexpected value 'I' for key 'score'")
+    // Truncated and misshapen records.
+    bad("""{"id":1""" + "\n", "unexpected end of the record")
+    bad("""{"id":""", "unexpected end of the record")
+    bad("""{"id" 1}""" + "\n", "expected ':' after key 'id'")
+    bad("""{"id":1,}""" + "\n", "trailing comma in the JSON object")
+    bad("""{"id":1} extra""" + "\n", "trailing text after the JSON object")
+    bad("""[1,2]""" + "\n", "a record must be one JSON object")
+    bad("""{"id":tru}""" + "\n", "expected 'true'")
+    bad("{\"na" + "\\" + "qme\":\"x\"}" + "\n", "invalid escape '\\q'")
+    bad("{\"id\":1,\"name\":\"" + "\\" + "u00\"}" + "\n", "invalid unicode escape")
+    bad("""{"id":1,"name":"ada""" + "\n", "unexpected end of the record")
+    // Accepted shapes keep their main results: nulls, the Int32 floor, and unknown
+    // keys whose values are skipped, even nested ones.
+    IoTestSupport.cellsOf(read("""{"id":null,"flag":null}""" + "\n", schema)) shouldBe Vector(
+      Vector.fill(9)(Cell.Null),
+    )
+    IoTestSupport
+      .cellsOf(read("""{"id":-2147483648}""" + "\n", schema))
+      .headOption
+      .map(_.lift(0)) shouldBe
+      Some(Some(Cell.Int32(Int.MinValue)))
+    IoTestSupport
+      .cellsOf(read("""{"unknown":{"x":},"id":2}""" + "\n", schema))
+      .headOption
+      .map(_.lift(0)) shouldBe
+      Some(Some(Cell.Int32(2)))
+    IoTestSupport.cellsOf(read("""{"id ":1}""" + "\n", schema)) shouldBe Vector(
+      Vector.fill(9)(Cell.Null),
+    )
+  }
+
   private def read(text: String, schema: Vector[ColumnField]): Dataset[Row] =
     NdjsonReader.read(
       new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
