@@ -515,7 +515,8 @@ private[scarlet] object ColumnExpr:
       DecimalRules.check(precision, scale)
       Some(to)
     case (
-          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Utf8,
+          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Float32 |
+          ColumnKind.Float64 | ColumnKind.Utf8,
           ColumnKind.Utf8,
         ) =>
       Some(ColumnKind.Utf8)
