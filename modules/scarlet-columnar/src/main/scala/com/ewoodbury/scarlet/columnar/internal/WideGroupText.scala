@@ -19,9 +19,8 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * groups. An empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output
  * order is not a contract.
  *
- * Groups have dense ids in first-seen order. Key arrays, hashes and measure accumulators are
- * indexed by group id and are append-only; only the probing `table` (group id + 1, 0 empty) moves
- * on growth, reinserted in old table order so the emitted slot order is unchanged.
+ * Groups have dense ids in first-seen order, which is also the order they come out in. The keys of
+ * one group lie side by side, so a row is compared with a group by reading one place.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideGroupText:
@@ -41,109 +40,70 @@ private[scarlet] object WideGroupText:
     table.absorb(batches, keys, ordinals)
     table.emit(picks)
 
-  /** Per-batch reads for the mixed-key loop, one entry per key, resolved once per batch. */
-  private final class BatchKeys(
-      val textCols: Array[DictUtf8Column],
-      val textIds: Array[Array[Int]],
-      val values: Array[Array[Long]],
-      val seconds: Array[Array[Long]],
-      val binaries: Array[Array[BinaryBytes]],
-      val present: Array[Array[Boolean]],
-  )
-
-  private object BatchKeys:
-    def empty(width: Int): BatchKeys = new BatchKeys(
-      textCols = new Array[DictUtf8Column](width),
-      textIds = new Array[Array[Int]](width),
-      values = new Array[Array[Long]](width),
-      seconds = new Array[Array[Long]](width),
-      binaries = new Array[Array[BinaryBytes]](width),
-      present = new Array[Array[Boolean]](width),
-    )
-
   /** The most code combinations [[ManyKeys.absorbSmall]] gives an entry each. */
   private val SmallCombinations = 4096L
 
-  /**
-   * 13k wraps at k = 3 (rotations are mod 32), so a fourth key on spreads by an odd multiply; keys
-   * 0..2 keep the two-key and one-key hashes.
-   */
-  private inline def spread(hash: Int, k: Int): Int =
-    if k <= 2 then hash else hash * (0x9e3779b1 + 2 * k)
-
   private[columnar] final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
-    // Room for [[absorbSmall]], kept from batch to batch.
+    Measures.share(sides)
+    private val width = kinds.size
+    // A key takes the cells of a row from `at(k)` on: the id of a text or a binary, both halves of
+    // a uuid, or the value. The first cells of a row have one bit for each key that is not null,
+    // and the cells of a null key are zero, so two keys are equal when all their cells are.
+    private val flags = (width + 63) >>> 6
+    private val at = kinds.scanLeft(flags)((from, kind) => from + cellsOf(kind)).toArray
+    private val stride = at(width)
+    // One table for each string or binary key, whose ids are the cells.
+    private val interns = Array.fill(width)(new DictIntern)
+    private val binaries = Array.fill(width)(new BinaryIntern)
+
+    // The cells of every group, one group after another in first-seen order.
+    private var groupCap = 16
+    private var cells = new Array[Long](groupCap * stride)
+    private var size = 0
+    // The hash of a group above its id plus one, or 0. A probe of another group, and growing the
+    // table, then read nothing else.
+    private var table = new Array[Long](32)
+
+    // Room for one batch, kept from batch to batch: the cells of its rows, and their groups.
+    private var rowCells = Array.emptyLongArray
+    private var rowSlots = Array.emptyIntArray
+    // Room for [[absorbSmall]].
     private var combined = Array.emptyIntArray
     private var founds = Array.emptyIntArray
 
-    Measures.share(sides)
-    // The group of each row of a batch.
-    private var rowSlots = Array.emptyIntArray
-    private val width = kinds.size
-    private val text = kinds.map(_ == ColumnKind.Utf8).toArray
-    // One table for each string key. Its strings are the dictionary of the key column that comes
-    // out, and `nums` holds each group's id in it.
-    private val interns = Array.fill(width)(new DictIntern)
-    private val binary = kinds.map(_ == ColumnKind.Binary).toArray
-    private val uuid = kinds.map(_ == ColumnKind.Uuid).toArray
-    private var nullTextSlot = -1
-    private var cap = 16
-    private var groupCap = 16
-    private var table = new Array[Int](cap)
-    private var nums = Array.tabulate(width)(k =>
-      if binary(k) then Array.emptyLongArray else new Array[Long](groupCap),
-    )
-    private var seconds = Array.tabulate(width)(k =>
-      if uuid(k) then new Array[Long](groupCap) else Array.emptyLongArray,
-    )
-    private var bins = Array.tabulate(width)(k =>
-      if binary(k) then new Array[BinaryBytes](groupCap) else Array.empty[BinaryBytes],
-    )
-    // Every key list keeps its null group, so a null component is a distinct key value.
-    private var presents = Array.fill(width)(new Array[Boolean](groupCap))
-    private var hashes = new Array[Int](groupCap)
-    private var size = 0
-    // The dictionary of the last single string key, and the group of each code seen in it.
+    // For a single string key: the group plus one of each text id, the group of the null key, the
+    // dictionary of the last batch, and the group of each code seen in it.
+    private var textGroups = Array.emptyIntArray
+    private var nullGroup = -1
     private var slotDictionary = Texts.empty
     private var dictionarySlots = Array.emptyIntArray
 
     def groups: Int = size
 
-    /** Finds the group of every row, which never moves, and then adds one measure at a time. */
-    private inline def feed(batch: ColumnBatch, ordinals: Vector[Int])(
-        inline slotAt: Int => Int,
-    ): Unit =
-      val rows = batch.length
-      if rowSlots.length < rows then rowSlots = new Array[Int](rows)
-      val found = rowSlots
-      var row = 0
-      while row < rows do
-        found(row) = slotAt(row)
-        row += 1
-      Measures.takeFound(sides, ordinals, batch, found)
-
-    /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
-      keys match
-        case Vector(key) if text(0) =>
-          batches.foreach(batch => absorbDict(batch, key, ordinals))
-        case _ =>
-          batches.foreach { batch =>
-            if !absorbSmall(batch, keys, ordinals) then absorbMixed(batch, keys, ordinals)
-          }
+      var left = batches.iterator.map(_.length.toLong).sum
+      batches.foreach { batch =>
+        val before = size
+        val rows = batch.length
+        if rowSlots.length < rows then rowSlots = new Array[Int](rows)
+        keys match
+          case Vector(key) if kinds.headOption.contains(ColumnKind.Utf8) => findDict(batch, key)
+          case _ => if !findSmall(batch, keys) then findMixed(batch, keys)
+        Measures.takeFound(sides, ordinals, batch, rowSlots)
+        left -= rows
+        // When nearly every row is a new group, the rows to come will be as well.
+        if left > 0L && (size - before) * 8L >= rows * 7L then
+          reserve(math.min(size + left, Int.MaxValue.toLong / (4L * stride)).toInt)
+      }
 
     /**
      * Two or more string keys whose dictionaries are small. Every combination of codes has one
-     * entry in `found`, so a row hashes and compares its key only when it is the first of its
+     * entry in `founds`, so a row hashes and compares its key only when it is the first of its
      * combination in the batch. False when a key is not a string or the combinations would not be
      * far fewer than the rows.
      */
-    private def absorbSmall(
-        batch: ColumnBatch,
-        keys: Vector[Int],
-        ordinals: Vector[Int],
-    ): Boolean =
-      if !text.forall(identity) then false
+    private def findSmall(batch: ColumnBatch, keys: Vector[Int]): Boolean =
+      if !kinds.forall(_ == ColumnKind.Utf8) then false
       else
         val rows = batch.length
         val columns = keys.map(textColumn(batch, _)).toArray
@@ -156,352 +116,343 @@ private[scarlet] object WideGroupText:
         else
           if combined.length < rows then combined = new Array[Int](rows)
           else Arrays.fill(combined, 0, rows, 0)
-          val at = combined
           if founds.length < combinations then founds = new Array[Int](combinations.toInt)
           else Arrays.fill(founds, 0, combinations.toInt, 0)
-          val read = BatchKeys.empty(width)
+          val ids = new Array[Array[Int]](width)
           var k = 0
           while k < width do
-            combine(columns(k), rows, at)
-            read.textCols(k) = columns(k)
-            read.textIds(k) = interns(k).idsOf(columns(k))
+            combine(columns(k), rows, combined)
+            ids(k) = interns(k).idsOf(columns(k))
             k += 1
-          feedSmall(batch, ordinals, read, at, founds)
+          findCombined(columns, ids, rows)
           true
 
-    /** Makes each row's combination in `at` one key longer. */
-    private def combine(column: DictUtf8Column, rows: Int, at: Array[Int]): Unit =
+    /** Makes each row's combination in `into` one key longer. */
+    private def combine(column: DictUtf8Column, rows: Int, into: Array[Int]): Unit =
       val words = column.validity.words
       val span = column.texts.length + 1
-      if Validity.livePresent(words, rows) then combineCodes(column.codes, span, rows, at)
+      if Validity.livePresent(words, rows) then combineCodes(column.codes, span, rows, into)
       else
         val codes = column.codes
         var row = 0
         while row < rows do
           val code = if Validity.isSet(words, row) then codes(row) + 1 else 0
-          at(row) = at(row) * span + code
+          into(row) = into(row) * span + code
           row += 1
 
-    private def combineCodes(codes: Array[Int], span: Int, rows: Int, at: Array[Int]): Unit =
+    private def combineCodes(codes: Array[Int], span: Int, rows: Int, into: Array[Int]): Unit =
       var row = 0
       while row < rows do
-        at(row) = at(row) * span + codes(row) + 1
+        into(row) = into(row) * span + codes(row) + 1
         row += 1
 
-    private def feedSmall(
-        batch: ColumnBatch,
-        ordinals: Vector[Int],
-        read: BatchKeys,
-        at: Array[Int],
-        found: Array[Int],
+    private def findCombined(
+        columns: Array[DictUtf8Column],
+        ids: Array[Array[Int]],
+        rows: Int,
     ): Unit =
-      feed(batch, ordinals) { row =>
-        val known = found(at(row))
-        if known != 0 then known - 1 else openSmall(read, row, at(row), found)
-      }
+      val (each, found, slots) = (combined, founds, rowSlots)
+      var row = 0
+      while row < rows do
+        val known = found(each(row))
+        if known != 0 then slots(row) = known - 1
+        else
+          val group = groupOfTexts(columns, ids, row)
+          found(each(row)) = group + 1
+          slots(row) = group
+        row += 1
 
-    /** The slot of the first row of its combination in the batch. */
-    private def openSmall(read: BatchKeys, row: Int, at: Int, found: Array[Int]): Int =
-      val slot = slotOfMixed(read, row, textHash(read, row))
-      found(at) = slot + 1
-      slot
-
-    /** The row hash [[absorbMixed]] gives a key list of strings. */
-    private def textHash(read: BatchKeys, row: Int): Int =
-      var hash = 0
+    private def groupOfTexts(
+        columns: Array[DictUtf8Column],
+        ids: Array[Array[Int]],
+        row: Int,
+    ): Int =
+      if rowCells.length < stride then rowCells = new Array[Long](stride)
+      val out = rowCells
+      Arrays.fill(out, 0, stride, 0L)
       var k = 0
       while k < width do
-        val column = read.textCols(k)
-        val one =
-          if !Validity.isSet(column.validity.words, row) then ColumnHash.mixLong(0L)
-          else interns(k).hashOf(read.textIds(k)(column.codes(row)))
-        hash ^= Integer.rotateLeft(spread(one, k), 13 * k)
+        if columns(k).isValid(row) then
+          out(k >>> 6) |= 1L << (k & 63)
+          out(at(k)) = ids(k)(columns(k).codes(row)).toLong
         k += 1
-      hash
+      groupOf(out, 0, hashOf(out, 0))
 
     /**
      * One string key. Dictionary ids and hashes are computed once. Only codes on valid rows open a
-     * group. After that, the measure loop reads `codeSlot(codes(row))`.
+     * group.
      */
-    private def absorbDict(batch: ColumnBatch, key: Int, ordinals: Vector[Int]): Unit =
+    private def findDict(batch: ColumnBatch, key: Int): Unit =
       val column = textColumn(batch, key)
       val dictionary = column.texts
-      val codes = column.codes
-      val words = column.validity.words
-      val rows = column.length
       // Group ids never change, so batches over one dictionary share what is found.
       if !(slotDictionary eq dictionary) then
         slotDictionary = dictionary
         dictionarySlots = new Array[Int](dictionary.length)
         Arrays.fill(dictionarySlots, -1)
-      val codeSlot = dictionarySlots
-      val intern = interns(0)
-      val textHashes = column.hashesFor(rows)
+      val (codeSlots, slots, codes) = (dictionarySlots, rowSlots, column.codes)
+      val words = column.validity.words
+      val hashes = column.hashesFor(column.length)
       var row = 0
-      while row < rows do
-        if Validity.isSet(words, row) then
-          val code = codes(row)
-          if codeSlot(code) < 0 then
-            val id = intern.idOf(
-              dictionary,
-              code,
-              DictUtf8Column.hashAt(textHashes, dictionary, code),
-            )
-            codeSlot(code) = slotOfId(id, intern.hashOf(id))
+      while row < column.length do
+        slots(row) =
+          if !Validity.isSet(words, row) then groupOfNull()
+          else
+            val code = codes(row)
+            if codeSlots(code) < 0 then
+              val hash = DictUtf8Column.hashAt(hashes, dictionary, code)
+              codeSlots(code) = groupOfText(interns(0).idOf(dictionary, code, hash))
+            codeSlots(code)
         row += 1
-      feed(batch, ordinals) { row =>
-        if Validity.isSet(words, row) then codeSlot(codes(row)) else nullTextSlotOf()
-      }
 
-    /** The one group id for null text keys, allocated on first use. */
-    private def nullTextSlotOf(): Int =
-      if (nullTextSlot >= 0) then nullTextSlot
-      else
-        if (size + 1) * 10 > cap * 7 then growTable()
-        var index = 0
-        while table(index) != 0 do index = (index + 1) & (cap - 1)
-        val gid = size
-        ensureGroupCapacity()
-        table(index) = gid + 1
-        hashes(gid) = 0
-        presents(0)(gid) = false
-        nums(0)(gid) = 0L
-        size += 1
-        nullTextSlot = gid
-        gid
+    private def groupOfText(id: Int): Int =
+      if id >= textGroups.length then
+        textGroups = Arrays.copyOf(textGroups, math.max(id + 1, math.max(16, id * 2)))
+      if textGroups(id) == 0 then
+        textGroups(id) = opened() + 1
+        cells((size - 1) * stride) = 1L
+        cells((size - 1) * stride + 1) = id.toLong
+      textGroups(id) - 1
 
-    private def absorbMixed(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
+    /** The one group of null text keys, whose cells are all zero. */
+    private def groupOfNull(): Int =
+      if nullGroup < 0 then nullGroup = opened()
+      nullGroup
+
+    /** The next group, with room for its cells. */
+    private def opened(): Int =
+      if size == groupCap then reserve(size + 1)
+      size += 1
+      size - 1
+
+    private def findMixed(batch: ColumnBatch, keys: Vector[Int]): Unit =
       val rows = batch.length
-      val keyOrds = keys.toArray
-      val kindAt = kinds.toArray
-      val rowHash = new Array[Int](rows)
-      val read = BatchKeys.empty(width)
+      val need = Math.multiplyExact(rows, stride)
+      if rowCells.length < need then rowCells = new Array[Long](need)
       var k = 0
-      while k < width do
-        if text(k) then
-          val column = textColumn(batch, keyOrds(k))
-          val ids = interns(k).idsOf(column)
-          read.textCols(k) = column
-          read.textIds(k) = ids
-          hashTexts(column, ids, k, rowHash)
-        else
-          val side = WideGroupPair.readKeys(batch, keyOrds(k), kindAt(k))
-          read.values(k) = side.values
-          read.seconds(k) = side.seconds
-          read.binaries(k) = side.binaries
-          read.present(k) = side.present
-          if binary(k) || uuid(k) then hashWide(side, k, rowHash)
-          else hashNumbers(side, k, rowHash)
+      while k < flags do
+        clear(rowCells, k, rows)
         k += 1
-      findMixed(batch, read, rowHash, ordinals)
+      keys.lazyZip(kinds).lazyZip(kinds.indices).foreach((key, kind, k) => fill(batch, key, kind, k))
+      findCells(rowCells, rows, rowSlots)
 
-    private def findMixed(
-        batch: ColumnBatch,
-        read: BatchKeys,
-        rowHash: Array[Int],
-        ordinals: Vector[Int],
-    ): Unit =
-      // Rows of one group often come one after another.
-      var last = -1
-      feed(batch, ordinals) { row =>
-        val hash = rowHash(row)
-        if last < 0 || hashes(last) != hash || !sameMixed(last, read, row) then
-          last = slotOfMixed(read, row, hash)
-        last
-      }
+    private def clear(out: Array[Long], cell: Int, rows: Int): Unit =
+      var to = cell
+      while to < rows * stride do
+        out(to) = 0L
+        to += stride
+
+    /** Writes key `k` of every row into its cells. */
+    private def fill(batch: ColumnBatch, key: Int, kind: ColumnKind, k: Int): Unit =
+      val rows = batch.length
+      val column = columnAt(batch, key)
+      val words = column.validity.words
+      column match
+        case c: DictUtf8Column => fillTexts(c, interns(k).idsOf(c), k)
+        case c: Int32Column => fillInts(c.values, words, rows, k)
+        case c: DateColumn => fillInts(c.values, words, rows, k)
+        case c: Int64Column => fillLongs(c.values, words, rows, k, at(k))
+        case c: TimestampColumn => fillLongs(c.values, words, rows, k, at(k))
+        case c: TimeColumn => fillLongs(c.values, words, rows, k, at(k))
+        case c: DecimalColumn => fillLongs(c.values, words, rows, k, at(k))
+        case c: UuidColumn =>
+          fillLongs(c.msbs, words, rows, k, at(k))
+          fillLongs(c.lssbs, words, rows, k, at(k) + 1)
+        case c: BinaryColumn => fillBinaries(c, k)
+        case other =>
+          throw new IllegalArgumentException(s"group key $kind is a ${other.logicalType} column")
 
     // One loop to a method. The first query to reach a loop inside a larger method waits for all
     // of that method to compile.
-    private def hashTexts(
-        column: DictUtf8Column,
-        ids: Array[Int],
-        k: Int,
-        rowHash: Array[Int],
+    private inline def fillWith(rows: Int, words: Array[Long], k: Int, cell: Int)(
+        inline valueAt: Int => Long,
     ): Unit =
+      val out = rowCells
+      val flag = k >>> 6
+      val bit = 1L << (k & 63)
+      var row = 0
+      var to = 0
+      while row < rows do
+        if Validity.isSet(words, row) then
+          out(to + flag) |= bit
+          out(to + cell) = valueAt(row)
+        else out(to + cell) = 0L
+        to += stride
+        row += 1
+
+    private def fillTexts(column: DictUtf8Column, ids: Array[Int], k: Int): Unit =
       val codes = column.codes
-      val words = column.validity.words
-      val none = ColumnHash.mixLong(0L)
-      val intern = interns(k)
+      fillWith(column.length, column.validity.words, k, at(k))(row => ids(codes(row)).toLong)
+
+    private def fillInts(values: Array[Int], words: Array[Long], rows: Int, k: Int): Unit =
+      fillWith(rows, words, k, at(k))(values(_).toLong)
+
+    private def fillLongs(
+        values: Array[Long],
+        words: Array[Long],
+        rows: Int,
+        k: Int,
+        cell: Int,
+    ): Unit = fillWith(rows, words, k, cell)(values(_))
+
+    private def fillBinaries(column: BinaryColumn, k: Int): Unit =
+      val intern = binaries(k)
+      fillWith(column.length, column.validity.words, k, at(k)) { row =>
+        val (from, until) = (column.offsets(row), column.offsets(row + 1))
+        intern.idOf(BinaryBytes.ofStored(Arrays.copyOfRange(column.bytes, from, until))).toLong
+      }
+
+    private def findCells(from: Array[Long], rows: Int, slots: Array[Int]): Unit =
+      // Rows of one group often come one after another.
+      var last = -1
+      var lastHash = 0
       var row = 0
-      while row < rowHash.length do
-        val one = if Validity.isSet(words, row) then intern.hashOf(ids(codes(row))) else none
-        rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
+      var base = 0
+      while row < rows do
+        val hash = hashOf(from, base)
+        if last < 0 || lastHash != hash || !same(last, from, base) then
+          last = groupOf(from, base, hash)
+          lastHash = hash
+        slots(row) = last
+        base += stride
         row += 1
 
-    private def hashNumbers(side: WideGroupPair.KeyLongs, k: Int, rowHash: Array[Int]): Unit =
-      val values = side.values
-      val present = side.present
-      val none = ColumnHash.mixLong(0L)
-      var row = 0
-      while row < rowHash.length do
-        val one = if present(row) then ColumnHash.mixLong(values(row)) else none
-        rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
-        row += 1
+    private def hashOf(from: Array[Long], base: Int): Int =
+      var hash = 0L
+      var cell = 0
+      while cell < stride do
+        hash = (hash ^ from(base + cell)) * 0x9e3779b97f4a7c15L
+        hash ^= hash >>> 32
+        cell += 1
+      hash.toInt
 
-    private def hashWide(side: WideGroupPair.KeyLongs, k: Int, rowHash: Array[Int]): Unit =
-      var row = 0
-      while row < rowHash.length do
-        val one =
-          if !side.present(row) then ColumnHash.mixLong(0L)
-          else if binary(k) then ColumnHash.mixLong(side.binaries(row).hashCode.toLong)
-          else mixUuid(side.values(row), side.seconds(row))
-        rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
-        row += 1
+    private def same(group: Int, from: Array[Long], base: Int): Boolean =
+      val held = cells
+      val start = group * stride
+      var cell = 0
+      while cell < stride && held(start + cell) == from(base + cell) do cell += 1
+      cell == stride
+
+    /** The group of the key in `from`, which is opened when it is not there. */
+    private def groupOf(from: Array[Long], base: Int, hash: Int): Int =
+      val mask = table.length - 1
+      var index = hash & mask
+      var entry = table(index)
+      while entry != 0L && !(hashIn(entry) == hash && same(groupIn(entry), from, base)) do
+        index = (index + 1) & mask
+        entry = table(index)
+      if entry != 0L then groupIn(entry)
+      else
+        val group = opened()
+        System.arraycopy(from, base, cells, group * stride, stride)
+        // Room for the group can have moved the table, and the group is not in it yet.
+        if table.length - 1 != mask then index = free(table, hash)
+        table(index) = entryOf(group, hash)
+        group
+
+    /** Room for `wanted` groups, at least doubling, in a table that stays under half full. */
+    private def reserve(wanted: Int): Unit =
+      if wanted > groupCap then
+        val next = math.max(wanted, Math.multiplyExact(groupCap, 2))
+        cells = Arrays.copyOf(cells, Math.multiplyExact(next, stride))
+        sides.foreach(_.resizeTo(next))
+        groupCap = next
+        if textGroups.length == 0 && nullGroup < 0 then
+          val grown = new Array[Long](Integer.highestOneBit(next) * 4)
+          table.foreach { entry =>
+            if entry != 0L then grown(free(grown, hashIn(entry))) = entry
+          }
+          table = grown
+
+    private def free(in: Array[Long], hash: Int): Int =
+      val mask = in.length - 1
+      var index = hash & mask
+      while in(index) != 0L do index = (index + 1) & mask
+      index
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val slots = new Array[Int](size)
-      var cursor = 0
-      var index = 0
-      while index < cap do
-        if table(index) != 0 then
-          slots(cursor) = table(index) - 1
-          cursor += 1
-        index += 1
       val keys = kinds.zipWithIndex.map { (kind, k) =>
-        if text(k) then textKeys(slots, k)
-        else
-          WideGroupPair.keyColumn(
-            kind,
-            Picked.of(slots, nums(k)),
-            Array.empty[String],
-            slots.length,
-            Picked.of(slots, seconds(k)),
-            Picked.of(slots, bins(k)),
-            Picked.of(slots, presents(k)),
-          )
+        val present = presentOf(k)
+        kind match
+          case ColumnKind.Utf8 => textKeys(k, present)
+          case ColumnKind.Binary =>
+            val ids = cellOf(at(k))
+            val values = Array.tabulate(size)(row => binaries(k)(ids(row).toInt))
+            WideGroupPair.keyColumn(
+              kind,
+              Array.emptyLongArray,
+              Array.empty[String],
+              size,
+              binaries = values,
+              present = present,
+            )
+          case _ =>
+            val seconds =
+              if kind == ColumnKind.Uuid then cellOf(at(k) + 1) else Array.emptyLongArray
+            WideGroupPair
+              .keyColumn(
+                kind,
+                cellOf(at(k)),
+                Array.empty[String],
+                size,
+                seconds,
+                present = present,
+              )
       }
-      WideGroup.laid(keys, sides, slots, picks)
+      WideGroup.laidPrefix(keys, sides, size, picks)
 
-    /** String key `k` of each slot. Ids already are codes plus one, so no string is read. */
-    private def textKeys(slots: Array[Int], k: Int): Column =
-      val ids = nums(k)
-      val present = presents(k)
-      val codes = new Array[Int](slots.length)
-      val valid = new Array[Boolean](slots.length)
-      var row = 0
-      while row < slots.length do
-        val gid = slots(row)
-        if present(gid) then
-          valid(row) = true
-          codes(row) = ids(gid).toInt - 1
-        row += 1
-      interns(k).column(codes, Validity.packed(valid), slots.length)
+    private def cellOf(cell: Int): Array[Long] =
+      val out = new Array[Long](size)
+      var group = 0
+      while group < size do
+        out(group) = cells(group * stride + cell)
+        group += 1
+      out
 
-    private def slotOfId(id: Int, hash: Int): Int =
-      if (size + 1) * 10 > cap * 7 then growTable()
-      var index = hash & (cap - 1)
-      while table(index) != 0 && !(hashes(table(index) - 1) == hash && nums(0)(
-          table(index) - 1,
-        ) == id.toLong)
-      do index = (index + 1) & (cap - 1)
-      if table(index) == 0 then
-        val gid = size
-        ensureGroupCapacity()
-        table(index) = gid + 1
-        hashes(gid) = hash
-        presents(0)(gid) = true
-        nums(0)(gid) = id.toLong
-        size += 1
-      table(index) - 1
+    private def presentOf(k: Int): Array[Boolean] =
+      val out = new Array[Boolean](size)
+      var group = 0
+      while group < size do
+        out(group) = (cells(group * stride + (k >>> 6)) & (1L << (k & 63))) != 0L
+        group += 1
+      out
 
-    private def slotOfMixed(read: BatchKeys, row: Int, hash: Int): Int =
-      if (size + 1) * 10 > cap * 7 then growTable()
-      var index = hash & (cap - 1)
-      while table(index) != 0 && !(hashes(table(index) - 1) == hash && sameMixed(
-          table(index) - 1,
-          read,
-          row,
-        ))
-      do index = (index + 1) & (cap - 1)
-      if table(index) == 0 then
-        val gid = size
-        ensureGroupCapacity()
-        table(index) = gid + 1
-        hashes(gid) = hash
-        var k = 0
-        while k < width do
-          if text(k) then
-            val column = read.textCols(k)
-            val presentRow = column.isValid(row)
-            presents(k)(gid) = presentRow
-            if presentRow then nums(k)(gid) = read.textIds(k)(column.codes(row)).toLong
-          else
-            val presentRow = read.present(k)(row)
-            presents(k)(gid) = presentRow
-            if !presentRow then
-              if binary(k) then bins(k)(gid) = BinaryBytes.empty
-              else if uuid(k) then
-                nums(k)(gid) = 0L
-                seconds(k)(gid) = 0L
-              else nums(k)(gid) = 0L
-            else if binary(k) then bins(k)(gid) = read.binaries(k)(row)
-            else if uuid(k) then
-              nums(k)(gid) = read.values(k)(row)
-              seconds(k)(gid) = read.seconds(k)(row)
-            else nums(k)(gid) = read.values(k)(row)
-          k += 1
-        size += 1
-      table(index) - 1
+    /** String key `k` of each group. Ids already are codes plus one, so no string is read. */
+    private def textKeys(k: Int, present: Array[Boolean]): Column =
+      val codes = new Array[Int](size)
+      var group = 0
+      while group < size do
+        if present(group) then codes(group) = cells(group * stride + at(k)).toInt - 1
+        group += 1
+      interns(k).column(codes, Validity.packed(present), size)
 
-    private def sameMixed(gid: Int, read: BatchKeys, row: Int): Boolean =
-      var equal = true
-      var k = 0
-      while equal && k < width do
-        if text(k) then
-          val column = read.textCols(k)
-          val presentRow = column.isValid(row)
-          equal =
-            if presents(k)(gid) != presentRow then false
-            else if !presents(k)(gid) then true
-            else nums(k)(gid) == read.textIds(k)(column.codes(row)).toLong
-        else
-          val presentRow = read.present(k)(row)
-          equal =
-            if presents(k)(gid) != presentRow then false
-            else if !presents(k)(gid) then true
-            else if binary(k) then bins(k)(gid).equals(read.binaries(k)(row))
-            else if uuid(k) then
-              nums(k)(gid) == read.values(k)(row) && seconds(k)(gid) == read.seconds(k)(row)
-            else nums(k)(gid) == read.values(k)(row)
-        k += 1
-      equal
+  /** An id, from zero on, for each different binary. */
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.MutableDataStructures",
+    ),
+  )
+  private final class BinaryIntern:
+    private val ids = scala.collection.mutable.HashMap.empty[BinaryBytes, Int]
+    private val values = scala.collection.mutable.ArrayBuffer.empty[BinaryBytes]
 
-    /**
-     * Doubles the probing table and reinserts each group id from its stored hash, visiting the old
-     * table in slot order so the emitted order is unchanged. Key arrays, hashes and measures stay
-     * indexed by group id and do not move.
-     */
-    private def growTable(): Unit =
-      val oldCap = cap
-      val oldTable = table
-      cap *= 2
-      table = new Array[Int](cap)
-      var index = 0
-      while index < oldCap do
-        val entry = oldTable(index)
-        if entry != 0 then
-          val gid = entry - 1
-          var at = hashes(gid) & (cap - 1)
-          while table(at) != 0 do at = (at + 1) & (cap - 1)
-          table(at) = entry
-        index += 1
+    def apply(id: Int): BinaryBytes = if id < values.length then values(id) else BinaryBytes.empty
 
-    /** Doubles group storage before a new group id is handed out. */
-    private def ensureGroupCapacity(): Unit =
-      if size >= groupCap then
-        val next = groupCap * 2
-        nums = nums.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
-        seconds =
-          seconds.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
-        bins = bins.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
-        presents =
-          presents.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
-        hashes = Arrays.copyOf(hashes, next)
-        groupCap = next
-        sides.foreach(_.resizeTo(next))
+    def idOf(value: BinaryBytes): Int =
+      ids.getOrElseUpdate(
+        value, {
+          values += value
+          values.length - 1
+        },
+      )
 
-  private def mixUuid(msb: Long, lsb: Long): Int =
-    ColumnHash.mixLong(msb) ^ Integer.rotateLeft(ColumnHash.mixLong(lsb), 13)
+  private def cellsOf(kind: ColumnKind): Int = if kind == ColumnKind.Uuid then 2 else 1
+
+  private def entryOf(group: Int, hash: Int): Long = (hash.toLong << 32) | (group + 1).toLong
+
+  private def groupIn(entry: Long): Int = entry.toInt - 1
+
+  private def hashIn(entry: Long): Int = (entry >>> 32).toInt
 
   private[columnar] def textColumn(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     columnAt(batch, ordinal) match
