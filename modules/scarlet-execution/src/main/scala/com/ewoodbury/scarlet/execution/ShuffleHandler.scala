@@ -17,6 +17,16 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
   private val shuffle = query.shuffle
   private val partitioner = query.partitioner
 
+  /** Bytes accounted for one copied shuffle record: a two-slot `(key, value)` tuple plus slack. */
+  private val shuffleRecordBytes: Long = 32L
+
+  /** Estimate for `copies` live copies of `records` shuffle records. */
+  private def copyBytes(records: Int, copies: Int): Long =
+    records.toLong * shuffleRecordBytes * copies.toLong
+
+  private def recordCount(results: Seq[Partition[?]]): Int =
+    results.foldLeft(0)(_ + _.data.size)
+
   /**
    * Handles shuffle output with improved type safety. The cast is necessary as the results from
    * `executeStage` are untyped, but we centralize it here with clear documentation.
@@ -135,56 +145,60 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
     val expectedN = numPartitions
     given Ordering[S] = ordering
 
-    val elements: Seq[A] = results.flatMap(partition => partition.data.asInstanceOf[Iterable[A]])
-    val keys: Seq[S] = elements.map(sortBy.meta.keyFunc)
+    // The copies below (elements, keys, and the per-partition key/value pairs) are held
+    // until the write finishes, so the reservation covers the whole tail.
+    query.memory.withReservation(copyBytes(recordCount(results), 3)) {
+      val elements: Seq[A] = results.flatMap(partition => partition.data.asInstanceOf[Iterable[A]])
+      val keys: Seq[S] = elements.map(sortBy.meta.keyFunc)
 
-    val sample = takeKeySample(keys)
-    val cutPoints = computeCutPoints(sample, expectedN)
+      val sample = takeKeySample(keys)
+      val cutPoints = computeCutPoints(sample, expectedN)
 
-    // Range partitioner using binary search over cut points
-    val rangePartitioner = new Partitioner {
-      def partition(key: Any, numPartitions: Int): Int = {
-        if (numPartitions <= 1 || cutPoints.isEmpty) return 0
+      // Range partitioner using binary search over cut points
+      val rangePartitioner = new Partitioner {
+        def partition(key: Any, numPartitions: Int): Int = {
+          if (numPartitions <= 1 || cutPoints.isEmpty) return 0
 
-        // The key should be of type S, but Any is required by Partitioner interface
-        val k = key.asInstanceOf[S]
+          // The key should be of type S, but Any is required by Partitioner interface
+          val k = key.asInstanceOf[S]
 
-        @annotation.tailrec
-        def binarySearch(lo: Int, hi: Int, ans: Int): Int = {
-          if (lo > hi) ans
-          else {
-            val mid = (lo + hi) >>> 1
-            val cmp = ordering.compare(k, cutPoints(mid))
-            if (cmp <= 0) binarySearch(lo, mid - 1, mid)
-            else binarySearch(mid + 1, hi, ans)
+          @annotation.tailrec
+          def binarySearch(lo: Int, hi: Int, ans: Int): Int = {
+            if (lo > hi) ans
+            else {
+              val mid = (lo + hi) >>> 1
+              val cmp = ordering.compare(k, cutPoints(mid))
+              if (cmp <= 0) binarySearch(lo, mid - 1, mid)
+              else binarySearch(mid + 1, hi, ans)
+            }
           }
+
+          val result = binarySearch(0, cutPoints.length - 1, cutPoints.length)
+          math.min(result, numPartitions - 1)
+        }
+      }
+
+      // Form (key, value) pairs per input partition
+      val kvPartitions: Seq[Partition[(S, A)]] =
+        results.asInstanceOf[Seq[Partition[A]]].map { partition =>
+          val it = partition.data.iterator
+          val buf = scala.collection.mutable.ArrayBuffer.empty[(S, A)]
+          while (it.hasNext) {
+            val a = it.next()
+            buf += ((sortBy.meta.keyFunc(a), a))
+          }
+          Partition(buf.toSeq)
         }
 
-        val result = binarySearch(0, cutPoints.length - 1, cutPoints.length)
-        math.min(result, numPartitions - 1)
-      }
+      val shuffleData: ShuffleService.ShuffleData[S, A] =
+        shuffle.partitionByKey[S, A](kvPartitions, expectedN, rangePartitioner)
+
+      val actualShuffleId = shuffle.write[S, A](shuffleData)
+      logger.debug(
+        s"Stored range-partitioned sortBy shuffle data for stage ${stageInfo.id.toInt} with shuffle ID ${actualShuffleId.toInt} across ${expectedN} partitions",
+      )
+      actualShuffleId
     }
-
-    // Form (key, value) pairs per input partition
-    val kvPartitions: Seq[Partition[(S, A)]] =
-      results.asInstanceOf[Seq[Partition[A]]].map { partition =>
-        val it = partition.data.iterator
-        val buf = scala.collection.mutable.ArrayBuffer.empty[(S, A)]
-        while (it.hasNext) {
-          val a = it.next()
-          buf += ((sortBy.meta.keyFunc(a), a))
-        }
-        Partition(buf.toSeq)
-      }
-
-    val shuffleData: ShuffleService.ShuffleData[S, A] =
-      shuffle.partitionByKey[S, A](kvPartitions, expectedN, rangePartitioner)
-
-    val actualShuffleId = shuffle.write[S, A](shuffleData)
-    logger.debug(
-      s"Stored range-partitioned sortBy shuffle data for stage ${stageInfo.id.toInt} with shuffle ID ${actualShuffleId.toInt} across ${expectedN} partitions",
-    )
-    actualShuffleId
   }
 
   // --- Sampling utilities for sortBy ---
@@ -231,20 +245,22 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
       stageInfo: StageBuilder.StageInfo,
       results: Seq[Partition[?]],
       targetNumPartitions: Int,
-  ): ShuffleId = {
-    val allData: Seq[Any] = results.flatMap(_.data)
-    val keyedData: Seq[(Any, Unit)] = allData.map(element => (element, ()))
-    val shuffleData = shuffle.partitionByKey[Any, Unit](
-      data = Seq(Partition(keyedData)),
-      numPartitions = targetNumPartitions,
-      partitioner = partitioner,
-    )
-    val actualShuffleId = shuffle.write[Any, Unit](shuffleData)
-    logger.debug(
-      s"Stored repartition/coalesce shuffle data for stage ${stageInfo.id.toInt} with shuffle ID ${actualShuffleId.toInt}",
-    )
-    actualShuffleId
-  }
+  ): ShuffleId =
+    // `allData` and the `(element, ())` pairs are both held until the write finishes.
+    query.memory.withReservation(copyBytes(recordCount(results), 2)) {
+      val allData: Seq[Any] = results.flatMap(_.data)
+      val keyedData: Seq[(Any, Unit)] = allData.map(element => (element, ()))
+      val shuffleData = shuffle.partitionByKey[Any, Unit](
+        data = Seq(Partition(keyedData)),
+        numPartitions = targetNumPartitions,
+        partitioner = partitioner,
+      )
+      val actualShuffleId = shuffle.write[Any, Unit](shuffleData)
+      logger.debug(
+        s"Stored repartition/coalesce shuffle data for stage ${stageInfo.id.toInt} with shuffle ID ${actualShuffleId.toInt}",
+      )
+      actualShuffleId
+    }
 
   /**
    * Distinct. Each mapper partition is deduped locally, then the survivors are hash-partitioned by
@@ -263,20 +279,23 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
       stageInfo: StageBuilder.StageInfo,
       results: Seq[Partition[?]],
       numPartitions: Int,
-  ): ShuffleId = {
-    val keyed = results.map { partition =>
-      val unique = Stage.distinct[Any].execute(partition.asInstanceOf[Partition[Any]])
-      val pairs = unique.data.iterator.map(element => (element, ())).toList
-      Partition(pairs)
+  ): ShuffleId =
+    // The per-partition pair lists are held until the write finishes. The input count
+    // bounds the deduped pair count from above, so the estimate covers both copies.
+    query.memory.withReservation(copyBytes(recordCount(results), 2)) {
+      val keyed = results.map { partition =>
+        val unique = Stage.distinct[Any].execute(partition.asInstanceOf[Partition[Any]])
+        val pairs = unique.data.iterator.map(element => (element, ())).toList
+        Partition(pairs)
+      }
+      val shuffleData = shuffle.partitionByKey[Any, Unit](
+        data = keyed,
+        numPartitions = numPartitions,
+        partitioner = partitioner,
+      )
+      val actualShuffleId = shuffle.write[Any, Unit](shuffleData)
+      logger.debug(
+        s"Stored distinct shuffle data for stage ${stageInfo.id.toInt} with shuffle ID ${actualShuffleId.toInt}",
+      )
+      actualShuffleId
     }
-    val shuffleData = shuffle.partitionByKey[Any, Unit](
-      data = keyed,
-      numPartitions = numPartitions,
-      partitioner = partitioner,
-    )
-    val actualShuffleId = shuffle.write[Any, Unit](shuffleData)
-    logger.debug(
-      s"Stored distinct shuffle data for stage ${stageInfo.id.toInt} with shuffle ID ${actualShuffleId.toInt}",
-    )
-    actualShuffleId
-  }

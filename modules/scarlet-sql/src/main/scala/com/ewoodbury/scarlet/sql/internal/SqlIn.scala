@@ -24,7 +24,8 @@ import com.ewoodbury.scarlet.core.internal.*
  * binds tighter than IN, so a following conjunct arrives on this node and is applied after the
  * list. A subquery is one key or a pair. `NOT IN` of one present literal is inequality, except a
  * float or double column, which stays `NOT` of equality so a NaN is kept. Any other `NOT IN` of a
- * literal list names the node.
+ * literal list names the node. Several literals are `NOT` of the disjunction of their equalities,
+ * so a NaN is kept there too, and a null list member keeps no row.
  */
 private[sql] object SqlIn:
 
@@ -36,7 +37,7 @@ private[sql] object SqlIn:
       in: InExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if in.isNot || in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
+    if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
     val ordinal =
@@ -48,7 +49,8 @@ private[sql] object SqlIn:
     val (built, flag) = opened(head) match
       case list: ExpressionList[?] =>
         val (values, hadNull) = members(list, kind)
-        orEqual(frame, ordinal, values, hadNull)
+        val (listed, found) = orEqual(frame, ordinal, values, hadNull)
+        if in.isNot then listed.bind(ColumnExpr.Not(found)) else (listed, found)
       case other => SqlConvert.unsupported(other)
     rest match
       case Some(more) =>
@@ -180,7 +182,7 @@ private[sql] object SqlIn:
       case list: ExpressionList[?] =>
         val kind = SqlConvert.kindAt(based, ordinal)
         val (values, hadNull) = members(list, kind)
-        if in.isNot then notIn(based, ordinal, values, hadNull, kind, in)
+        if in.isNot then notIn(based, ordinal, values, hadNull, kind)
         else based.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(values, kind)))
       case _ => SqlConvert.unsupported(in)
     rest match
@@ -188,8 +190,9 @@ private[sql] object SqlIn:
       case None => filtered
 
   /**
-   * One present literal is inequality. A float stays `NOT` of equality. Anything else names the
-   * node.
+   * One present literal is inequality. A float stays `NOT` of equality. Several literals are `NOT`
+   * of the disjunction of their equalities, so a NaN is kept for floats too. A null list member
+   * keeps no row.
    */
   private def notIn(
       frame: SqlConvert.Frame,
@@ -197,13 +200,33 @@ private[sql] object SqlIn:
       values: Vector[ColumnLiteral],
       hadNull: Boolean,
       kind: ColumnKind,
-      in: InExpression,
   ): SqlConvert.Frame =
-    val floating = Expr.floating(kind)
-    values.lift(0).filter(_ => values.length == 1 && !hadNull) match
-      case Some(single) if floating => negatedEquality(frame, ordinal, single)
-      case Some(single) => frame.filter(ordinal, ColumnCompare(CompareOp.Ne, single))
-      case None => SqlConvert.unsupported(in)
+    if hadNull then SqlParams.nothing(frame)
+    else
+      values match
+        case Vector(single) =>
+          if Expr.floating(kind) then negatedEquality(frame, ordinal, single)
+          else frame.filter(ordinal, ColumnCompare(CompareOp.Ne, single))
+        case many => negatedMembership(frame, ordinal, many)
+
+  /**
+   * `NOT (column = one of the literals)`, for several literals. `column <> literal` is false for
+   * NaN, so each literal is an equality joined with OR and negated, exactly as a single float
+   * literal is. A null column value makes every equality unknown, so the row is dropped.
+   */
+  private def negatedMembership(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      values: Vector[ColumnLiteral],
+  ): SqlConvert.Frame =
+    val (seeded, seed) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    val (folded, acc) = values.foldLeft((seeded, seed)) { case ((current, acc), literal) =>
+      val (withValue, value) = current.bind(ColumnExpr.Lit(literal))
+      val (compared, flag) = withValue.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, value))
+      compared.bind(ColumnExpr.Or(acc, flag))
+    }
+    val (negated, bit) = folded.bind(ColumnExpr.Not(acc))
+    negated.filter(bit, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   /**
    * `NOT (column = literal)`. `column <> literal` is false for NaN, and `NOT` of false is true.
@@ -262,16 +285,31 @@ private[sql] object SqlIn:
       case _: NullValue => None
       case number: LongValue if refusedNumber(kind) => SqlConvert.unsupported(number)
       case number: SignedExpression if refusedNumber(kind) => SqlConvert.unsupported(number)
-      case number: DoubleValue if kind != ColumnKind.Float64 && kind != ColumnKind.Float32 =>
+      case number: DoubleValue if !fractions(kind) =>
         SqlConvert.unsupported(number)
       case text: StringValue
           if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
             !timeLike(text) =>
         throw ScarletFailure.user(s"${text.getValue} is not ${kindPhrase(kind)}")
       case _ =>
-        SqlExpr.typedLiteral(item, kind) match
+        SqlExpr.typedLiteral(item, kind).flatMap(rescaled(_, kind)) match
           case Some(value) if value.kind == kind => Some(value)
           case _ => SqlConvert.unsupported(item)
+
+  private def fractions(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  /** A decimal in the column's own scale, or none when the column cannot hold it. */
+  private def rescaled(literal: ColumnLiteral, kind: ColumnKind): Option[ColumnLiteral] =
+    (literal, kind) match
+      case (ColumnLiteral.Decimal(_, from, value), ColumnKind.Decimal(precision, scale)) =>
+        val exact = java.math.BigDecimal.valueOf(value, from).stripTrailingZeros
+        val fits = exact.scale <= scale && exact.precision - exact.scale <= precision - scale
+        Option.when(fits)(
+          ColumnLiteral.Decimal(precision, scale, exact.setScale(scale).unscaledValue.longValue),
+        )
+      case _ => Some(literal)
 
   private def refusedNumber(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |

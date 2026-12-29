@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
+
 /**
  * In-memory value sort of published long pairs and string pairs.
  *
@@ -12,28 +14,57 @@ package com.ewoodbury.scarlet.columnar.internal
 private[scarlet] object ValueSort:
 
   def longPairs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    PairSortSupport.sortedPairs(
-      batches,
-      partitions,
-      "value sort needs at least one batch",
-      ColumnBatches.emptyLongPairs,
-      batch => { val _ = checkedLong(batch) },
-      longOrder,
-      longCompare,
-      gatherLong,
-    )
+    withReservation(longEstimate(batches)) {
+      PairSortSupport.sortedPairs(
+        batches,
+        partitions,
+        "value sort needs at least one batch",
+        ColumnBatches.emptyLongPairs,
+        batch => { val _ = checkedLong(batch) },
+        longOrder,
+        longCompare,
+        gatherLong,
+      )
+    }
 
   def stringPairs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    PairSortSupport.sortedPairs(
-      batches,
-      partitions,
-      "value sort needs at least one batch",
-      ColumnBatches.emptyStringPairs,
-      batch => { val _ = checkedString(batch) },
-      stringOrder,
-      stringCompare,
-      gatherString,
-    )
+    withReservation(stringEstimate(batches)) {
+      PairSortSupport.sortedPairs(
+        batches,
+        partitions,
+        "value sort needs at least one batch",
+        ColumnBatches.emptyStringPairs,
+        batch => { val _ = checkedString(batch) },
+        stringOrder,
+        stringCompare,
+        gatherString,
+      )
+    }
+
+  /**
+   * Holds this sort's working set against `QueryOptions.current.memoryLimitBytes`, when a limit is
+   * bound on this thread. The execution module's query account is not visible from this module, so
+   * the reservation is a local per-thread held-bytes total: nested sorts on the same thread
+   * accumulate, and every reservation is released in `finally`, on success and on failure. It
+   * bounds only what this object holds, not the query's other working sets.
+   */
+  private val heldBytes = new ThreadLocal[Long]:
+    override def initialValue(): Long = 0L
+
+  /** Bytes currently held by reservations on this thread; zero outside a sort. */
+  private[scarlet] def heldBytesForTest: Long = heldBytes.get()
+
+  private def withReservation[A](bytes: Long)(body: => A): A =
+    MemoryLimitCheck.withReservation(heldBytes, bytes)(body)
+
+  private def rowCount(batches: Vector[ColumnBatch]): Long =
+    batches.foldLeft(0L)((total, batch) => total + batch.length)
+
+  // Floor estimates, not heap measurements: one ref object and its order-array slot, plus the
+  // gathered output arrays and validity bits for the row.
+  private def longEstimate(batches: Vector[ColumnBatch]): Long = rowCount(batches) * 56L
+
+  private def stringEstimate(batches: Vector[ColumnBatch]): Long = rowCount(batches) * 48L
 
   private def longOrder(batches: Vector[ColumnBatch], rows: Int): Array[LongRef] =
     val batchArr = batches.toArray

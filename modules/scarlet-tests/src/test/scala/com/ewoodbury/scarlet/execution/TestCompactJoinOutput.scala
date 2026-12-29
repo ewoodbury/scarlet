@@ -61,7 +61,7 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     val past = project((3, "past"))
     val annotated = JoinLiveness.annotate(Tree.Chain(join, Vector(wide, past)))
     annotated match
-      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep), pieces) =>
+      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep, _), pieces) =>
         keep shouldBe Some(Set(3))
         projectSources(pieces) shouldBe Vector(Vector(0), Vector(0))
       case _ => fail("expected a chain over a join")
@@ -73,7 +73,7 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     val kept = project((0, "a"), (1, "b"))
     val annotated = JoinLiveness.annotate(Tree.Chain(join, Vector(wide, kept)))
     annotated match
-      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep), pieces) =>
+      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep, _), pieces) =>
         keep shouldBe Some(Set(0, 1))
         projectSources(pieces) shouldBe Vector(Vector(0, 1), Vector(0, 1))
       case _ => fail("expected a chain over a join")
@@ -82,7 +82,7 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
   it should "leave a join with no consumer pieces at full width" in {
     val join = Tree.Join(scan, scan, 0, 0, true, false, None)
     JoinLiveness.annotate(Tree.Chain(join, Vector.empty)) match
-      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep), _) =>
+      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep, _), _) =>
         keep shouldBe Option.empty[Set[Int]]
       case _ => fail("expected a chain over a join")
   }

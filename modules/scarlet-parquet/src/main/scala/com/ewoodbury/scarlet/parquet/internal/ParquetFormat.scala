@@ -127,7 +127,7 @@ private[parquet] final case class LeafSchema(
 ):
 
   /** The wide kind this leaf carries, or a refusal naming the leaf and the reason. */
-  def kind: ColumnKind =
+  lazy val kind: ColumnKind =
     (physical, converted, logical) match
       case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) | (_, _, Some(LogicalTime)) =>
         throw refusal(s"column '$name' is a TIME, which this reader does not map")

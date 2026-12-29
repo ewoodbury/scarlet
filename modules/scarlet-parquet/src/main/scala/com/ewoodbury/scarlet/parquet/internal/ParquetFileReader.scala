@@ -52,7 +52,7 @@ private[parquet] final class ParquetFileReader(
       h: ParquetMeta.PageHeaderInfo,
       w: String,
   ): Array[Byte] =
-    ParquetCompressionCodecs.decompress(codec, readPagePayload(start, h, w), h.uncompressedSize, w)
+    readPage(codec, start, h, w)
 
   /** Reads one row group's columns, by leaf index, into the caller's buffers. */
   def readRowGroup(
@@ -76,9 +76,9 @@ private[parquet] final class ParquetFileReader(
    * chunk, a PLAIN chunk, or anything undecidable returns `None`; the normal decode path handles
    * those, so a dictionary filter can never skip a row a PLAIN page would match.
    */
-  def dictionaryOf(groupIndex: Int, leafIndex: Int): Option[Array[String]] =
+  def dictionaryOf(groupIndex: Int, leafIndex: Int): Option[TextEntries] =
     chunkInfo(groupIndex, leafIndex) match
-      case ChunkInfo.HasDictionary(Dictionary.Strings(values), true) => Some(values)
+      case ChunkInfo.HasDictionary(Dictionary.Strings(entries), true) => Some(entries)
       case _ => None
 
   /**
@@ -212,17 +212,15 @@ private[parquet] final class ParquetFileReader(
 
   private val HeaderWindow = 1 << 16
 
+  /** Most page headers end within these bytes, which are read first. */
+  private val shortWindow = new Array[Byte](512)
+
+  /** The compressed bytes of the page being read; only its decompression reads them. */
+  private var packed: Array[Byte] = Array.emptyByteArray
+
   /** The end of a chunk whose walk starts at `offset`: the advertised size, else the file end. */
   private def chunkEndOf(offset: Long, chunk: ParquetMeta.ColumnChunkMeta): Long =
     if chunk.totalCompressedSize > 0 then offset + chunk.totalCompressedSize else file.length()
-
-  private def decodePage(
-      codec: Int,
-      compressed: Array[Byte],
-      header: ParquetMeta.PageHeaderInfo,
-      where: String,
-  ): Array[Byte] =
-    ParquetCompressionCodecs.decompress(codec, compressed, header.uncompressedSize, where)
 
   private def readChunk(
       groupIndex: Int,
@@ -253,7 +251,7 @@ private[parquet] final class ParquetFileReader(
               readDictionary(
                 where,
                 leaf,
-                decodePage(chunk.codec, readPagePayload(pageStart, header, where), header, where),
+                readPage(chunk.codec, pageStart, header, where),
                 header.numValues,
               ),
             )
@@ -263,7 +261,7 @@ private[parquet] final class ParquetFileReader(
             where,
             leaf,
             buffer,
-            decodePage(chunk.codec, readPagePayload(pageStart, header, where), header, where),
+            readPage(chunk.codec, pageStart, header, where),
             header,
             dictionary,
           )
@@ -321,12 +319,12 @@ private[parquet] final class ParquetFileReader(
           header.encoding == ParquetFormat.PlainDictionary
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
-        val compressed = readPagePayload(location.offset + header.headerBytes, header, where)
+        val pageStart = location.offset + header.headerBytes
         readDataPage(
           where,
           leaf,
           buffer,
-          decodePage(chunk.codec, compressed, header, where),
+          readPage(chunk.codec, pageStart, header, where),
           header,
           dictionary,
         )
@@ -353,6 +351,28 @@ private[parquet] final class ParquetFileReader(
   ): ParquetMeta.PageHeaderInfo =
     if offset >= limit then
       throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
+    shortHeader(offset, limit).getOrElse(longHeader(offset, limit, where))
+
+  /** The header at `offset` when all of it is in the first bytes there. */
+  private def shortHeader(offset: Long, limit: Long): Option[ParquetMeta.PageHeaderInfo] =
+    if limit - offset < shortWindow.length then None
+    else
+      file.seek(offset)
+      if file.read(shortWindow) < shortWindow.length then None
+      else
+        // A header cut off here either fails to parse or ends past the window.
+        try
+          Some(ParquetMeta.parsePageHeader(ThriftReader(shortWindow))).filter { header =>
+            header.headerBytes <= shortWindow.length && header.compressedSize >= 0 &&
+            header.compressedSize <= ParquetCompressionCodecs.MaxPageBytes
+          }
+        catch case NonFatal(_) => None
+
+  private def longHeader(
+      offset: Long,
+      limit: Long,
+      where: String,
+  ): ParquetMeta.PageHeaderInfo =
     file.seek(offset)
     val window = new Array[Byte](math.min(HeaderWindow.toLong, limit - offset).toInt)
     val read = file.read(window)
@@ -378,8 +398,7 @@ private[parquet] final class ParquetFileReader(
           throw new IllegalArgumentException(
             s"$where: the dictionary offset is not a dictionary page",
           )
-        val compressed = readPagePayload(offset + header.headerBytes, header, where)
-        val page = decodePage(chunk.codec, compressed, header, where)
+        val page = readPage(chunk.codec, offset + header.headerBytes, header, where)
         readDictionary(where, leaf, page, header.numValues)
       }
     }
@@ -394,17 +413,81 @@ private[parquet] final class ParquetFileReader(
       throw new IllegalArgumentException(s"$where: the page index is truncated")
     bytes
 
-  private def readPagePayload(
+  private val spares = new PageSpares
+
+  /** Takes back an array from [[readPageAtEnd]] that nothing reads any more. */
+  private[parquet] def recycle(page: Array[Byte]): Unit = spares.give(page)
+
+  /**
+   * One page's bytes after decompression, at the end of an array that may be longer. The array is
+   * used again after [[recycle]].
+   */
+  private[parquet] def readPageAtEnd(
+      codec: Int,
       pageStart: Long,
       header: ParquetMeta.PageHeaderInfo,
       where: String,
   ): Array[Byte] =
-    file.seek(pageStart)
-    val compressed = new Array[Byte](header.compressedSize)
-    val pageRead = file.read(compressed)
-    if pageRead != header.compressedSize then
+    val size = header.uncompressedSize
+    ParquetCompressionCodecs.requirePageSize(size, "uncompressed", where)
+    val out = spares.take(size)
+    fillPage(codec, pageStart, header, out, where)
+    out
+
+  /** A page array that nothing reads yet, for [[recycle]] later. */
+  private[parquet] def blank(size: Int, label: String, where: String): Array[Byte] =
+    ParquetCompressionCodecs.requirePageSize(size, label, where)
+    spares.take(size)
+
+  /** Reads the first `size` bytes of a page as they are in the file. */
+  private[parquet] def readPacked(
+      pageStart: Long,
+      into: Array[Byte],
+      size: Int,
+      where: String,
+  ): Unit = readBytes(pageStart, into, 0, size, where)
+
+  /** One page's bytes after decompression, in an array of exactly their length. */
+  private def readPage(
+      codec: Int,
+      pageStart: Long,
+      header: ParquetMeta.PageHeaderInfo,
+      where: String,
+  ): Array[Byte] =
+    ParquetCompressionCodecs.requirePageSize(header.uncompressedSize, "uncompressed", where)
+    val out = new Array[Byte](header.uncompressedSize)
+    fillPage(codec, pageStart, header, out, where)
+    out
+
+  /** Reads and decompresses one page into the last bytes of `out`. */
+  private def fillPage(
+      codec: Int,
+      pageStart: Long,
+      header: ParquetMeta.PageHeaderInfo,
+      out: Array[Byte],
+      where: String,
+  ): Unit =
+    val size = header.compressedSize
+    val at = out.length - header.uncompressedSize
+    if codec == ParquetFormat.Uncompressed then
+      ParquetCompressionCodecs.requireWhole(size, header.uncompressedSize, where)
+      readBytes(pageStart, out, at, size, where)
+    else
+      if packed.length < size then packed = new Array[Byte](math.max(size, packed.length * 2))
+      readBytes(pageStart, packed, 0, size, where)
+      ParquetCompressionCodecs
+        .decompress(codec, packed, size, out, at, header.uncompressedSize, where)
+
+  private def readBytes(
+      from: Long,
+      into: Array[Byte],
+      at: Int,
+      size: Int,
+      where: String,
+  ): Unit =
+    file.seek(from)
+    if size > 0 && file.read(into, at, size) != size then
       throw new IllegalArgumentException(s"$where: the file ends inside a page")
-    compressed
 
   private def cachedDictionary(groupIndex: Int, leafIndex: Int): Option[Dictionary] =
     if groupIndex != cachedGroup then None
@@ -457,41 +540,29 @@ private[parquet] final class ParquetFileReader(
     var dictionaryStart = -1L
     var dictionaryHeader = Option.empty[ParquetMeta.PageHeaderInfo]
     while remaining > 0 && offset < chunkEnd do
-      file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read != window.length then remaining = -1L
+      // A header that cannot be read throws, and the caller then takes the chunk as undecided.
+      val header = readHeader(offset, chunkEnd, where)
+      val pageStart = offset + header.headerBytes
+      if header.compressedSize.toLong > chunkEnd - pageStart then remaining = -1L
       else
-        val header = ParquetMeta.parsePageHeader(ThriftReader(window))
-        if header.headerBytes > read then remaining = -1L
-        else
-          val pageStart = offset + header.headerBytes
-          ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
-          if header.compressedSize.toLong > chunkEnd - pageStart then remaining = -1L
-          else
-            header.pageType match
-              case ParquetFormat.DictionaryPage =>
-                dictionaryStart = pageStart
-                dictionaryHeader = Some(header)
-              case ParquetFormat.DataPage =>
-                if header.encoding != ParquetFormat.RleDictionary &&
-                  header.encoding != ParquetFormat.PlainDictionary
-                then dictionaryOnly = false
-                remaining -= header.numValues
-              case _ =>
-                dictionaryOnly = false
-                remaining = -1L
-            offset = pageStart + header.compressedSize
+        header.pageType match
+          case ParquetFormat.DictionaryPage =>
+            dictionaryStart = pageStart
+            dictionaryHeader = Some(header)
+          case ParquetFormat.DataPage =>
+            if header.encoding != ParquetFormat.RleDictionary &&
+              header.encoding != ParquetFormat.PlainDictionary
+            then dictionaryOnly = false
+            remaining -= header.numValues
+          case _ =>
+            dictionaryOnly = false
+            remaining = -1L
+        offset = pageStart + header.compressedSize
     if remaining != 0 then ChunkInfo.NoDictionary
     else
       dictionaryHeader match
         case Some(header) if dictionaryStart >= 0L =>
-          val page = decodePage(
-            chunk.codec,
-            readPagePayload(dictionaryStart, header, where),
-            header,
-            where,
-          )
+          val page = readPage(chunk.codec, dictionaryStart, header, where)
           val found = readDictionary(where, leaf, page, header.numValues)
           ChunkInfo.HasDictionary(found, dictionaryOnly)
         case _ => ChunkInfo.NoDictionary
@@ -514,24 +585,16 @@ private[parquet] final class ParquetFileReader(
 
     leaf.physical match
       case ParquetFormat.TypeInt32 =>
-        val values = new Array[Long](entries)
-        var at = 0
-        PlainCodecs.readInt32(cursor, entries, v => { values(at) = v.toLong; at += 1 })
+        val values = PlainCodecs.widenedInts(page, 0, entries)
         Dictionary.Ints(values, decimalFits(values))
       case ParquetFormat.TypeInt64 =>
-        val values = new Array[Long](entries)
-        var at = 0
-        PlainCodecs.readInt64(cursor, entries, v => { values(at) = v; at += 1 })
+        val values = PlainCodecs.longs(page, 0, entries)
         Dictionary.Ints(values, decimalFits(values))
       case ParquetFormat.TypeDouble =>
-        val values = new Array[Double](entries)
-        var at = 0
-        PlainCodecs.readDouble(cursor, entries, v => { values(at) = v; at += 1 })
+        val values = PlainCodecs.doubles(page, 0, entries)
         Dictionary.Doubles(values)
       case ParquetFormat.TypeFloat =>
-        val values = new Array[Float](entries)
-        var at = 0
-        PlainCodecs.readFloat(cursor, entries, v => { values(at) = v; at += 1 })
+        val values = PlainCodecs.floats(page, 0, entries)
         Dictionary.Floats(values)
       case ParquetFormat.TypeBoolean =>
         val values = new Array[Boolean](entries)
@@ -540,14 +603,7 @@ private[parquet] final class ParquetFileReader(
         Dictionary.Bools(values)
       case ParquetFormat.TypeByteArray =>
         if leaf.kind == ColumnKind.Utf8 then
-          val values = new Array[String](entries)
-          var at = 0
-          while at < entries do
-            val length = cursor.littleEndian(4).toInt
-            values(at) = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
-            cursor.advance(length)
-            at += 1
-          Dictionary.Strings(values)
+          Dictionary.Strings(TextEntries.of(page, entries, where))
         else
           val values = new Array[Array[Byte]](entries)
           var at = 0
@@ -622,12 +678,7 @@ private[parquet] final class ParquetFileReader(
           val from = next
           while next < count && rows(next) < end do next += 1
           if next > from then
-            val page = decodePage(
-              chunk.codec,
-              readPagePayload(start, header, where),
-              header,
-              where,
-            )
+            val page = readPage(chunk.codec, start, header, where)
             pickPage(where, leaf, buffer, page, header, dictionary, rows, from, next, base)
           base = end
         case other =>
@@ -923,7 +974,8 @@ private[parquet] final class ParquetFileReader(
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
         )
-      case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
+      case (ParquetFormat.TypeByteArray, Dictionary.Strings(entries), typed: Utf8Buffer) =>
+        val values = entries.all
         if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
         else
           emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>

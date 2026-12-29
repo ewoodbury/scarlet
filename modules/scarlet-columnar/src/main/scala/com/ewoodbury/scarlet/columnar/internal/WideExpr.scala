@@ -50,6 +50,24 @@ private[scarlet] object WideExpr:
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = false)
       case ColumnExpr.Div(left, right) =>
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = true)
+      case ColumnExpr.Round(input, digits) =>
+        round(at(batch, input), digits, kind, length)
+      case ColumnExpr.Sqrt(input) =>
+        mathUnary(at(batch, input), length, value => Math.sqrt(value))
+      case ColumnExpr.Power(left, right) =>
+        mathBinary(at(batch, left), at(batch, right), length, Math.pow)
+      case ColumnExpr.Ln(input) =>
+        mathUnary(at(batch, input), length, value => Math.log(value))
+      case ColumnExpr.Log10(input) =>
+        mathUnary(at(batch, input), length, value => Math.log10(value))
+      case ColumnExpr.Log2(input) =>
+        mathUnary(at(batch, input), length, value => Math.log(value) / Math.log(2.0))
+      case ColumnExpr.Cbrt(input) =>
+        mathUnary(at(batch, input), length, value => Math.cbrt(value))
+      case ColumnExpr.LogBase(base, value) =>
+        mathBinary(at(batch, base), at(batch, value), length, (b, v) => Math.log(v) / Math.log(b))
+      case ColumnExpr.Exp(input) =>
+        mathUnary(at(batch, input), length, value => Math.exp(value))
       case ColumnExpr.Lit(value) =>
         literal(value, length)
       case ColumnExpr.Compare(op, left, right) =>
@@ -62,6 +80,8 @@ private[scarlet] object WideExpr:
         WideText.slice(at(batch, input), start, units, length)
       case ColumnExpr.Host(input) =>
         WideText.host(at(batch, input), length)
+      case ColumnExpr.RegexpMatches(input, pattern) =>
+        WideText.regexpMatches(at(batch, input), pattern, length)
       case ColumnExpr.Upper(input) =>
         WideText.upper(at(batch, input), length)
       case ColumnExpr.Lower(input) =>
@@ -100,6 +120,8 @@ private[scarlet] object WideExpr:
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>
         WideText.reverse(at(batch, input), length)
+      case ColumnExpr.Md5(input) =>
+        WideText.md5(at(batch, input), length)
       case ColumnExpr.Lpad(input, width, pad) =>
         WideText.lpad(at(batch, input), at(batch, width), at(batch, pad), length)
       case ColumnExpr.Rpad(input, width, pad) =>
@@ -130,14 +152,183 @@ private[scarlet] object WideExpr:
         WideDate.isodow(at(batch, input), length)
       case ColumnExpr.Isoyear(input) =>
         WideDate.isoyear(at(batch, input), length)
+      case ColumnExpr.DateDiff(part, left, right) =>
+        WideDate.diff(at(batch, left), at(batch, right), part, length)
+      case ColumnExpr.MakeDate(year, month, day) =>
+        WideDate.makeDate(at(batch, year), at(batch, month), at(batch, day), length)
+      case ColumnExpr.LastDay(input) =>
+        WideDate.lastDay(at(batch, input), length)
+      case ColumnExpr.MicrosOf(input) =>
+        WideDate.epochMicros(at(batch, input), length)
+      case ColumnExpr.ToTimestamp(input) =>
+        WideDate.epochTimestamp(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>
         isNull(at(batch, input), length)
       case ColumnExpr.IsTrue(input) =>
         isTrue(at(batch, input), length)
-      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) =>
+      case ColumnExpr.Floor(input) =>
+        rounding(at(batch, input), length, floor = true)
+      case ColumnExpr.Ceil(input) =>
+        rounding(at(batch, input), length, floor = false)
+      case ColumnExpr.Sign(input) =>
+        signOf(at(batch, input), length)
+      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) |
+          ColumnExpr.Half(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
+
+  /** Half away from zero to `digits` fractional digits; a negative count rounds to tens. */
+  private def round(column: Column, digits: Int, kind: ColumnKind, length: Int): Column =
+    column match
+      case values: Int32Column if kind == ColumnKind.Int32 => roundInts(values, digits, length)
+      case values: Int64Column if kind == ColumnKind.Int64 => roundLongs(values, digits, length)
+      case values: Float32Column if kind == ColumnKind.Float32 =>
+        roundFloats(values, digits, length)
+      case values: Float64Column if kind == ColumnKind.Float64 =>
+        roundDoubles(values, digits, length)
+      case values: DecimalColumn =>
+        kind match
+          case ColumnKind.Decimal(precision, _) =>
+            roundDecimal(values, digits, precision, values.scale, length)
+          case other => throw new IllegalArgumentException(s"round result $other")
+      case _ => throw new IllegalArgumentException(s"round result $kind")
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundInts(column: Int32Column, digits: Int, length: Int): Column =
+    if digits >= 0 then Int32Column.of(column.values.clone(), column.validity, length)
+    else
+      val live = presence(column, length)
+      val out = new Array[Int](length)
+      var row = 0
+      while (row < length) {
+        if (live(row)) then
+          out(row) =
+            try roundToPower(column.values(row).toLong, -digits).intValueExact()
+            catch
+              case _: ArithmeticException =>
+                throw new IllegalArgumentException(
+                  s"round of ${column.values(row)} to tens does not fit an int",
+                )
+        row += 1
+      }
+      Int32Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundLongs(column: Int64Column, digits: Int, length: Int): Column =
+    if digits >= 0 then Int64Column.of(column.values.clone(), column.validity, length)
+    else
+      val live = presence(column, length)
+      val out = new Array[Long](length)
+      var row = 0
+      while (row < length) {
+        if (live(row)) then
+          out(row) =
+            try roundToPower(column.values(row), -digits).longValueExact()
+            catch
+              case _: ArithmeticException =>
+                throw new IllegalArgumentException(
+                  s"round of ${column.values(row)} to tens does not fit a long",
+                )
+        row += 1
+      }
+      Int64Column.of(out, Validity.packed(live), length)
+
+  /** `value` rounded half away from zero to a multiple of `10^places`, in exact arithmetic. */
+  private def roundToPower(value: Long, places: Int): java.math.BigInteger =
+    val factor = java.math.BigInteger.TEN.pow(places)
+    val whole = java.math.BigInteger.valueOf(value)
+    val parts = whole.divideAndRemainder(factor)
+    val quotient = parts(0)
+    val remainder = parts(1)
+    val half = factor.divide(java.math.BigInteger.TWO)
+    val adjusted =
+      if remainder.abs().compareTo(half) >= 0 then
+        if whole.signum() < 0 then quotient.subtract(java.math.BigInteger.ONE)
+        else quotient.add(java.math.BigInteger.ONE)
+      else quotient
+    adjusted.multiply(factor)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundFloats(column: Float32Column, digits: Int, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Float](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then
+        val value = column.values(row)
+        out(row) =
+          if !java.lang.Float.isFinite(value) then value
+          else
+            java.math.BigDecimal
+              .valueOf(value.toDouble)
+              .setScale(digits, java.math.RoundingMode.HALF_UP)
+              .floatValue()
+      row += 1
+    }
+    Float32Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundDoubles(column: Float64Column, digits: Int, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Double](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then
+        val value = column.values(row)
+        out(row) =
+          if !java.lang.Double.isFinite(value) then value
+          else
+            java.math.BigDecimal
+              .valueOf(value)
+              .setScale(digits, java.math.RoundingMode.HALF_UP)
+              .doubleValue()
+      row += 1
+    }
+    Float64Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundDecimal(
+      column: DecimalColumn,
+      digits: Int,
+      precision: Int,
+      scale: Int,
+      length: Int,
+  ): Column =
+    val targetScale = math.min(scale, math.max(digits, 0))
+    if digits >= scale then
+      DecimalColumn.of(precision, scale, column.values.clone(), column.validity, length)
+    else
+      val gap = scale - targetScale
+      val live = presence(column, length)
+      val out = new Array[Long](length)
+      if gap > DecimalRules.MaxPrecision then
+        // Every stored value is below half a step of the target power, so it rounds to zero.
+        var row = 0
+        while (row < length) {
+          out(row) = 0L
+          row += 1
+        }
+      else
+        val divisor = DecimalRules.pow10(gap)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            val value = column.values(row)
+            val quotient = value / divisor
+            val remainder = value % divisor
+            val adjusted =
+              if (math.abs(remainder) * 2L >= divisor) then
+                if value < 0 then quotient - 1L else quotient + 1L
+              else quotient
+            if !DecimalRules.fits(adjusted, precision) then
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision $precision",
+              )
+            out(row) = adjusted
+          row += 1
+        }
+      DecimalColumn.of(precision, targetScale, out, Validity.packed(live), length)
 
   private def arithmetic(
       batch: ColumnBatch,
@@ -195,11 +386,44 @@ private[scarlet] object WideExpr:
     }
     Float32Column.of(out, Validity.packed(present), length)
 
-  private def divFloat(left: Float, right: Float): Float =
-    if (right == 0.0f) then refuseZero() else left / right
+  /**
+   * A `Math` function of one int or float column; a null input stays null, and domain violations
+   * keep the Java result (NaN or infinity), as DuckDB returns.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mathUnary(input: Column, length: Int, fn: Double => Double): Column =
+    val out = new Array[Double](length)
+    val present = new Array[Boolean](length)
+    val live = presence(input, length)
+    var row = 0
+    while row < length do
+      if live(row) then
+        present(row) = true
+        out(row) = fn(castDouble(input, row))
+      row += 1
+    Float64Column.of(out, Validity.packed(present), length)
 
-  private def refuseZero(): Nothing =
-    throw new IllegalArgumentException("divide by zero")
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mathBinary(
+      left: Column,
+      right: Column,
+      length: Int,
+      fn: (Double, Double) => Double,
+  ): Column =
+    val out = new Array[Double](length)
+    val present = new Array[Boolean](length)
+    val leftLive = presence(left, length)
+    val rightLive = presence(right, length)
+    var row = 0
+    while row < length do
+      if leftLive(row) && rightLive(row) then
+        present(row) = true
+        out(row) = fn(castDouble(left, row), castDouble(right, row))
+      row += 1
+    Float64Column.of(out, Validity.packed(present), length)
+
+  private def divFloat(left: Float, right: Float): Float =
+    if (right == 0.0f) then throw new IllegalArgumentException("divide by zero") else left / right
 
   // The constant binary fill walks the rows by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -487,6 +711,18 @@ private[scarlet] object WideExpr:
   private def cast(column: Column, to: ColumnKind, length: Int): Column =
     val live = presence(column, length)
     to match
+      case ColumnKind.Int32 =>
+        packedInts(column, length)
+      case ColumnKind.Int64 =>
+        packedLongs(column, length)
+      case ColumnKind.Float64 =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then out(row) = castDouble(column, row)
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
       case ColumnKind.Float32 =>
         val out = new Array[Float](length)
         var row = 0
@@ -619,13 +855,15 @@ private[scarlet] object WideExpr:
 
   // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
   private val MinSafeDays = -106751990L
-
   private val MaxSafeDays = 106751990L
 
   private def castText(column: Column, row: Int): String = column match
     case values: Int32Column => values.values(row).toString
     case values: Int64Column => values.values(row).toString
+    case values: DecimalColumn => WideDecimal.decimalText(values.scale, values.values(row))
     case values: BoolColumn => (values.values(row) != 0).toString
+    case values: Float32Column => FloatText.float(values.values(row))
+    case values: Float64Column => FloatText.double(values.values(row))
     case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
     case values: DateColumn =>
       val days = values.values(row)
@@ -638,13 +876,14 @@ private[scarlet] object WideExpr:
         )
     case values: TimestampColumn =>
       val micros = values.values(row)
-      DateRule
+      val text = DateRule
         .microsText(micros)
         .getOrElse(
           throw new IllegalArgumentException(
             s"$micros has no TIMESTAMP text, its year is outside 0001..9999",
           ),
         )
+      timestampText(text)
     case values: TimeColumn =>
       val micros = values.values(row)
       DateRule
@@ -681,7 +920,102 @@ private[scarlet] object WideExpr:
     case values: Int64Column => values.values(row).toFloat
     case values: Float32Column => values.values(row)
     case values: Float64Column => values.values(row).toFloat
+    case texts: DictUtf8Column => floatOf(texts.dictionary(texts.codes(row)))
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to float")
+
+  private def castDouble(column: Column, row: Int): Double = column match
+    case values: Int32Column => values.values(row).toDouble
+    case values: Int64Column => values.values(row).toDouble
+    case values: Float32Column => values.values(row).toDouble
+    case values: Float64Column => values.values(row)
+    case texts: DictUtf8Column => doubleOf(texts.dictionary(texts.codes(row)))
+    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to double")
+
+  /**
+   * `DateRule.microsText` writes `T` and a six-digit fraction. This cast uses a space, and drops
+   * trailing zeros in that fraction, which is the text DuckDB prints. Other timestamp formatters
+   * stay on `T`.
+   */
+  private def timestampText(text: String): String =
+    val spaced = text.replace("T", " ")
+    val dot = spaced.indexOf('.')
+    if dot < 0 then spaced
+    else
+      val end = fractionEnd(spaced, dot, spaced.length)
+      if end == dot then spaced.substring(0, dot) else spaced.substring(0, end)
+
+  @scala.annotation.tailrec
+  private def fractionEnd(text: String, dot: Int, end: Int): Int =
+    if end > dot + 1 && text.charAt(end - 1) == '0' then fractionEnd(text, dot, end - 1) else end
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def packedInts(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Int](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = intOf(textAt(column, row))
+      row += 1
+    }
+    Int32Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def packedLongs(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Long](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = longOf(textAt(column, row))
+      row += 1
+    }
+    Int64Column.of(out, Validity.packed(live), length)
+
+  private def textAt(column: Column, row: Int): String = column match
+    case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+
+  private def intOf(text: String): Int =
+    try whole(text).intValueExact()
+    catch case _: ArithmeticException => outOfRange(text, "INT32")
+
+  private def longOf(text: String): Long =
+    try whole(text).longValueExact()
+    catch case _: ArithmeticException => outOfRange(text, "INT64")
+
+  private def whole(text: String): java.math.BigDecimal =
+    val body = trimmed(text)
+    if body.isEmpty then notNumber(text)
+    try new java.math.BigDecimal(body).setScale(0, java.math.RoundingMode.HALF_UP)
+    catch
+      case _: NumberFormatException => notNumber(text)
+      case _: ArithmeticException => notNumber(text)
+
+  private inline def parseOf[A](text: String)(inline parse: String => A): A =
+    try parse(bodyOf(text))
+    catch case _: NumberFormatException => notNumber(text)
+
+  private def doubleOf(text: String): Double = parseOf(text)(java.lang.Double.parseDouble)
+
+  private def floatOf(text: String): Float = parseOf(text)(java.lang.Float.parseFloat)
+
+  private def bodyOf(text: String): String =
+    val body = trimmed(text)
+    if body.isEmpty then notNumber(text) else body
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def trimmed(text: String): String =
+    var start = 0
+    var end = text.length
+    while start < end && Character.isWhitespace(text.charAt(start)) do start += 1
+    while end > start && Character.isWhitespace(text.charAt(end - 1)) do end -= 1
+    if start == 0 && end == text.length then text else text.substring(start, end)
+
+  private def notNumber(text: String): Nothing =
+    throw new IllegalArgumentException(s"$text is not a number")
+
+  private def outOfRange(text: String, kind: String): Nothing =
+    throw new IllegalArgumentException(s"$text does not fit in an $kind")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def floats(column: Column, length: Int): Array[Float] = column match
@@ -711,6 +1045,105 @@ private[scarlet] object WideExpr:
       out
     case _ =>
       throw new IllegalArgumentException(s"expected a float input, found ${column.logicalType}")
+
+  /**
+   * Floor or ceil of one numeric column. An int or long becomes a double, a float or double rounds
+   * in its own kind, and a decimal drops its scale. A null stays null.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def rounding(column: Column, length: Int, floor: Boolean): Column =
+    val live = presence(column, length)
+    column match
+      case values: Int32Column =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row).toDouble)
+              else math.ceil(values.values(row).toDouble)
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
+      case values: Int64Column =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row).toDouble)
+              else math.ceil(values.values(row).toDouble)
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
+      case values: Float32Column =>
+        val out = new Array[Float](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row).toDouble).toFloat
+              else math.ceil(values.values(row).toDouble).toFloat
+          row += 1
+        }
+        Float32Column.of(out, Validity.packed(live), length)
+      case values: Float64Column =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row)) else math.ceil(values.values(row))
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
+      case values: DecimalColumn =>
+        val divisor = DecimalRules.pow10(values.scale)
+        val out = new Array[Long](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            val unscaled = values.values(row)
+            val quotient = unscaled / divisor
+            val rest = unscaled % divisor
+            out(row) =
+              if (floor && rest != 0L && unscaled < 0L) then quotient - 1L
+              else if (!floor && rest != 0L && unscaled > 0L) then quotient + 1L
+              else quotient
+          row += 1
+        }
+        DecimalColumn.of(values.precision, 0, out, Validity.packed(live), length)
+      case other =>
+        throw new IllegalArgumentException(
+          s"floor or ceil of ${other.logicalType} is not supported",
+        )
+
+  /** -1, 0, or 1 for a negative, zero, or positive numeric column, as int32. A null stays null. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def signOf(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Int](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then
+        out(row) = column match
+          case values: Int32Column =>
+            if (values.values(row) < 0) then -1 else if (values.values(row) > 0) then 1 else 0
+          case values: Int64Column =>
+            if (values.values(row) < 0L) then -1 else if (values.values(row) > 0L) then 1 else 0
+          case values: Float32Column =>
+            if (values.values(row) < 0.0f) then -1
+            else if (values.values(row) > 0.0f) then 1
+            else 0
+          case values: Float64Column =>
+            if (values.values(row) < 0.0) then -1 else if (values.values(row) > 0.0) then 1 else 0
+          case values: DecimalColumn =>
+            if (values.values(row) < 0L) then -1 else if (values.values(row) > 0L) then 1 else 0
+          case other =>
+            throw new IllegalArgumentException(s"sign of ${other.logicalType} is not supported")
+      row += 1
+    }
+    Int32Column.of(out, Validity.packed(live), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def isNull(column: Column, length: Int): Column =

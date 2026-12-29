@@ -5,12 +5,11 @@ import java.util.Locale
 import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
-import net.sf.jsqlparser.statement.Statement
 import net.sf.jsqlparser.statement.select.Select
-import net.sf.jsqlparser.util.deparser.{ExpressionDeParser, SelectDeParser, StatementDeParser}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ExecutionService, WideInput}
 import com.ewoodbury.scarlet.sql.QueryResult
@@ -27,13 +26,20 @@ import com.ewoodbury.scarlet.sql.QueryResult
  */
 private[sql] object SqlShared:
 
-  private[sql] final class Cache(val rendering: String):
+  private[sql] final class Cache(val mentions: SqlMentions):
+    val rendering: String = mentions.rendering
     private val rows = new java.util.LinkedHashMap[String, QueryResult]()
+    private val retained = new java.util.concurrent.atomic.AtomicLong(0L)
 
     def get(key: String): Option[QueryResult] = Option(rows.get(key))
 
-    def put(key: String, value: QueryResult): Unit =
+    /** Stores `value`, adding its retained-size estimate to the cache's running total. */
+    def put(key: String, value: QueryResult, estimate: Long = 0L): Unit =
       val _ = rows.put(key, value)
+      val _ = retained.addAndGet(estimate)
+
+    /** Retained-size estimates of the row results this cache holds. */
+    def retainedBytes: Long = retained.get()
 
     /** Non-overlapping occurrences of the subquery's rendering in the statement. */
     def occurrences(key: String): Int =
@@ -46,17 +52,6 @@ private[sql] object SqlShared:
 
   private[sql] val cache: scala.util.DynamicVariable[Option[Cache]] =
     scala.util.DynamicVariable(None)
-
-  /** The statement rendered the way the parser prints it, for occurrence counting. */
-  private[sql] def renderingOf(statement: Statement): String =
-    val buffer = new java.lang.StringBuilder
-    val expressions = new ExpressionDeParser()
-    val selects = new SelectDeParser(expressions, buffer)
-    expressions.setSelectVisitor(selects)
-    expressions.setBuilder(buffer)
-    val statements = new StatementDeParser(expressions, selects, buffer)
-    val _ = statement.accept(statements)
-    buffer.toString
 
   private val volatileFragments: Vector[String] = Vector(
     "rand(",
@@ -96,9 +91,17 @@ private[sql] object SqlShared:
               val result = convert
               result match
                 case QueryResult.Rows(built) if active.occurrences(text) >= 2 =>
-                  val materialized = QueryResult.Rows(materialize(built))
-                  active.put(key, materialized)
-                  materialized
+                  val (materialized, estimate) = materializeCounted(built)
+                  // A retained result counts against the query's memory limit like any
+                  // other working set. When it (plus what the cache already holds) would
+                  // pass the limit, skip the cache and let the next occurrence convert
+                  // again: results stay the same, only the reuse is lost.
+                  QueryOptions.current.memoryLimitBytes match
+                    case Some(limit) if active.retainedBytes + estimate > limit =>
+                      QueryResult.Rows(materialized)
+                    case _ =>
+                      active.put(key, QueryResult.Rows(materialized), estimate)
+                      QueryResult.Rows(materialized)
                 case value: QueryResult.Value if active.occurrences(text) >= 2 =>
                   // A scalar value is an immutable cell; a repeated identical scalar
                   // subquery folds to the same value, so reuse it instead of re-running.
@@ -142,15 +145,45 @@ private[sql] object SqlShared:
       .find()
 
   /**
-   * Executes `rows` once and caches it as column arrays. When the plan lowers to the column
-   * executor, the batches become `WideInput`s directly, with no `Cell` round trip; any other shape
-   * falls back to filling one preallocated primitive array per column in a single pass over the
-   * collected rows, so no per-column `Vector` of boxed `Cell`s is built during the rebuild.
+   * Executes `rows` once and caches it as column arrays. A table column the statement never names
+   * is not read. It stays in its place as nulls, so every ordinal keeps its meaning.
    */
   private[sql] def materialize(rows: Dataset[Row]): Dataset[Row] =
+    materializeCounted(rows)._1
+
+  /**
+   * [[materialize]] plus an estimate of the retained result's size, for the cache's memory bound:
+   * rows times `8 * fields + 16`, the same per-row price `TableScanRun` uses for a retained batch.
+   */
+  private def materializeCounted(rows: Dataset[Row]): (Dataset[Row], Long) =
+    val fields = SqlConvert.fieldsOf(rows)
+    val unread = cache.value.fold(Set.empty[Int])(_.mentions.unread(rows))
+    val columns =
+      if unread.isEmpty then columnsOf(rows)
+      else
+        val unnamed = fields.indices.filterNot(unread.contains).toVector
+        // Something has to carry the row count.
+        val kept = if unnamed.isEmpty then Vector(0) else unnamed
+        val read = columnsOf(rows.projectColumns(kept.flatMap { ordinal =>
+          fields.lift(ordinal).map(field => (ordinal, field.name))
+        }))
+        val length = read.headOption.map(_.length).getOrElse(0)
+        val nulls = Vector.fill[Cell](length)(Cell.Null)
+        fields.zipWithIndex.map { (field, ordinal) =>
+          read.lift(kept.indexOf(ordinal)).getOrElse(WideInput.ofCells(field, nulls))
+        }
+    val estimate =
+      columns.headOption.map(_.length.toLong * (8L * columns.size + 16L)).getOrElse(0L)
+    (DatasetPlans.ofColumns(columns, 1), estimate)
+
+  /**
+   * Runs `rows` once as column arrays. The wide path keeps the arrays directly; the fallback reads
+   * the collected rows into typed primitive arrays so no per-column `Vector` of boxed `Cell`s is
+   * built during the rebuild.
+   */
+  private def columnsOf(rows: Dataset[Row]): Vector[WideInput] =
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
-      .map(inputs => DatasetPlans.ofColumns(inputs, 1))
       .getOrElse {
         val collected = rows.collect()
         val fields = SqlConvert.fieldsOf(rows)
@@ -167,10 +200,7 @@ private[sql] object SqlShared:
             fill(0)
             fillRows(iterator, row + 1)
         fillRows(collected.iterator, 0)
-        DatasetPlans.ofColumns(
-          columns.zip(fields).map { (column, field) => column.build(field) }.toVector,
-          1,
-        )
+        columns.zip(fields).map((column, field) => column.build(field)).toVector
       }
 
   /** One fallback column under construction: primitive values plus a presence flag per row. */

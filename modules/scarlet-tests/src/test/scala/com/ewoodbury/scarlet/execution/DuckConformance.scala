@@ -193,10 +193,8 @@ private[execution] object DuckConformance:
       val seconds = value.toEpochSecond(java.time.ZoneOffset.UTC)
       val extra = (value.getNano / 1000).toLong
       Cell.Timestamp(Math.addExact(Math.multiplyExact(seconds, 1_000_000L), extra))
-    case value: java.sql.Timestamp =>
-      val instant = value.toInstant
-      val extra = (instant.getNano / 1000).toLong
-      Cell.Timestamp(Math.addExact(Math.multiplyExact(instant.getEpochSecond, 1_000_000L), extra))
+    // The driver gives a timestamp without a zone as that wall clock time in the machine's zone.
+    case value: java.sql.Timestamp => timestampCell(value.toLocalDateTime)
     case other =>
       throw new IllegalArgumentException(s"unsupported duckdb timestamp ${other.getClass}")
 

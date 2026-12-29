@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
+
 /**
  * Hash reduce over `Int64` keys and `Int64` values.
  *
@@ -269,14 +271,24 @@ private[scarlet] object LongHashReduce extends HashReduceCore:
     val need = ColumnHash.tableSize(rows)
     locals.get() match
       case current: Table if current.accepts(need, op) =>
+        checkWorkingSet(current.slotCount)
         val _ = reusedTables.incrementAndGet()
         current.clear()
         current
       case _ =>
+        checkWorkingSet(need)
         val created = new Table(need, op)
         locals.set(created)
         val _ = allocatedTables.incrementAndGet()
         created
+
+  /**
+   * Bounds the table's four slot arrays (two `Long` arrays, a `Byte` state array, and an `Int`
+   * slot array: 21 bytes per slot) against `QueryOptions.current.memoryLimitBytes`, when a limit
+   * is bound. Empty input sizes to the minimum capacity, so it never refuses on size alone.
+   */
+  private def checkWorkingSet(slots: Int): Unit =
+    MemoryLimitCheck.check(slots.toLong * 21L)
 
   private final class Table(initial: Int, val op: LongBinOp):
     private var capacity: Int = initial
@@ -294,6 +306,9 @@ private[scarlet] object LongHashReduce extends HashReduceCore:
 
     /** True when this table is too large to leave on a pool thread. */
     def oversized: Boolean = capacity > retainSlots
+
+    /** Slot count of the current arrays. */
+    def slotCount: Int = capacity
 
     /**
      * Drops every group this morsel inserted. The arrays stay, so the next morsel does not zero
@@ -593,6 +608,7 @@ private[scarlet] object LongHashReduce extends HashReduceCore:
       val next = capacity << 1
       if (next <= 0 || next > ColumnHash.MaxCapacity) then
         throw new IllegalStateException(s"hash reduce table is full at $occupied groups")
+      checkWorkingSet(next)
       val nextMask = next - 1
       val nextKeys = new Array[Long](next)
       val nextValues = new Array[Long](next)

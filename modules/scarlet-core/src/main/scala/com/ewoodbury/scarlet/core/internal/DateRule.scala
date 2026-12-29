@@ -141,6 +141,18 @@ private[scarlet] object DateRule:
     day - count
 
   /**
+   * The day count of a calendar `year`, `month`, and `day`, or `None` when the date does not
+   * exist: a year outside 0001..9999, a month outside 1..12, or a day past the month's length.
+   */
+  def dayOf(year: Int, month: Int, day: Int): Option[Int] =
+    if calendarDate(year, month, day) then Some(daysFromCivil(year, month, day)) else None
+
+  /** The day count of the last day of the month containing `day`. */
+  def lastDayOf(day: Int): Int =
+    civilFromDays(day.toLong) match
+      case (year, month, _) => daysFromCivil(year, month, daysInMonth(year, month))
+
+  /**
    * The first of the next month when `day` is the first of a month.
    *
    * December wraps to January of the next year. None when the day of the month is not 1.

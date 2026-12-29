@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.{
   ColumnBatch,
+  ColumnHash,
   ColumnarFallback,
   DistinctKernel,
   Float32Distinct,
@@ -26,17 +27,30 @@ private[execution] object DistinctColumns:
       throw new ColumnarFallback("a partition selector cannot run a distinct")
     val batches = input(child, preserveAbsence, ordinals)
     val width = PhysicalPlanner.shuffleWidth
-    KindTable.distinctArm(child) match
-      case KindTable.DistinctArm.Ints =>
-        Executor.Columns.Ints(DistinctKernel.ints(batches, width))
-      case KindTable.DistinctArm.Longs =>
-        Executor.Columns.Longs(DistinctKernel.longs(batches, width))
-      case KindTable.DistinctArm.Doubles =>
-        Executor.Columns.Floats(DistinctKernel.doubles(batches, width))
-      case KindTable.DistinctArm.Float32s =>
-        Executor.Columns.Floats(Float32Distinct(batches, width))
-      case KindTable.DistinctArm.Strings =>
-        Executor.Columns.Strings(DistinctKernel.strings(batches, width))
+    // The kernel hash-scatters the input, concatenates each bucket, dedupes it with a hash set,
+    // and gathers the survivors. Reserve that working set once per call; `withReservation`
+    // releases it when the kernel returns or fails, and a refused reservation fails the query
+    // rather than spilling.
+    PhysicalPlanner.activeQueryContext.memory.withReservation(estimate(batches)) {
+      KindTable.distinctArm(child) match
+        case KindTable.DistinctArm.Ints =>
+          Executor.Columns.Ints(DistinctKernel.ints(batches, width))
+        case KindTable.DistinctArm.Longs =>
+          Executor.Columns.Longs(DistinctKernel.longs(batches, width))
+        case KindTable.DistinctArm.Doubles =>
+          Executor.Columns.Floats(DistinctKernel.doubles(batches, width))
+        case KindTable.DistinctArm.Float32s =>
+          Executor.Columns.Floats(Float32Distinct(batches, width))
+        case KindTable.DistinctArm.Strings =>
+          Executor.Columns.Strings(DistinctKernel.strings(batches, width))
+    }
+
+  /** Input batches, scattered bucket slices, concatenated bucket, and output, plus the set. */
+  private def estimate(batches: Vector[ColumnBatch]): Long =
+    val total =
+      math.min(batches.map(_.length).sum.toLong, Int.MaxValue.toLong).toInt
+    val retained = WideOrderSpill.retainedBytes(total, 1)
+    4L * retained + 8L * ColumnHash.tableSize(total)
 
   private def input(
       child: PhysicalOp,

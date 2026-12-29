@@ -1,0 +1,16 @@
+# User unit for the drainer. ethanw has lingering on, so it starts at boot.
+[Unit]
+Description=Scarlet benchmark queue drainer
+
+[Service]
+Environment=PATH=/run/current-system/sw/bin
+ExecStart=/bin/sh /home/ethanw/scarlet-bench/bin/queue.sh
+StandardOutput=append:/home/ethanw/scarlet-bench/queue.log
+StandardError=inherit
+Restart=always
+RestartSec=5
+# hostwatch.pl belongs to a running Job and outlives a drainer restart.
+KillMode=process
+
+[Install]
+WantedBy=default.target

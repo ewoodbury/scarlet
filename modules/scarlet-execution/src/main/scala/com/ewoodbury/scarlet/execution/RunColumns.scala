@@ -366,12 +366,6 @@ private[execution] object RunColumns:
       }
 
   /**
-   * A sum of `source + delta`, or `delta - source` when `negate`, with the computed value wrapped
-   * as an int when `int32Result`.
-   */
-  private final case class Affine(source: Int, delta: Long, int32Result: Boolean, negate: Boolean)
-
-  /**
    * A global list of sums whose sources are int or long batch columns, or `source + literal` and
    * `source - literal` computes of them, folds in the scan's narrow pass. Each piece feeds its
    * survivors' source values once through [[NarrowPipeline.foldAffine]] and every affine sum
@@ -421,40 +415,10 @@ private[execution] object RunColumns:
                 n: Int,
             ): Unit =
               count(0) += n.toLong
-              @tailrec def sumsLoop(
-                  view: NarrowPipeline.AffineSource,
-                  base: Int,
-                  ms: Array[Int],
-                  mi: Int,
-              ): Unit =
-                if mi < ms.length then
-                  val m = ms(mi)
-                  val a = shape.affines(m)
-                  sums(m) += (
-                    if view.ints != null then
-                      if a.negate then
-                        if a.int32Result then (a.delta.toInt - view.ints(base)).toLong
-                        else a.delta - view.ints(base).toLong
-                      else if a.int32Result then (view.ints(base) + a.delta.toInt).toLong
-                      else view.ints(base).toLong + a.delta
-                    else if a.negate then a.delta - view.longs(base)
-                    else view.longs(base) + a.delta
-                  )
-                  seen(m) = true
-                  sumsLoop(view, base, ms, mi + 1)
-              @tailrec def rowsLoop(
-                  view: NarrowPipeline.AffineSource,
-                  ms: Array[Int],
-                  i: Int,
-              ): Unit =
-                if i < n then
-                  val r = if dense then i else sel(i)
-                  if view.pres == null || view.pres(r) then sumsLoop(view, view.off + r, ms, 0)
-                  rowsLoop(view, ms, i + 1)
               @tailrec def viewsLoop(at: Int): Unit =
                 if at < views.length then
-                  val view = views(at)
-                  rowsLoop(view, bySource.getOrElse(sources(at), Array.emptyIntArray), 0)
+                  val of = bySource.getOrElse(sources(at), Array.emptyIntArray)
+                  AffineSums.add(views(at), dense, sel, n, shape.affines, of, sums, seen)
                   viewsLoop(at + 1)
               viewsLoop(0)
           if !NarrowPipeline.foldAffine(
@@ -862,9 +826,9 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     tree match
-      case Tree.Join(left, right, leftKey, rightKey, _, false, _) =>
+      case Tree.Join(left, right, leftKey, rightKey, _, false, _, _) =>
         joinFold(left, right, leftKey, rightKey, Vector.empty, ordinal, query)
-      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _), pieces) =>
+      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _, _), pieces) =>
         joinSteps(pieces).flatMap(joinFold(left, right, leftKey, rightKey, _, ordinal, query))
       case Tree.Chain(input, pieces) if ordinal.isEmpty && keepsRows(pieces) =>
         foldIntJoin(input, None, query)
@@ -902,7 +866,8 @@ private[execution] object RunColumns:
   private def containsStreamed(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
     case Tree.Chain(input, _) => containsStreamed(input)
-    case Tree.Join(left, right, _, _, _, _, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Join(left, right, _, _, _, _, _, _) =>
+      containsStreamed(left) || containsStreamed(right)
     case Tree.Union(left, right) => containsStreamed(left) || containsStreamed(right)
     case Tree.Distinct(input) => containsStreamed(input)
     case Tree.Intersect(left, right, _) => containsStreamed(left) || containsStreamed(right)

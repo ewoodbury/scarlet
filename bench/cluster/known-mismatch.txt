@@ -1,0 +1,4 @@
+# Queries that already disagree on both engines. A listed row may mismatch
+# on every pass. Any other mismatch, a listed query that matches on the base
+# and mismatches on the head, a missing row, or a duplicate row fails the run.
+ClickBench Q32

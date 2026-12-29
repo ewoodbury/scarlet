@@ -4,16 +4,18 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.statement.Statement
 
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp, ScarletFailure}
 
 /**
  * `substring` and `substr` of a UTF-8 column.
  *
  * The FROM / FOR form, the comma form, and a missing length (FROM without FOR, or one start
- * argument) share [[ColumnExpr.Substr]]. Start is a 1-based literal at least 1. Length, when
- * present, is a non-negative literal. Both count UTF-16 code units. A missing length returns the
- * rest of the string. A start below 1, a negative length, or a non-literal bound names that value.
- * `substring(s FOR n)` without FROM says that substring has no FROM.
+ * argument) share [[ColumnExpr.Substr]]. Start and length are literals; a negative start counts
+ * from the end of the string, a start of 0 is just before the first character, and a negative
+ * length takes the range ending just before the start. Both count UTF-16 code units. A missing
+ * length returns the rest of the string. A non-literal bound names that value, as does a negative
+ * start together with a negative length. `substring(s FOR n)` without FROM starts at 1, as in
+ * DuckDB, by rewriting the call before parsing. A null source, start, or length is null.
  */
 private[sql] object SqlSubstring:
 
@@ -35,9 +37,36 @@ private[sql] object SqlSubstring:
     try SqlParse.load(statement)
     catch
       case failed: net.sf.jsqlparser.JSQLParserException =>
-        if fromMissing(statement) then
-          throw ScarletFailure.unsupported("substring without FROM is not supported", failed)
-        else throw ScarletFailure.user(failed.getMessage, failed)
+        rewriteForOnly(statement) match
+          case Some(rewritten) =>
+            try SqlParse.load(rewritten)
+            catch
+              case retry: net.sf.jsqlparser.JSQLParserException =>
+                throw ScarletFailure.unsupported("substring without FROM is not supported", retry)
+          case None => throw ScarletFailure.user(failed.getMessage, failed)
+
+  /**
+   * `substring(s FOR n)` means `substring(s FROM 1 FOR n)` in DuckDB, but the parser needs a FROM.
+   * Rewrite the one call when its body has no nested parentheses, so the FOR form binds the same
+   * way as the FROM/FOR form. Returns None when the statement is not that shape.
+   */
+  private def rewriteForOnly(statement: String): Option[String] =
+    call.findFirstMatchIn(statement).flatMap { found =>
+      val body = found.group(1)
+      if body.contains('(') || body.contains(')') then None
+      else
+        forWord.findFirstMatchIn(body).flatMap { forMatch =>
+          if fromWord.findFirstIn(body).isEmpty then
+            val head = body.substring(0, forMatch.start)
+            val tail = body.substring(forMatch.start)
+            Some(
+              statement.substring(0, found.start) +
+                found.group(0).replace(body, head + "from 1 " + tail) +
+                statement.substring(found.end),
+            )
+          else None
+        }
+    }
 
   private def bindNamed(
       function: Function,
@@ -63,12 +92,14 @@ private[sql] object SqlSubstring:
       args: List[Expression],
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    args match
-      case List(source, startExpr) =>
-        place(function, source, bound(startExpr, lower = 1L), Int.MaxValue, frame)
-      case List(source, startExpr, lengthExpr) =>
-        place(function, source, bound(startExpr, lower = 1L), bound(lengthExpr, lower = 0L), frame)
-      case _ => SqlConvert.unsupported(function)
+    if args.nonEmpty && args.exists(SqlString.isNull) then SqlString.nullText(frame)
+    else
+      args match
+        case List(source, startExpr) =>
+          place(function, source, bound(startExpr), Int.MaxValue, frame)
+        case List(source, startExpr, lengthExpr) =>
+          place(function, source, bound(startExpr), bound(lengthExpr), frame)
+        case _ => SqlConvert.unsupported(function)
 
   private def place(
       function: Function,
@@ -80,23 +111,62 @@ private[sql] object SqlSubstring:
     val (placed, ordinal) = SqlString.sideText(source, frame)
     val name = Option(function.getName).getOrElse("substring")
     SqlString.requireUtf8(placed, ordinal, name)
-    placed.bind(ColumnExpr.Substr(ordinal, start, units))
+    if start < 0 then
+      if units < 0 then SqlConvert.unsupported(function)
+      // A negative start counts from the end: the suffix of -start characters, then the
+      // first `units` of it when a length was given. When -start exceeds the string's length
+      // the start falls before the first character, so the length shrinks by the overrun
+      // `-start - length`, floored at zero, before taking from the suffix.
+      val (counted, countOrdinal) =
+        placed.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-start.toLong)))
+      val (suffixed, suffixOrdinal) = counted.bind(ColumnExpr.Right(ordinal, countOrdinal))
+      if units == Int.MaxValue then (suffixed, suffixOrdinal)
+      else
+        val (lengthFrame, lengthAt) = suffixed.bind(ColumnExpr.Len(ordinal))
+        val (overflowFrame, overflow) = lengthFrame.bind(ColumnExpr.Sub(countOrdinal, lengthAt))
+        val (zeroFrame, zero) = overflowFrame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(0L)))
+        val (flagged, positive) =
+          zeroFrame.bind(ColumnExpr.Compare(CompareOp.Gt, overflow, zero))
+        val (clampedFrame, clamped) =
+          flagged.bind(ColumnExpr.Case(positive, Some(overflow), Some(zero)))
+        val (unitsFrame, unitsAt) =
+          clampedFrame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(units.toLong)))
+        val (takenRawFrame, takenRaw) = unitsFrame.bind(ColumnExpr.Sub(unitsAt, clamped))
+        val (negativeFlagged, negative) =
+          takenRawFrame.bind(ColumnExpr.Compare(CompareOp.Lt, takenRaw, zero))
+        val (takenFrame, taken) =
+          negativeFlagged.bind(ColumnExpr.Case(negative, Some(zero), Some(takenRaw)))
+        takenFrame.bind(ColumnExpr.Left(suffixOrdinal, taken))
+    else
+      val (first, taken) = normalize(start, units)
+      placed.bind(ColumnExpr.Substr(ordinal, first, taken))
 
-  private def bound(expr: Expression, lower: Long): Int =
+  /**
+   * A start of 0 is just before the first character, and a negative length takes the range ending
+   * just before the start. Both rewrite to a start at least 1 and a length at least 0.
+   */
+  private def normalize(start: Int, units: Int): (Int, Int) =
+    if units < 0 then
+      val first = start + units
+      val taken = -units
+      if first >= 1 then (first, taken)
+      else (1, math.max(0, taken - (1 - first)))
+    else if start == 0 then (1, math.max(0, units - 1))
+    else (start, units)
+
+  private def bound(expr: Expression): Int =
     val node = SqlConvert.unwrap(expr)
     val value = node match
       case literal: LongValue => literal.getValue
+      case signed: SignedExpression if signed.getSign == '-' =>
+        signed.getExpression match
+          case literal: LongValue => -literal.getValue
+          case other => SqlConvert.unsupported(other)
       case other => SqlConvert.unsupported(other)
-    if value < lower || value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
+    if value < -Int.MaxValue.toLong || value > Int.MaxValue.toLong then
+      SqlConvert.unsupported(node)
     value.toInt
 
   private val call = "(?i)substring\\s*\\(([^)]*)\\)".r
   private val fromWord = "(?i)\\bfrom\\b".r
   private val forWord = "(?i)\\bfor\\b".r
-
-  private def fromMissing(statement: String): Boolean =
-    call.findFirstMatchIn(statement) match
-      case Some(found) =>
-        val body = found.group(1)
-        forWord.findFirstIn(body).isDefined && fromWord.findFirstIn(body).isEmpty
-      case None => false
