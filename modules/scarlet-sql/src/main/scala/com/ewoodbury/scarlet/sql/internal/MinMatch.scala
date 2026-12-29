@@ -118,7 +118,7 @@ private[sql] object MinMatch:
     if name == null || function.isDistinct || function.isUnique then None
     else
       val lower = name.toLowerCase(Locale.ENGLISH)
-      if lower == "min" || lower == "max" || lower == "sum" || lower == "avg" then Some(lower)
+      if isAggregateName(lower) then Some(lower)
       else None
 
   private def measureOf(function: Function): Option[Expression] =
@@ -317,8 +317,10 @@ private[sql] object MinMatch:
           Some(ordinal)
         case _ => None
 
-  private def heldAggregate(aggregate: String): Boolean =
-    aggregate == "avg" || aggregate == "min" || aggregate == "max" || aggregate == "sum"
+  private def heldAggregate(aggregate: String): Boolean = isAggregateName(lower(aggregate))
+
+  private def isAggregateName(lower: String): Boolean =
+    lower == "min" || lower == "max" || lower == "sum" || lower == "avg"
 
   private def sameName(left: String, right: String): Boolean =
     left.equalsIgnoreCase(right)
