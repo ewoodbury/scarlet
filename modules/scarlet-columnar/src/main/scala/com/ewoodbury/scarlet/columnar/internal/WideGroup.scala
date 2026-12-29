@@ -471,7 +471,8 @@ private[scarlet] object WideGroup:
     private var size = 0
     private var dense = false
     private var base = 0L
-    // Low bits that all dense keys share, as the keys of one hash partition do. They take no slots.
+    /* Low bits that all dense keys share, as the keys of one hash partition do. They take no
+     * slots. */
     private var shared = 0
     private var lastKey = 0L
     private var lastSlot = -1

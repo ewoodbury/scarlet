@@ -14,22 +14,23 @@ private[columnar] object KeySpan:
 
   /** Reads every present key of `spans`. `one` is any of the keys. */
   def of(spans: Seq[(Column, Int, Int)], one: Long): KeySpan =
-    spans.foldLeft(KeySpan(Long.MaxValue, Long.MinValue, 0L)) { case (all, (column, from, until)) =>
-      val present =
-        if Validity.livePresent(column.validity, until) then Array.emptyLongArray
-        else column.validity.words
-      val next = column match
-        case c: Int32Column => ints(c.values, present, from, until, one)
-        case c: Int64Column => longs(c.values, present, from, until, one)
-        case c: DateColumn => ints(c.values, present, from, until, one)
-        case c: TimestampColumn => longs(c.values, present, from, until, one)
-        case c: TimeColumn => longs(c.values, present, from, until, one)
-        case other => throw new IllegalStateException(s"key ${other.logicalType}")
-      KeySpan(
-        math.min(all.low, next.low),
-        math.max(all.high, next.high),
-        all.varying | next.varying,
-      )
+    spans.foldLeft(KeySpan(Long.MaxValue, Long.MinValue, 0L)) {
+      case (all, (column, from, until)) =>
+        val present =
+          if Validity.livePresent(column.validity, until) then Array.emptyLongArray
+          else column.validity.words
+        val next = column match
+          case c: Int32Column => ints(c.values, present, from, until, one)
+          case c: Int64Column => longs(c.values, present, from, until, one)
+          case c: DateColumn => ints(c.values, present, from, until, one)
+          case c: TimestampColumn => longs(c.values, present, from, until, one)
+          case c: TimeColumn => longs(c.values, present, from, until, one)
+          case other => throw new IllegalStateException(s"key ${other.logicalType}")
+        KeySpan(
+          math.min(all.low, next.low),
+          math.max(all.high, next.high),
+          all.varying | next.varying,
+        )
     }
 
   private inline def scan(present: Array[Long], from: Int, until: Int, one: Long)(
