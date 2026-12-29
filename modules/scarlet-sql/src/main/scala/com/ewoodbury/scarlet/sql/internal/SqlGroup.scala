@@ -451,10 +451,7 @@ private[sql] object SqlGroup:
         case SqlConvert.Aggregate.Of(_, _) => acc
     }
 
-  /**
-   * The low-half column of a long average. [[sourceOf]] binds it right after the high half, which
-   * is the average's source.
-   */
+  /** Low half of a long average. [[sourceOf]] binds it right after the high half, its source. */
   private def lowOf(bound: Bound): Option[(Int, Int)] =
     if bound.integral.contains(Integral.Split) then bound.source.map(high => high -> (high + 1))
     else None
