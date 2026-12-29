@@ -102,6 +102,28 @@ private[execution] object ColumnGroup:
       WideGroupSpill.retainedBytes(rows.iterator.map(_.length).sum, fields.size)
     query.memory.withReservation(estimate)(finish(rows))
 
+  /** Rows of a part whose group table fits the cache that a core has for itself, roughly. */
+  private val CachedRows = 16384L
+
+  /** The most parts of one split. With more, writing them misses the cache instead. */
+  private val MostParts = 128
+
+  private val finerRuns = new java.util.concurrent.atomic.AtomicInteger(0)
+
+  private[execution] def finerRunsForTest: Int = finerRuns.get()
+
+  /**
+   * How many times finer than `width` to split `rows`. The tables of all workers together are far
+   * larger than the cache they share when nearly every row is a group. Text is split as before,
+   * because each part makes a dictionary of its own.
+   */
+  private def finerBy(rows: Long, fields: Vector[ColumnField], width: Int): Int =
+    val wanted = math.min(rows / (CachedRows * width), (MostParts / width).toLong)
+    if wanted < 2L || fields.exists(_.kind == ColumnKind.Utf8) then 1
+    else
+      val _ = finerRuns.incrementAndGet()
+      java.lang.Long.highestOneBit(wanted).toInt
+
   /**
    * Splits `batches` on `keys` and finishes each part. The rows stay reserved while they are split
    * and the parts while they are finished. `finish` reserves what it adds.
@@ -117,13 +139,20 @@ private[execution] object ColumnGroup:
     val width = math.max(query.conf.defaultPartitions, 1)
     val par = math.max(query.conf.threadPoolSize, 1)
     query.memory.holding(batches.iterator) {
-      val split = splitByKeys(batches, fields, keys, width, par)
+      val finer = finerBy(batches.iterator.map(_.length.toLong).sum, fields, width)
+      val split = splitByKeys(batches, fields, keys, width, par, finer = finer)
       query.memory.holding(split.iterator) {
-        query.mapMorsels((0 until width).toVector, par) { (_, index) =>
+        val done = query.mapMorsels((0 until width * finer).toVector, par) { (_, index) =>
           val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
           val (outFields, batch) = finish(Seq(bucket))
-          Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
+          WideColumnExchange.ColumnSlice(outFields, batch)
         }
+        // A part of the finer split holds rows of the partition that its number falls on.
+        if finer == 1 then done.map(slice => Partition(Seq(slice)))
+        else
+          Vector.tabulate(width) { at =>
+            Partition(done.zipWithIndex.collect { case (slice, i) if i % width == at => slice })
+          }
       }
     }
 
@@ -218,7 +247,8 @@ private[execution] object ColumnGroup:
   /**
    * Rows split on the first key with its typed kernel. Several keys whose first one is too skewed
    * to fill the buckets split on a hash of all of them instead. `judged` holds the rows and their
-   * keys to judge that by, when `batches` are not those rows.
+   * keys to judge that by, when `batches` are not those rows. There are `finer` parts for each of
+   * the `width` buckets: bucket `i` is the parts whose number modulo `width` is `i`.
    */
   private def splitByKeys(
       batches: Vector[ColumnBatch],
@@ -227,6 +257,7 @@ private[execution] object ColumnGroup:
       width: Int,
       par: Int,
       judged: Option[(Vector[ColumnBatch], Vector[Int])] = None,
+      finer: Int = 1,
   ): Vector[ColumnBatch] =
     val kinds = keys.flatMap(at => fields.lift(at).map(_.kind))
     val first = keys.headOption.getOrElse(
@@ -239,8 +270,8 @@ private[execution] object ColumnGroup:
     if keys.size > 1 && hashable && !spread then
       // A GROUP BY split carries null first-key rows to partition 0 so the null group
       // reaches a fold; the groupByKey-family callers keep the dropping default.
-      HashExchange.partitionAllKeys(batches, keys, width, par, carryNullKeys = true)
-    else splitByKey(batches, fields, first, width, par, carryNullKeys = true)
+      HashExchange.partitionAllKeys(batches, keys, width * finer, par, carryNullKeys = true)
+    else splitByKey(batches, fields, first, width * finer, par, carryNullKeys = true)
 
   /** One slot per bucket, filling a missing split with `empty`. */
   private[execution] def padded(
