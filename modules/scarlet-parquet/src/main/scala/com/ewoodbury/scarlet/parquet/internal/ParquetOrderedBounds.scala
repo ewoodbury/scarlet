@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.parquet.internal
 
 import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
