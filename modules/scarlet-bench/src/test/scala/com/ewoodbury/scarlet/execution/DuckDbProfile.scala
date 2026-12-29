@@ -141,16 +141,39 @@ object DuckDbProfile:
       dir = dir,
     )
 
+  /**
+   * The row count of the hits file that will actually be read, or `settings.hits` when the file is
+   * not on disk yet (it is generated with exactly that many rows).
+   */
+  private def hitsRows(connection: Connection, settings: Settings): Long =
+    val path = ProfileCompare
+      .resolveHitsPath(
+        sys.env.get("PROFILE_HITS_PATH").filter(_.trim.nonEmpty),
+        settings.dir.resolve("click").resolve("hits-" + settings.hits + ".parquet"),
+        Files.exists(_),
+      )
+      .toOption
+      .filter(Files.exists(_))
+    path
+      .flatMap { p =>
+        val quoted = sqlPath(p.toAbsolutePath)
+        scala.util
+          .Try(scalar(connection, "SELECT count(*) FROM read_parquet('" + quoted + "')").toLong)
+          .toOption
+      }
+      .getOrElse(settings.hits.toLong)
+
   private def banner(connection: Connection, settings: Settings): String =
     val version = scalar(connection, "SELECT version()")
     val heap = Runtime.getRuntime.maxMemory / (1024L * 1024L)
+    val hitsNote = s"hits=${hitsRows(connection, settings)}"
     val queryNote = if settings.query.isEmpty then "" else s" query=${settings.query}"
     val jfrNote = if settings.jfrDir.isEmpty then "" else s" jfr=${settings.jfrDir}"
     val gcOpts = java.lang.management.ManagementFactory.getRuntimeMXBean.getInputArguments.asScala
       .filter(arg => arg.startsWith("-Xmx") || arg.startsWith("-Xms") || arg.contains("GC"))
       .mkString(",")
     s"PROFILE threads=${settings.threads} warmup=${settings.warmup} rounds=${settings.rounds} " +
-      s"hits=${settings.hits} sf=${settings.scale} part=${settings.part}$queryNote$jfrNote " +
+      s"$hitsNote sf=${settings.scale} part=${settings.part}$queryNote$jfrNote " +
       s"duckdb=$version jdk=${System.getProperty("java.version")} " +
       s"os=${System.getProperty("os.name")} ${System.getProperty("os.arch")} heapMiB=$heap " +
       s"gcOpts=$gcOpts ${PeakRss.bannerNote()} " +
