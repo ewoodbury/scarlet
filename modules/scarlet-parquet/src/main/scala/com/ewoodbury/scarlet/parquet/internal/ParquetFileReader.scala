@@ -267,13 +267,22 @@ private[parquet] final class ParquetFileReader(
           )
           remaining -= header.numValues
         case ParquetFormat.DataPageV2 =>
-          throw new IllegalArgumentException(s"$where: v2 data pages are not supported")
+          readDataPage(
+            where,
+            leaf,
+            buffer,
+            ParquetV2Pages.read(where, leaf, chunk.codec, pageStart, header, readBytes),
+            header,
+            dictionary,
+          )
+          remaining -= header.numValues
         case ParquetFormat.IndexPage =>
           throw new IllegalArgumentException(
             s"$where: an index page appears before the data pages",
           )
         case other =>
           throw new IllegalArgumentException(s"$where: page type $other is not supported")
+      // A v2 header's compressed_size already covers the level bytes.
       offset = offset + header.headerBytes + header.compressedSize
 
     if buffer.rows - before != chunk.numValues.toInt then
@@ -304,8 +313,8 @@ private[parquet] final class ParquetFileReader(
       if keep.lift(index).contains(true) then
         val limit = location.offset + location.compressedSize
         val header = readHeader(location.offset, limit, where)
-        if header.pageType != ParquetFormat.DataPage then
-          throw new IllegalArgumentException(s"$where: a page index entry is not a data page")
+        if header.pageType != ParquetFormat.DataPage && header.pageType != ParquetFormat.DataPageV2
+        then throw new IllegalArgumentException(s"$where: a page index entry is not a data page")
         if header.headerBytes + header.compressedSize > location.compressedSize then
           throw new IllegalArgumentException(
             s"$where: a page is larger than its offset index entry",
@@ -320,14 +329,11 @@ private[parquet] final class ParquetFileReader(
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
         val pageStart = location.offset + header.headerBytes
-        readDataPage(
-          where,
-          leaf,
-          buffer,
-          readPage(chunk.codec, pageStart, header, where),
-          header,
-          dictionary,
-        )
+        val page =
+          if header.pageType == ParquetFormat.DataPageV2 then
+            ParquetV2Pages.read(where, leaf, chunk.codec, pageStart, header, readBytes)
+          else readPage(chunk.codec, pageStart, header, where)
+        readDataPage(where, leaf, buffer, page, header, dictionary)
         expected += header.numValues
     }
     if buffer.rows - before != expected then
@@ -673,16 +679,20 @@ private[parquet] final class ParquetFileReader(
       header.pageType match
         case ParquetFormat.DictionaryPage =>
           dictionary = loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
-        case ParquetFormat.DataPage =>
+        case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
           val end = base + header.numValues
           val from = next
           while next < count && rows(next) < end do next += 1
           if next > from then
-            val page = readPage(chunk.codec, start, header, where)
+            val page =
+              if header.pageType == ParquetFormat.DataPageV2 then
+                ParquetV2Pages.read(where, leaf, chunk.codec, start, header, readBytes)
+              else readPage(chunk.codec, start, header, where)
             pickPage(where, leaf, buffer, page, header, dictionary, rows, from, next, base)
           base = end
         case other =>
           throw new IllegalArgumentException(s"$where: page type $other is not supported")
+      // A v2 header's compressed_size already covers the level bytes.
       offset = start + header.compressedSize
     if buffer.rows != count then
       throw new IllegalArgumentException(s"$where: selected ${buffer.rows} of $count rows")
