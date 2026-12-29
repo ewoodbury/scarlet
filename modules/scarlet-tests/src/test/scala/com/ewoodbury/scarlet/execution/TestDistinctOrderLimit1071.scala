@@ -13,11 +13,10 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row
  * path, and the DuckDB oracle.
  *
- * Four shapes are refused by name (`ORDER BY is not supported`, from the reserved `SqlOrder` /
- * `SqlFinish`): `NULLS FIRST` and ordering a DISTINCT by a non-selected column. One shape is
- * pinned pending: `ORDER BY length(region)` ties on every value, so DuckDB and Scarlet return
- * different valid orders. DuckDB expected rows for all five are recorded in the assignment's
- * `## Results`.
+ * Two shapes are refused by name (`ORDER BY is not supported`, from the reserved `SqlOrder` /
+ * `SqlFinish`): `NULLS FIRST` and ordering a DISTINCT by a non-selected column. Orders that would
+ * tie (for example `ORDER BY amt` or `ORDER BY amt + 1` alone) carry tie-breaking keys so the
+ * expected answer is unique.
  */
 final class TestDistinctOrderLimit1071 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -102,7 +101,7 @@ final class TestDistinctOrderLimit1071 extends AnyFlatSpec with SqlBatch with Sq
     agree("select distinct region from t order by region limit 2 offset 1")
     agree("select distinct region from t order by region limit 0")
     agree("select distinct amt from t order by amt limit 2 offset 100")
-    agree("select distinct region, amt from t order by amt limit 2")
+    agree("select distinct region, amt from t order by amt, region limit 2")
   }
 
   "DISTINCT with a filter" should "deduplicate the surviving rows" in {
@@ -110,7 +109,7 @@ final class TestDistinctOrderLimit1071 extends AnyFlatSpec with SqlBatch with Sq
   }
 
   "DISTINCT with an expression" should "order by the expression" in {
-    agree("select distinct region, amt from t order by amt + 1")
+    agree("select distinct region, amt from t order by amt + 1, region, amt")
     agree("select distinct region from t order by upper(region)")
     agree("select distinct region from t order by length(region), region")
   }
