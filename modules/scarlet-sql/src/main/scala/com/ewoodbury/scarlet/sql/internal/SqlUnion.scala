@@ -44,12 +44,28 @@ private[sql] object SqlUnion:
     if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
     if !ops.forall(setOp) then SqlConvert.unsupported(set)
     val rows = selects.map(select => arm(select, bound, set, explainOnly))
+    // INTERSECT binds tighter than UNION and EXCEPT: fold each run of consecutive intersects
+    // into one term first, then fold the terms with UNION/EXCEPT left to right.
     val combined = rows match
       case first +: rest =>
-        ops.zip(rest).foldLeft(first) { (left, pair) =>
-          val (op, right) = pair
-          combine(left, right, op, set)
-        }
+        val (terms, separators) = ops
+          .zip(rest)
+          .foldLeft(
+            (Vector(first), Vector.empty[net.sf.jsqlparser.statement.select.SetOperation]),
+          ) { case ((current, seps), (op, right)) =>
+            if op.isInstanceOf[IntersectOp] then
+              current.lastOption match
+                case None => SqlConvert.unsupported(set)
+                case Some(last) => (current.dropRight(1) :+ combine(last, right, op, set), seps)
+            else (current :+ right, seps :+ op)
+          }
+        terms.headOption match
+          case None => SqlConvert.unsupported(set)
+          case Some(first) =>
+            separators.zip(terms.drop(1)).foldLeft(first) { (left, pair) =>
+              val (op, right) = pair
+              combine(left, right, op, set)
+            }
       case _ => SqlConvert.unsupported(set)
     QueryResult.Rows(limit(set, order(set, combined)))
 
@@ -84,13 +100,12 @@ private[sql] object SqlUnion:
     select match
       case plain: PlainSelect => plainRows(plain, tables, explainOnly)
       case body: ParenthesedSelect =>
-        val inner = body.getPlainSelect
-        if inner != null then plainRows(inner, tables, explainOnly)
-        else
-          body.getSelect match
-            case set: SetOperationList => setRows(set, tables, node, explainOnly)
-            case plain: PlainSelect => plainRows(plain, tables, explainOnly)
-            case other => SqlConvert.unsupported(other)
+        // `getPlainSelect` casts the inner select and throws when it is a set operation, so
+        // dispatch on `getSelect` instead.
+        body.getSelect match
+          case plain: PlainSelect => plainRows(plain, tables, explainOnly)
+          case set: SetOperationList => setRows(set, tables, node, explainOnly)
+          case other => SqlConvert.unsupported(other)
       case set: SetOperationList => setRows(set, tables, node, explainOnly)
       case other => SqlConvert.unsupported(other)
 
