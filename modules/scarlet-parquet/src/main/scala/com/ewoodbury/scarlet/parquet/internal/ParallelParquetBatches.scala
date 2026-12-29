@@ -221,13 +221,20 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         decodeOne(reader, group)
         decodeLoop(reader)
 
-  /** Waits until `group` is inside the prefetch window. False when the read is stopping. */
+  /**
+   * Whether nobody will read `group`, which a worker has claimed. A failure in a later group does
+   * not end the wait: the groups before it are still delivered.
+   */
+  private def abandoned(group: Int): Boolean =
+    closedFlag.get() || failure.get().exists((failedAt, _) => group >= failedAt)
+
+  /** Waits until `group` is inside the prefetch window. False when it is [[abandoned]]. */
   private def awaitWindow(group: Int): Boolean =
     lock.lock()
     try
       @tailrec
       def waitInside(): Boolean =
-        if stopping.get() || Thread.currentThread().isInterrupted then false
+        if abandoned(group) || Thread.currentThread().isInterrupted then false
         else if group < nextExpected.get() + window then true
         else
           try changed.await()
