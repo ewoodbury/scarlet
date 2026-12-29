@@ -643,6 +643,19 @@ private[execution] object Executor:
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
     case _ => pieces :+ Piece.Narrow(Vector(step))
 
+  /**
+   * The comparisons that `pieces` start with. They only drop rows, so running them early as well
+   * changes nothing.
+   */
+  private[execution] def leadingFilters(pieces: Vector[Piece]): Vector[Step] =
+    pieces.headOption match
+      case Some(Piece.Narrow(steps)) =>
+        steps.takeWhile {
+          case Step.Filter(_, _) => true
+          case _ => false
+        }
+      case _ => Vector.empty[Step]
+
   /** Runs `pieces` over `parts`, one stage each. */
   @tailrec
   private def runPieces(
@@ -706,25 +719,28 @@ private[execution] object Executor:
         val folded = (input, pieces) match
           case (
                 Tree.Scan(scan),
-                Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: _,
+                Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: after,
               ) =>
             (if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
              else None)
-              .orElse(FusedScanGroup.foldGroupList(scan, steps, keys, measures, query))
+              .orElse(
+                FusedScanGroup
+                  .foldGroupList(scan, steps, keys, measures, leadingFilters(after), query),
+              )
               .map((2, _))
           case (
                 Tree.Scan(scan),
-                Piece.GroupList(keys, measures) +: _,
+                Piece.GroupList(keys, measures) +: after,
               ) =>
             FusedScanGroup
-              .foldGroupList(scan, Vector.empty, keys, measures, query)
+              .foldGroupList(scan, Vector.empty, keys, measures, leadingFilters(after), query)
               .map((1, _))
           case (
                 Tree.Scan(scan),
-                Piece.Narrow(steps) +: Piece.Group(k, m, k2, None, textMin) +: _,
+                Piece.Narrow(steps) +: Piece.Group(k, m, k2, None, textMin) +: after,
               ) =>
             FusedScanGroup
-              .foldClassicGroup(scan, steps, k, m, k2, textMin, query)
+              .foldClassicGroup(scan, steps, k, m, k2, textMin, leadingFilters(after), query)
               .orElse(
                 if k2.isEmpty && textMin.isEmpty then
                   RunColumns.foldGroup(scan, steps, k, m, query)
@@ -733,10 +749,19 @@ private[execution] object Executor:
               .map((2, _))
           case (
                 Tree.Scan(scan),
-                Piece.Group(k, m, k2, None, textMin) +: _,
+                Piece.Group(k, m, k2, None, textMin) +: after,
               ) =>
             FusedScanGroup
-              .foldClassicGroup(scan, Vector.empty, k, m, k2, textMin, query)
+              .foldClassicGroup(
+                scan,
+                Vector.empty,
+                k,
+                m,
+                k2,
+                textMin,
+                leadingFilters(after),
+                query,
+              )
               .map((1, _))
           case (
                 Tree.Scan(scan),
@@ -842,7 +867,12 @@ private[execution] object Executor:
           if leftKind.contains(field.kind) &&
             TableScanRun.streamedRows(parts).forall(_ > leftRows * 2L)
           then
-            val built = RuntimeFilter.build(slices.map(_.batch), leftKey, field.kind)
+            val built = RuntimeFilter.build(
+              slices.map(_.batch),
+              leftKey,
+              field.kind,
+              TableScanRun.streamedRows(parts).getOrElse(0L),
+            )
             built.foreach { found =>
               val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
             }
@@ -856,19 +886,24 @@ private[execution] object Executor:
             val buildParts = eval(right, query)
             val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
             val buildFields = slices.headOption.map(_.fields)
+            val scanned = JoinRuntimePushdown.probeScanInfo(left, leftKey)
+            // Rows of a group whose key cannot match are not needed either.
+            val grouped = JoinRuntimePushdown.groupScanInfo(left, leftKey)
+            val probeRows =
+              scanned.orElse(grouped).flatMap((parts, _) => TableScanRun.streamedRows(parts))
             val built = buildFields.flatMap(fields =>
               fields.lift(rightKey).flatMap { field =>
-                RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
+                RuntimeFilter.build(
+                  slices.map(_.batch),
+                  rightKey,
+                  field.kind,
+                  probeRows.getOrElse(0L),
+                )
               },
             )
-            // Rows of a group whose key cannot match are not needed either.
-            val probeScan = JoinRuntimePushdown
-              .probeScanInfo(left, leftKey)
-              .orElse(
-                JoinRuntimePushdown
-                  .groupScanInfo(left, leftKey)
-                  .filter((_, field) => built.exists(_.kind == field.kind)),
-              )
+            val probeScan = scanned.orElse(
+              grouped.filter((_, field) => built.exists(_.kind == field.kind)),
+            )
             probeScan.foreach { (parts, field) =>
               built.foreach { found =>
                 val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)

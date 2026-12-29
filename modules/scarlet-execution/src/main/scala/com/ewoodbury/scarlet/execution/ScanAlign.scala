@@ -4,12 +4,19 @@ import com.ewoodbury.scarlet.columnar.internal.{AbsentColumns, Column, ColumnBat
 import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.{WideColumns, WideInput}
 
-/** Puts the columns a scan reads at their places in `schema`. The others are null in every row. */
+/**
+ * Reads the columns of `schema` that the scan gives, and puts them at their places in it. The
+ * others are null in every row.
+ */
 private[execution] final class ScanAlign(
     schema: Vector[ColumnField],
     scan: TableScanStream.ScanPartitions,
 ):
-  private val names = scan.projection.getOrElse(scan.schema.map(_.name))
+  /** The columns to read, in the scan's order. */
+  val names: Vector[String] =
+    val wanted = schema.map(_.name).toSet
+    scan.projection.getOrElse(scan.schema.map(_.name)).filter(wanted.contains)
+
   private val byName = names.zipWithIndex.toMap
   private val slots = schema.map(field => byName.getOrElse(field.name, -1)).toArray
   private val asRead = slots.sameElements(names.indices)

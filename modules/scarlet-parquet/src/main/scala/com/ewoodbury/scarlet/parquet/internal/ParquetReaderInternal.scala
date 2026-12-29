@@ -146,6 +146,13 @@ object ParquetReaderInternal:
 
   /** The file's leaves must match the declared schema positionally, name and kind alike. */
   def validate(leaves: Vector[LeafSchema], schema: Vector[ColumnField]): Unit =
+    // Every scan of a wide table asks this, and nearly every answer is that they match.
+    if leaves.length != schema.length || !leaves.corresponds(schema)((leaf, field) =>
+        leaf.name == field.name && leaf.kind == field.kind,
+      )
+    then refuse(leaves, schema)
+
+  private def refuse(leaves: Vector[LeafSchema], schema: Vector[ColumnField]): Unit =
     if leaves.length != schema.length then
       throw new IllegalArgumentException(
         s"the file has ${leaves.length} columns, the schema declares ${schema.length}",
