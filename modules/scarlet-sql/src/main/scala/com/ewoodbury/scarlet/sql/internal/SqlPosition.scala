@@ -83,16 +83,31 @@ private[sql] object SqlPosition:
       names: Vector[String],
       first: Int,
   ): (SqlConvert.Frame, Int) =
+    val (placed, ordinal) = oneArgOf(function, frame)
+    val (withPart, part) = bindPartAt(function, placed, ordinal, builder, PartClass.Normal)
+    nameChain(withPart, part, names, first)
+
+  /** The one argument of a function, bound to a fresh column. */
+  private def oneArgOf(
+      function: Function,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
     if function.getNamedParameters != null then SqlConvert.unsupported(function)
     SqlConvert.arguments(function) match
-      case List(only) =>
-        val (placed, ordinal) = SqlExpr.side(only, frame)
-        val kind = SqlConvert.kindAt(placed, ordinal)
-        if dateKind(kind, clock = false) then
-          val (withPart, part) = placed.bind(builder(ordinal))
-          nameChain(withPart, part, names, first)
-        else throw ScarletFailure.unsupported(s"${function.getName} of $kind is not supported")
+      case List(only) => SqlExpr.side(only, frame)
       case _ => SqlConvert.unsupported(function)
+
+  /** A date part over a bound argument, checking the kind the part accepts. */
+  private def bindPartAt(
+      function: Function,
+      placed: SqlConvert.Frame,
+      ordinal: Int,
+      builder: Int => ColumnExpr,
+      partClass: PartClass,
+  ): (SqlConvert.Frame, Int) =
+    val kind = SqlConvert.kindAt(placed, ordinal)
+    if partKind(kind, partClass) then placed.bind(builder(ordinal))
+    else throw ScarletFailure.unsupported(s"${function.getName} of $kind is not supported")
 
   /** `part == index + first` arms from the last name back, ending in a null else arm. */
   private def nameChain(
@@ -160,14 +175,8 @@ private[sql] object SqlPosition:
       builder: Int => ColumnExpr,
       partClass: PartClass,
   ): (SqlConvert.Frame, Int) =
-    if function.getNamedParameters != null then SqlConvert.unsupported(function)
-    SqlConvert.arguments(function) match
-      case List(only) =>
-        val (placed, ordinal) = SqlExpr.side(only, frame)
-        val kind = SqlConvert.kindAt(placed, ordinal)
-        if partKind(kind, partClass) then placed.bind(builder(ordinal))
-        else throw ScarletFailure.unsupported(s"${function.getName} of $kind is not supported")
-      case _ => SqlConvert.unsupported(function)
+    val (placed, ordinal) = oneArgOf(function, frame)
+    bindPartAt(function, placed, ordinal, builder, partClass)
 
   /** `date_part('part', x)`: the part is a literal string naming one of the `dateParts` rows. */
   private def bindDatePartFunction(
@@ -188,12 +197,7 @@ private[sql] object SqlPosition:
               case (names, builder, partClass)
                   if names.exists(n => n.equalsIgnoreCase(partName)) =>
                 val (placed, ordinal) = SqlExpr.side(source, frame)
-                val kind = SqlConvert.kindAt(placed, ordinal)
-                if partKind(kind, partClass) then placed.bind(builder(ordinal))
-                else
-                  throw ScarletFailure.unsupported(
-                    s"${function.getName} of $kind is not supported",
-                  )
+                bindPartAt(function, placed, ordinal, builder, partClass)
             } match
               case Some(bound) => bound
               case None => SqlConvert.unsupported(function)

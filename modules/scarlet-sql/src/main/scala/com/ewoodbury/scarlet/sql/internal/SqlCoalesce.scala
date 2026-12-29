@@ -107,17 +107,23 @@ private[sql] object SqlCoalesce:
     val (condFrame, cond) = bothFrame.bind(ColumnExpr.And(both, eqAt))
     condFrame.bind(ColumnExpr.Case(cond, None, Some(leftCol)))
 
+  /** A string literal binds through `textOf`. Every other argument uses [[SqlExpr.side]]. */
+  private def sideOrText(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      textOf: StringValue => (SqlConvert.Frame, Int),
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue => textOf(value)
+      case other => SqlExpr.side(other, frame)
+
   /** A string literal binds as text. Every other argument uses [[SqlExpr.side]]. */
   private def bindArg(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    SqlConvert.unwrap(expr) match
-      case value: StringValue => SqlCase.bindText(value, frame)
-      case other => SqlExpr.side(other, frame)
+    sideOrText(expr, frame, value => SqlCase.bindText(value, frame))
 
   /** As [[bindArg]], but a string literal stays text even when it looks like a date or time. */
   private def coalesceArg(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    SqlConvert.unwrap(expr) match
-      case value: StringValue => bindTextLiteral(value, frame)
-      case other => SqlExpr.side(other, frame)
+    sideOrText(expr, frame, bindTextLiteral(_, frame))
 
   /** A string literal as text only, even when it looks like a date or time. */
   private def bindTextLiteral(
@@ -143,11 +149,9 @@ private[sql] object SqlCoalesce:
       case (Some(left), Some(right)) =>
         (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
           case (ColumnKind.Int32, ColumnKind.Int64) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Int64))
-            (next, Some(cast), Some(right))
+            castArm(frame, left, right, ColumnKind.Int64, castLeft = true)
           case (ColumnKind.Int64, ColumnKind.Int32) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Int64))
-            (next, Some(left), Some(cast))
+            castArm(frame, left, right, ColumnKind.Int64, castLeft = false)
           case (ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
             widenInt64Decimal(
               frame,
@@ -167,25 +171,34 @@ private[sql] object SqlCoalesce:
               intFirst = false,
             )
           case (ColumnKind.Decimal(_, _), ColumnKind.Float64) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
-            (next, Some(cast), Some(right))
+            castArm(frame, left, right, ColumnKind.Float64, castLeft = true)
           case (ColumnKind.Float64, ColumnKind.Decimal(_, _)) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
-            (next, Some(left), Some(cast))
+            castArm(frame, left, right, ColumnKind.Float64, castLeft = false)
           case (ColumnKind.Int32, ColumnKind.Float64) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
-            (next, Some(cast), Some(right))
+            castArm(frame, left, right, ColumnKind.Float64, castLeft = true)
           case (ColumnKind.Float64, ColumnKind.Int32) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
-            (next, Some(left), Some(cast))
+            castArm(frame, left, right, ColumnKind.Float64, castLeft = false)
           case (ColumnKind.Int64, ColumnKind.Float64) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
-            (next, Some(cast), Some(right))
+            castArm(frame, left, right, ColumnKind.Float64, castLeft = true)
           case (ColumnKind.Float64, ColumnKind.Int64) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
-            (next, Some(left), Some(cast))
+            castArm(frame, left, right, ColumnKind.Float64, castLeft = false)
           case _ => (frame, thenArm, elseArm)
       case _ => (frame, thenArm, elseArm)
+
+  /** Cast one side of a pair to `target`, keeping the other arm as it was. */
+  private def castArm(
+      frame: SqlConvert.Frame,
+      left: Int,
+      right: Int,
+      target: ColumnKind,
+      castLeft: Boolean,
+  ): (SqlConvert.Frame, Option[Int], Option[Int]) =
+    if castLeft then
+      val (next, cast) = frame.bind(ColumnExpr.Cast(left, target))
+      (next, Some(cast), Some(right))
+    else
+      val (next, cast) = frame.bind(ColumnExpr.Cast(right, target))
+      (next, Some(left), Some(cast))
 
   /** An Int64 becomes the maximum-precision decimal at the decimal arm's scale. */
   private def widenInt64Decimal(
