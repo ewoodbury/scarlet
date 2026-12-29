@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1066: three-valued AND, OR, NOT with NULLs. Three-valued logic over comparisons
