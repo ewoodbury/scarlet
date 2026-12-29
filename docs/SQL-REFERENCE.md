@@ -12,6 +12,12 @@ The parser is JSQLParser behind `SqlSubstring.parse` (`SqlConvert.scala:82-86`,
 (`SqlSubstring.scala:40-42`). The converter is a closed set: anything it does not bind throws a classified
 `IllegalArgumentException` naming the node (`SqlConvert.scala:727-728`).
 
+One call takes one statement. A trailing semicolon is accepted, and text after it is
+`more than one statement is not supported` (`SqlParse.scala`). A clause the parser accepts and the
+converter does not read, such as `SELECT INTO` or `FOR UPDATE`, is refused by name, not dropped
+(`SqlClauses.scala`). A parse over the parser's time limit is
+`the statement did not parse within <n> ms`.
+
 ## Entry points
 
 The six materialized-table entry points live in `Sql.scala`
@@ -516,6 +522,9 @@ The named refusals the converter raises deliberately:
 | --- | --- | --- |
 | `requirement failed: sql must not be empty` | an empty statement | `Sql.scala:34-35`, `:64-65`, `:93-94` |
 | `Function is not supported` | `substring(s FOR n)` without `FROM`, at parse time | `SqlSubstring.scala:40-42` |
+| `more than one statement is not supported` | text after the first semicolon | `SqlParse.scala` |
+| `<clause> is not supported` | a clause the parser accepts and the converter does not read | `SqlClauses.scala` |
+| `the statement did not parse within <n> ms` | the parser's time limit | `SqlParse.scala` |
 | `table <name> is not registered` | an unknown `FROM` name | `SqlConvert.scala:725` |
 | `column <name> is not in the table` | an unknown column | `SqlConvert.scala:648`, `:657`; `SqlFrom.scala:411` |
 | `the table has no wide schema` | a table whose plan carries no wide schema | `SqlConvert.scala:672` |

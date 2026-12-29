@@ -26,6 +26,7 @@ private[sql] object SqlRecursive:
   ): Dataset[Row] =
     val name = SqlCte.nameOf(item)
     val set = operation(item)
+    SqlClauses.refuseSetTail(set)
     val selects = Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
     val ops =
       Option(set.getOperations).map(_.asScala.toVector).getOrElse(Vector.empty[SetOperation])

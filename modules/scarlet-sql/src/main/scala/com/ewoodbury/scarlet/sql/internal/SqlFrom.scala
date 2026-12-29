@@ -648,6 +648,7 @@ private[sql] object SqlFrom:
     val ordering = plain.getOrderByElements
     if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    SqlClauses.refuseTail(plain)
     val from = plain.getFromItem
     if from == null then SqlConvert.unsupported(plain)
     val inner = SqlConvert.bind(frame.tables, from)

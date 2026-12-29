@@ -30,6 +30,8 @@ private[sql] object SqlLateral:
   /** The joined rows. The caller has already seen an outer column. */
   def rewrite(outer: SqlConvert.Frame, lateral: LateralSubSelect): Joined =
     val (plain, inner) = body(outer, lateral).getOrElse(SqlCorrelate.refuse())
+    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+    SqlClauses.refuseGroupedTail(plain)
     val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, outer, inner)
     if !SqlCorrelate.sameKind(
         SqlConvert.kindAt(outer, outerKey),

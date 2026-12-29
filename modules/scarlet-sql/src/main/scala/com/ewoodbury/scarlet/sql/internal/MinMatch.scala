@@ -78,7 +78,9 @@ private[sql] object MinMatch:
   private def blocked(plain: PlainSelect): Boolean =
     val ordering = plain.getOrderByElements
     plain.getDistinct != null || plain.getGroupBy != null || plain.getHaving != null ||
-    plain.getLimit != null || (ordering != null && !ordering.isEmpty)
+    plain.getLimit != null || plain.getOffset != null || plain.getFetch != null ||
+    plain.getQualify != null || plain.getWithItemsList != null ||
+    (ordering != null && !ordering.isEmpty)
 
   private def argument(plain: PlainSelect): Option[(Function, Option[Double])] =
     SqlConvert.itemsOf(plain) match
