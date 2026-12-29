@@ -9,10 +9,11 @@ import scala.annotation.tailrec
  * String order, UTF-16 length, and the case and trim maps shared by the wide row path and the wide
  * columnar path.
  *
- * Order is JVM `compareTo`. Length is `String.length`. `slice` is 1-based in those same units. A
- * start past the end is empty. The end is exclusive and clamped to the length. `upper` and `lower`
- * map one Unicode code point at a time. `Character.toUpperCase` leaves `ß` unchanged; the map uses
- * `ẞ` so the result matches DuckDB. Default `trim` drops Unicode space separators
+ * Order is by Unicode code point, so a supplementary character orders after every BMP character,
+ * as DuckDB's UTF-8 order does. Length is `String.length`. `slice` is 1-based in those same units.
+ * A start past the end is empty. The end is exclusive and clamped to the length. `upper` and
+ * `lower` map one Unicode code point at a time. `Character.toUpperCase` leaves `ß` unchanged; the
+ * map uses `ẞ` so the result matches DuckDB. Default `trim` drops Unicode space separators
  * (`Character.isSpaceChar`) from the named ends. A second argument lists the code points to drop
  * instead. An empty list leaves the string. `concat` joins two strings in order. `concatWs` joins
  * present strings with a separator; an empty list is empty. `left` and `right` take a UTF-16 count
@@ -38,7 +39,19 @@ private[scarlet] enum TextTrim:
 
 private[scarlet] object TextRule:
 
-  def compare(left: String, right: String): Int = left.compareTo(right)
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def compare(left: String, right: String): Int =
+    var li = 0
+    var ri = 0
+    while li < left.length && ri < right.length do
+      val lc = Character.codePointAt(left, li)
+      val rc = Character.codePointAt(right, ri)
+      if lc != rc then return lc - rc
+      li += Character.charCount(lc)
+      ri += Character.charCount(rc)
+    if li < left.length then 1
+    else if ri < right.length then -1
+    else 0
 
   def length(text: String): Int = text.length
 
