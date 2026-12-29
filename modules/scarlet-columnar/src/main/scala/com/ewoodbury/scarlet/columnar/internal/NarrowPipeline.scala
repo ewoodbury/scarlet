@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Apart, 
+import com.ewoodbury.scarlet.core.internal.{
   ColumnCompare,
   ColumnExpr,
   ColumnLiteral,
@@ -125,7 +125,7 @@ private[scarlet] object NarrowPipeline:
       var at = 0
       while at < steps.length && rows.length > 0 do
         val plan = planAt(names, rows, at)
-        val next = if plan == null then single(names, rows, steps(at)) else plan.executeApart()
+        val next = if plan == null then single(names, rows, steps(at)) else plan.execute()
         ran(at) = plan != null && (plan eq plans(at))
         at += (if plan == null then 1 else taken(at))
         names = next._1
@@ -1022,17 +1022,6 @@ private[scarlet] object NarrowPipeline:
         total += s.n
         base += rows
       total
-
-    private var result: (Vector[ColumnField], ColumnBatch) = null
-    private val executing: Apart = new Apart:
-      def run(): Unit = result = execute()
-
-    /** [[execute]], compiled [[Apart]] from the caller. */
-    def executeApart(): (Vector[ColumnField], ColumnBatch) =
-      Apart.go(executing)
-      val done = result
-      result = null
-      done
 
     def execute(): (Vector[ColumnField], ColumnBatch) =
       val length = until - from
