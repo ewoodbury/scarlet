@@ -8,6 +8,9 @@ import com.ewoodbury.scarlet.core.internal.*
  * does not parse or does not fit becomes null for that row instead of failing the batch. A float
  * or double to an integer rounds half away from zero on the exact binary value, the way DuckDB
  * does. A decimal to an integer rounds the same way. A null slot stays null.
+ *
+ * Each per-kind loop writes the primitive result and a validity bit directly; a failed parse or
+ * range check leaves the row null. No `Option`, boxing, or closure is used per row.
  */
 private[scarlet] object WideTryCast:
   /**
@@ -25,11 +28,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryIntOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = intAt(column, row, out)
           row += 1
         }
         Int32Column.of(out, Validity.packed(present), length)
@@ -38,11 +37,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryLongOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = longAt(column, row, out)
           row += 1
         }
         Int64Column.of(out, Validity.packed(present), length)
@@ -51,11 +46,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryFloatOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = floatAt(column, row, out)
           row += 1
         }
         Float32Column.of(out, Validity.packed(present), length)
@@ -64,11 +55,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryDoubleOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = doubleAt(column, row, out)
           row += 1
         }
         Float64Column.of(out, Validity.packed(present), length)
@@ -77,11 +64,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryDecimalOf(column, row, precision, scale).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = decimalAt(column, row, precision, scale, out)
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
@@ -89,7 +72,7 @@ private[scarlet] object WideTryCast:
         val values = new Array[String](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then tryTextOf(column, row).foreach(values.update(row, _))
+          if (live(row)) then textAt(column, row, values)
           row += 1
         }
         // Null slots are absent, as in `cast`. DictUtf8Column.fromIterable takes null entries.
@@ -99,11 +82,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryDateOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = dateAt(column, row, out)
           row += 1
         }
         DateColumn.of(out, Validity.packed(present), length)
@@ -112,11 +91,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryTimestampOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = timestampAt(column, row, out)
           row += 1
         }
         TimestampColumn.of(out, Validity.packed(present), length)
@@ -125,11 +100,7 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
-            tryTimeOf(column, row).foreach { value =>
-              present(row) = true
-              out(row) = value
-            }
+          if (live(row)) then present(row) = timeAt(column, row, out)
           row += 1
         }
         TimeColumn.of(out, Validity.packed(present), length)
@@ -146,83 +117,143 @@ private[scarlet] object WideTryCast:
       case _ =>
         throw new IllegalArgumentException(s"cannot cast to $to")
 
-  private def tryIntOf(column: Column, row: Int): Option[Int] =
-    try
-      column match
-        case values: Int32Column => Some(values.values(row))
-        case values: Int64Column =>
-          if (values.values(row) >= Int.MinValue && values.values(row) <= Int.MaxValue) then
-            Some(values.values(row).toInt)
-          else None
-        case values: Float32Column => roundedInt(values.values(row).toDouble)
-        case values: Float64Column => roundedInt(values.values(row))
-        case values: DecimalColumn =>
-          roundedInt(
-            new java.math.BigDecimal(
-              java.math.BigInteger.valueOf(values.values(row)),
-              values.scale,
-            ),
-          )
-        case values: BoolColumn => Some(if values.values(row) != 0 then 1 else 0)
-        case texts: DictUtf8Column => Some(intOf(texts.dictionary(texts.codes(row))))
-        case _ => None
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
-
-  private def tryLongOf(column: Column, row: Int): Option[Long] =
-    try
-      column match
-        case values: Int32Column => Some(values.values(row).toLong)
-        case values: Int64Column => Some(values.values(row))
-        case values: Float32Column => roundedLong(values.values(row).toDouble)
-        case values: Float64Column => roundedLong(values.values(row))
-        case values: DecimalColumn =>
-          roundedLong(
-            new java.math.BigDecimal(
-              java.math.BigInteger.valueOf(values.values(row)),
-              values.scale,
-            ),
-          )
-        case values: BoolColumn => Some(if values.values(row) != 0 then 1L else 0L)
-        case texts: DictUtf8Column => Some(longOf(texts.dictionary(texts.codes(row))))
-        case _ => None
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
-
-  private def tryFloatOf(column: Column, row: Int): Option[Float] =
-    try
-      column match
-        case values: Int32Column => Some(values.values(row).toFloat)
-        case values: Int64Column => Some(values.values(row).toFloat)
-        case values: Float32Column => Some(values.values(row))
-        case values: Float64Column => Some(values.values(row).toFloat)
-        case values: DecimalColumn =>
-          Some(DecimalRules.toDouble(values.values(row), values.scale).toFloat)
-        case texts: DictUtf8Column => Some(floatOf(texts.dictionary(texts.codes(row))))
-        case _ => None
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
-
-  private def tryDoubleOf(column: Column, row: Int): Option[Double] =
-    try
-      column match
-        case values: Int32Column => Some(values.values(row).toDouble)
-        case values: Int64Column => Some(values.values(row).toDouble)
-        case values: Float32Column => Some(values.values(row).toDouble)
-        case values: Float64Column => Some(values.values(row))
-        case values: DecimalColumn => Some(DecimalRules.toDouble(values.values(row), values.scale))
-        case texts: DictUtf8Column => Some(doubleOf(texts.dictionary(texts.codes(row))))
-        case _ => None
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
-
-  private def tryDecimalOf(column: Column, row: Int, precision: Int, scale: Int): Option[Long] =
+  private def intAt(column: Column, row: Int, out: Array[Int]): Boolean =
     try
       column match
         case values: Int32Column =>
-          Some(DecimalRules.fromLong(values.values(row).toLong, precision, scale))
+          out(row) = values.values(row)
+          true
         case values: Int64Column =>
-          Some(DecimalRules.fromLong(values.values(row), precision, scale))
-        case values: Float32Column => scaledDouble(values.values(row).toDouble, precision, scale)
-        case values: Float64Column => scaledDouble(values.values(row), precision, scale)
+          if (values.values(row) >= Int.MinValue && values.values(row) <= Int.MaxValue) then
+            out(row) = values.values(row).toInt
+            true
+          else false
+        case values: Float32Column =>
+          out(row) = roundedInt(values.values(row).toDouble)
+          true
+        case values: Float64Column =>
+          out(row) = roundedInt(values.values(row))
+          true
         case values: DecimalColumn =>
-          scaled(
+          out(row) = roundedInt(
+            new java.math.BigDecimal(
+              java.math.BigInteger.valueOf(values.values(row)),
+              values.scale,
+            ),
+          )
+          true
+        case values: BoolColumn =>
+          out(row) = if values.values(row) != 0 then 1 else 0
+          true
+        case texts: DictUtf8Column =>
+          out(row) = intOf(texts.dictionary(texts.codes(row)))
+          true
+        case _ => false
+    catch case _: IllegalArgumentException | _: ArithmeticException => false
+
+  private def longAt(column: Column, row: Int, out: Array[Long]): Boolean =
+    try
+      column match
+        case values: Int32Column =>
+          out(row) = values.values(row).toLong
+          true
+        case values: Int64Column =>
+          out(row) = values.values(row)
+          true
+        case values: Float32Column =>
+          out(row) = roundedLong(values.values(row).toDouble)
+          true
+        case values: Float64Column =>
+          out(row) = roundedLong(values.values(row))
+          true
+        case values: DecimalColumn =>
+          out(row) = roundedLong(
+            new java.math.BigDecimal(
+              java.math.BigInteger.valueOf(values.values(row)),
+              values.scale,
+            ),
+          )
+          true
+        case values: BoolColumn =>
+          out(row) = if values.values(row) != 0 then 1L else 0L
+          true
+        case texts: DictUtf8Column =>
+          out(row) = longOf(texts.dictionary(texts.codes(row)))
+          true
+        case _ => false
+    catch case _: IllegalArgumentException | _: ArithmeticException => false
+
+  private def floatAt(column: Column, row: Int, out: Array[Float]): Boolean =
+    try
+      column match
+        case values: Int32Column =>
+          out(row) = values.values(row).toFloat
+          true
+        case values: Int64Column =>
+          out(row) = values.values(row).toFloat
+          true
+        case values: Float32Column =>
+          out(row) = values.values(row)
+          true
+        case values: Float64Column =>
+          out(row) = values.values(row).toFloat
+          true
+        case values: DecimalColumn =>
+          out(row) = DecimalRules.toDouble(values.values(row), values.scale).toFloat
+          true
+        case texts: DictUtf8Column =>
+          out(row) = floatOf(texts.dictionary(texts.codes(row)))
+          true
+        case _ => false
+    catch case _: IllegalArgumentException | _: ArithmeticException => false
+
+  private def doubleAt(column: Column, row: Int, out: Array[Double]): Boolean =
+    try
+      column match
+        case values: Int32Column =>
+          out(row) = values.values(row).toDouble
+          true
+        case values: Float32Column =>
+          out(row) = values.values(row).toDouble
+          true
+        case values: Int64Column =>
+          out(row) = values.values(row).toDouble
+          true
+        case values: Float64Column =>
+          out(row) = values.values(row)
+          true
+        case values: DecimalColumn =>
+          out(row) = DecimalRules.toDouble(values.values(row), values.scale)
+          true
+        case texts: DictUtf8Column =>
+          out(row) = doubleOf(texts.dictionary(texts.codes(row)))
+          true
+        case _ => false
+    catch case _: IllegalArgumentException | _: ArithmeticException => false
+
+  private def decimalAt(
+      column: Column,
+      row: Int,
+      precision: Int,
+      scale: Int,
+      out: Array[Long],
+  ): Boolean =
+    try
+      column match
+        case values: Int32Column =>
+          out(row) = DecimalRules.fromLong(values.values(row).toLong, precision, scale)
+          true
+        case values: Int64Column =>
+          out(row) = DecimalRules.fromLong(values.values(row), precision, scale)
+          true
+        case values: Float32Column =>
+          out(row) = scaledDouble(values.values(row).toDouble, precision, scale)
+          true
+        case values: Float64Column =>
+          out(row) = scaledDouble(values.values(row), precision, scale)
+          true
+        case values: DecimalColumn =>
+          out(row) = scaled(
             new java.math.BigDecimal(
               java.math.BigInteger.valueOf(values.values(row)),
               values.scale,
@@ -230,76 +261,100 @@ private[scarlet] object WideTryCast:
             precision,
             scale,
           )
+          true
         case texts: DictUtf8Column =>
           val body = trimmed(texts.dictionary(texts.codes(row)))
-          WideNumberText.decimalOf(body).flatMap(value => scaled(value, precision, scale))
-        case _ => None
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
+          WideNumberText.decimalOf(body) match
+            case Some(value) =>
+              out(row) = scaled(value, precision, scale)
+              true
+            case None => false
+        case _ => false
+    catch case _: IllegalArgumentException | _: ArithmeticException => false
 
-  private def tryTextOf(column: Column, row: Int): Option[String] =
-    try Some(textOf(column, row))
-    catch case _: IllegalArgumentException => None
+  private def textAt(column: Column, row: Int, out: Array[String]): Unit =
+    try out(row) = textOf(column, row)
+    catch case _: IllegalArgumentException => ()
 
-  private def tryDateOf(column: Column, row: Int): Option[Int] =
+  private def dateAt(column: Column, row: Int, out: Array[Int]): Boolean =
     column match
-      case values: DateColumn => Some(values.values(row))
-      case values: TimestampColumn => Some(DateRule.floorDay(values.values(row)))
-      case texts: DictUtf8Column => DateRule.parseDay(texts.dictionary(texts.codes(row)))
-      case _ => None
+      case values: DateColumn =>
+        out(row) = values.values(row)
+        true
+      case values: TimestampColumn =>
+        out(row) = DateRule.floorDay(values.values(row))
+        true
+      case texts: DictUtf8Column =>
+        DateRule.parseDay(texts.dictionary(texts.codes(row))) match
+          case Some(days) =>
+            out(row) = days
+            true
+          case None => false
+      case _ => false
 
-  private def tryTimestampOf(column: Column, row: Int): Option[Long] =
+  private def timestampAt(column: Column, row: Int, out: Array[Long]): Boolean =
     column match
-      case values: TimestampColumn => Some(values.values(row))
+      case values: TimestampColumn =>
+        out(row) = values.values(row)
+        true
       case values: DateColumn =>
         val days = values.values(row).toLong
-        if (days >= MinSafeDays && days <= MaxSafeDays) then Some(days * MicrosPerDay) else None
+        if (days >= MinSafeDays && days <= MaxSafeDays) then
+          out(row) = days * MicrosPerDay
+          true
+        else false
       case texts: DictUtf8Column =>
         val text = texts.dictionary(texts.codes(row))
-        DateRule
-          .parseMicros(text)
-          .orElse(DateRule.parseDay(text).map(_.toLong * MicrosPerDay))
-      case _ => None
+        DateRule.parseMicros(text) match
+          case Some(micros) =>
+            out(row) = micros
+            true
+          case None =>
+            DateRule.parseDay(text) match
+              case Some(days) =>
+                out(row) = days.toLong * MicrosPerDay
+                true
+              case None => false
+      case _ => false
 
-  private def tryTimeOf(column: Column, row: Int): Option[Long] =
+  private def timeAt(column: Column, row: Int, out: Array[Long]): Boolean =
     column match
-      case values: TimeColumn => Some(values.values(row))
-      case texts: DictUtf8Column => DateRule.parseTime(texts.dictionary(texts.codes(row)))
-      case _ => None
+      case values: TimeColumn =>
+        out(row) = values.values(row)
+        true
+      case texts: DictUtf8Column =>
+        DateRule.parseTime(texts.dictionary(texts.codes(row))) match
+          case Some(micros) =>
+            out(row) = micros
+            true
+          case None => false
+      case _ => false
 
-  private def roundedInt(value: Double): Option[Int] =
-    try
-      Some(
-        new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact(),
-      )
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
+  private def roundedInt(value: Double): Int =
+    new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
 
-  private def roundedInt(value: java.math.BigDecimal): Option[Int] =
-    try Some(value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact())
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
+  private def roundedInt(value: java.math.BigDecimal): Int =
+    value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
 
-  private def roundedLong(value: Double): Option[Long] =
-    try
-      Some(
-        new java.math.BigDecimal(value)
-          .setScale(0, java.math.RoundingMode.HALF_UP)
-          .longValueExact(),
-      )
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
+  private def roundedLong(value: Double): Long =
+    new java.math.BigDecimal(value)
+      .setScale(0, java.math.RoundingMode.HALF_UP)
+      .longValueExact()
 
-  private def roundedLong(value: java.math.BigDecimal): Option[Long] =
-    try Some(value.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact())
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
+  private def roundedLong(value: java.math.BigDecimal): Long =
+    value.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
 
-  private def scaledDouble(value: Double, precision: Int, scale: Int): Option[Long] =
-    if (java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value)) then None
+  private def scaledDouble(value: Double, precision: Int, scale: Int): Long =
+    if (java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value)) then
+      throw new IllegalArgumentException(s"$value does not fit in a DECIMAL($precision, $scale)")
     else scaled(new java.math.BigDecimal(value), precision, scale)
 
-  private def scaled(exact: java.math.BigDecimal, precision: Int, scale: Int): Option[Long] =
-    try
-      val unscaled =
-        exact.setScale(scale, java.math.RoundingMode.HALF_UP).unscaledValue.longValueExact()
-      if (DecimalRules.fits(unscaled, precision)) then Some(unscaled) else None
-    catch case _: IllegalArgumentException | _: ArithmeticException => None
+  private def scaled(exact: java.math.BigDecimal, precision: Int, scale: Int): Long =
+    val unscaled =
+      exact.setScale(scale, java.math.RoundingMode.HALF_UP).unscaledValue.longValueExact()
+    if (DecimalRules.fits(unscaled, precision)) then unscaled
+    else
+      throw new IllegalArgumentException(s"$exact does not fit in a DECIMAL($precision, $scale)")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def presence(column: Column, length: Int): Array[Boolean] =
