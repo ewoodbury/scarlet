@@ -2,14 +2,8 @@ package com.ewoodbury.scarlet.sql.internal
 
 import scala.jdk.CollectionConverters.*
 
+import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo
-import net.sf.jsqlparser.expression.{
-  CaseExpression,
-  Expression,
-  JdbcParameter,
-  NullValue,
-  StringValue,
-}
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, DecimalRules}
@@ -76,6 +70,15 @@ private[sql] object SqlCase:
             val (withFalse, flag) = current.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
             val (withThen, thenArm) = arm(thenExpr, withFalse)
             (withThen, acc :+ ((flag, thenArm)))
+          case value: BooleanValue =>
+            // `SqlExpr.side` has no boolean literal and `Compare` refuses bool pairs, so a
+            // `true` WHEN is the switch itself and a `false` WHEN is its negation.
+            val (withSwitch, switchOrdinal) = SqlExpr.side(switch, current)
+            val (withCond, condition) =
+              if value.getValue then (withSwitch, switchOrdinal)
+              else withSwitch.bind(ColumnExpr.Not(switchOrdinal))
+            val (withThen, thenArm) = arm(thenExpr, withCond)
+            (withThen, acc :+ ((condition, thenArm)))
           case _ =>
             val equal = new EqualsTo()
             equal.setLeftExpression(switch)
