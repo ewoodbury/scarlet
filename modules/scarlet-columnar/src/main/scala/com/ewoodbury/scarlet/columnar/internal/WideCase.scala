@@ -223,7 +223,7 @@ private[scarlet] object WideCase:
       val source = picked(choice(row), thenColumn, elseColumn)
       source match
         case Some(column) if column.isValid(row) =>
-          values(row) = column.dictionary(column.codes(row))
+          values(row) = column.texts(column.codes(row))
         case _ => ()
       row += 1
     // Null slots are absent, as in BatchCodec.

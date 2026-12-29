@@ -45,7 +45,7 @@ private[scarlet] object GroupedIntBatch:
  * `groups + 1`, and values are the input cardinality. `offsets(0) == 0`, offsets are monotone, and
  * `offsets(groups)` is `values.length`. Group `i` is `values[offsets(i) until offsets(i + 1))`. An
  * empty bucket is `0` groups, `offsets = Array(0)`, an empty values array, and an empty
- * dictionary. `keys` is fully present. [[rows]] reads `keys.dictionary(keys.codes(group))`.
+ * dictionary. `keys` is fully present. [[rows]] reads `keys.texts(keys.codes(group))`.
  *
  * [[valuesFor]] is the same view as [[GroupedIntBatch.valuesFor]]. A published array is not
  * mutated, and the caller does not recycle it. Holding one group pins the whole values array. The
@@ -60,7 +60,7 @@ private[scarlet] final case class GroupedStringBatch(
 ) extends ArrayGroupedBatch[String, Int]:
   GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
-  def keyAt(group: Int): String = keys.dictionary(keys.codes(group))
+  def keyAt(group: Int): String = keys.texts(keys.codes(group))
 
   def groupValues(group: Int): Iterable[Int] =
     intGroupValues(values, valueBits, offsets, group)

@@ -260,7 +260,7 @@ private[scarlet] object WideGroupPair:
         while (row < batch.length) {
           val valid = column.isValid(row)
           present(row) = valid
-          if (valid) then texts(row) = column.dictionary(column.codes(row))
+          if (valid) then texts(row) = column.texts(column.codes(row))
           row += 1
         }
       case ColumnKind.Int32 | ColumnKind.Date =>

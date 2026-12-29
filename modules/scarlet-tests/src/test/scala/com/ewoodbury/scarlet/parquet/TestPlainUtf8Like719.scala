@@ -155,6 +155,59 @@ class TestPlainUtf8Like719 extends AnyFlatSpec with Matchers with BeforeAndAfter
     }
   }
 
+  it should "match equality on every kind of text" in {
+    val (ids, unique, present) = plainColumns(20001)
+    // Every third text repeats, so a chunk holds both repeated and single texts.
+    val names = Array.tabulate(ids.length)(i =>
+      if i % 3 == 0 then s"caf\u00e9 number ${i % 7}" else unique(i),
+    )
+    withFile(ids, names, present) { path =>
+      assertPlain(path)
+      Vector("", "caf\u00e9 number 3", unique(20000), unique(19999), "absent", "caf").foreach {
+        text =>
+          Vector(TableCompareOp.Eq, TableCompareOp.Ne).foreach { op =>
+            check(path, ids, names, present, TablePredicate.Compare("name", op, Cell.Utf8(text)))
+          }
+      }
+    }
+  }
+
+  it should "read malformed text as its replacement characters" in {
+    val rows = 9000
+    val ids = Array.tabulate(rows)(identity)
+    val present = Array.tabulate(rows)(i => i % 23 != 0)
+    // The first letter of these becomes a byte that no UTF-8 text holds.
+    def broken(row: Int): Boolean = row > 5000 && row % 1000 < 2
+    val names = Array.tabulate(rows)(i => if broken(i) then "#####same" else s"row number $i")
+    withFile(ids, names, present) { path =>
+      assertPlain(path)
+      val bytes = Files.readAllBytes(path)
+      val mark = "#####same".getBytes(StandardCharsets.UTF_8)
+      val found = (0 to bytes.length - mark.length).filter(at =>
+        java.util.Arrays.equals(bytes, at, at + mark.length, mark, 0, mark.length),
+      )
+      // Two different bad bytes read as one and the same text.
+      found.zipWithIndex.foreach((at, turn) =>
+        bytes(at) = (if turn % 2 == 0 then 0xff else 0xfe).toByte,
+      )
+      found.size should be >= 6
+      val _ = Files.write(path, bytes)
+      val shown = Array.tabulate(rows)(i => if broken(i) then "\ufffd####same" else names(i))
+      val any = TablePredicate.Compare("id", TableCompareOp.Ge, Cell.Int32(0))
+      scan(path, any) shouldBe Vector.tabulate(rows)(i =>
+        Vector(Cell.Int32(i), if present(i) then Cell.Utf8(shown(i)) else Cell.Null),
+      )
+      check(path, ids, shown, present, like("%same"))
+      check(
+        path,
+        ids,
+        shown,
+        present,
+        TablePredicate.Compare("name", TableCompareOp.Ne, Cell.Utf8("row number 1")),
+      )
+    }
+  }
+
   it should "match a Snappy PLAIN page" in {
     val (ids, names, present) = plainColumns(5000)
     withFile(ids, names, present, ParquetCompression.Snappy) { path =>
@@ -271,6 +324,7 @@ class TestPlainUtf8Like719 extends AnyFlatSpec with Matchers with BeforeAndAfter
     case TablePredicate.Compare("id", TableCompareOp.Ge, Cell.Int32(bound)) => id >= bound
     case TablePredicate.Compare("id", TableCompareOp.Eq, Cell.Int32(bound)) => id == bound
     case TablePredicate.Compare("name", TableCompareOp.Eq, Cell.Utf8(lit)) => name == lit
+    case TablePredicate.Compare("name", TableCompareOp.Ne, Cell.Utf8(lit)) => name != lit
     case TablePredicate.Compare("name", TableCompareOp.Like, Cell.Utf8(lit)) =>
       LikeMatch.matches(name, lit)
     case TablePredicate.Compare("name", TableCompareOp.Unlike, Cell.Utf8(lit)) =>

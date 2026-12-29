@@ -449,7 +449,7 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
     Seq.tabulate(rows) { row =>
-      if (column.isValid(row)) then column.dictionary(column.codes(row))
+      if (column.isValid(row)) then column.texts(column.codes(row))
       else stringElement(None)
     }
 
@@ -650,7 +650,7 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
       val sums = ColumnHash.int64At(batch, 2)
       ColumnMetrics.decoded(live)
       Seq.tabulate(live) { row =>
-        (keys.dictionary(keys.codes(row)), counts.values(row).toInt, sums.values(row))
+        (keys.texts(keys.codes(row)), counts.values(row).toInt, sums.values(row))
       }
 
   /**
@@ -845,7 +845,7 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
         ColumnMetrics.decoded(rows)
         Seq.tabulate(rows) { row =>
           erasedStringJoin(
-            keys.dictionary(keys.codes(row)),
+            keys.texts(keys.codes(row)),
             intRef(left, row),
             intRef(right, row),
           )

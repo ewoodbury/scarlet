@@ -69,4 +69,4 @@ private[scarlet] object StringOuterDecode:
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   private def presentString(column: DictUtf8Column, row: Int): Any =
-    if (column.isValid(row)) then column.dictionary(column.codes(row)) else null
+    if (column.isValid(row)) then column.texts(column.codes(row)) else null

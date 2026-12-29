@@ -241,7 +241,7 @@ private[execution] object CountSumByGroup:
     val rows = emitted.length
     val emittedKeys = ColumnHash.int32At(emitted, 0)
     stringCountSums(
-      DictUtf8Column.of(dict.dictionary, emittedKeys.values, Validity.allValid(rows), rows),
+      DictUtf8Column.of(dict.texts, emittedKeys.values, Validity.allValid(rows), rows),
       columnAt(emitted, 1),
       columnAt(emitted, 2),
       rows,
@@ -266,7 +266,7 @@ private[execution] object CountSumByGroup:
     val rows = counts.length
     val mergedKeys = ColumnHash.int32At(counts, 0)
     stringCountSums(
-      DictUtf8Column.of(dict.dictionary, mergedKeys.values, Validity.allValid(rows), rows),
+      DictUtf8Column.of(dict.texts, mergedKeys.values, Validity.allValid(rows), rows),
       columnAt(counts, 1),
       columnAt(sums, 1),
       rows,

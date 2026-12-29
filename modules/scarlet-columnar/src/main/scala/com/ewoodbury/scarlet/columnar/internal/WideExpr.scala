@@ -778,7 +778,7 @@ private[scarlet] object WideExpr:
     case values: DateColumn => values.values(row)
     case values: TimestampColumn => DateRule.floorDay(values.values(row))
     case texts: DictUtf8Column =>
-      val text = texts.dictionary(texts.codes(row))
+      val text = texts.texts(texts.codes(row))
       DateRule
         .parseDay(text)
         .getOrElse(
@@ -810,7 +810,7 @@ private[scarlet] object WideExpr:
         throw new IllegalArgumentException(s"the day $days is outside the TIMESTAMP range")
       days * MicrosPerDay
     case texts: DictUtf8Column =>
-      val text = texts.dictionary(texts.codes(row))
+      val text = texts.texts(texts.codes(row))
       DateRule
         .parseMicros(text)
         .getOrElse(
@@ -840,7 +840,7 @@ private[scarlet] object WideExpr:
   private def timeOf(column: Column, row: Int): Long = column match
     case values: TimeColumn => values.values(row)
     case texts: DictUtf8Column =>
-      val text = texts.dictionary(texts.codes(row))
+      val text = texts.texts(texts.codes(row))
       DateRule
         .parseTime(text)
         .getOrElse(
@@ -864,7 +864,7 @@ private[scarlet] object WideExpr:
     case values: BoolColumn => (values.values(row) != 0).toString
     case values: Float32Column => FloatText.float(values.values(row))
     case values: Float64Column => FloatText.double(values.values(row))
-    case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
+    case texts: DictUtf8Column => texts.texts(texts.codes(row))
     case values: DateColumn =>
       val days = values.values(row)
       DateRule
@@ -920,7 +920,7 @@ private[scarlet] object WideExpr:
     case values: Int64Column => values.values(row).toFloat
     case values: Float32Column => values.values(row)
     case values: Float64Column => values.values(row).toFloat
-    case texts: DictUtf8Column => floatOf(texts.dictionary(texts.codes(row)))
+    case texts: DictUtf8Column => floatOf(texts.texts(texts.codes(row)))
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to float")
 
   private def castDouble(column: Column, row: Int): Double = column match
@@ -928,7 +928,7 @@ private[scarlet] object WideExpr:
     case values: Int64Column => values.values(row).toDouble
     case values: Float32Column => values.values(row).toDouble
     case values: Float64Column => values.values(row)
-    case texts: DictUtf8Column => doubleOf(texts.dictionary(texts.codes(row)))
+    case texts: DictUtf8Column => doubleOf(texts.texts(texts.codes(row)))
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to double")
 
   /**
@@ -971,7 +971,7 @@ private[scarlet] object WideExpr:
     Int64Column.of(out, Validity.packed(live), length)
 
   private def textAt(column: Column, row: Int): String = column match
-    case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
+    case texts: DictUtf8Column => texts.texts(texts.codes(row))
     case other =>
       throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
 
