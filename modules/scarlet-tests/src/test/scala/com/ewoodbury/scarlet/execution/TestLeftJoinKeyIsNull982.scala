@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 
 /**
  * LEFT JOIN anti-join idioms against the DuckDB oracle through [[SqlQueryCheck.agreePaths]]
@@ -15,6 +15,24 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * keys are included.
  */
 class TestLeftJoinKeyIsNull982 extends AnyFlatSpec with SqlQueryCheck:
+
+  "the shared path checks" should "restore EngineConfig after a query and after a refusal" in {
+    val before = EngineConfig.get
+    val _ = agreePaths(
+      "select a.k, a.v from a left join b on a.k = b.k where b.p is null order by a.k, a.v",
+      List(
+        Vector(Cell.Int32(2), Cell.Int32(20)),
+        Vector(Cell.Int32(3), Cell.Int32(40)),
+        Vector(Cell.Null, Cell.Int32(30)),
+      ),
+      tables,
+    )
+    EngineConfig.get shouldBe before
+    intercept[org.scalatest.exceptions.TestFailedException] {
+      agreePaths("select a.k from a order by a.k", List.empty, tables)
+    }
+    EngineConfig.get shouldBe before
+  }
 
   "left join" should "answer the anti-join idiom on a non-key right column" in {
     val _ = agreePaths(
