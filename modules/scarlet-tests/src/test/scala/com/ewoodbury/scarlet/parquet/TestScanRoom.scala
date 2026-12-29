@@ -20,7 +20,7 @@ class TestScanRoom extends AnyFlatSpec with Matchers:
   private val meta = FileMeta(
     1L,
     Vector.empty,
-    Vector(RowGroupMeta(1L, Vector(ColumnChunkMeta(6, 1, 1L, 10 * MB, 2 * MB, 4L, None)))),
+    Vector(RowGroupMeta(1L, Vector(ColumnChunkMeta(6, 1, 1L, 10 * MB, 2 * MB, 4L, None, None)))),
   )
 
   private def room(memory: Option[MemoryScope]): ScanRoom =
