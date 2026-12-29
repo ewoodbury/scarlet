@@ -2,11 +2,12 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.{ConcurrentLinkedDeque, ConcurrentLinkedQueue}
 
+import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.{ChunkSpan, Partition, Reservation, WideInput}
+import com.ewoodbury.scarlet.core.{CancellationToken, ColumnField}
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Step, Tree}
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
@@ -75,8 +76,9 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
         val left =
           side(flow, columns, join.leftKey, join.outer, None)((bytes, _) => bytes)
         left match
-          case JoinSide.Held(parts, _) => JoinFilters.intoRight(join, target, parts)
-          case _ => ()
+          case JoinSide.Held(parts, _) => JoinFilters.intoRight(target, parts, join.leftKey)
+          case files: JoinSide.Filed =>
+            withKeys(files, join.leftKey, fields)(JoinFilters.intoRight(target, _, 0))
         val (right, rightFields) = rightSide(join, wantedBy(left))
         (left, right) match
           case (JoinSide.Held(rows, leftRoom), JoinSide.Held(found, rightRoom)) =>
@@ -97,20 +99,54 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
             paired(join, leftFiles, rightFiles, fields, rightFields)
       case None =>
         val (right, rightFields) = rightSide(join, None)
+        val filters = !join.outer && (!SpilledJoin.streams(join.left) ||
+          JoinRuntimePushdown.probeScanInfo(join.left, join.leftKey).isDefined)
         right match
           case JoinSide.Held(found, room) =>
             val filter =
-              if join.outer || SpilledJoin.streams(join.left) &&
-                JoinRuntimePushdown.probeScanInfo(join.left, join.leftKey).isEmpty
-              then identity[Seq[Partition[ColumnSlice]]]
-              else JoinFilters.intoLeft(join, found, query)
+              if !filters then identity[Seq[Partition[ColumnSlice]]]
+              else JoinFilters.intoLeft(join, found, join.rightKey, query)
             probed(join, open(join.left), found, room, filter)
           case files: JoinSide.Filed =>
+            if filters then
+              withKeys(files, join.rightKey, rightFields) { keys =>
+                val _ = JoinFilters.intoLeft(join, keys, 0, query)
+              }
             val flow = open(join.left)
             val wanted = if join.outer then None else wantedBy(right)
             val left =
               written(flow, leftColumns(join, flow.fields.size), join.leftKey, join.outer, wanted)
             paired(join, left, files, flow.fields, rightFields)
+
+  /**
+   * Reads back the join keys of a side in files, so that the scan of the other side can leave out
+   * rows that match none of them. Does nothing when even the keys do not fit in memory.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private def withKeys(side: JoinSide.Filed, key: Int, fields: Vector[ColumnField])(
+      body: Seq[Partition[ColumnSlice]] => Unit,
+  ): Unit =
+    val at = side.columns.indexOf(key)
+    val field = fields.lift(key).toVector
+    val keys = new ArrayBuffer[ColumnSlice]
+    val bytes = new HeldBytes
+    val room = new SpillReservation(query.memory)
+    try
+      // A filter that lacks one key would lose rows, so it is made of all of them or not at all.
+      val all = side.files.flatten.forall { file =>
+        val batches = file.batches()
+        try
+          batches.forall { batch =>
+            CancellationToken.checkCurrent()
+            val own = WideBatch.project(batch, Vector(at))
+            keys += ColumnSlice(field, own)
+            bytes.add(own)
+            room.fits(bytes.total)
+          }
+        finally batches.close()
+      }
+      if all && keys.nonEmpty then body(Seq(Partition(keys.toVector)))
+    finally room.close()
 
   /** The join of `flow` with a right side that is in memory. */
   private def probed(

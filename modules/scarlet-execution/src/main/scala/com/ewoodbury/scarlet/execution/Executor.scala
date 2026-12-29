@@ -857,7 +857,7 @@ private[execution] object Executor:
       JoinFilters.leftFirst(join, query) match
         case Some(target) =>
           val leftParts = eval(left, query)
-          JoinFilters.intoRight(join, target, leftParts)
+          JoinFilters.intoRight(target, leftParts, join.leftKey)
           (leftParts, evalHolding(leftParts, right, query))
         case None =>
           if outer then
@@ -865,7 +865,7 @@ private[execution] object Executor:
             (leftParts, evalHolding(leftParts, right, query))
           else
             val buildParts = eval(right, query)
-            val filter = JoinFilters.intoLeft(join, buildParts, query)
+            val filter = JoinFilters.intoLeft(join, buildParts, join.rightKey, query)
             (filter(evalHolding(buildParts, left, query)), buildParts)
     joined(join, probeParts, buildParts, query)
 

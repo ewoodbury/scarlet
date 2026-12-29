@@ -30,15 +30,18 @@ private[execution] object JoinFilters:
         .groupScanInfo(join.right, join.rightKey)
         .orElse(JoinRuntimePushdown.largeTable(join.right, join.rightKey, join.left))
 
-  /** Pushes the keys of the finished left side into the scan that [[leftFirst]] found. */
+  /**
+   * Pushes the keys of the finished left side, column `key` of `left`, into the scan that
+   * [[leftFirst]] found.
+   */
   def intoRight(
-      join: Tree.Join,
       target: (Seq[Partition[?]], ColumnField),
       left: Seq[Partition[ColumnSlice]],
+      key: Int,
   ): Unit =
     val (parts, field) = target
     val slices = left.iterator.flatMap(_.data.iterator).toVector
-    val leftKind = slices.headOption.flatMap(_.fields.lift(join.leftKey)).map(_.kind)
+    val leftKind = slices.headOption.flatMap(_.fields.lift(key)).map(_.kind)
     val leftRows = slices.iterator.map(_.batch.length.toLong).sum
     // A filter of most of the table's keys would cost more than it saves.
     if leftKind.contains(field.kind) &&
@@ -46,7 +49,7 @@ private[execution] object JoinFilters:
     then
       val built = RuntimeFilter.build(
         slices.map(_.batch),
-        join.leftKey,
+        key,
         field.kind,
         TableScanRun.streamedRows(parts).getOrElse(0L),
       )
@@ -55,12 +58,13 @@ private[execution] object JoinFilters:
       }
 
   /**
-   * Pushes the keys of the finished right side of an inner join into the scan of the left one.
-   * Gives what filters the left rows once more when they are there.
+   * Pushes the keys of the finished right side of an inner join, column `key` of `right`, into the
+   * scan of the left one. Gives what filters the left rows once more when they are there.
    */
   def intoLeft(
       join: Tree.Join,
       right: Seq[Partition[ColumnSlice]],
+      key: Int,
       query: QueryContext,
   ): Seq[Partition[ColumnSlice]] => Seq[Partition[ColumnSlice]] =
     val slices = right.iterator.flatMap(_.data.iterator).toVector
@@ -71,10 +75,10 @@ private[execution] object JoinFilters:
     val probeRows =
       scanned.orElse(grouped).flatMap((parts, _) => TableScanRun.streamedRows(parts))
     val built = buildFields.flatMap(fields =>
-      fields.lift(join.rightKey).flatMap { field =>
+      fields.lift(key).flatMap { field =>
         RuntimeFilter.build(
           slices.map(_.batch),
-          join.rightKey,
+          key,
           field.kind,
           probeRows.getOrElse(0L),
         )
@@ -91,7 +95,7 @@ private[execution] object JoinFilters:
     val probeKind =
       probeScan
         .map(_._2.kind)
-        .orElse(buildFields.flatMap(_.lift(join.rightKey)).map(_.kind))
+        .orElse(buildFields.flatMap(_.lift(key)).map(_.kind))
     (built, probeKind) match
       case (Some(found), Some(kind)) =>
         JoinRuntimePushdown.filterProbeParts(
