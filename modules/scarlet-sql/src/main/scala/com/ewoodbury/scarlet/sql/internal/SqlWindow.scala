@@ -139,14 +139,21 @@ private[sql] object SqlWindow:
         case _: AllColumns => true
         case _ => false)
 
+  /** The one argument of a window call, bound to a fresh column. */
+  private def oneArgOf(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    if analytic.isAllColumns || analytic.getExpression == null then
+      SqlConvert.unsupported(analytic)
+    SqlExpr.side(analytic.getExpression, frame)
+
   private def aggregateOf(
       analytic: AnalyticExpression,
       frame: SqlConvert.Frame,
       sum: Boolean,
   ): (SqlConvert.Frame, WindowFn) =
-    if analytic.isAllColumns || analytic.getExpression == null then
-      SqlConvert.unsupported(analytic)
-    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val (next, ordinal) = oneArgOf(analytic, frame)
     val fn = if sum then WindowFn.Sum(ordinal) else WindowFn.Avg(ordinal)
     val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
@@ -156,9 +163,7 @@ private[sql] object SqlWindow:
       frame: SqlConvert.Frame,
       minimum: Boolean,
   ): (SqlConvert.Frame, WindowFn) =
-    if analytic.isAllColumns || analytic.getExpression == null then
-      SqlConvert.unsupported(analytic)
-    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val (next, ordinal) = oneArgOf(analytic, frame)
     val fn = if minimum then WindowFn.Min(ordinal) else WindowFn.Max(ordinal)
     val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
@@ -359,9 +364,7 @@ private[sql] object SqlWindow:
       frame: SqlConvert.Frame,
       lag: Boolean,
   ): (SqlConvert.Frame, WindowFn) =
-    if analytic.isAllColumns || analytic.getExpression == null then
-      SqlConvert.unsupported(analytic)
-    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val (next, ordinal) = oneArgOf(analytic, frame)
     val signed = offsetOf(analytic.getOffset, analytic)
     val (lagging, offset) =
       if signed < 0 then (!lag, -signed) else (lag, signed)
@@ -377,9 +380,7 @@ private[sql] object SqlWindow:
       frame: SqlConvert.Frame,
       first: Boolean,
   ): (SqlConvert.Frame, WindowFn) =
-    if analytic.isAllColumns || analytic.getExpression == null then
-      SqlConvert.unsupported(analytic)
-    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val (next, ordinal) = oneArgOf(analytic, frame)
     val fn = if first then WindowFn.FirstValue(ordinal) else WindowFn.LastValue(ordinal)
     val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
@@ -388,9 +389,7 @@ private[sql] object SqlWindow:
       analytic: AnalyticExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, WindowFn) =
-    if analytic.isAllColumns || analytic.getExpression == null then
-      SqlConvert.unsupported(analytic)
-    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val (next, ordinal) = oneArgOf(analytic, frame)
     if analytic.getOffset == null then SqlConvert.unsupported(analytic)
     val nth = literalLong(analytic.getOffset, analytic)
     if nth <= 0 then SqlConvert.unsupported(analytic)
@@ -398,23 +397,9 @@ private[sql] object SqlWindow:
     val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
 
-  private def offsetOf(expr: Expression, analytic: AnalyticExpression): Int =
-    if expr == null then 1
-    else
-      val value = SqlConvert.unwrap(expr) match
-        case number: LongValue => number.getValue
-        case signed: SignedExpression =>
-          SqlConvert.unwrap(signed.getExpression) match
-            case number: LongValue if signed.getSign == '-' => -number.getValue
-            case number: LongValue if signed.getSign == '+' => number.getValue
-            case _ => SqlConvert.unsupported(analytic)
-        case _ => SqlConvert.unsupported(analytic)
-      if value < -Int.MaxValue.toLong || value > Int.MaxValue.toLong then
-        SqlConvert.unsupported(analytic)
-      value.toInt
-
-  private def literalLong(expr: Expression, analytic: AnalyticExpression): Int =
-    val value = SqlConvert.unwrap(expr) match
+  /** A signed `LongValue` literal, or the node refuses. */
+  private def signedLong(expr: Expression, analytic: AnalyticExpression): Long =
+    SqlConvert.unwrap(expr) match
       case number: LongValue => number.getValue
       case signed: SignedExpression =>
         SqlConvert.unwrap(signed.getExpression) match
@@ -422,6 +407,17 @@ private[sql] object SqlWindow:
           case number: LongValue if signed.getSign == '+' => number.getValue
           case _ => SqlConvert.unsupported(analytic)
       case _ => SqlConvert.unsupported(analytic)
+
+  private def offsetOf(expr: Expression, analytic: AnalyticExpression): Int =
+    if expr == null then 1
+    else
+      val value = signedLong(expr, analytic)
+      if value < -Int.MaxValue.toLong || value > Int.MaxValue.toLong then
+        SqlConvert.unsupported(analytic)
+      value.toInt
+
+  private def literalLong(expr: Expression, analytic: AnalyticExpression): Int =
+    val value = signedLong(expr, analytic)
     if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
     value.toInt
 
