@@ -14,14 +14,14 @@ import com.ewoodbury.scarlet.core.internal.*
  * then skips. `dense_rank` shares a number and does not skip. `percent_rank` is `(rank - 1)` over
  * the partition size less one (0 for a single-row partition). `cume_dist` is the rows up to and
  * including the peer group over the partition size. Both are Float64, never null, and need no
- * ORDER BY. `sum`, `count`, and `avg` use the whole partition when there is no ORDER BY, otherwise
- * RANGE unbounded preceding to the current row, with peers included. An explicit ROWS frame can
- * use unbounded, current row, or a literal N preceding or following. A RANGE literal offset is a
- * value distance on a single numeric ORDER BY key, peers included. A sum or average is null when
- * no value was present. `lag` and `lead` use a literal offset in the partition order.
- * `first_value` and `last_value` use the frame, and are null when the frame is empty.
- * `IGNORE NULLS` skips null source rows on lag, lead, first_value, and last_value. This does not
- * spill.
+ * ORDER BY. `sum`, `count`, `avg`, `min`, and `max` use the whole partition when there is no ORDER
+ * BY, otherwise RANGE unbounded preceding to the current row, with peers included. An explicit
+ * ROWS frame can use unbounded, current row, or a literal N preceding or following. A RANGE
+ * literal offset is a value distance on a single numeric ORDER BY key, peers included. A sum,
+ * average, minimum, or maximum is null when no value was present. `lag` and `lead` use a literal
+ * offset in the partition order. `first_value` and `last_value` use the frame, and are null when
+ * the frame is empty. `IGNORE NULLS` skips null source rows on lag, lead, first_value, and
+ * last_value. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindow:
@@ -905,6 +905,10 @@ private[scarlet] object WideWindow:
         sumWriter(WideGroup.columnAt(batch, column), batch.length, average = false)
       case WindowFn.Avg(column) =>
         sumWriter(WideGroup.columnAt(batch, column), batch.length, average = true)
+      case WindowFn.Min(column) =>
+        WideWindowExtremum.writer(WideGroup.columnAt(batch, column), batch.length, minimum = true)
+      case WindowFn.Max(column) =>
+        WideWindowExtremum.writer(WideGroup.columnAt(batch, column), batch.length, minimum = false)
 
   private def sumWriter(column: Column, length: Int, average: Boolean): Writer =
     column match
@@ -1033,7 +1037,7 @@ private[scarlet] object WideWindow:
           throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")
       if key.descending then -compared else compared
 
-  private trait Writer:
+  private[scarlet] trait Writer:
     def reset(): Unit
     def add(row: Int): Unit
     def write(row: Int): Unit
