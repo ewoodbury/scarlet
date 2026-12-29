@@ -58,8 +58,8 @@ private[scarlet] object SortMergeRuns:
    */
   private[scarlet] val HeaderAllowance: Long = 64L
 
-  private val filesWritten = new AtomicLong
-  private val mergePasses = new AtomicLong
+  private[scarlet] val filesWritten = new AtomicLong
+  private[scarlet] val mergePasses = new AtomicLong
   private val mergeFault = new AtomicBoolean(false)
   private val failAtPass = new AtomicInteger(0)
   private val lastDirectory = new AtomicReference("")
@@ -221,10 +221,10 @@ private[scarlet] object SortMergeRuns:
       val (leftPresent, leftNulls) = splitNullKeys(left)
       val (rightPresent, rightNulls) =
         if (preserveRight) then splitNullKeys(right) else (right, ColumnBatches.emptyIntPairs)
-      val leftRuns = writeRuns(store, leftPresent, batchSize)
-      val rightRuns = writeRuns(store, rightPresent, batchSize)
-      val leftFile = reduce(store, leftRuns, fanIn, batchSize)
-      val rightFile = reduce(store, rightRuns, fanIn, batchSize)
+      val leftRuns = SortMergeRunWrites.writeRuns(store, leftPresent, batchSize)
+      val rightRuns = SortMergeRunWrites.writeRuns(store, rightPresent, batchSize)
+      val leftFile = SortMergeRunWrites.reduce(store, leftRuns, fanIn, batchSize)
+      val rightFile = SortMergeRunWrites.reduce(store, rightRuns, fanIn, batchSize)
       val merged = joinStreams(
         leftFile,
         rightFile,
@@ -246,10 +246,10 @@ private[scarlet] object SortMergeRuns:
     val fanIn = conf.spillFanIn
     require(fanIn >= 2, s"spillFanIn must be >= 2, got $fanIn")
     SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      val leftRuns = writeRuns(store, left, batchSize)
-      val rightRuns = writeRuns(store, right, batchSize)
-      val leftFile = reduce(store, leftRuns, fanIn, batchSize)
-      val rightFile = reduce(store, rightRuns, fanIn, batchSize)
+      val leftRuns = SortMergeRunWrites.writeRuns(store, left, batchSize)
+      val rightRuns = SortMergeRunWrites.writeRuns(store, right, batchSize)
+      val leftFile = SortMergeRunWrites.reduce(store, leftRuns, fanIn, batchSize)
+      val rightFile = SortMergeRunWrites.reduce(store, rightRuns, fanIn, batchSize)
       joinStreams(leftFile, rightFile, conf.spillBudgetBytes)
     }
 
@@ -259,181 +259,6 @@ private[scarlet] object SortMergeRuns:
   private def presentKeys(batch: ColumnBatch): Int =
     val keys = ColumnHash.int32At(batch, 0)
     Validity.countSet(keys.validity.words, keys.length)
-
-  /**
-   * Cuts present rows into morsels, sorts each morsel, and publishes it. The buffer is one morsel.
-   * The side is not assembled into a second sorted copy.
-   */
-  private def writeRuns(store: SpillStore, batch: ColumnBatch, batchSize: Int): Vector[SpillFile] =
-    val keys = ColumnHash.int32At(batch, 0)
-    val values = ColumnHash.int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    val keyWords = keys.validity.words
-    val valueWords = values.validity.words
-    val rows = keys.length
-    val bufKeys = new Array[Int](batchSize)
-    val bufValues = new Array[Int](batchSize)
-    val bufWords = Validity.allocate(batchSize)
-    var filled = 0
-    var row = 0
-    var files = Vector.empty[SpillFile]
-    while (row < rows) {
-      if (Validity.isSet(keyWords, row)) then
-        bufKeys(filled) = keys.values(row)
-        if (Validity.isSet(valueWords, row)) then
-          bufValues(filled) = values.values(row)
-          Validity.setBit(bufWords, filled)
-        else bufValues(filled) = 0
-        filled += 1
-        if (filled == batchSize) then
-          files = files :+ publish(store, morselBatch(bufKeys, bufValues, bufWords, filled))
-          Arrays.fill(bufWords, 0L)
-          filled = 0
-      row += 1
-    }
-    if (filled > 0) then
-      files = files :+ publish(store, morselBatch(bufKeys, bufValues, bufWords, filled))
-    files
-
-  private def morselBatch(
-      keys: Array[Int],
-      values: Array[Int],
-      words: Array[Long],
-      filled: Int,
-  ): ColumnBatch =
-    val keyCopy = Arrays.copyOf(keys, filled)
-    val valueCopy = Arrays.copyOf(values, filled)
-    val validity = Validity.allocate(filled)
-    var row = 0
-    while (row < filled) {
-      if (Validity.isSet(words, row)) then Validity.setBit(validity, row)
-      row += 1
-    }
-    new ColumnBatch(
-      pairSchema,
-      Vector(
-        Int32Column.of(keyCopy, Validity.allValid(filled), filled),
-        Int32Column.of(valueCopy, Validity.fromWords(validity, filled), filled),
-      ),
-      filled,
-    )
-
-  private def publish(store: SpillStore, morsel: ColumnBatch): SpillFile =
-    val file = store.write(Vector(SortMerge.sortedPairs(morsel)))
-    val _ = filesWritten.incrementAndGet()
-    file
-
-  /**
-   * Merges `runs` until one file remains. A single run is already that file. An empty side stays
-   * empty. Each completed pass counts for [[mergePassesForTest]].
-   */
-  private def reduce(
-      store: SpillStore,
-      runs: Vector[SpillFile],
-      fanIn: Int,
-      batchSize: Int,
-  ): Option[SpillFile] =
-    if (runs.isEmpty) then None
-    else
-      var current = runs
-      while (current.length > 1) {
-        val pass = mergePasses.get + 1L
-        val merged = mergePass(store, current, fanIn, batchSize, pass)
-        require(
-          merged.length < current.length,
-          s"sort-merge pass made no progress from ${current.length} runs",
-        )
-        current = merged
-        val _ = mergePasses.incrementAndGet()
-      }
-      current match
-        case Vector(file) => Some(file)
-        case other =>
-          throw new IllegalStateException(s"sort-merge reduced to ${other.length} runs")
-
-  private def mergePass(
-      store: SpillStore,
-      runs: Vector[SpillFile],
-      fanIn: Int,
-      batchSize: Int,
-      pass: Long,
-  ): Vector[SpillFile] =
-    groupRuns(runs, fanIn).map { group =>
-      group match
-        case Vector(file) => file
-        case many =>
-          val merged = mergeGroup(store, many, batchSize, pass)
-          // The inputs are consumed. Delete them now so initial and intermediate runs do not
-          // coexist against `spillMaxFiles` and `spillMaxBytes`.
-          many.foreach(_.delete())
-          merged
-    }
-
-  private def groupRuns(runs: Vector[SpillFile], fanIn: Int): Vector[Vector[SpillFile]] =
-    val groups = (runs.length + fanIn - 1) / fanIn
-    Vector.tabulate(groups) { index =>
-      val start = index * fanIn
-      runs.slice(start, math.min(start + fanIn, runs.length))
-    }
-
-  /** K-way merge of at most `fanIn` sorted runs. The output file is one sorted run. */
-  private def mergeGroup(
-      store: SpillStore,
-      files: Vector[SpillFile],
-      batchSize: Int,
-      pass: Long,
-  ): SpillFile =
-    val cursors = openCursors(files)
-    try
-      val keys = new Array[Int](cursors.length)
-      val heap = openHeap(cursors, keys)
-      val merged = store.writeStreaming(pairSchema) { sink =>
-        failIfPass(pass)
-        writeSorted(heap, keys, cursors, sink, batchSize)
-      }
-      val _ = filesWritten.incrementAndGet()
-      merged
-    finally
-      var id = 0
-      while (id < cursors.length) {
-        cursors(id).close()
-        id += 1
-      }
-
-  private def writeSorted(
-      heap: OrderedRunHeap,
-      keys: Array[Int],
-      cursors: Array[RunCursor],
-      sink: SpillBatchWriter,
-      batchSize: Int,
-  ): Unit =
-    val bufKeys = new Array[Int](batchSize)
-    val bufValues = new Array[Int](batchSize)
-    val bufWords = Validity.allocate(batchSize)
-    var filled = 0
-    while (!heap.isEmpty) {
-      val id = heap.pop()
-      val cursor = cursors(id)
-      bufKeys(filled) = cursor.key
-      if (cursor.valuePresent) then
-        bufValues(filled) = cursor.value
-        Validity.setBit(bufWords, filled)
-      else bufValues(filled) = 0
-      filled += 1
-      cursor.advance()
-      if (cursor.ready) then
-        keys(id) = cursor.key
-        heap.push(id)
-      if (filled == batchSize) then
-        sink.write(morselBatch(bufKeys, bufValues, bufWords, filled))
-        clearWords(bufWords, filled)
-        filled = 0
-    }
-    if (filled > 0) then sink.write(morselBatch(bufKeys, bufValues, bufWords, filled))
-
-  private def clearWords(words: Array[Long], filled: Int): Unit =
-    val used = (filled + 63) >>> 6
-    if (used > 0) then Arrays.fill(words, 0, used, 0L)
 
   private def joinStreams(
       leftFile: Option[SpillFile],
@@ -556,7 +381,7 @@ private[scarlet] object SortMergeRuns:
     }
 
   @scala.annotation.nowarn("id=E235") // Must close opened cursors even on OOM before rethrowing.
-  private def openCursors(files: Vector[SpillFile]): Array[RunCursor] =
+  private[scarlet] def openCursors(files: Vector[SpillFile]): Array[RunCursor] =
     val opened = files.iterator.zipWithIndex.foldLeft(Vector.empty[RunCursor]) {
       (acc, openedFile) =>
         val (file, id) = openedFile
@@ -573,7 +398,7 @@ private[scarlet] object SortMergeRuns:
     if (mergeFault.compareAndSet(true, false)) then throw new IllegalStateException(MergeFailed)
 
   /** An armed pass failure runs after the temp file exists and before that run is published. */
-  private def failIfPass(pass: Long): Unit =
+  private[scarlet] def failIfPass(pass: Long): Unit =
     val armed = failAtPass.get
     if (armed > 0 && armed.toLong == pass) then
       failAtPass.set(0)
@@ -722,7 +547,7 @@ private[scarlet] object SortMergeRuns:
       if (tail != 0) then copied(count - 1) = copied(count - 1) & ((1L << tail) - 1L)
       Validity.fromWords(copied, rows)
 
-  private val pairSchema: Vector[LogicalType] =
+  private[scarlet] val pairSchema: Vector[LogicalType] =
     Vector(LogicalType.Int32, LogicalType.Int32)
 
   private val joinSchema: Vector[LogicalType] =
@@ -732,7 +557,7 @@ private[scarlet] object SortMergeRuns:
    * One sorted run, read one batch at a time. [[close]] releases the channel if the caller stops
    * before the run is exhausted.
    */
-  private final class RunCursor(val id: Int, file: SpillFile):
+  private[scarlet] final class RunCursor(val id: Int, file: SpillFile):
 
     private val source: Iterator[ColumnBatch] & AutoCloseable = file.batches()
     private var keys: Array[Int] = Array.emptyIntArray
@@ -788,7 +613,7 @@ private[scarlet] object SortMergeRuns:
    * Pushes each cursor that has a row and stores its present key. Callers open at most `fanIn`
    * cursors. The heap reads `keys(id)`; this is the only place a sort-merge key enters it.
    */
-  private def openHeap(cursors: Array[RunCursor], keys: Array[Int]): OrderedRunHeap =
+  private[scarlet] def openHeap(cursors: Array[RunCursor], keys: Array[Int]): OrderedRunHeap =
     val heap = new OrderedRunHeap(keys)
     var id = 0
     while (id < cursors.length) {
