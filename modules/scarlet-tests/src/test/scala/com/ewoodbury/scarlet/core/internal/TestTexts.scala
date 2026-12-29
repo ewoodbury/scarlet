@@ -75,6 +75,7 @@ final class TestTexts extends AnyFlatSpec with Matchers:
       val until = from + bytes.length
       TextBytes.wellFormed(source, from, until) shouldBe true
       TextBytes.hash(source, from, until) shouldBe value.hashCode
+      TextBytes.checkedHash(0, source, from, until).toInt shouldBe value.hashCode
       TextBytes.units(source, from, until) shouldBe value.length
       TextBytes.string(source, from, until) shouldBe value
     }
@@ -110,6 +111,7 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     all.foreach { bytes =>
       withClue(bytes.map(b => f"$b%02x").mkString(" ")) {
         TextBytes.wellFormed(bytes, 0, bytes.length) shouldBe decodes(bytes)
+        (TextBytes.checkedHash(0, bytes, 0, bytes.length) >= 0L) shouldBe decodes(bytes)
       }
     }
   }
@@ -158,18 +160,27 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     val values = Vector.fill(500)(text(random, 20)).distinct
     val texts = page(values.map(_.getBytes(utf8)))
     val strings = Texts.of(values.toArray)
-    val (packed, starts) = texts.packed
-    val dense = Texts.trusted(packed, starts, values.size, ascii = false)
+    val dense = texts.packed
+    // Every entry from one of two leaves, in an order of its own.
+    val order = random.shuffle(values.indices.toVector)
+    val refs = order.zipWithIndex.sortBy(_._1).map((_, at) => at)
+    val leaf = page(order.map(values(_).getBytes(utf8)))
+    val picked = Texts.pick(
+      Array(texts, leaf),
+      values.indices.map(i => if i % 2 == 0 then i.toLong else (1L << 32) | refs(i)).toArray,
+      values.size,
+      ascii = false,
+    )
     texts.encoded shouldBe true
-    starts.length shouldBe values.size + 1
+    picked.packed.all.toVector shouldBe values
     values.indices.foreach { code =>
       val other = random.nextInt(values.size)
-      Seq(texts, dense, strings).foreach { left =>
+      Seq(texts, dense, strings, picked).foreach { left =>
         left.hash(code) shouldBe values(code).hashCode
         left.units(code) shouldBe values(code).length
         left(code) shouldBe values(code)
         left.indexOf(values(code)) shouldBe code
-        Seq(texts, dense, strings).foreach { right =>
+        Seq(texts, dense, strings, picked).foreach { right =>
           left.same(code, right, code) shouldBe true
           left.same(code, right, other) shouldBe (code == other)
         }
@@ -180,9 +191,4 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     texts.indexOf("\ud800") shouldBe -1
     page(Seq(raw('?'))).indexOf("\ud800") shouldBe -1
     page(Seq(raw('a'), raw(0xff))).encoded shouldBe false
-  }
-
-  "a packed dictionary" should "leave no room to append in place" in {
-    val texts = Texts.trusted(raw('a', 'b', 'c'), Array(0, 1, 2, 3), 2, ascii = true)
-    texts.packed._2.toVector shouldBe Vector(0, 1, 2)
   }

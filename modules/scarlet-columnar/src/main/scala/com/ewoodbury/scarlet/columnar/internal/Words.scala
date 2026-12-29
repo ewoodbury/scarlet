@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.internal.{DictHashes, Texts}
  * power-of-two `mask`, and slots double when the load passes 0.5. Confined to construction;
  * [[toTexts]] is the published dictionary, in first-seen order.
  *
- * The entries are UTF-8 bytes in one array while every entry came from such a dictionary, and
- * strings otherwise. The first string that arrives turns the bytes held into strings.
+ * While every entry comes from a dictionary of UTF-8 bytes, an entry is only a reference into that
+ * dictionary, and no text is copied. The first string that arrives turns the entries into strings.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
@@ -22,14 +22,17 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
   // True after [[adopt]], until a string has to be looked up.
   private var unindexed = false
 
-  // Exactly one of `strings` and `bytes` is not null.
+  // Exactly one of `strings` and `refs` is not null.
   private var strings: Array[String] = new Array[String](initialEntries)
-  private var bytes: Array[Byte] = null
-  // Entry `i` is `bytes` from `starts(i)` until `starts(i + 1)`.
-  private var starts: Array[Int] = null
-  // How much of `bytes` this table may write. Adopted bytes belong to their column.
-  private var room = 0
+  // The entries as [[Texts.refs]] into the first `leafCount` of `leaves`.
+  private var refs: Array[Long] = null
+  private var leaves: Array[Texts] = null
+  private var leafCount = 0
   private var ascii = true
+  // The dictionary the last new entry came from, and the place in `leaves` plus one of each of
+  // its leaves.
+  private var from: Texts = Texts.empty
+  private var places = Array.emptyIntArray
 
   /**
    * Takes the dictionary of `column` as the first entries of an empty table: the id of each code
@@ -45,12 +48,19 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
       size = texts.length
       unindexed = true
       if texts.encoded then
-        val (held, ends) = texts.packed
         strings = null
-        bytes = held
-        starts = ends
-        room = ends(size)
         ascii = texts.ascii
+        if texts.picked then
+          leaves = texts.leaves
+          refs = texts.refs
+        else
+          leaves = Array(texts)
+          refs = new Array[Long](size)
+          var code = 0
+          while code < size do
+            refs(code) = code.toLong
+            code += 1
+        leafCount = leaves.length
       else strings = texts.all
       true
 
@@ -85,38 +95,42 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
 
   /** [[intern]] of entry `at` of `texts`, whose `hashCode` is `hash`. */
   def intern(texts: Texts, at: Int, hash: Int): Int =
-    if size == 0 && texts.encoded && (bytes eq null) then
+    if size == 0 && texts.encoded && (refs eq null) then
       strings = null
-      // One array of about the right size, in place of one for each doubling.
-      room = math.max(1024L, math.min(texts.sizeOf(hashes.length), Words.MostGuessed)).toInt
-      bytes = new Array[Byte](room)
-      starts = new Array[Int](hashes.length + 1)
-    if (bytes eq null) || !texts.encoded then intern(texts(at), hash)
+      refs = new Array[Long](hashes.length)
+      leaves = new Array[Texts](4)
+    if (refs eq null) || !texts.encoded then intern(texts(at), hash)
     else
       if unindexed then index()
       var slot = mix(hash) & mask
       var code = slots(slot) - 1
-      while code >= 0 &&
-        (hashes(code) != hash || !texts.holds(at, bytes, starts(code), starts(code + 1)))
-      do
+      while code >= 0 && (hashes(code) != hash || !holds(code, texts, at)) do
         slot = (slot + 1) & mask
         code = slots(slot) - 1
       if code >= 0 then code
-      else append(texts, at, hash, slot)
+      else
+        if size == refs.length then refs = Arrays.copyOf(refs, size * 2)
+        refs(size) = refOf(texts, at)
+        added(slot, hash)
 
-  private def append(texts: Texts, at: Int, hash: Int, slot: Int): Int =
-    val length = texts.size(at)
-    val from = starts(size)
-    if length > Words.MostBytes - from then intern(texts(at), hash)
-    else
-      if from + length > room then
-        room = math.max(math.max(from + length, 1024), math.min(from * 2L, Words.MostBytes).toInt)
-        bytes = Arrays.copyOf(bytes, room)
-      if size + 1 == starts.length then starts = Arrays.copyOf(starts, size * 2 + 1)
-      texts.copyTo(at, bytes, from)
-      starts(size + 1) = from + length
+  private def holds(code: Int, texts: Texts, at: Int): Boolean =
+    val ref = refs(code)
+    leaves((ref >>> 32).toInt).same(ref.toInt, texts, at)
+
+  /** Entry `at` of `texts` as a reference into `leaves`, which gets its leaf when that is new. */
+  private def refOf(texts: Texts, at: Int): Long =
+    if !(from eq texts) then
+      from = texts
+      places = new Array[Int](if texts.picked then texts.leaves.length else 1)
       ascii = ascii && texts.ascii
-      added(slot, hash)
+    val ref = if texts.picked then texts.refs(at) else at.toLong
+    val leaf = (ref >>> 32).toInt
+    if places(leaf) == 0 then
+      if leafCount == leaves.length then leaves = Arrays.copyOf(leaves, leafCount * 2)
+      leaves(leafCount) = if texts.picked then texts.leaves(leaf) else texts
+      leafCount += 1
+      places(leaf) = leafCount
+    ((places(leaf) - 1).toLong << 32) | (ref & 0xffffffffL)
 
   private def added(slot: Int, hash: Int): Int =
     if size == hashes.length then hashes = Arrays.copyOf(hashes, hashes.length * 2)
@@ -130,8 +144,10 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     val out = new Array[String](math.max(hashes.length, 1))
     System.arraycopy(held.all, 0, out, 0, size)
     strings = out
-    bytes = null
-    starts = null
+    refs = null
+    leaves = null
+    leafCount = 0
+    from = Texts.empty
 
   /** Mixes the full [[String.hashCode]] so every character feeds the probe start. */
   private def mix(hash: Int): Int =
@@ -153,16 +169,29 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
       code += 1
 
   /** The entries over this table's own arrays, for a reader that is done before the next entry. */
-  private def held: Texts = Texts.trusted(bytes, starts, size, ascii)
+  private def held: Texts = Texts.pick(leaves, refs, size, ascii)
 
   /** The entries so far. A later entry does not change them. */
   def toTexts: Texts =
-    if bytes eq null then Texts.of(Arrays.copyOf(strings, size))
+    if refs eq null then Texts.of(Arrays.copyOf(strings, size))
     else
-      // Later entries go behind these bytes, so only an array at most half full is worth a copy.
-      val used = starts(size)
-      val kept = if bytes.length - used > used then Arrays.copyOf(bytes, used) else bytes
-      Texts.trusted(kept, Arrays.copyOf(starts, size + 1), size, ascii)
+      var used = 0L
+      var code = 0
+      while code < size do
+        used += held(refs(code))
+        code += 1
+      var kept = 0L
+      var leaf = 0
+      while leaf < leafCount do
+        kept += leaves(leaf).kept
+        leaf += 1
+      // A few short strings must not keep whole chunks of a file alive. A table for one part of a
+      // split uses little of each chunk too, but the other parts use the rest.
+      if used <= Words.SmallBytes || (used < kept / Words.Sparse && used < Words.MostBytes) then
+        held.packed
+      else Texts.pick(Arrays.copyOf(leaves, leafCount), Arrays.copyOf(refs, size), size, ascii)
+
+  private def held(ref: Long): Int = leaves((ref >>> 32).toInt).size(ref.toInt)
 
   def toArray: Array[String] = toTexts.all
 
@@ -175,11 +204,14 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     DictUtf8Column.hashed(texts, store, codes, validity, length)
 
 private[columnar] object Words:
-  /** The most bytes one table holds. A table with more text keeps strings. */
-  private inline val MostBytes = 1 << 30
+  /** The most bytes that are packed into one array. */
+  private inline val MostBytes = 1L << 30
 
-  /** The largest first array that a guess may ask for. */
-  private inline val MostGuessed = 4L << 20
+  /** Text is packed when it is less than one part in this many of what it keeps alive. */
+  private inline val Sparse = 32
+
+  /** Text that is packed whatever it comes from, because it is cheap to copy and quick to read. */
+  private inline val SmallBytes = 1L << 16
 
   def empty: Words = new Words(16, 16)
 
