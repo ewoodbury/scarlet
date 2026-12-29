@@ -62,11 +62,13 @@ private[execution] object StreamedJoin:
     yield
       val builds = buildsOf(plan, query)
       val pipe = pipeOf(plan, builds).narrow(steps)
+      val having = Executor.leadingFilters(rest.drop(1))
       val grouped = wanted match
         case Piece.GroupList(keys, measures) =>
-          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, query)
+          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, query)
         case Piece.Group(key, measure, key2, _, textMin) =>
-          FusedScanGroup.foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, query)
+          FusedScanGroup
+            .foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, having, query)
         case _ => None
       grouped match
         case Some(parts) =>
@@ -177,6 +179,7 @@ private[execution] object StreamedJoin:
     val align = new ScanAlign(pipe.from, plan.parts)
     val workers = plan.parts
       .foldChunks(
+        align.names,
         math.max(query.conf.threadPoolSize, 1),
         () => new Collector(align.open(), pipe.open()),
         (worker, inputs, span) => worker.add(inputs, span),
