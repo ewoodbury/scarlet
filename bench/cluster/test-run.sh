@@ -56,6 +56,7 @@ n=$(cat "$T/n"); n=$((n + 1)); echo "$n" > "$T/n"
 answer=$(sed -n "${n}p" "$T/plan" | cut -d' ' -f2)
 args=${1#@}
 grep test-classes "$args" | sed "s|:.*||; s|.*/src/||; s|/test.*|| ; s|^|w$PROFILE_WARMUP |" >> "$T/ran"
+echo "duckPeak=${PROFILE_DUCK_PEAK:-unset}" >> "$T/ran"
 [ "$answer" = crash ] && exit 9
 echo "RANKED TPC-H"
 if [ "$answer" = mismatch ]; then printf 'Q1\t\t\t\th\tmismatch x\t\t\t\t\t\n'
@@ -113,7 +114,8 @@ ok match
 ok match
 P
 passes 4
-echo "a quiet run is four passes and exit 0"
+[ "$(grep -c '^duckPeak=1$' "$T/ran")" -eq 4 ] || no "PROFILE_DUCK_PEAK was not defaulted to 1"
+echo "a quiet run is four passes and exit 0, with the DuckDB peak column on by default"
 
 go retry full "$OLD" "$ENGINE" 0 <<'P'
 ok match
@@ -147,7 +149,7 @@ hot match
 hot match
 P
 passes 2
-[ "$(sort -u "$T/ran" | cut -d' ' -f1 | sort -u)" = w0 ] || no "the correctness-only passes were timed"
+[ "$(grep '^w' "$T/ran" | sort -u | cut -d' ' -f1 | sort -u)" = w0 ] || no "the correctness-only passes were timed"
 echo "a machine that is never quiet still gets both revisions checked"
 
 mkdir -p "$TMP/busybad" && : > "$TMP/busybad/never-quiet"
