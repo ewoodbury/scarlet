@@ -809,6 +809,8 @@ private[parquet] final class ParquetFileReader(
               at += 1
             out
         decodePlain(where, leaf, buffer, compact, 0, levels, full, live)
+      case ParquetFormat.DeltaBinaryPacked =>
+        ParquetDeltaBinary.writePicked(where, leaf, buffer, page, valueStart, values, slots, live)
       case other =>
         throw new IllegalArgumentException(s"$where: value encoding $other is not supported")
 
@@ -885,10 +887,12 @@ private[parquet] final class ParquetFileReader(
             )
           val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
           writeDictionary(where, leaf, buffer, dict, indices, levels, allPresent, nonNull)
+        case ParquetFormat.DeltaBinaryPacked =>
+          ParquetDeltaBinary.writeDelta(where, leaf, buffer, page, valueStart, levels, allPresent, nonNull)
         case other =>
           throw new IllegalArgumentException(
-            s"$where: value encoding $other is not supported; this reader reads PLAIN and " +
-              "RLE_DICTIONARY pages",
+            s"$where: value encoding $other is not supported; this reader reads PLAIN, " +
+              "RLE_DICTIONARY and DELTA_BINARY_PACKED pages",
           )
 
   /** Writes dictionary indices into the matching typed buffer, validating each index. */
