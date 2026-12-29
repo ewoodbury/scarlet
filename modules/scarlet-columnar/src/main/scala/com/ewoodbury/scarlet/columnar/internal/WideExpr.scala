@@ -423,10 +423,7 @@ private[scarlet] object WideExpr:
     Float64Column.of(out, Validity.packed(present), length)
 
   private def divFloat(left: Float, right: Float): Float =
-    if (right == 0.0f) then refuseZero() else left / right
-
-  private def refuseZero(): Nothing =
-    throw new IllegalArgumentException("divide by zero")
+    if (right == 0.0f) then throw new IllegalArgumentException("divide by zero") else left / right
 
   // The constant binary fill walks the rows by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -993,13 +990,13 @@ private[scarlet] object WideExpr:
       case _: NumberFormatException => notNumber(text)
       case _: ArithmeticException => notNumber(text)
 
-  private def doubleOf(text: String): Double =
-    try java.lang.Double.parseDouble(bodyOf(text))
+  private inline def parseOf[A](text: String)(inline parse: String => A): A =
+    try parse(bodyOf(text))
     catch case _: NumberFormatException => notNumber(text)
 
-  private def floatOf(text: String): Float =
-    try java.lang.Float.parseFloat(bodyOf(text))
-    catch case _: NumberFormatException => notNumber(text)
+  private def doubleOf(text: String): Double = parseOf(text)(java.lang.Double.parseDouble)
+
+  private def floatOf(text: String): Float = parseOf(text)(java.lang.Float.parseFloat)
 
   private def bodyOf(text: String): String =
     val body = trimmed(text)

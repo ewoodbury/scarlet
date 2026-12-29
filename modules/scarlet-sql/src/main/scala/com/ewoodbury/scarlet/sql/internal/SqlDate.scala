@@ -6,7 +6,13 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Addition, Subtraction}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DateRule,
+  ScarletFailure,
+}
 
 /**
  * A date literal, a timestamp literal, a time literal, and the one interval folded onto a date.
@@ -49,9 +55,22 @@ private[sql] object SqlDate:
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
             val (microsFrame, micros) = placed.bind(ColumnExpr.MicrosOf(ordinal))
             if millis then
+              // DuckDB rounds epoch_ms to the nearest millisecond, half away from zero, so
+              // nudge the microsecond count by half a millisecond before the truncating
+              // division by 1000, in the direction of the sign.
+              val (zeroFrame, zero) =
+                microsFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(0L)))
+              val (condFrame, cond) =
+                zeroFrame.bind(ColumnExpr.Compare(CompareOp.Ge, micros, zero))
+              val (halfFrame, half) =
+                condFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(500L)))
+              val (upFrame, up) = halfFrame.bind(ColumnExpr.Add(micros, half))
+              val (downFrame, down) = upFrame.bind(ColumnExpr.Sub(micros, half))
+              val (chosenFrame, chosen) =
+                downFrame.bind(ColumnExpr.Case(cond, Some(up), Some(down)))
               val (divisorFrame, divisor) =
-                microsFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(1_000L)))
-              divisorFrame.bind(ColumnExpr.Div(micros, divisor))
+                chosenFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(1_000L)))
+              divisorFrame.bind(ColumnExpr.Div(chosen, divisor))
             else
               val (castFrame, seconds) =
                 microsFrame.bind(ColumnExpr.Cast(micros, ColumnKind.Float64))

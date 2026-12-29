@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.internal.{DateRule, WideInput}
 /**
  * `EPOCH`, `EPOCH_MS`, and `TO_TIMESTAMP`, matching DuckDB. `EPOCH` is a double of seconds and
  * `EPOCH_MS` a long of milliseconds, both from day counts, epoch seconds, dates, and timestamps,
- * with fractions kept and negatives truncated toward zero for milliseconds. `TO_TIMESTAMP` takes
- * seconds as an int, long, or float. Nulls stay null. Function forms run through
+ * with fractions kept and milliseconds rounded to the nearest, half away from zero. `TO_TIMESTAMP`
+ * takes seconds as an int, long, or float. Nulls stay null. Function forms run through
  * [[SqlQueryCheck.duckPaths]] (all paths plus the DuckDB oracle) against literals and columns.
  */
 class TestEpochToTimestamp874 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -60,7 +60,7 @@ class TestEpochToTimestamp874 extends AnyFlatSpec with SqlBatch with SqlQueryChe
     val _ = columnar
   }
 
-  "epoch_ms of a date and a timestamp column" should "truncate toward zero and keep a null" in {
+  "epoch_ms of a date and a timestamp column" should "round to the nearest millisecond and keep a null" in {
     val sql = "select k, epoch_ms(d), epoch_ms(ts) from w order by k"
     val expected = List(
       Vector(Cell.Int32(1), Cell.Int64(1704585600000L), Cell.Int64(1709186828123L)),
@@ -70,6 +70,18 @@ class TestEpochToTimestamp874 extends AnyFlatSpec with SqlBatch with SqlQueryChe
     val (columnar, shape) = duckPaths(sql, tables, dates = Set("d"))
     columnar shouldBe expected
     shape should include("WideCompute")
+  }
+
+  "epoch_ms of a timestamp literal" should "round half away from zero on both sides of the epoch" in {
+    val sql =
+      "select k, epoch_ms(timestamp '2024-02-29 06:07:08.123499'), " +
+        "epoch_ms(timestamp '2024-02-29 06:07:08.123500'), " +
+        "epoch_ms(timestamp '2024-02-29 06:07:08.123501'), " +
+        "epoch_ms(timestamp '1969-12-31 23:59:59.999499'), " +
+        "epoch_ms(timestamp '1969-12-31 23:59:59.999500'), " +
+        "epoch_ms(timestamp '1969-12-31 23:59:59.999501') from w order by k"
+    val (columnar, _) = duckPaths(sql, tables)
+    val _ = columnar
   }
 
   "to_timestamp of a literal" should "keep a fraction, a negative fraction, and match DuckDB kinds" in {
