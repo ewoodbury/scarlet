@@ -14,7 +14,9 @@ final class TestTexts extends AnyFlatSpec with Matchers:
 
   private val utf8 = StandardCharsets.UTF_8
 
-  /** Mostly ASCII in a third of the texts, so whole words of ASCII come before other characters. */
+  /**
+   * Mostly ASCII in a third of the texts, so whole words of ASCII come before other characters.
+   */
   private def text(random: Random, most: Int): String =
     val out = new StringBuilder
     val mix = random.nextInt(3)
@@ -137,7 +139,8 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     val random = new Random(14)
     val gather = new TextGather(200)
     val rows = Vector.tabulate(200) { row =>
-      if row == 90 then raw('a', 0xff) else if row == 91 then raw('a', 0xfe)
+      if row == 90 then raw('a', 0xff)
+      else if row == 91 then raw('a', 0xfe)
       else text(random, 12).getBytes(utf8)
     }
     val codes = rows.map(add(gather, random, _))
