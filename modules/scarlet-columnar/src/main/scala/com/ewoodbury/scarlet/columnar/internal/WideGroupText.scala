@@ -436,7 +436,7 @@ private[scarlet] object WideGroupText:
     private val ids = scala.collection.mutable.HashMap.empty[BinaryBytes, Int]
     private val values = scala.collection.mutable.ArrayBuffer.empty[BinaryBytes]
 
-    def apply(id: Int): BinaryBytes = if id < values.length then values(id) else BinaryBytes.empty
+    def apply(id: Int): BinaryBytes = values.lift(id).getOrElse(BinaryBytes.empty)
 
     def idOf(value: BinaryBytes): Int =
       ids.getOrElseUpdate(
