@@ -291,6 +291,7 @@ private[sql] object SqlIn:
           if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
             !timeLike(text) =>
         throw ScarletFailure.user(s"${text.getValue} is not ${kindPhrase(kind)}")
+      case bool: BooleanValue if kind == ColumnKind.Bool => Some(ColumnLiteral.Bool(bool.getValue))
       case _ =>
         SqlExpr.typedLiteral(item, kind).flatMap(rescaled(_, kind)) match
           case Some(value) if value.kind == kind => Some(value)
