@@ -327,7 +327,9 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
         jpmsModuleInfo("com.ewoodbury.scarlet.sql"),
       )
       .value,
-    libraryDependencies += "com.github.jsqlparser" % "jsqlparser" % "5.3",
+    // The parser's POM lists its GPL benchmark harness as a compile dependency. No class uses it.
+    libraryDependencies += ("com.github.jsqlparser" % "jsqlparser" % "5.3")
+      .exclude("org.openjdk.jmh", "jmh-core"),
   )
   .dependsOn(`scarlet-api`, `scarlet-columnar`)
 
