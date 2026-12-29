@@ -458,7 +458,7 @@ private[scarlet] object WideExpr:
       case ColumnLiteral.Utf8(text) =>
         require(text != null, "a string literal must not be null")
         if length == 0 then DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, present, 0)
-        else DictUtf8Column.of(Array(text), new Array[Int](length), present, length)
+        else DictUtf8Column.of(Texts.one(text), new Array[Int](length), present, length)
       case ColumnLiteral.Date(days) =>
         val values = new Array[Int](length)
         java.util.Arrays.fill(values, days)

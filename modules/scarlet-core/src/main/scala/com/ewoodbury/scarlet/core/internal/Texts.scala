@@ -143,6 +143,18 @@ private[scarlet] object Texts:
   def of(strings: Array[String]): Texts =
     new Texts(null, null, 0, strings.length, false, strings, null, null)
 
+  /** One text as bytes, or as the string it is when it has no UTF-8 form. */
+  def one(text: String): Texts =
+    val bytes = text.getBytes(StandardCharsets.UTF_8)
+    if TextBytes.string(bytes, 0, bytes.length) != text then of(Array(text))
+    else
+      trusted(
+        bytes,
+        Array(0, bytes.length),
+        1,
+        TextBytes.asciiEnd(bytes, 0, bytes.length) == bytes.length,
+      )
+
   /**
    * Retains both arrays. Entry `i` is `bytes` from `starts(i)` until `starts(i + 1) - gap`. Bytes
    * that are not well formed are read as strings at once, because two different ones can decode to
