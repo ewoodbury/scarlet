@@ -113,7 +113,10 @@ private[scarlet] object PhysicalPlanner:
       case _ => None
 
   /** A project whose trees apply to the child's columns and whose select is legal. */
-  private[execution] def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
+  private[execution] def project(
+      child: PhysicalOp,
+      spec: Vector[(Expr, String)],
+  ): Option[PhysicalOp] =
     WideLowering
       .fieldsOf(child)
       .flatMap(fields => Executor.projectSteps(fields, spec))
@@ -232,7 +235,10 @@ private[scarlet] object PhysicalPlanner:
         case _ => false
     }
 
-  private[execution] def columnScan(parts: Seq[Partition[?]], fields: Vector[ColumnField]): PhysicalOp =
+  private[execution] def columnScan(
+      parts: Seq[Partition[?]],
+      fields: Vector[ColumnField],
+  ): PhysicalOp =
     val rows = rowsOf(parts)
     val table =
       if WidePack.unique(fields) then WidePack.toColumns(rows, fields)

@@ -1,15 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
-
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
-
 /**
- * Row execution of a rel tree: `written` lowers `rel` in the order it was written, `run`
- * executes it through the physical tree when it lowers (falling back to rows otherwise), and
- * `fallback` runs the row path for nodes the stage does not accept. Extracted from
- * [[PhysicalPlanner]]; the lowering helpers it calls stay there as `private[execution]`.
+ * Row execution of a rel tree: `written` lowers `rel` in the order it was written, `run` executes
+ * it through the physical tree when it lowers (falling back to rows otherwise), and `fallback`
+ * runs the row path for nodes the stage does not accept. Extracted from [[PhysicalPlanner]]; the
+ * lowering helpers it calls stay there as `private[execution]`.
  */
 private[scarlet] object PhysicalRun:
 
@@ -52,9 +50,11 @@ private[scarlet] object PhysicalRun:
     // node at a time would emit a one-section pipeline, which no element kernel runs.
     case rel @ (Rel.FilterOpaque(_, _, None) | Rel.Project(_, _, None))
         if PhysicalPlanner.elementRun(rel).isDefined =>
-      val (base, steps) = PhysicalPlanner.elementRun(rel).getOrElse(
-        throw new IllegalArgumentException("an element run has no base"),
-      )
+      val (base, steps) = PhysicalPlanner
+        .elementRun(rel)
+        .getOrElse(
+          throw new IllegalArgumentException("an element run has no base"),
+        )
       val (child, rest) = PhysicalPlanner.physical(base, sources)
       (child.flatMap(op => PlanNarrow.elementChain(op, steps)), rest)
     // A closure filter over anything but an element scan has no element chain to join; the row
@@ -67,7 +67,8 @@ private[scarlet] object PhysicalRun:
     case Rel.Aggregate(_, _, _, Some(_)) => (None, sources)
     case Rel.Aggregate(input, keys, measures, None) =>
       val (child, rest) = PhysicalPlanner.physical(input, sources)
-      val below = child.flatMap(op => GroupBelowJoin(op, keys, measures, PhysicalPlanner.belowJoin))
+      val below =
+        child.flatMap(op => GroupBelowJoin(op, keys, measures, PhysicalPlanner.belowJoin))
       (below.orElse(child.flatMap(op => PhysicalPlanner.group(op, keys, measures))), rest)
     case Rel.Sort(_, _, Some(_)) => (None, sources)
     case Rel.Sort(input, keys, None) =>
@@ -95,7 +96,8 @@ private[scarlet] object PhysicalRun:
             ),
           )
         case (Some(leftPhysical), Some(rightPhysical))
-            if PhysicalPlanner.emptyScan(leftPhysical) && PhysicalPlanner.emptyScan(rightPhysical) =>
+            if PhysicalPlanner
+              .emptyScan(leftPhysical) && PhysicalPlanner.emptyScan(rightPhysical) =>
           Some(leftPhysical)
         case _ => None
       (joined, afterRight)
@@ -191,7 +193,9 @@ private[scarlet] object PhysicalRun:
       else
         WidePack
           .fieldsFromParts(parts)
-          .flatMap(fields => PhysicalPlanner.project(PhysicalPlanner.columnScan(parts, fields), spec)) match
+          .flatMap(fields =>
+            PhysicalPlanner.project(PhysicalPlanner.columnScan(parts, fields), spec),
+          ) match
           case Some(op) => (Executor.partitions(op, query), rest)
           case None => throw PhysicalPlanner.refused(rel)
     case Rel.Sort(_, _, Some(_)) =>
@@ -211,7 +215,11 @@ private[scarlet] object PhysicalRun:
           query.queryId,
         )
         .getOrElse {
-          Seq(Partition(WideOrderSupport.sortRows(PhysicalPlanner.rowsOf(parts), SortKey.pairs(keys), fields)))
+          Seq(
+            Partition(
+              WideOrderSupport.sortRows(PhysicalPlanner.rowsOf(parts), SortKey.pairs(keys), fields),
+            ),
+          )
         }
       (sorted, rest)
     case Rel.Limit(input, count, skip) =>
@@ -226,8 +234,10 @@ private[scarlet] object PhysicalRun:
     case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, _, _) =>
       val (leftParts, afterLeft) = run(left, sources, query)
       val (rightParts, afterRight) = run(right, afterLeft, query)
-      if !outer && (PhysicalPlanner.emptyParts(leftParts) || PhysicalPlanner.emptyParts(rightParts)) then
-        (Seq(Partition(Vector.empty[Row])), afterRight)
+      if !outer && (PhysicalPlanner.emptyParts(leftParts) || PhysicalPlanner.emptyParts(
+          rightParts,
+        ))
+      then (Seq(Partition(Vector.empty[Row])), afterRight)
       else if PhysicalPlanner.emptyParts(leftParts) && PhysicalPlanner.emptyParts(rightParts) then
         (Seq(Partition(Vector.empty[Row])), afterRight)
       else
@@ -261,7 +271,12 @@ private[scarlet] object PhysicalRun:
       else
         WidePack.fieldsFromParts(parts) match
           case Some(fields) =>
-            ColumnLower.lowerGroup(PhysicalPlanner.columnScan(parts, fields), fields, keys, measures) match
+            ColumnLower.lowerGroup(
+              PhysicalPlanner.columnScan(parts, fields),
+              fields,
+              keys,
+              measures,
+            ) match
               case Some(grouped) => (Executor.partitions(grouped, query), rest)
               case None =>
                 WideGroupFold.refuseIllegal(fields, keys, measures)
@@ -291,4 +306,3 @@ private[scarlet] object PhysicalRun:
       throw new IllegalArgumentException("a picked project is an element path, not a wide rel")
     case _ =>
       throw PhysicalPlanner.refused(rel)
-
