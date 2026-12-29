@@ -323,10 +323,7 @@ private[execution] object LocalGroup:
     }
 
   private[execution] def groups(fields: Vector[ColumnField], key: Int): Boolean =
-    fields.lift(key).map(_.kind).exists {
-      case ColumnKind.Decimal(_, _) => false
-      case kind => KeyHash.supports(kind)
-    }
+    fields.lift(key).map(_.kind).exists(KeyHash.supports)
 
   /** Float sums depend on addition order, so they keep the order the exchange gives them. */
   private[execution] def mergeable(fields: Vector[ColumnField], measure: Measure): Boolean =

@@ -287,6 +287,14 @@ private[scarlet] object WideGroupPair:
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val column = longColumn(batch, ordinal)
         readLongs(column.values, column.validity.words, values, present)
+      case ColumnKind.Decimal(_, _) =>
+        val column = WideGroup.columnAt(batch, ordinal) match
+          case found: DecimalColumn => found
+          case other =>
+            throw new IllegalStateException(
+              s"column $ordinal is ${other.logicalType}, expected Decimal",
+            )
+        readLongs(column.values, column.validity.words, values, present)
       case ColumnKind.Binary =>
         val column = WideGroup.columnAt(batch, ordinal) match
           case found: BinaryColumn => found
@@ -370,6 +378,8 @@ private[scarlet] object WideGroupPair:
         TimestampColumn.of(values, validity, rows)
       case ColumnKind.Time =>
         TimeColumn.of(values, validity, rows)
+      case ColumnKind.Decimal(precision, scale) =>
+        DecimalColumn.of(precision, scale, values, validity, rows)
       case ColumnKind.Binary =>
         val offsets = new Array[Int](rows + 1)
         var total = 0
