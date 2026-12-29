@@ -68,6 +68,8 @@ private[scarlet] object WideExpr:
         compare(batch, op, left, right, length)
       case ColumnExpr.Cast(input, to) =>
         cast(at(batch, input), to, length)
+      case ColumnExpr.TryCast(input, to) =>
+        WideTryCast.tryCast(at(batch, input), to, length)
       case ColumnExpr.Len(input) =>
         WideText.length(at(batch, input), length)
       case ColumnExpr.Substr(input, start, units) =>
@@ -971,22 +973,31 @@ private[scarlet] object WideExpr:
   private def whole(text: String): java.math.BigDecimal =
     val body = trimmed(text)
     if body.isEmpty then notNumber(text)
-    try new java.math.BigDecimal(body).setScale(0, java.math.RoundingMode.HALF_UP)
-    catch
-      case _: NumberFormatException => notNumber(text)
-      case _: ArithmeticException => notNumber(text)
+    WideNumberText.hexInteger(body) match
+      case Some(value) => new java.math.BigDecimal(value)
+      case None =>
+        try
+          new java.math.BigDecimal(WideNumberText.dropUnderscores(body))
+            .setScale(0, java.math.RoundingMode.HALF_UP)
+        catch case _: NumberFormatException | _: ArithmeticException => notNumber(text)
 
   private def doubleOf(text: String): Double =
-    try java.lang.Double.parseDouble(bodyOf(text))
+    try floatTextOf(text)
     catch case _: NumberFormatException => notNumber(text)
 
   private def floatOf(text: String): Float =
-    try java.lang.Float.parseFloat(bodyOf(text))
+    try floatTextOf(text).toFloat
     catch case _: NumberFormatException => notNumber(text)
 
-  private def bodyOf(text: String): String =
+  private def floatTextOf(text: String): Double =
     val body = trimmed(text)
-    if body.isEmpty then notNumber(text) else body
+    if body.isEmpty then notNumber(text)
+    else
+      body.toLowerCase(java.util.Locale.ROOT) match
+        case "inf" | "+inf" | "infinity" | "+infinity" => Double.PositiveInfinity
+        case "-inf" | "-infinity" => Double.NegativeInfinity
+        case "nan" => Double.NaN
+        case _ => java.lang.Double.parseDouble(WideNumberText.dropUnderscores(body))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def trimmed(text: String): String =

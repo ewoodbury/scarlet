@@ -40,11 +40,12 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * is a typed null of the target kind, for every target `kindOf` recognizes; a target it does not
  * recognize, such as a sized varchar or a boolean, stays refused.
  *
- * `TRY_CAST` is the same cast, except a literal that does not parse or does not fit becomes a
- * typed null instead of failing. A literal is a string, an integer, a fractional token, or one
- * under a sign; the value is evaluated here, with the same rounding and range rules the kernel
- * applies. A non-literal operand still runs as `CAST`, so a bad value in a column still fails;
- * pairs `CAST` refuses stay refused.
+ * `TRY_CAST` is the same cast, except a value that does not parse or does not fit becomes a typed
+ * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
+ * sign; the value is evaluated here, with the same rounding and range rules the kernel applies. A
+ * non-literal operand runs as [[ColumnExpr.TryCast]], so a bad value in a column becomes null for
+ * that row on every path. Numeric pairs `CAST` refuses still run here: float and double to an
+ * integer and decimal to an integer or a float round half away from zero.
  */
 private[sql] object SqlCast:
 
@@ -72,7 +73,7 @@ private[sql] object SqlCast:
           tryEvaluate(lit, to) match
             case Some(value) => frame.bind(ColumnExpr.Lit(value))
             case None => typedNull(to, frame)
-        case None => column(cast, frame)
+        case None => tryColumn(cast, frame)
 
   /**
    * Pairs a literal `TRY_CAST` evaluates here: the pairs `CAST` runs, plus numeric to numeric. A
@@ -123,9 +124,34 @@ private[sql] object SqlCast:
 
   private def decimalLiteral(token: String, negative: Boolean): Option[ColumnLiteral] =
     try
-      val parsed = DecimalLiteral.parse(token)
-      Some(if negative then DecimalLiteral.negate(parsed) else parsed)
+      if (
+          token.indexOf('e') >= 0 || token.indexOf('E') >= 0 || token.endsWith(".") ||
+          token.startsWith(".")
+        )
+      then decimalFromExponent(token, negative)
+      else
+        val parsed = DecimalLiteral.parse(token)
+        Some(if negative then DecimalLiteral.negate(parsed) else parsed)
     catch case _: IllegalArgumentException => None
+
+  /** A fractional token with an exponent, or a dot at an edge, as an exact decimal. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def decimalFromExponent(token: String, negative: Boolean): Option[ColumnLiteral] =
+    try
+      val exact = new java.math.BigDecimal(token)
+      var unscaled = exact.unscaledValue()
+      var scale = exact.scale()
+      if (scale < 0) then
+        unscaled = unscaled.multiply(java.math.BigInteger.TEN.pow(-scale))
+        scale = 0
+      val value = unscaled.longValueExact()
+      val precision = math.max(scale, value.toString.length)
+      if (precision > DecimalRules.MaxPrecision || scale > DecimalRules.MaxPrecision) then None
+      else if (!DecimalRules.fits(value, precision)) then None
+      else
+        val signed = if negative then Math.negateExact(value) else value
+        Some(ColumnLiteral.Decimal(precision, scale, signed))
+    catch case _: IllegalArgumentException | _: ArithmeticException => None
 
   private def kindOfLiteral(lit: ColumnLiteral): ColumnKind = lit match
     case ColumnLiteral.Int32(_) => ColumnKind.Int32
@@ -148,25 +174,19 @@ private[sql] object SqlCast:
     val body = text.trim
     to match
       case ColumnKind.Int32 =>
-        tryTo(
-          body,
-          b =>
-            new java.math.BigDecimal(b).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact(),
+        wholeText(body).flatMap(v =>
+          try Some(ColumnLiteral.Int32(v.intValueExact()))
+          catch case _: ArithmeticException => None,
         )
-          .map(ColumnLiteral.Int32.apply)
       case ColumnKind.Int64 =>
-        tryTo(
-          body,
-          b =>
-            new java.math.BigDecimal(b)
-              .setScale(0, java.math.RoundingMode.HALF_UP)
-              .longValueExact(),
+        wholeText(body).flatMap(v =>
+          try Some(ColumnLiteral.Int64(v.longValueExact()))
+          catch case _: ArithmeticException => None,
         )
-          .map(ColumnLiteral.Int64.apply)
       case ColumnKind.Float32 =>
-        tryTo[Float](body, java.lang.Float.parseFloat).map(ColumnLiteral.Float32.apply)
+        tryTo[Float](body, b => floatText(b).toFloat).map(ColumnLiteral.Float32.apply)
       case ColumnKind.Float64 =>
-        tryTo[Double](body, java.lang.Double.parseDouble).map(ColumnLiteral.Float64.apply)
+        tryTo[Double](body, floatText).map(ColumnLiteral.Float64.apply)
       case ColumnKind.Decimal(precision, scale) =>
         parseDecimal(body, precision, scale).map(v => ColumnLiteral.Decimal(precision, scale, v))
       case ColumnKind.Date => DateRule.parseDay(body).map(ColumnLiteral.Date.apply)
@@ -178,11 +198,47 @@ private[sql] object SqlCast:
       case ColumnKind.Time => DateRule.parseTime(body).map(ColumnLiteral.Time.apply)
       case _ => None
 
+  /** A whole number as an exact decimal: a hex integer, or digits with underscores dropped. */
+  private def wholeText(body: String): Option[java.math.BigDecimal] =
+    hexValue(body) match
+      case Some(value) => Some(new java.math.BigDecimal(value))
+      case None =>
+        try
+          Some(
+            new java.math.BigDecimal(dropUnderscores(body))
+              .setScale(0, java.math.RoundingMode.HALF_UP),
+          )
+        catch case _: IllegalArgumentException => None
+
+  /** A `0x` integer, signed, or `None` for any other text. */
+  private def hexValue(body: String): Option[java.math.BigInteger] =
+    val negative = body.startsWith("-")
+    val digits = if (body.startsWith("+") || negative) then body.substring(1) else body
+    if (digits.length > 2 && digits.startsWith("0x") && digits.substring(2).forall(isHex)) then
+      val value = new java.math.BigInteger(digits.substring(2), 16)
+      Some(if negative then value.negate() else value)
+    else None
+
+  private def isHex(ch: Char): Boolean =
+    (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+
+  private def floatText(body: String): Double =
+    body.toLowerCase(Locale.ROOT) match
+      case "inf" | "+inf" | "infinity" | "+infinity" => Double.PositiveInfinity
+      case "-inf" | "-infinity" => Double.NegativeInfinity
+      case "nan" => Double.NaN
+      case _ => java.lang.Double.parseDouble(dropUnderscores(body))
+
+  private def dropUnderscores(body: String): String = body.replace("_", "")
+
   private def parseDecimal(body: String, precision: Int, scale: Int): Option[Long] =
     if body.isEmpty then None
     else
-      try scaleBigDecimal(new java.math.BigDecimal(body), precision, scale)
-      catch case _: IllegalArgumentException => None
+      hexValue(body) match
+        case Some(value) => scaleBigDecimal(new java.math.BigDecimal(value), precision, scale)
+        case None =>
+          try scaleBigDecimal(new java.math.BigDecimal(dropUnderscores(body)), precision, scale)
+          catch case _: IllegalArgumentException => None
 
   private def scaleBigDecimal(
       exact: java.math.BigDecimal,
@@ -288,6 +344,38 @@ private[sql] object SqlCast:
     val from = SqlConvert.kindAt(placed, ordinal)
     if !allowed(from, to) then SqlConvert.unsupported(cast)
     placed.bind(ColumnExpr.Cast(ordinal, to))
+
+  private def tryColumn(cast: CastExpression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if cast.getFormat != null then SqlConvert.unsupported(cast)
+    val inner = cast.getLeftExpression
+    if inner == null then SqlConvert.unsupported(cast)
+    val to = kindOf(cast.getColDataType).getOrElse(SqlConvert.unsupported(cast))
+    if SqlString.isNull(inner) then typedNull(to, frame)
+    else
+      timestampVarchar(inner, to, frame) match
+        case Some(bound) => bound
+        case None =>
+          val literalText = stringLiteral(inner)
+          val (placed, ordinal) =
+            if to == ColumnKind.Utf8 || literalText then SqlString.sideText(inner, frame)
+            else SqlExpr.side(inner, frame)
+          val from = SqlConvert.kindAt(placed, ordinal)
+          if !tryAllowed(from, to) then SqlConvert.unsupported(cast)
+          placed.bind(ColumnExpr.TryCast(ordinal, to))
+
+  /**
+   * `TRY_CAST` column pairs: every `CAST` pair, plus float or double to an integer, decimal to an
+   * integer or a float, a decimal resized to a decimal, and bool to an integer.
+   */
+  private def tryAllowed(from: ColumnKind, to: ColumnKind): Boolean =
+    allowed(from, to) ||
+      (from match
+        case ColumnKind.Float32 | ColumnKind.Float64 =>
+          to == ColumnKind.Int32 || to == ColumnKind.Int64
+        case ColumnKind.Decimal(_, _) =>
+          to == ColumnKind.Int32 || to == ColumnKind.Float32 || to.isInstanceOf[ColumnKind.Decimal]
+        case ColumnKind.Bool => to == ColumnKind.Int32 || to == ColumnKind.Int64
+        case _ => false)
 
   private def kindOf(typ: ColDataType): Option[ColumnKind] =
     if typ == null || typ.getDataType == null then None
