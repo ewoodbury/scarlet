@@ -44,8 +44,7 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
     Option.when(column.isValid(row))(column match
       case c: Int64Column => c.values(row)
       case c: Int32Column => c.values(row).toLong
-      case other => fail(s"unexpected ${other.logicalType}"),
-    )
+      case other => fail(s"unexpected ${other.logicalType}"))
 
   private def check(batches: Vector[Vector[Cells]]): Unit =
     val (_, out) = WideGroup
@@ -56,8 +55,8 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
         case a +: b +: rest => (a, b) -> rest
         case _ => fail("no keys")
     }.toMap
-    val want = batches.flatten.groupBy(row => (Option(row._1), Option(row._2))).map {
-      (key, rows) =>
+    val want =
+      batches.flatten.groupBy(row => (Option(row._1), Option(row._2))).map { (key, rows) =>
         val (xs, ys, zs) = (rows.flatMap(_._3), rows.flatMap(_._4), rows.flatMap(_._5))
         key -> Vector(
           Some(rows.size.toLong),
@@ -67,7 +66,7 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
           Some(ys.size.toLong),
           Some(zs.size.toLong),
         )
-    }
+      }
     got shouldBe want
 
   private def rows(random: Random, count: Int, keys: Int, nulls: Set[Int]): Vector[Cells] =
