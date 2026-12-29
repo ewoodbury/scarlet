@@ -6,6 +6,7 @@ import net.sf.jsqlparser.statement.Statement
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.ScarletUserException
 import com.ewoodbury.scarlet.sql.internal.SqlParse
 
 /** The parser cache: what it shares, what it bounds, and what a slow parse may hold up. */

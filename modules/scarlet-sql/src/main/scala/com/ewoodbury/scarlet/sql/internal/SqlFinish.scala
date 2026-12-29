@@ -6,14 +6,7 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.Column
-import net.sf.jsqlparser.statement.select.{
-  Fetch,
-  Limit,
-  Offset,
-  OrderByElement,
-  PlainSelect,
-  SelectItem,
-}
+import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
