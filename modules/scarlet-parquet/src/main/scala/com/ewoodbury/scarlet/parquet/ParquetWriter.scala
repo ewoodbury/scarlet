@@ -4,6 +4,7 @@ import java.io.{ByteArrayOutputStream, OutputStream}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
 
+import scala.annotation.nowarn
 import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
@@ -36,6 +37,8 @@ import com.ewoodbury.scarlet.parquet.internal.*
  */
 object ParquetWriter:
 
+  // The temp sibling must be deleted even on an Error (e.g. OOM) before rethrowing.
+  @nowarn("id=E235")
   def write(
       collection: Dataset[Row],
       path: Path,
