@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import java.nio.charset.StandardCharsets
+
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -266,9 +268,57 @@ private[parquet] object ParquetChunkDecode:
         selCount: Int,
         out: Array[Int],
     ): Int =
-      range.flatMap(stageOver(chunk, _)) match
-        case Some(stage) => stage.keep(sel, selCount, out)
-        case None => filterWithCompiled(chunk.toWideColumn, sel, selCount, out)
+      if chunk.inPage && exact.isDefined then filterTexts(chunk, sel, selCount, out)
+      else
+        range.flatMap(stageOver(chunk, _)) match
+          case Some(stage) => stage.keep(sel, selCount, out)
+          case None => filterWithCompiled(chunk.toWideColumn, sel, selCount, out)
+
+    /** The UTF-8 of each text these conjuncts compare with, when each is `=` or `<>`. */
+    private val exact: Option[Array[(Array[Byte], Boolean)]] =
+      val compares = parts.collect {
+        case TablePredicate.Compare(
+              _,
+              op @ (TableCompareOp.Eq | TableCompareOp.Ne),
+              Cell.Utf8(text),
+            ) if hasOneForm(text) =>
+          (text.getBytes(StandardCharsets.UTF_8), op == TableCompareOp.Eq)
+      }
+      Option.when(compares.nonEmpty && compares.length == parts.length)(compares.toArray)
+
+    /**
+     * Whether only one run of bytes decodes to `text`. Bytes that are not valid decode to U+FFFD.
+     */
+    private def hasOneForm(text: String): Boolean =
+      text.indexOf(0xfffd) < 0 &&
+        new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8) == text
+
+    /** `exact` on the bytes of the page, so a row that is dropped never becomes a string. */
+    private def filterTexts(
+        chunk: ReusableChunk,
+        sel: Array[Int],
+        selCount: Int,
+        out: Array[Int],
+    ): Int =
+      val tests = exact.getOrElse(Array.empty[(Array[Byte], Boolean)])
+      val (page, from, until) = (chunk.textPage, chunk.textFrom, chunk.textUntil)
+      val (all, has) = (chunk.allPresent, chunk.present)
+      var kept = 0
+      var i = 0
+      while i < selCount do
+        val row = sel(i)
+        var pass = all || has(row)
+        var t = 0
+        while pass && t < tests.length do
+          val (text, wanted) = tests(t)
+          val equal = until(row) - from(row) == text.length &&
+            java.util.Arrays.equals(page, from(row), until(row), text, 0, text.length)
+          pass = equal == wanted
+          t += 1
+        out(kept) = row
+        kept += (if pass then 1 else 0)
+        i += 1
+      kept
 
     /** The range these conjuncts come to, when each is a compare that a range can hold. */
     private val range: Option[ParquetPredicateEval.Range] =

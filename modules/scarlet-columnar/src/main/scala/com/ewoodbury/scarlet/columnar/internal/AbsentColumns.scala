@@ -50,7 +50,7 @@ private[scarlet] final class AbsentColumns(val capacity: Int):
     case _: Float64Column => Float64Column.of(doublesArray, bits, length)
     case _: Float32Column => Float32Column.of(floatsArray, bits, length)
     case _: BoolColumn => BoolColumn.of(boolArray, bits, length)
-    case c: DictUtf8Column => DictUtf8Column.of(c.dictionary, intsArray, bits, length)
+    case c: DictUtf8Column => DictUtf8Column.of(c.texts, intsArray, bits, length)
     case c: DecimalColumn =>
       DecimalColumn.trusted(c.precision, c.scale, longsArray, bits, length)
     case _: DateColumn => DateColumn.of(intsArray, bits, length)

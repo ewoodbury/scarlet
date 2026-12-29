@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{CompareOp, HostText, TextRule, TextTrim}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, HostText, TextRule, TextTrim, Texts}
 
 /**
  * UTF-16 length, a 1-based slice, and the case and trim maps of a string column.
@@ -19,7 +19,7 @@ private[scarlet] object WideText:
   def length(column: Column, count: Int): Int32Column = column match
     case texts: DictUtf8Column =>
       val values = new Array[Int](count)
-      val dictionary = texts.dictionary
+      val dictionary = texts.texts
       val codes = texts.codes
       val allPresent = dense(texts, count)
       // A dictionary no larger than the batch is measured once. A wider dictionary is measured
@@ -29,7 +29,7 @@ private[scarlet] object WideText:
         val lengths = new Array[Int](dictionary.length)
         var code = 0
         while code < dictionary.length do
-          lengths(code) = TextRule.length(dictionary(code))
+          lengths(code) = dictionary.units(code)
           code += 1
         writeLengths(texts, codes, lengths, values, count, allPresent)
       else writeRowLengths(texts, dictionary, codes, values, count, allPresent)
@@ -228,7 +228,7 @@ private[scarlet] object WideText:
 
   private def writeRowLengths(
       texts: DictUtf8Column,
-      dictionary: Array[String],
+      dictionary: Texts,
       codes: Array[Int],
       values: Array[Int],
       count: Int,
@@ -237,12 +237,12 @@ private[scarlet] object WideText:
     var row = 0
     if allPresent then
       while row < count do
-        values(row) = TextRule.length(dictionary(codes(row)))
+        values(row) = dictionary.units(codes(row))
         row += 1
     else
       val words = presentWords(texts, count)
       while row < count do
-        if Validity.isSet(words, row) then values(row) = TextRule.length(dictionary(codes(row)))
+        if Validity.isSet(words, row) then values(row) = dictionary.units(codes(row))
         row += 1
 
   private def hostDictionary(
