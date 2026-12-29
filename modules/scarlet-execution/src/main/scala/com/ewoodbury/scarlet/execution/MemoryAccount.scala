@@ -81,8 +81,8 @@ private[scarlet] final class MemoryAccount(
   private val drawing = new Object
 
   /**
-   * Takes what the query reserves from `shared` until [[reset]]. It waits for room to start, unless
-   * it runs `inside` another query. `check` throws when the query was cancelled meanwhile.
+   * Takes what the query reserves from `shared` until [[reset]]. It waits for room to start,
+   * unless it runs `inside` another query. `check` throws when the query was cancelled meanwhile.
    */
   def attach(shared: MemoryPool, inside: Boolean, check: () => Unit): Unit =
     if inside then shared.join() else shared.enter(check)
@@ -97,8 +97,7 @@ private[scarlet] final class MemoryAccount(
 
   private def draw(next: Long): Unit = drawing.synchronized {
     pool.foreach { shared =>
-      if next > granted then
-        granted += shared.take(next - granted, MemoryPool.Step, granted)
+      if next > granted then granted += shared.take(next - granted, MemoryPool.Step, granted)
     }
   }
 

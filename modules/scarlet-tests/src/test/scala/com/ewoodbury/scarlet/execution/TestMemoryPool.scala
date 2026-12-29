@@ -115,8 +115,8 @@ class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
     val accounts = Vector.fill(4)(started(pool))
     val most = new java.util.concurrent.atomic.AtomicLong
     val failures = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]
-    val threads = accounts.flatMap(account => Vector.fill(3)(account)).zipWithIndex.map {
-      (account, seed) =>
+    val threads =
+      accounts.flatMap(account => Vector.fill(3)(account)).zipWithIndex.map { (account, seed) =>
         new Thread(() =>
           val random = new scala.util.Random(seed)
           try
@@ -130,10 +130,9 @@ class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
             }
           catch
             case other: Throwable =>
-              val _ = failures.add(other)
-        ,
+              val _ = failures.add(other),
         )
-    }
+      }
     threads.foreach(_.start())
     threads.foreach(_.join())
     failures.toArray.toVector shouldBe empty

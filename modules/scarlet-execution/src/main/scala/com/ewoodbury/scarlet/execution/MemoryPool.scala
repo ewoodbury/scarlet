@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.MemoryLimitExceededException
  * [[MemoryAccount]] reserves, in steps of [[MemoryPool.Step]], and gives it back when it ends.
  *
  * A query that starts while the pool is full waits up to `patience` for another one to end. A
- * running query never waits, because two that hold memory and wait for each other would both
- * stop: it fails with an error that names the pool.
+ * running query never waits, because two that hold memory and wait for each other would both stop:
+ * it fails with an error that names the pool.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] final class MemoryPool(val capacity: Long, patience: Long):
