@@ -888,7 +888,16 @@ private[parquet] final class ParquetFileReader(
           val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
           writeDictionary(where, leaf, buffer, dict, indices, levels, allPresent, nonNull)
         case ParquetFormat.DeltaBinaryPacked =>
-          ParquetDeltaBinary.writeDelta(where, leaf, buffer, page, valueStart, levels, allPresent, nonNull)
+          ParquetDeltaBinary.writeDelta(
+            where,
+            leaf,
+            buffer,
+            page,
+            valueStart,
+            levels,
+            allPresent,
+            nonNull,
+          )
         case other =>
           throw new IllegalArgumentException(
             s"$where: value encoding $other is not supported; this reader reads PLAIN, " +

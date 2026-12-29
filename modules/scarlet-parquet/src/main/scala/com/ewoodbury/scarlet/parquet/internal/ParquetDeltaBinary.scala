@@ -4,12 +4,12 @@ package com.ewoodbury.scarlet.parquet.internal
  * DELTA_BINARY_PACKED decoding for INT32 and INT64 values.
  *
  * The section opens with three unsigned LEB128 counts: the block size in values, the number of
- * miniblocks in a block, and the total value count. Each block stores its first value as a
- * zigzag varint, then one header per miniblock: a zigzag varint minimum delta, one bit-width byte
- * per value in the miniblock, and the values bit-packed little-endian as `delta - minDelta`. A
- * value is the previous value plus its delta; 32-bit and 64-bit arithmetic wrap as the
- * specification defines. The decoder returns primitive arrays, so a later encoding built on the
- * same block shape can reuse the value-writing side.
+ * miniblocks in a block, and the total value count. Each block stores its first value as a zigzag
+ * varint, then one header per miniblock: a zigzag varint minimum delta, one bit-width byte per
+ * value in the miniblock, and the values bit-packed little-endian as `delta - minDelta`. A value
+ * is the previous value plus its delta; 32-bit and 64-bit arithmetic wrap as the specification
+ * defines. The decoder returns primitive arrays, so a later encoding built on the same block shape
+ * can reuse the value-writing side.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] object ParquetDeltaBinary:
@@ -37,7 +37,9 @@ private[parquet] object ParquetDeltaBinary:
     if count == 0 then Array.emptyLongArray
     else decode(where, page, from, count, width = 64)
 
-  /** The bit width a leaf's physical type needs, refusing a type DELTA_BINARY_PACKED cannot carry. */
+  /**
+   * The bit width a leaf's physical type needs, refusing a type DELTA_BINARY_PACKED cannot carry.
+   */
   private def widthFor(where: String, leaf: LeafSchema): Int =
     if leaf.physical == ParquetFormat.TypeInt32 then 32
     else if leaf.physical == ParquetFormat.TypeInt64 then 64
@@ -47,7 +49,8 @@ private[parquet] object ParquetDeltaBinary:
       )
 
   private def addDelta(where: String, leaf: LeafSchema, buffer: ColumnBuffer, value: Long): Unit =
-    if leaf.physical == ParquetFormat.TypeInt32 then ParquetBufferWrites.addInt(where, buffer, value.toInt)
+    if leaf.physical == ParquetFormat.TypeInt32 then
+      ParquetBufferWrites.addInt(where, buffer, value.toInt)
     else ParquetBufferWrites.addLong(where, buffer, value)
 
   /** Writes a DELTA_BINARY_PACKED page's values, interleaving nulls by definition level. */
@@ -77,8 +80,10 @@ private[parquet] object ParquetDeltaBinary:
           slot += 1
         index += 1
 
-  /** Writes the picked rows of a DELTA_BINARY_PACKED page: `slots` holds each picked row's value
-    * index, or -1 for a null. */
+  /**
+   * Writes the picked rows of a DELTA_BINARY_PACKED page: `slots` holds each picked row's value
+   * index, or -1 for a null.
+   */
   def writePicked(
       where: String,
       leaf: LeafSchema,
@@ -154,9 +159,9 @@ private[parquet] object ParquetDeltaBinary:
           slot += 1
         slot = 0
         while slot < take do
-          val delta = if width == 32 then
-            wrap(minDelta.toInt + reader.bits(widths(slot)).toInt, 32)
-          else minDelta + reader.bits(widths(slot))
+          val delta =
+            if width == 32 then wrap(minDelta.toInt + reader.bits(widths(slot)).toInt, 32)
+            else minDelta + reader.bits(widths(slot))
           previous = wrap(previous + delta, width)
           out(written) = previous
           written += 1
