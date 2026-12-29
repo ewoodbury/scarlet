@@ -2,8 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.columnar.internal.Float64Pipeline
-import com.ewoodbury.scarlet.columnar.internal.Float64SumPipeline
+import com.ewoodbury.scarlet.columnar.internal.{Float64Pipeline, Float64SumPipeline}
 
 /**
  * Pins the sum kernels moved from `Float64Pipeline` into `Float64SumPipeline` (1013): forwarding
