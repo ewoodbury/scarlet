@@ -51,7 +51,16 @@ private[execution] object TableScanStream:
         QueryOptions.current.maxInputRows.isEmpty &&
         source.isInstanceOf[ChunkedTableSource]
 
+    /** Whether the footer says that no row of `column` is null. */
+    def neverNull(column: Int): Boolean =
+      schema.lift(column).exists { field =>
+        val at = source.schema.indexWhere(_.name == field.name)
+        footerRows.exists(rows => TableScanFooter.footerPresent(source, at).contains(rows))
+      }
+
+    /** Reads only the columns `names`, which are some of [[projection]]. */
     def foldChunks[S](
+        names: Vector[String],
         workers: Int,
         newState: () => S,
         consume: (S, Vector[WideInput], ChunkSpan) => Boolean,
@@ -66,7 +75,7 @@ private[execution] object TableScanStream:
           val activeBlooms = blooms
           try
             val states = chunked.foldChunks(
-              projection,
+              Some(names),
               combinedPredicate(),
               activeBlooms.map(_._1),
               activeBlooms.map(_._2),

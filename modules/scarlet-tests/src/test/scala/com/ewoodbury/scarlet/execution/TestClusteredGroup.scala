@@ -88,6 +88,19 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     found shouldBe expected
   }
 
+  it should "filter a key that crosses row groups by its whole sum" in {
+    // A whole key has 7 rows, and a key that a row group cuts has fewer in both parts.
+    Vector("COUNT(*) >= 7", "COUNT(*) < 7", "COUNT(*) > 7", "SUM(v) > 200").foreach { having =>
+      val query = s"SELECT k, SUM(v), COUNT(*) FROM t GROUP BY k HAVING $having ORDER BY k"
+      val (found, expected, clustered) =
+        both(i => i / 7L, i => i % 991 != 0, rows = 200000, group = 30000, query)
+      withClue(s"$having: ") {
+        clustered shouldBe 1
+        found shouldBe expected
+      }
+    }
+  }
+
   it should "stay right when the order breaks after the sample" in {
     // The first groups look clustered. The rest repeat their keys, so the merge must take over.
     val (found, expected, _) =
@@ -150,6 +163,34 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val keys = (i: Int) => if i >= 70000 && i < 135000 then 10000L else i / 7L
     val (found, expected, _) = both(keys, _ => true, 200000, 30000, sql)
     found shouldBe expected
+  }
+
+  "KeyRanges.split" should "part the rows as a look at each key does" in {
+    val random = new Random(7)
+    (1 to 200).foreach { round =>
+      val ranges = Vector.fill(random.nextInt(6)) {
+        val low = random.nextInt(60).toLong
+        KeyRanges.Range(low, low + random.nextInt(12))
+      }
+      val shared = KeyRanges.shared(ranges)
+      val edges = Array(Long.MinValue, Long.MaxValue)
+      val keys = Array.fill(random.nextInt(90))(random.nextInt(75).toLong - 2L) ++ edges
+      if round % 2 == 0 then java.util.Arrays.sort(keys)
+      val column = Int64Column.of(
+        keys,
+        Validity.pack(keys.length, row => row % 9 != 4),
+        keys.length,
+      )
+      val batch = new ColumnBatch(Vector(column.logicalType), Vector(column), keys.length)
+      val (alone, common) = KeyRanges.split(batch, 0, shared)
+      def cells(part: ColumnBatch): Vector[Option[Long]] =
+        part.columns.toVector.collect { case c: Int64Column =>
+          Vector.tabulate(part.length)(row => Option.when(c.isValid(row))(c.values(row)))
+        }.flatten
+      val (shares, lone) = cells(batch).partition(_.forall(shared.contains))
+      cells(alone) shouldBe lone
+      cells(common) shouldBe shares
+    }
   }
 
   "KeyRanges.shared" should "hold exactly the keys that two ranges cover" in {

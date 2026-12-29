@@ -289,6 +289,10 @@ private[execution] object TableScanFooter:
 
   private[execution] def footerRows(source: TableSource): Option[Long] = Footer.rows(source)
 
+  /** Rows of a column that are not null. */
+  private[execution] def footerPresent(source: TableSource, ordinal: Int): Option[Long] =
+    Footer.present(source, ordinal)
+
   /** The row groups' ranges of a column added up, over the file's; 1 for a column in order. */
   private[execution] def footerSpread(source: TableSource, ordinal: Int): Option[Double] =
     Footer.spread(source, ordinal).collect { case Cell.Float64(value) => value }

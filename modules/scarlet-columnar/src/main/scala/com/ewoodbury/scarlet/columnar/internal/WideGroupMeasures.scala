@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, TextRule}
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[columnar] final class Measures(
     kind: ColumnKind,
-    keepPresent: Boolean = false,
+    countPresent: Boolean = false,
     minOnly: Boolean = false,
 ):
   private enum Family:
@@ -33,6 +33,7 @@ private[columnar] final class Measures(
   private val (decimal, decimalPrecision, decimalScale) = kind match
     case ColumnKind.Decimal(precision, scale) => (true, precision, scale)
     case _ => (false, 0, 0)
+  private var keepPresent = countPresent
   private var wantMin = true
   private var wantMax = !minOnly
   private var sumWanted = !minOnly
@@ -62,6 +63,11 @@ private[columnar] final class Measures(
 
   private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
     if (keep) then new Array[A](width) else Array.empty[A]
+
+  /** Drops the count of present values, which no output column reads. */
+  def skipPresent(): Unit =
+    keepPresent = false
+    presents = Array.emptyLongArray
 
   /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
   def skipSum(): Unit =

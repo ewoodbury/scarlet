@@ -91,7 +91,8 @@ private[scarlet] object LongHashJoin:
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1
-    private val next: Array[Int] = new Array[Int](rows)
+    // The next row of the same key, or -1. Empty until two rows share a key.
+    private var next: Array[Int] = Array.emptyIntArray
     private val buildKeyValues: Array[Long] = buildKeys.values
     private val keyWords: Array[Long] = buildKeys.validity.words
     private val buildAllPresent: Boolean = Validity.livePresent(keyWords, rows)
@@ -147,7 +148,15 @@ private[scarlet] object LongHashJoin:
       else if (denseSlots.length == 0) then packedSlots = new Array[Long](slotCapacity)
 
     scanKeys()
-    Arrays.fill(next, -1)
+
+    /** The chain, made for the first key that repeats. */
+    private def chained(): Array[Int] =
+      if next.length == 0 then
+        next = new Array[Int](rows)
+        Arrays.fill(next, -1)
+      next
+
+    private def after(row: Int): Int = if next.length == 0 then -1 else next(row)
 
     /** The place of `key` in a dense table, or `-1` when it has none. */
     private def place(key: Int): Int =
@@ -184,7 +193,7 @@ private[scarlet] object LongHashJoin:
       val offsets = new Array[Int](span + 1)
       val values = buildKeyValues
       val slots = denseSlots
-      val chain = next
+      val chain = chained()
       val words = keyWords
       val allPresent = buildAllPresent
       var row = 0
@@ -232,7 +241,7 @@ private[scarlet] object LongHashJoin:
               packedSlots(slot) = ((row + 1).toLong << 32) | (key.toLong & 0xffffffffL)
               placed = true
             else if (entry.toInt == key) then
-              next(row) = (entry >>> 32).toInt - 1
+              chained()(row) = (entry >>> 32).toInt - 1
               packedSlots(slot) = (entry & 0xffffffffL) | ((row + 1).toLong << 32)
               uniqueKeys = false
               placed = true
@@ -253,7 +262,7 @@ private[scarlet] object LongHashJoin:
                 packedSlots(slot) = ((row + 1).toLong << 32) | (key.toLong & 0xffffffffL)
                 placed = true
               else if (entry.toInt == key) then
-                next(row) = (entry >>> 32).toInt - 1
+                chained()(row) = (entry >>> 32).toInt - 1
                 packedSlots(slot) = (entry & 0xffffffffL) | ((row + 1).toLong << 32)
                 uniqueKeys = false
                 placed = true
@@ -273,7 +282,7 @@ private[scarlet] object LongHashJoin:
               slotKey(slot) = key
               placed = true
             else if (slotKey(slot) == key) then
-              next(row) = head(slot)
+              chained()(row) = head(slot)
               head(slot) = row
               uniqueKeys = false
               placed = true
@@ -294,7 +303,7 @@ private[scarlet] object LongHashJoin:
                 slotKey(slot) = key
                 placed = true
               else if (slotKey(slot) == key) then
-                next(row) = head(slot)
+                chained()(row) = head(slot)
                 head(slot) = row
                 uniqueKeys = false
                 placed = true
@@ -500,7 +509,7 @@ private[scarlet] object LongHashJoin:
                   outBuild(filled) = buildRow
                   outProbe(filled) = row
                   filled += 1
-                  buildRow = next(buildRow)
+                  buildRow = after(buildRow)
         row += 1
       if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else if (filled == outCapacity) then (outBuild, outProbe, filled)
@@ -556,7 +565,7 @@ private[scarlet] object LongHashJoin:
                 outBuild(filled) = buildRow
                 outProbe(filled) = row
                 filled += 1
-                buildRow = next(buildRow)
+                buildRow = after(buildRow)
         row += 1
       if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else if (filled == outCapacity) then (outBuild, outProbe, filled)
@@ -684,7 +693,7 @@ private[scarlet] object LongHashJoin:
                   outProbe(filled) = probeValueValues(row)
                   Validity.setBit(probeWords, filled)
                 filled += 1
-                buildRow = next(buildRow)
+                buildRow = after(buildRow)
         row += 1
       if (filled == 0) then ColumnBatches.emptyLongJoin
       else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
@@ -734,7 +743,7 @@ private[scarlet] object LongHashJoin:
                   outProbe(filled) = probeValueValues(row)
                   Validity.setBit(probeWords, filled)
                 filled += 1
-                buildRow = next(buildRow)
+                buildRow = after(buildRow)
               }
               resolved = true
             else slot = (slot + 1) & mask

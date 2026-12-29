@@ -53,46 +53,13 @@ private[parquet] object ParquetChunkDecode:
     if totalRows == 0 then None
     else
       val schemaArray = schema.toArray
-      val indicesArray = indices.toArray
       val filtered =
         (bloom.isDefined && bloomLeaf.isDefined) || predicate.isDefined || compares.nonEmpty
-      var outBuffers: Array[ColumnBuffer] = Array.empty
-      var totalKept = 0
-      runChunkLoop(reader, group, schemaArray, indices, predicate, bloom, bloomLeaf, compares) {
-        (
-            cursors,
-            chunks,
-            pendingSkip,
-            decodedInChunk,
-            projSlots,
-            chunkRows,
-            chunkLen,
-            sel,
-            selCount,
-        ) =>
-          if outBuffers.isEmpty then
-            val initCap = if filtered then math.min(chunkRows, ChunkSize) else chunkRows
-            outBuffers = new Array[ColumnBuffer](indicesArray.length)
-            var p = 0
-            while p < indicesArray.length do
-              val leafIdx = indicesArray(p)
-              outBuffers(p) =
-                ColumnBuffer.of(schemaArray(leafIdx), reader.leafOf(leafIdx), initCap)
-              p += 1
-          totalKept += selCount
-          var pi = 0
-          while pi < projSlots.length do
-            val slot = projSlots(pi)
-            if decodedInChunk(slot) then
-              chunks(slot).appendSelectedTo(outBuffers(pi), sel, selCount)
-            else
-              flushSkip(cursors, pendingSkip, slot)
-              cursors(slot).decodeSelected(chunkLen, sel, selCount, outBuffers(pi), chunks(slot))
-              decodedInChunk(slot) = true
-            pi += 1
-      }
-      if totalKept == 0 then None
-      else Some(outBuffers.toVector.map(_.input))
+      val kept = new GroupPass.Kept(filtered)
+      GroupPass
+        .of(reader, group, schemaArray, indices, predicate, bloom, bloomLeaf, compares, kept)
+        .run()
+      kept.result
 
   /**
    * Streams surviving 4096-row chunks directly to `consumer` without building `ColumnBuffer` or
@@ -112,237 +79,15 @@ private[parquet] object ParquetChunkDecode:
   ): Unit =
     val totalRows = math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
     if totalRows > 0 then
-      var projChunks: Array[ReusableChunk] = Array.empty
-      var chunkOrdinal = 0
-      runChunkLoop(reader, group, schema.toArray, indices, predicate, bloom, bloomLeaf, compares) {
-        (cursors, chunks, pendingSkip, decodedInChunk, projSlots, _, chunkLen, sel, selCount) =>
-          if projChunks.isEmpty && projSlots.nonEmpty then
-            projChunks = new Array[ReusableChunk](projSlots.length)
-            var pi = 0
-            while pi < projSlots.length do
-              projChunks(pi) = chunks(projSlots(pi))
-              pi += 1
-          var k = 0
-          while k < projSlots.length do
-            val slot = projSlots(k)
-            val keepCodes = chunks(slot).field.kind == ColumnKind.Utf8
-            if !decodedInChunk(slot) then
-              flushSkip(cursors, pendingSkip, slot)
-              cursors(slot).decodeChunkAt(chunkLen, sel, selCount, chunks(slot), keepCodes)
-              decodedInChunk(slot) = true
-            else if !keepCodes then chunks(slot).materialize()
-            k += 1
-          consumer.onChunk(projChunks, sel, selCount, group, chunkOrdinal)
-          chunkOrdinal += 1
-      }
+      val handed = new GroupPass.Handed(consumer, group)
+      GroupPass
+        .of(reader, group, schema.toArray, indices, predicate, bloom, bloomLeaf, compares, handed)
+        .run()
 
-  private def runChunkLoop(
-      reader: ParquetFileReader,
-      group: Int,
-      schemaArray: Array[ColumnField],
-      indices: Vector[Int],
-      predicate: Option[TablePredicate],
-      bloom: Option[ScanBloom],
-      bloomLeaf: Option[Int],
-      compares: Vector[ScanColumnCompare],
-  )(
-      onSurvivors: (
-          Array[ParquetColumnCursor],
-          Array[ReusableChunk],
-          Array[Int],
-          Array[Boolean],
-          Array[Int],
-          Int,
-          Int,
-          Array[Int],
-          Int,
-      ) => Unit,
-  ): Unit =
-    val totalRows = math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
-    val predParts = predicate.map(conjuncts).getOrElse(Vector.empty[TablePredicate])
-    val stages = buildStages(predParts, schemaArray)
-    val compareArray = resolveCompares(compares, schemaArray).toArray
-    // Filters of more joins, each with its column and the masks it made of dictionaries.
-    val others = bloom.toVector.flatMap(_.others).flatMap { (name, found) =>
-      ParquetGroupDecode
-        .resolveBloomLeaf(schemaArray.toVector, Some(found), Some(name))
-        .map(leaf => (found, leaf, new DictMaskCache))
-    }
-    val otherLeaves = others.map(_._2)
-    val activeLeaves = (bloomLeaf.toVector ++ otherLeaves ++
-      stages.flatMap(_.leaves) ++
-      compareArray.flatMap { case (l, r, _) => Vector(l, r) } ++
-      indices).distinct.toArray
-    val slotOf: Map[Int, Int] = activeLeaves.zipWithIndex.toMap
-    val numCols = activeLeaves.length
-    val chunkRows =
-      activeLeaves.headOption
-        .map(l => math.min(reader.chunkMeta(group, l).numValues, Int.MaxValue.toLong).toInt)
-        .getOrElse(totalRows)
-    val cursors = new Array[ParquetColumnCursor](numCols)
-    val chunks = new Array[ReusableChunk](numCols)
-    val pendingSkip = new Array[Int](numCols)
-    var c = 0
-    while c < numCols do
-      val leafIdx = activeLeaves(c)
-      cursors(c) = new ParquetColumnCursor(reader, group, leafIdx, schemaArray(leafIdx))
-      chunks(c) = new ReusableChunk(schemaArray(leafIdx), reader.leafOf(leafIdx), ChunkSize)
-      c += 1
-    var stageIndex = 0
-    while stageIndex < stages.length do
-      stages(stageIndex) match
-        case single: SingleColStage =>
-          val chunk = chunks(slotOf(single.leaf))
-          single.armPlainUtf8(chunk)
-          chunk.likeOnly = !indices.contains(single.leaf) && !bloomLeaf.contains(single.leaf) &&
-            !otherLeaves.contains(single.leaf) &&
-            !compareArray.exists((l, r, _) => l == single.leaf || r == single.leaf) &&
-            stages.count(_.leaves.contains(single.leaf)) == 1
-        case _ => ()
-      stageIndex += 1
-    val projSlots = indices.map(slotOf).toArray
-    val decodedInChunk = new Array[Boolean](numCols)
-    val selA = new Array[Int](ChunkSize)
-    val selB = new Array[Int](ChunkSize)
-    val bloomSlot = (bloom, bloomLeaf) match
-      case (Some(_), Some(leaf)) => slotOf(leaf)
-      case _ => -1
-    val bloomCache = new DictMaskCache
-    var rowOffset = 0
-    while rowOffset < chunkRows do
-      CancellationToken.checkCurrent()
-      val chunkLen = math.min(ChunkSize, chunkRows - rowOffset)
-      java.util.Arrays.fill(decodedInChunk, false)
-      // Filters write into `alt` only, so the first selection can be the shared one.
-      var sel = EveryRow
-      var alt = selA
-      var selCount = chunkLen
-      def swap(): Unit =
-        val read = sel
-        sel = alt
-        alt = if read eq EveryRow then selB else read
-      if bloomSlot >= 0 then
-        bloom.foreach { b =>
-          decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, bloomSlot, chunkLen, true)
-          selCount = filterBloom(b, chunks(bloomSlot), bloomCache, sel, selCount, alt)
-          swap()
-        }
-      others.foreach { (found, leaf, cache) =>
-        if selCount > 0 then
-          val slot = slotOf(leaf)
-          if !decodedInChunk(slot) then
-            flushSkip(cursors, pendingSkip, slot)
-            cursors(slot)
-              .decodeChunkAt(chunkLen, sel, selCount, chunks(slot), codesOnlyIfDict = true)
-            decodedInChunk(slot) = true
-          selCount = filterBloom(found, chunks(slot), cache, sel, selCount, alt)
-          swap()
-      }
-      var s = 0
-      while s < stages.length && selCount > 0 do
-        stages(s) match
-          case single: SingleColStage =>
-            val slot = slotOf(single.leaf)
-            if !decodedInChunk(slot) then
-              val chunk = chunks(slot)
-              chunk.likeRequested = chunk.likeCount > 0
-              flushSkip(cursors, pendingSkip, slot)
-              cursors(slot).decodeChunkAt(chunkLen, sel, selCount, chunk, codesOnlyIfDict = true)
-              decodedInChunk(slot) = true
-              chunk.likeRequested = false
-            selCount = single.filter(chunks(slot), sel, selCount, alt)
-            swap()
-          case tree: TreeStage =>
-            val (rows, count) = (sel, selCount)
-            val load: ParquetTreeFilter.Load = leaf =>
-              val slot = slotOf(leaf)
-              if !decodedInChunk(slot) then
-                flushSkip(cursors, pendingSkip, slot)
-                cursors(slot)
-                  .decodeChunkAt(chunkLen, rows, count, chunks(slot), codesOnlyIfDict = true)
-                decodedInChunk(slot) = true
-              chunks(slot)
-            selCount = tree.node.filter(load, sel, selCount, alt)
-            swap()
-          case multi: FallbackStage =>
-            val mLeaves = multi.leavesArray
-            var li = 0
-            while li < mLeaves.length do
-              val slot = slotOf(mLeaves(li))
-              if !decodedInChunk(slot) then
-                decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, slot, chunkLen, false)
-              li += 1
-            selCount = multi.filter(chunks, slotOf, sel, selCount, alt)
-            swap()
-        s += 1
-      if selCount > 0 && compareArray.nonEmpty then
-        var ci = 0
-        while ci < compareArray.length && selCount > 0 do
-          val (leftLeaf, rightLeaf, cmp) = compareArray(ci)
-          val ls = slotOf(leftLeaf)
-          val rs = slotOf(rightLeaf)
-          if !decodedInChunk(ls) then
-            decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, ls, chunkLen, false)
-          if !decodedInChunk(rs) then
-            decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, rs, chunkLen, false)
-          val typed = ParquetTreeFilter.pair(cmp.op, chunks(ls), chunks(rs), sel, selCount, alt)
-          if typed >= 0 then selCount = typed
-          else
-            val cols = Map(
-              schemaArray(leftLeaf).name -> chunks(ls).toWideColumn,
-              schemaArray(rightLeaf).name -> chunks(rs).toWideColumn,
-            )
-            val (nextSel, nextCount) =
-              ParquetPredicateEval.selectCompares(Vector(cmp), cols, sel, selCount)
-            System.arraycopy(nextSel, 0, alt, 0, nextCount)
-            selCount = nextCount
-          swap()
-          ci += 1
-      if selCount > 0 then
-        onSurvivors(
-          cursors,
-          chunks,
-          pendingSkip,
-          decodedInChunk,
-          projSlots,
-          chunkRows,
-          chunkLen,
-          sel,
-          selCount,
-        )
-      var col = 0
-      while col < numCols do
-        if !decodedInChunk(col) then pendingSkip(col) += chunkLen
-        col += 1
-      rowOffset += chunkLen
-    cursors.foreach(_.release())
-
-  private def flushSkip(
-      cursors: Array[ParquetColumnCursor],
-      pendingSkip: Array[Int],
-      slot: Int,
-  ): Unit =
-    val toSkip = pendingSkip(slot)
-    if toSkip > 0 then
-      cursors(slot).skip(toSkip)
-      pendingSkip(slot) = 0
-
-  private def decodeColumn(
-      cursors: Array[ParquetColumnCursor],
-      chunks: Array[ReusableChunk],
-      pendingSkip: Array[Int],
-      decodedInChunk: Array[Boolean],
-      slot: Int,
-      chunkLen: Int,
-      codesOnlyIfDict: Boolean,
-  ): Unit =
-    flushSkip(cursors, pendingSkip, slot)
-    cursors(slot).decodeChunk(chunkLen, chunks(slot), codesOnlyIfDict)
-    decodedInChunk(slot) = true
-
-  private def conjuncts(predicate: TablePredicate): Vector[TablePredicate] = predicate match
-    case TablePredicate.And(left, right) => conjuncts(left) ++ conjuncts(right)
-    case other => Vector(other)
+  private[parquet] def conjuncts(predicate: TablePredicate): Vector[TablePredicate] =
+    predicate match
+      case TablePredicate.And(left, right) => conjuncts(left) ++ conjuncts(right)
+      case other => Vector(other)
 
   private def predicateNames(pushed: TablePredicate): Vector[String] = pushed match
     case TablePredicate.Compare(column, _, _) => Vector(column)
@@ -352,7 +97,7 @@ private[parquet] object ParquetChunkDecode:
     case TablePredicate.Or(left, right) => predicateNames(left) ++ predicateNames(right)
     case TablePredicate.Not(input) => predicateNames(input)
 
-  private def resolveCompares(
+  private[parquet] def resolveCompares(
       compares: Vector[ScanColumnCompare],
       schema: Array[ColumnField],
   ): Vector[(Int, Int, ScanColumnCompare)] =
@@ -366,11 +111,11 @@ private[parquet] object ParquetChunkDecode:
     def leaves: Vector[Int]
 
   /** Rows `0` until [[ChunkSize]]. Shared and never written. */
-  private val EveryRow: Array[Int] = Array.range(0, ChunkSize)
+  private[parquet] val EveryRow: Array[Int] = Array.range(0, ChunkSize)
 
   /** Caches a per-dictionary boolean mask by dictionary reference identity. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class DictMaskCache:
+  private[parquet] final class DictMaskCache:
     private var lastDict: Option[Dictionary] = None
     private var lastMask: Option[Array[Boolean]] = None
 
@@ -571,10 +316,10 @@ private[parquet] object ParquetChunkDecode:
           kept
 
   /** A conjunct over several columns, or one column's `OR`, read as selections. */
-  private final class TreeStage(val leaves: Vector[Int], val node: ParquetTreeFilter.Node)
+  private[parquet] final class TreeStage(val leaves: Vector[Int], val node: ParquetTreeFilter.Node)
       extends ChunkStage
 
-  private final class FallbackStage(
+  private[parquet] final class FallbackStage(
       val leaves: Vector[Int],
       schema: Array[ColumnField],
       predicate: TablePredicate,
@@ -599,7 +344,7 @@ private[parquet] object ParquetChunkDecode:
         i += 1
       kept
 
-  private def buildStages(
+  private[parquet] def buildStages(
       parts: Vector[TablePredicate],
       schema: Array[ColumnField],
   ): Array[ChunkStage] =
@@ -855,7 +600,7 @@ private[parquet] object ParquetChunkDecode:
     case TableCompareOp.Unlike => !LikeMatch.matches(v, lit)
 
   /** Filters `sel` using `bloom` (evaluating once per dictionary entry when dictionary-coded). */
-  private def filterBloom(
+  private[parquet] def filterBloom(
       bloom: ScanBloom,
       chunk: ReusableChunk,
       cache: DictMaskCache,
