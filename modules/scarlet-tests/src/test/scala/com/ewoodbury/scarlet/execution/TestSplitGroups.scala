@@ -142,10 +142,10 @@ class TestSplitGroups
 
   private val all = fields.map(_.name)
 
-  private def expected(row: Int): Vector[Any] =
-    Vector(row, s"w${row % 37}", row % 7 == 0, row % 3 == 0, math.sqrt(row.toDouble), row % 2 == 0)
+  private def expected(row: Int): String =
+    s"$row w${row % 37} ${row % 7 == 0} ${row % 3 == 0} ${math.sqrt(row.toDouble)} ${row % 2 == 0}"
 
-  private def shape(cells: Vector[Cell]): Vector[Any] = cells match
+  private def shape(cells: Vector[Cell]): String = cells match
     case Vector(
           Cell.Int32(id),
           Cell.Utf8(word),
@@ -155,7 +155,7 @@ class TestSplitGroups
           Cell.Float64(part),
           Cell.Bool(flag),
         ) =>
-      Vector(id, word, gap == Cell.Null, note == Cell.Null, part, flag)
+      s"$id $word ${gap == Cell.Null} ${note == Cell.Null} $part $flag"
     case other => fail(s"unexpected $other")
 
   "a split row group" should "give every row once, in order" in {
@@ -178,7 +178,7 @@ class TestSplitGroups
     do
       withClue(s"$name $predicate") {
         val one = fold(name, all, predicate, 1)
-        one.map(_._1.piece).max should be > 0
+        one.exists(_._1.piece > 0) shouldBe true
         fold(name, all, predicate, 3) shouldBe one
         fold(name, all, predicate, 8) shouldBe one
       }
@@ -251,7 +251,7 @@ class TestSplitGroups
       EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = threads))
       val table = Dataset.fromSource(source(name))
       Sql.run(sql, Map("t" -> table, "u" -> table)) match
-        case QueryResult.Rows(found) => found.collect().toList.map(_.cells.toVector)
+        case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
         case other => fail(s"unexpected $other")
     for
       name <- names
