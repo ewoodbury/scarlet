@@ -28,7 +28,7 @@ private[scarlet] final class SpillWriter private[columnar] (
 
   def write(batch: ColumnBatch): Unit =
     require(!finished && !aborted, "spill writer is closed")
-    inner.write(batch)
+    SpillStore.naming(store.directory)(inner.write(batch))
     val size = channel.position()
     val fresh = size - counted
     counted = size
@@ -38,8 +38,10 @@ private[scarlet] final class SpillWriter private[columnar] (
 
   def rowCount: Int = rows
 
+  def finish(): Option[SpillFile] = SpillStore.naming(store.directory)(published())
+
   @nowarn("id=E235") // Must clean up temp/destination files even on OOM before rethrowing.
-  def finish(): Option[SpillFile] =
+  private def published(): Option[SpillFile] =
     require(!finished && !aborted, "spill writer is closed")
     store.pendingRemove(this)
     if batches == 0 then

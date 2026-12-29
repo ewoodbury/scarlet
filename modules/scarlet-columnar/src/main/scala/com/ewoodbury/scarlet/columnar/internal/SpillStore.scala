@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.attribute.{FileAttribute, PosixFilePermission, PosixFilePermissions}
@@ -11,7 +12,7 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.QueryOptions
+import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess}
 
 /**
@@ -73,8 +74,10 @@ private[scarlet] final class SpillStore private (
   locally {
     require(maxFiles > 0, s"maxFiles must be > 0, got $maxFiles")
     require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
-    SpillStore.createPrivate(directory)
-    sweep(SpillStore.processAlive)
+    SpillStore.naming(directory) {
+      SpillStore.createPrivate(directory)
+      sweep(SpillStore.processAlive)
+    }
     SpillJobs.register(this)
   }
 
@@ -100,7 +103,7 @@ private[scarlet] final class SpillStore private (
   // Cleanup must delete temp/destination files even on OOM or other Error before rethrowing.
   @nowarn("id=E235")
   private def publish(tags: Vector[Int])(emit: SpillBatchWriter => Unit): SpillFile =
-    synchronized {
+    writing {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
         val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
@@ -141,11 +144,13 @@ private[scarlet] final class SpillStore private (
         case thrown: Throwable =>
           try
             val _ = Files.deleteIfExists(destination)
-          catch case _: java.io.IOException => ()
+          catch case _: IOException => ()
           throw thrown
       SpillPublish.note(size)
       new SpillFile(destination, tags, forget)
     }
+
+  private def writing[A](body: => A): A = SpillStore.naming(directory)(synchronized(body))
 
   private def temporaryPaths(): (Path, Path) =
     val pid = ProcessHandle.current().pid
@@ -214,7 +219,7 @@ private[scarlet] final class SpillStore private (
 
   @nowarn("id=E235")
   private def openTagged(tags: Vector[Int]): SpillWriter =
-    synchronized {
+    writing {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
         val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
@@ -338,6 +343,16 @@ private[scarlet] object SpillStore:
   private[columnar] def createPrivate(directory: Path): Unit =
     val _ = Files.createDirectories(directory, directoryAttributes*)
 
+  /**
+   * Runs `body` and says what failed when the disk does. The system's own message is often only a
+   * path, or does not say that this is about spilling.
+   */
+  private[columnar] def naming[A](directory: Path)(body: => A): A =
+    try body
+    catch
+      case failed: IOException if !failed.isInstanceOf[SpillFailure] =>
+        throw new SpillFailure(s"cannot write spill files in $directory: $failed", failed)
+
   /** Opens `temporary` `CREATE_NEW` for writing; `rw-------` at creation on POSIX. */
   private def openPrivateTemporary(temporary: Path): FileChannel =
     FileChannel.open(
@@ -448,7 +463,7 @@ private[scarlet] object SpillStore:
       val written = Files.getLastModifiedTime(path).toInstant
       val started = ProcessHandle.of(pid).flatMap(_.info.startInstant)
       started.isPresent && written.plusSeconds(ClockSlack).isBefore(started.get)
-    catch case _: java.io.IOException => false
+    catch case _: IOException => false
 
   /** Seconds that the start of a process and the time of a file may be apart in error. */
   private val ClockSlack = 5L
@@ -483,6 +498,11 @@ private[scarlet] object SpillStore:
       val stream = Files.newDirectoryStream(directory)
       try stream.iterator().asScala.toVector
       finally stream.close()
+
+/** The disk refused to take a spill file. Trying again at once does not help. */
+private[scarlet] final class SpillFailure(message: String, cause: IOException)
+    extends IOException(message, cause)
+    with NonRetryable
 
 /** One published spill file. [[read]] and [[batches]] check checksums before they return rows. */
 private[scarlet] final class SpillFile private[columnar] (
