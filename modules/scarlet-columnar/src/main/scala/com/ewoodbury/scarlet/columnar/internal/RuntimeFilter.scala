@@ -109,7 +109,11 @@ private[scarlet] object RuntimeFilter:
       .flatten
       .map { bits =>
         // Integer keys are read from the bits. The one full block never drops a key.
-        new JoinFilter(kind, Some(Bounds.Longs(low, high)), new ScanBloom(kind, Array(-1L), bits, low))
+        new JoinFilter(
+          kind,
+          Some(Bounds.Longs(low, high)),
+          new ScanBloom(kind, Array(-1L), bits, low),
+        )
       }
 
   private def bitmapKind(kind: ColumnKind): Boolean =
@@ -128,7 +132,9 @@ private[scarlet] object RuntimeFilter:
           .fold(new ScanBloom(kind, builder.blocks))(new ScanBloom(kind, builder.blocks, _, min))
       case _ => new ScanBloom(kind, builder.blocks)
 
-  /** One bit for each present key, from `low` up; None for a column that is not int, long or date. */
+  /**
+   * One bit for each present key, from `low` up; None for a column that is not int, long or date.
+   */
   private def bitsOf(columns: Vector[Column], low: Long, words: Int): Option[Array[Long]] =
     val bits = new Array[Long](words)
     val marked = columns.forall {
