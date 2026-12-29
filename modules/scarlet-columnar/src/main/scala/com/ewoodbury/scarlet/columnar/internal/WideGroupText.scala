@@ -36,11 +36,10 @@ private[scarlet] object WideGroupText:
       ordinals: Vector[Int],
       sides: Vector[Measures],
       picks: Vector[(Int, Int)],
-      top: Option[GroupTop],
   ): ColumnBatch =
     val table = new ManyKeys(sides, keys.map(WideGroup.fieldKind(fields, _)))
     table.absorb(batches, keys, ordinals)
-    table.emit(picks, top)
+    table.emit(picks)
 
   /** Per-batch reads for the mixed-key loop, one entry per key, resolved once per batch. */
   private final class BatchKeys(
@@ -336,16 +335,15 @@ private[scarlet] object WideGroupText:
         rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
         row += 1
 
-    def emit(picks: Vector[(Int, Int)], top: Option[GroupTop]): ColumnBatch =
-      val all = new Array[Int](size)
+    def emit(picks: Vector[(Int, Int)]): ColumnBatch =
+      val slots = new Array[Int](size)
       var cursor = 0
       var index = 0
       while index < cap do
         if table(index) != 0L then
-          all(cursor) = groupOf(table(index))
+          slots(cursor) = groupOf(table(index))
           cursor += 1
         index += 1
-      val slots = top.fold(all)(_.of(all, width, sides, picks))
       val keys = kinds.zipWithIndex.map { (kind, k) =>
         if text(k) then textKeys(slots, k)
         else

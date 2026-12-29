@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.internal.GroupTop
-import com.ewoodbury.scarlet.core.internal.Measure
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Step}
 
 /**
@@ -29,22 +27,6 @@ private[execution] object TopFirst:
           (Piece.Top(moved, count) +: Piece.Narrow(last) +: after)
       }
     case _ => None
-
-  /**
-   * The top-N that reads the groups of `keys` and `measures`, when `after` starts with one and
-   * nothing before it drops a group. The groups are the keys, their row count and the measures.
-   */
-  def of(after: Vector[Piece], keys: Vector[Int], measures: Vector[Measure]): Option[GroupTop] =
-    val width = keys.size + 1 + measures.size
-    after match
-      case Piece.Top(wanted, count) +: _ => Some(GroupTop(wanted, count))
-      case Piece.Narrow(steps) +: Piece.Top(wanted, count) +: _ if !steps.exists(drops) =>
-        val sources = wanted.map(key => source(steps.toArray, key.ordinal, width))
-        Option.when(sources.forall(_.isDefined)) {
-          val moved = wanted.zip(sources.flatten).map((key, at) => key.copy(ordinal = at))
-          GroupTop(moved, count)
-        }
-      case _ => None
 
   private def drops(step: Step): Boolean = step match
     case Step.Filter(_, _) => true
