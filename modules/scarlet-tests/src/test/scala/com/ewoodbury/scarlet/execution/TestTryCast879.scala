@@ -224,3 +224,33 @@ final class TestTryCast879 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     refusedAtCollect("select cast(x as int) from texts where id = 2", "oops", texts)
   }
+
+  "try_cast of a repeated-value dictionary column" should "parse each distinct entry once and null bad, out-of-range, and null rows" in {
+    val texts = Map(
+      "texts" -> DatasetPlans.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7)),
+          WideInput.nullableStrings(
+            "x",
+            Array("42", "oops", "42", "12.5", "42", "3000000000", "unused"),
+            Array(true, true, true, true, true, true, false),
+          ),
+        ),
+        1,
+      ),
+    )
+    val _ = agreePaths(
+      "select try_cast(x as int), try_cast(x as bigint), try_cast(x as double), " +
+        "try_cast(x as decimal(10, 2)) from texts order by id",
+      List(
+        Vector(Cell.Int32(42), Cell.Int64(42), Cell.Float64(42.0), Cell.Decimal(10, 2, 4200)),
+        Vector(Cell.Null, Cell.Null, Cell.Null, Cell.Null),
+        Vector(Cell.Int32(42), Cell.Int64(42), Cell.Float64(42.0), Cell.Decimal(10, 2, 4200)),
+        Vector(Cell.Int32(13), Cell.Int64(13), Cell.Float64(12.5), Cell.Decimal(10, 2, 1250)),
+        Vector(Cell.Int32(42), Cell.Int64(42), Cell.Float64(42.0), Cell.Decimal(10, 2, 4200)),
+        Vector(Cell.Null, Cell.Int64(3000000000L), Cell.Float64(3.0e9), Cell.Null),
+        Vector(Cell.Null, Cell.Null, Cell.Null, Cell.Null),
+      ),
+      texts,
+    )
+  }
