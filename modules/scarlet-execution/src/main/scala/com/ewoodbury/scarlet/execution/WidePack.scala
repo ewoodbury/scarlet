@@ -16,19 +16,9 @@ private[execution] object WidePack:
   def toColumns(rows: Vector[Row], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = false)
 
-  /** Pack an iterator of rows into columns without holding a second packed copy of the rows. */
-  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  /** Pack an iterator of rows into columns without building a `Cell` vector per column. */
   def toColumns(rows: Iterator[Row], fields: Vector[ColumnField]): WideColumns =
-    val buffers = fields.map(_ => Vector.newBuilder[Cell])
-    rows.foreach { row =>
-      var ordinal = 0
-      while ordinal < fields.size do
-        val _ = buffers(ordinal) += cellAt(row, ordinal)
-        ordinal += 1
-    }
-    val inputs =
-      fields.zip(buffers).map { (field, buffer) => WideInput.ofCells(field, buffer.result()) }
-    WideColumns(inputs)
+    pack(rows.toVector, fields, rename = false)
 
   /** Unique-name columns for a kernel: original names when they are unique, else `c$ordinal`. */
   def columns(rows: Vector[Row], fields: Vector[ColumnField]): WideColumns =
@@ -129,8 +119,196 @@ private[execution] object WidePack:
       rename: Boolean,
   ): WideColumns =
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-      val cells = rows.map(row => cellAt(row, ordinal))
       val named = if rename then field.copy(name = s"c$ordinal") else field
-      WideInput.ofCells(named, cells)
+      packColumn(rows, named, ordinal)
     }
     WideColumns(inputs)
+
+  /**
+   * Fill one column's typed arrays and presence bits straight from the rows, then hand them to the
+   * same `nullable*` builder `WideInput.ofCells` uses, so the null placeholders, the wrong-kind
+   * refusal, and the array copying match the cell path exactly. All twelve kinds go through this
+   * direct fill; none falls back to `ofCells`.
+   */
+  private def packColumn(
+      rows: Vector[Row],
+      field: ColumnField,
+      ordinal: Int,
+  ): WideInput =
+    val count = rows.size
+    field.kind match
+      case ColumnKind.Int32 =>
+        val values = Array.ofDim[Int](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Int32(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableInts(field.name, values, present)
+      case ColumnKind.Int64 =>
+        val values = Array.ofDim[Long](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Int64(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0L
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableLongs(field.name, values, present)
+      case ColumnKind.Float64 =>
+        val values = Array.ofDim[Double](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Float64(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0.0
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableDoubles(field.name, values, present)
+      case ColumnKind.Float32 =>
+        val values = Array.ofDim[Float](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Float32(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0.0f
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableFloats(field.name, values, present)
+      case ColumnKind.Bool =>
+        val values = Array.ofDim[Boolean](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Bool(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = false
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableBools(field.name, values, present)
+      case ColumnKind.Utf8 =>
+        val values = new Array[String](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Utf8(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = ""
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableStrings(field.name, values, present)
+      case ColumnKind.Decimal(precision, scale) =>
+        val values = Array.ofDim[Long](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Decimal(_, _, value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0L
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableDecimals(field.name, precision, scale, values, present)
+      case ColumnKind.Date =>
+        val values = Array.ofDim[Int](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Date(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableDates(field.name, values, present)
+      case ColumnKind.Timestamp =>
+        val values = Array.ofDim[Long](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Timestamp(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0L
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableTimestamps(field.name, values, present)
+      case ColumnKind.Time =>
+        val values = Array.ofDim[Long](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Time(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = 0L
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableTimes(field.name, values, present)
+      case ColumnKind.Binary =>
+        val values = new Array[BinaryBytes](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Binary(value) =>
+              present(row) = true
+              values(row) = value
+            case Cell.Null => values(row) = BinaryBytes.empty
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableBinaries(field.name, values, present)
+      case ColumnKind.Uuid =>
+        val msbs = Array.ofDim[Long](count)
+        val lssbs = Array.ofDim[Long](count)
+        val present = Array.ofDim[Boolean](count)
+        var row = 0
+        while (row < count) {
+          cellAt(rows(row), ordinal) match
+            case Cell.Uuid(msb, lsb) =>
+              present(row) = true
+              msbs(row) = msb
+              lssbs(row) = lsb
+            case Cell.Null =>
+              msbs(row) = 0L
+              lssbs(row) = 0L
+            case other => refuse(field, other)
+          row += 1
+        }
+        WideInput.nullableUuids(field.name, msbs, lssbs, present)
+
+  private def refuse(field: ColumnField, cell: Cell): Nothing =
+    throw new IllegalArgumentException(s"${field.name} is $cell, expected ${field.kind}")
