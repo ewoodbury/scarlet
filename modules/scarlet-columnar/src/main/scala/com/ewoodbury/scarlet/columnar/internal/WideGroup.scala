@@ -514,56 +514,6 @@ private[scarlet] object WideGroup:
         case c: TimeColumn => findLongs(c.values, present, slots, rows)
         case other => throw new IllegalStateException(s"key ${other.logicalType}")
 
-    /**
-     * [[slotOf]] for the first rows of a dense table, up to a key out of its range. It answers how
-     * many. The slots are written without asking whether they are new, which is hard to predict.
-     */
-    private def denseInts(from: Array[Int], slots: Array[Int], rows: Int): Int =
-      val held = keys
-      val taken = used
-      val low = base
-      val bits = shared
-      val slotCount = cap.toLong
-      var fresh = 0
-      var row = 0
-      var inside = true
-      while inside && row < rows do
-        val key = from(row).toLong
-        val offset = java.lang.Long.rotateRight(key - low, bits)
-        if offset < 0L || offset >= slotCount then inside = false
-        else
-          val at = offset.toInt
-          fresh += (if taken(at) then 0 else 1)
-          taken(at) = true
-          held(at) = key
-          slots(row) = at
-          row += 1
-      size += fresh
-      row
-
-    private def denseLongs(from: Array[Long], slots: Array[Int], rows: Int): Int =
-      val held = keys
-      val taken = used
-      val low = base
-      val bits = shared
-      val slotCount = cap.toLong
-      var fresh = 0
-      var row = 0
-      var inside = true
-      while inside && row < rows do
-        val key = from(row)
-        val offset = java.lang.Long.rotateRight(key - low, bits)
-        if offset < 0L || offset >= slotCount then inside = false
-        else
-          val at = offset.toInt
-          fresh += (if taken(at) then 0 else 1)
-          taken(at) = true
-          held(at) = key
-          slots(row) = at
-          row += 1
-      size += fresh
-      row
-
     /** An empty `present` means that no key is null. */
     private def findInts(
         keys: Array[Int],
@@ -571,7 +521,7 @@ private[scarlet] object WideGroup:
         slots: Array[Int],
         rows: Int,
     ): Unit =
-      var row = if dense && present.length == 0 then denseInts(keys, slots, rows) else 0
+      var row = 0
       while row < rows do
         slots(row) =
           if present.length == 0 || Validity.isSet(present, row) then slotOf(keys(row).toLong)
@@ -584,7 +534,7 @@ private[scarlet] object WideGroup:
         slots: Array[Int],
         rows: Int,
     ): Unit =
-      var row = if dense && present.length == 0 then denseLongs(keys, slots, rows) else 0
+      var row = 0
       while row < rows do
         slots(row) =
           if present.length == 0 || Validity.isSet(present, row) then slotOf(keys(row))
