@@ -39,10 +39,16 @@ class TestAllocGcMetrics extends AnyFlatSpec with Matchers:
       "12.34",
       "2",
       "1.5",
+      "999",
+      "2048",
+      "",
     )
-    val parts = DuckDbProfile.show(row).split("\t")
+    val parts = DuckDbProfile.show(row).split("\t", -1)
     parts.length shouldBe DuckDbProfile.columnsHeader.split("\t").length
     parts(8) shouldBe "12.34"
     parts(9) shouldBe "2"
     parts(10) shouldBe "1.5"
+    parts(11) shouldBe "999"
+    parts(12) shouldBe "2048"
+    parts(13) shouldBe ""
   }

@@ -378,7 +378,12 @@ private[scarlet] final class StageExecutor(
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
       Task.createCogroupTask[Any, Any, Any](leftData, rightData)
     }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
+    val rows = tasks.foldLeft(0L) { (total, task) =>
+      total + task.leftData.size.toLong + task.rightData.size.toLong
+    }
+    query.memory.withReservation(rows * 96L) {
+      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
+    }
   }
 
   /**
@@ -388,8 +393,10 @@ private[scarlet] final class StageExecutor(
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
     val typed = inputPartitions.asInstanceOf[Seq[Partition[(Any, Unit)]]]
-    val out = typed.map { p => Partition(p.data.iterator.map(_._1).toList) }
-    out
+    val rows = typed.foldLeft(0L) { (total, partition) => total + partition.data.size.toLong }
+    query.memory.withReservation(rows * 64L) {
+      typed.map { p => Partition(p.data.iterator.map(_._1).toList) }
+    }
   }
 
   /**
@@ -400,10 +407,13 @@ private[scarlet] final class StageExecutor(
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
     val typed = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
-    val elements = typed.map { partition =>
-      Partition(partition.data.iterator.map(_._1).toList)
+    val rows = typed.foldLeft(0L) { (total, partition) => total + partition.data.size.toLong }
+    query.memory.withReservation(rows * 64L) {
+      val elements = typed.map { partition =>
+        Partition(partition.data.iterator.map(_._1).toList)
+      }
+      executePerPartition(elements, Stage.distinct[Any])
     }
-    executePerPartition(elements, Stage.distinct[Any])
   }
 
   /**

@@ -111,7 +111,7 @@ private[sql] object SqlConvert:
     parsed.synchronized {
       explaining.withValue(explainOnly) {
         SqlShared.cache.withValue(
-          Option.when(!explainOnly)(new SqlShared.Cache(SqlShared.renderingOf(parsed))),
+          Option.when(!explainOnly)(new SqlShared.Cache(SqlMentions.of(parsed))),
         ) {
           parsed match
             case plain: PlainSelect => convert(plain, tables, explainOnly)
@@ -163,9 +163,14 @@ private[sql] object SqlConvert:
         if plain.getHaving != null then unsupported(plain.getHaving)
         select(plain, scoped, explainOnly)
       else
-        val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
-        if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
-        SqlGroup.prepare(plain, ordinals, exprs, keyed)
+        SqlGroupingSets
+          .prepare(plain, grouped, scoped)
+          .getOrElse {
+            val (keyed, ordinals, exprs) =
+              keys(plain, grouped.getGroupByExpressionList, scoped)
+            if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
+            SqlGroup.prepare(plain, ordinals, exprs, keyed)
+          }
     SqlFinish.finish(plain, prepared)
 
   private def select(
@@ -444,7 +449,7 @@ private[sql] object SqlConvert:
     if parameters == null then Nil
     else parameters.asScala.toList.collect { case expression: Expression => expression }
 
-  private def keys(
+  private[sql] def keys(
       plain: PlainSelect,
       list: net.sf.jsqlparser.expression.operators.relational.ExpressionList[?],
       frame: Frame,
@@ -667,7 +672,7 @@ private[sql] object SqlConvert:
       Option(wrapped.get(0)) match
         case Some(inner: Expression) => unwrap(inner)
         case _ => expr
-    case _ => expr
+    case _ => SqlRegroup(expr)
 
   private[sql] def itemsOf(plain: PlainSelect): List[SelectItem[?]] =
     val items = plain.getSelectItems

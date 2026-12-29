@@ -282,3 +282,90 @@ class TestFusedScanGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       }
     }
   }
+
+  it should "bypass local pre-aggregation on high-cardinality integer keys (Q18 shape)" in {
+    val schema = Vector(
+      ColumnField("l_orderkey", ColumnKind.Int64),
+      ColumnField("l_quantity", ColumnKind.Int64),
+    )
+    withTempPath("scarlet-fused-q18-hicard") { path =>
+      val n = 40000
+      // Four rows of each key, spread over the file. Keys in file order group without an exchange.
+      val keys = Array.tabulate(n)(i => (i.toLong * 7919L % n) / 4L)
+      val keyPres = Array.tabulate(n)(i => i % 997 != 0)
+      val qty = Array.tabulate(n)(i => ((i % 50) + 1).toLong)
+      ParquetWriter.write(
+        Dataset.fromColumns(
+          Vector(
+            Column.nullableInt64("l_orderkey", keys, keyPres),
+            Column.int64("l_quantity", qty),
+          ),
+        ),
+        path,
+        rowGroupRows = 10000,
+      )
+      val sql =
+        """SELECT l_orderkey, SUM(l_quantity) AS total_qty
+          |FROM lineitem
+          |GROUP BY l_orderkey
+          |HAVING SUM(l_quantity) > 120
+          |ORDER BY l_orderkey""".stripMargin
+      def runQ18(columnar: Boolean): List[Vector[Cell]] =
+        EngineConfig.set(base.copy(columnarExecution = columnar, threadPoolSize = 4))
+        Sql.run(
+          sql,
+          Map("lineitem" -> Dataset.fromSource(ParquetReader.source(path, schema))),
+        ) match
+          case QueryResult.Rows(ds) => ds.collect().toList.map(_.cells)
+          case _ => fail("expected rows")
+
+      FusedScanGroup.resetFusedRunsForTest()
+      val col = runQ18(columnar = true)
+      FusedScanGroup.fusedRunsForTest should be > 0
+      FusedScanGroup.directExchangeRunsForTest should be > 0
+      col shouldBe runQ18(columnar = false)
+      col.nonEmpty shouldBe true
+    }
+  }
+
+  it should "bypass local pre-aggregation on high-cardinality string keys (ClickBench Q39 shape)" in {
+    val schema = Vector(
+      ColumnField("url", ColumnKind.Utf8),
+      ColumnField("c", ColumnKind.Int32),
+    )
+    withTempPath("scarlet-fused-q39-hicard") { path =>
+      val n = 36000
+      val urls = Array.tabulate(n)(i => s"https://example.org/page/${i / 3}")
+      val urlPres = Array.tabulate(n)(i => i % 1009 != 0)
+      val cs = Array.tabulate(n)(i => i % 7)
+      ParquetWriter.write(
+        Dataset.fromColumns(
+          Vector(
+            Column.nullableUtf8("url", urls, urlPres),
+            Column.int32("c", cs),
+          ),
+        ),
+        path,
+        rowGroupRows = 9000,
+      )
+      val sql =
+        """SELECT url, COUNT(*) AS cnt
+          |FROM hits
+          |WHERE c > 0
+          |GROUP BY url
+          |ORDER BY cnt DESC, url
+          |LIMIT 20""".stripMargin
+      def runQ39(columnar: Boolean): List[Vector[Cell]] =
+        EngineConfig.set(base.copy(columnarExecution = columnar, threadPoolSize = 4))
+        Sql.run(sql, Map("hits" -> Dataset.fromSource(ParquetReader.source(path, schema)))) match
+          case QueryResult.Rows(ds) => ds.collect().toList.map(_.cells)
+          case _ => fail("expected rows")
+
+      FusedScanGroup.resetFusedRunsForTest()
+      val col = runQ39(columnar = true)
+      FusedScanGroup.fusedRunsForTest should be > 0
+      FusedScanGroup.directExchangeRunsForTest should be > 0
+      col shouldBe runQ39(columnar = false)
+      col.size shouldBe 20
+    }
+  }

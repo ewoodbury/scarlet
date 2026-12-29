@@ -83,7 +83,8 @@ private[execution] object JoinedSum:
             sources.lift(0).flatMap(sideSource(_, lowerChild)),
             sources.lift(1).flatMap(sideSource(_, lowerChild)),
           ) match
-            case (Some(left), Some(right)) =>
+            case (Some((left, leftRows)), Some((right, rightRows))) =>
+              checkWorkingSet(leftRows, rightRows)
               val (op, rest) =
                 PhysicalPlanner.physical(Optimize.simplify(rel), Vector(left, right))
               if rest.isEmpty then op else None
@@ -102,7 +103,7 @@ private[execution] object JoinedSum:
   private def sideSource(
       side: Plan[?],
       lowerChild: Plan[?] => Option[PhysicalOp],
-  ): Option[Plan.Source[Row]] =
+  ): Option[(Plan.Source[Row], Int)] =
     val unboxed =
       try
         lowerChild(side)
@@ -116,9 +117,28 @@ private[execution] object JoinedSum:
       catch case _: ColumnarFallback => None
     unboxed match
       case Some(partitions) if partitions.nonEmpty =>
-        Some(Plan.Source(partitions, Plan.SourceDescriptor.Columns))
+        Some(
+          (Plan.Source(partitions, Plan.SourceDescriptor.Columns), partitions.map(_.data.size).sum),
+        )
       case _ =>
-        Some(Plan.Source(runParts(executeSide(side)), Plan.SourceDescriptor.Columns))
+        val partitions = runParts(executeSide(side))
+        Some(
+          (Plan.Source(partitions, Plan.SourceDescriptor.Columns), partitions.map(_.data.size).sum),
+        )
+
+  /**
+   * Refuses a join-then-sum whose build and grouped tables would exceed
+   * `QueryOptions.current.memoryLimitBytes`. The estimate is 48 bytes per input row across both
+   * sides, the same floor [[com.ewoodbury.scarlet.columnar.internal.IntLongSort]] uses; an empty
+   * side publishes no groups and estimates zero. No limit keeps today's behavior.
+   */
+  private def checkWorkingSet(leftRows: Int, rightRows: Int): Unit =
+    val estimate =
+      if (leftRows == 0 || rightRows == 0) then 0L
+      else (leftRows + rightRows).toLong * 48L
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
 
   private def runParts(run: Seq[Partition[?]]): Seq[Partition[Row]] =
     if run.isEmpty then Seq(Partition(emptyPairColumns))

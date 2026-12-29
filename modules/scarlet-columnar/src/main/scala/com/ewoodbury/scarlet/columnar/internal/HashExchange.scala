@@ -186,6 +186,208 @@ private[scarlet] object HashExchange:
         Math.floorMod(java.lang.Long.hashCode(values(row)), numPartitions)
       }
 
+  // Dest mirrors of the single-batch partition functions above, for the two-pass
+  // [[DirectScatter.directPublish]] path. Same formulas and null-key rule; no whole-batch
+  // shortcut, since the direct path writes every row into right-sized outputs anyway.
+
+  private inline def destParts(
+      batch: ColumnBatch,
+      keyWords: Array[Long],
+      parts: Int,
+      carryNullKeys: Boolean,
+  )(inline partOf: Int => Int): (Array[Int], Array[Int]) =
+    val dest = new Array[Int](batch.length)
+    val counts = new Array[Int](parts)
+    assignSlots(batch.length, keyWords, dest, counts, carryNullKeys)(row => row, partOf)
+    (dest, counts)
+
+  private inline def destIntKey(
+      batch: ColumnBatch,
+      keys: Column,
+      values: Array[Int],
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    if (parts & (parts - 1)) == 0 then
+      val mask = parts - 1
+      destParts(batch, keys.validity.words, parts, carryNullKeys)(row => values(row) & mask)
+    else
+      destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
+        Math.floorMod(values(row), parts),
+      )
+
+  private inline def destLongKey(
+      batch: ColumnBatch,
+      keys: Column,
+      values: Array[Long],
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    if (parts & (parts - 1)) == 0 then
+      val mask = parts - 1
+      destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+        val value = values(row)
+        ((value ^ (value >>> 32)).toInt) & mask
+      }
+    else
+      destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
+        Math.floorMod(java.lang.Long.hashCode(values(row)), parts),
+      )
+
+  private def destInt32(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = ColumnHash.int32At(batch, keyOrdinal)
+    destIntKey(batch, keys, keys.values, parts, carryNullKeys)
+
+  private def destInt64(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = ColumnHash.int64At(batch, keyOrdinal)
+    destLongKey(batch, keys, keys.values, parts, carryNullKeys)
+
+  private def destDate(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = dateAt(batch, keyOrdinal)
+    destIntKey(batch, keys, keys.values, parts, carryNullKeys)
+
+  private def destTimestamp(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = timestampAt(batch, keyOrdinal)
+    destLongKey(batch, keys, keys.values, parts, carryNullKeys)
+
+  private def destTime(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = timeAt(batch, keyOrdinal)
+    destLongKey(batch, keys, keys.values, parts, carryNullKeys)
+
+  private def destBinary(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = binaryAt(batch, keyOrdinal)
+    val offsets = keys.offsets
+    val bytes = keys.bytes
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      Math.floorMod(BinaryKey.hashBinary(bytes, offsets(row), offsets(row + 1)), parts)
+    }
+
+  private def destUuid(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = uuidAt(batch, keyOrdinal)
+    val msbs = keys.msbs
+    val lssbs = keys.lssbs
+    destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
+      Math.floorMod(BinaryKey.hashUuid(msbs(row), lssbs(row)), parts),
+    )
+
+  private def destDecimal(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = ColumnHash.decimalAt(batch, keyOrdinal)
+    val keyValues = keys.values
+    val keyScale = keys.scale
+    destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
+      Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), parts),
+    )
+
+  private def destUtf8(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = utf8At(batch, keyOrdinal)
+    val dictionary = keys.dictionary
+    val codes = keys.codes
+    val hashes = keys.hashesFor(batch.length)
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      Math.floorMod(DictUtf8Column.hashAt(hashes, dictionary, codes(row)), parts)
+    }
+
+  private def destKeys(
+      batch: ColumnBatch,
+      keys: Vector[Int],
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val first = keys.headOption.getOrElse(
+      throw new IllegalArgumentException("partitionAllKeys needs at least one key"),
+    )
+    val hashAt = KeyHash.of(batch, keys)
+    val words = WideGroup.columnAt(batch, first).validity.words
+    destParts(batch, words, parts, carryNullKeys)(row => hashAt(row) % parts)
+
+  private def destInt32Within(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parentWidth: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = ColumnHash.int32At(batch, keyOrdinal)
+    val keyValues = keys.values
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      Math.floorMod(Math.floorDiv(keyValues(row), parentWidth), parts)
+    }
+
+  private def destInt64Within(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parentWidth: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = ColumnHash.int64At(batch, keyOrdinal)
+    val keyValues = keys.values
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      val hash = java.lang.Long.hashCode(keyValues(row))
+      Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+    }
+
+  private def destUtf8Within(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parentWidth: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = utf8At(batch, keyOrdinal)
+    val dictionary = keys.dictionary
+    val codes = keys.codes
+    val hashes = keys.hashesFor(batch.length)
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      val hash = DictUtf8Column.hashAt(hashes, dictionary, codes(row))
+      Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+    }
+
   /**
    * Split one parent long bucket into `parts` pieces. The formula and null-key rule are in
    * `docs/SPILL-AND-NULLS.md`. [[partitionInt64]] is unchanged.
@@ -222,7 +424,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAll", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionInt32(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destInt32(batch, keyOrdinal, parts, carry)
     }
 
   /**
@@ -239,8 +441,10 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllWithin needs at least one batch")
-    scatterThenPublish(batches, parts, parallelism) { batch =>
-      partitionInt32Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
+    require(parentWidth > 0, s"parentWidth must be positive, got $parentWidth")
+    require(parts > 0, s"parts must be positive, got $parts")
+    DirectScatter.directPublish(batches, parts, parallelism) { batch =>
+      destInt32Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
 
   /**
@@ -256,8 +460,8 @@ private[scarlet] object HashExchange:
       parallelism: Int,
   ): Vector[ColumnBatch] =
     require(selected.nonEmpty, "partitionAllSelected needs at least one batch")
-    scatterThenPublish(selected, numPartitions, parallelism) { one =>
-      partitionSelected(one, keyOrdinal, numPartitions)
+    DirectScatter.directPublishSelected(selected, numPartitions, parallelism) { one =>
+      DirectScatter.destSelectedInt32(one, keyOrdinal, numPartitions)
     }
 
   /**
@@ -274,8 +478,8 @@ private[scarlet] object HashExchange:
       parallelism: Int,
   ): Vector[ColumnBatch] =
     require(selected.nonEmpty, "partitionAllSelectedUtf8 needs at least one batch")
-    scatterThenPublish(selected, numPartitions, parallelism) { one =>
-      partitionSelectedUtf8(one, keyOrdinal, numPartitions)
+    DirectScatter.directPublishSelected(selected, numPartitions, parallelism) { one =>
+      DirectScatter.destSelectedUtf8(one, keyOrdinal, numPartitions)
     }
 
   /**
@@ -290,7 +494,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllInt64", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionInt64(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destInt64(batch, keyOrdinal, parts, carry)
     }
 
   /** [[partitionAll]] for a date key. Bucket assignment is [[partitionDate]]. */
@@ -302,7 +506,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllDate", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionDate(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destDate(batch, keyOrdinal, parts, carry)
     }
 
   /** [[partitionAll]] for a timestamp key. Bucket assignment is [[partitionTimestamp]]. */
@@ -314,7 +518,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllTimestamp", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionTimestamp(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destTimestamp(batch, keyOrdinal, parts, carry)
     }
 
   /** [[partitionAll]] for a time key. Bucket assignment is [[partitionTime]]. */
@@ -326,7 +530,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllTime", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionTime(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destTime(batch, keyOrdinal, parts, carry)
     }
 
   /** [[partitionAll]] for a binary key. Bucket assignment is [[partitionBinary]]. */
@@ -338,7 +542,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllBinary", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionBinary(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destBinary(batch, keyOrdinal, parts, carry)
     }
 
   /** [[partitionAll]] for a uuid key. Bucket assignment is [[partitionUuid]]. */
@@ -350,7 +554,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllUuid", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionUuid(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destUuid(batch, keyOrdinal, parts, carry)
     }
 
   /**
@@ -384,7 +588,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllDecimal", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) => partitionDecimal(batch, keyOrdinal, parts, carry)
+      (batch, parts, carry) => destDecimal(batch, keyOrdinal, parts, carry)
     }
 
   /**
@@ -400,14 +604,8 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean,
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    val first = keys.headOption.getOrElse(
-      throw new IllegalArgumentException("partitionAllKeys needs at least one key"),
-    )
     partitionAllWith(batches, "partitionAllKeys", numPartitions, parallelism, carryNullKeys) {
-      (batch, parts, carry) =>
-        val hashAt = KeyHash.of(batch, keys)
-        val words = WideGroup.columnAt(batch, first).validity.words
-        assignParts(batch, words, parts, carry)(row => hashAt(row) % parts)
+      (batch, parts, carry) => destKeys(batch, keys, parts, carry)
     }
 
   private def partitionAllWith(
@@ -416,10 +614,10 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       parallelism: Int,
       carryNullKeys: Boolean,
-  )(partition: (ColumnBatch, Int, Boolean) => Vector[ColumnBatch]): Vector[ColumnBatch] =
+  )(destOf: (ColumnBatch, Int, Boolean) => (Array[Int], Array[Int])): Vector[ColumnBatch] =
     require(batches.nonEmpty, s"$label needs at least one batch")
-    scatterThenPublish(batches, numPartitions, parallelism) { batch =>
-      partition(batch, numPartitions, carryNullKeys)
+    DirectScatter.directPublish(batches, numPartitions, parallelism) { batch =>
+      destOf(batch, numPartitions, carryNullKeys)
     }
 
   /**
@@ -436,8 +634,10 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllInt64Within needs at least one batch")
-    scatterThenPublish(batches, parts, parallelism) { batch =>
-      partitionInt64Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
+    require(parentWidth > 0, s"parentWidth must be positive, got $parentWidth")
+    require(parts > 0, s"parts must be positive, got $parts")
+    DirectScatter.directPublish(batches, parts, parallelism) { batch =>
+      destInt64Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
 
   /**
@@ -460,15 +660,10 @@ private[scarlet] object HashExchange:
     else
       val dictionary = keys.dictionary
       val codes = keys.codes
-      if (dictionary.length > batch.length) then
-        assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-          Math.floorMod(StringHash.hash(dictionary(codes(row))), numPartitions)
-        }
-      else
-        val hashes = StringHash.hashDictionary(dictionary)
-        assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-          Math.floorMod(hashes(codes(row)), numPartitions)
-        }
+      val hashes = keys.hashesFor(batch.length)
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(DictUtf8Column.hashAt(hashes, dictionary, codes(row)), numPartitions)
+      }
 
   /**
    * [[partitionAll]] for a dictionary string key. Bucket assignment is [[partitionUtf8]].
@@ -483,8 +678,8 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllUtf8 needs at least one batch")
-    scatterThenPublish(batches, numPartitions, parallelism) { batch =>
-      partitionUtf8(batch, keyOrdinal, numPartitions, carryNullKeys)
+    partitionAllWith(batches, "partitionAllUtf8", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => destUtf8(batch, keyOrdinal, parts, carry)
     }
 
   /**
@@ -507,17 +702,11 @@ private[scarlet] object HashExchange:
     else
       val dictionary = keys.dictionary
       val codes = keys.codes
-      if (dictionary.length > batch.length) then
-        assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-          val hash = StringHash.hash(dictionary(codes(row)))
-          Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-        }
-      else
-        val hashes = StringHash.hashDictionary(dictionary)
-        assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-          val hash = hashes(codes(row))
-          Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-        }
+      val hashes = keys.hashesFor(batch.length)
+      assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+        val hash = DictUtf8Column.hashAt(hashes, dictionary, codes(row))
+        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+      }
 
   /**
    * [[partitionAllUtf8]] for a second split inside a parent bucket. Piece assignment is
@@ -533,55 +722,11 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllUtf8Within needs at least one batch")
-    scatterThenPublish(batches, parts, parallelism) { batch =>
-      partitionUtf8Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
+    require(parentWidth > 0, s"parentWidth must be positive, got $parentWidth")
+    require(parts > 0, s"parts must be positive, got $parts")
+    DirectScatter.directPublish(batches, parts, parallelism) { batch =>
+      destUtf8Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-
-  private def partitionSelected(
-      selected: Selected,
-      keyOrdinal: Int,
-      numPartitions: Int,
-  ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    val keys = ColumnHash.int32At(selected.batch, keyOrdinal)
-    val keyValues = keys.values
-    assignSelected(selected, keys.validity.words, numPartitions)(row =>
-      Math.floorMod(keyValues(row), numPartitions),
-    )(scatterSelected)
-
-  private def partitionSelectedUtf8(
-      selected: Selected,
-      keyOrdinal: Int,
-      numPartitions: Int,
-  ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    val keys = utf8At(selected.batch, keyOrdinal)
-    val hashes = StringHash.hashDictionary(keys.dictionary)
-    val codes = keys.codes
-    assignSelected(selected, keys.validity.words, numPartitions)(row =>
-      Math.floorMod(hashes(codes(row)), numPartitions),
-    )(scatterSelectedUtf8)
-
-  /** [[assignSlots]] over the live slots of a selection, dropping null keys, then scatters. */
-  private inline def assignSelected(
-      selected: Selected,
-      keyWords: Array[Long],
-      parts: Int,
-  )(inline partOf: Int => Int)(
-      inline scatterColumn: (Column, Array[Int], Int, Array[Int], Array[Int]) => Vector[Column],
-  ): Vector[ColumnBatch] =
-    val rows = selected.rows
-    val live = selected.count
-    val dest = new Array[Int](live)
-    val counts = new Array[Int](parts)
-    assignSlots(live, keyWords, dest, counts, false)(rows(_), partOf)
-    bucketsFromScattered(
-      selected.batch,
-      selected.batch.columns
-        .map(column => scatterColumn(column, rows, live, dest, counts))
-        .toVector,
-      counts,
-    )
 
   private def shareWhole(keys: Column, parts: Int, carryNullKeys: Boolean): Boolean =
     parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))
@@ -620,9 +765,7 @@ private[scarlet] object HashExchange:
       parts: Int,
       carryNullKeys: Boolean,
   )(inline partOf: Int => Int): Vector[ColumnBatch] =
-    val dest = new Array[Int](batch.length)
-    val counts = new Array[Int](parts)
-    assignSlots(batch.length, keyWords, dest, counts, carryNullKeys)(row => row, partOf)
+    val (dest, counts) = destParts(batch, keyWords, parts, carryNullKeys)(partOf)
     scatterToBuckets(batch, dest, counts)
 
   private def scatterToBuckets(
@@ -645,56 +788,6 @@ private[scarlet] object HashExchange:
       val columns = scattered.map(column => bucketAt(column, part))
       new ColumnBatch(batch.schema, columns, counts(part))
     }
-
-  // ownScattered returns before publishOwned. The piece vectors die with that frame, so
-  // overwriting a bucket's slots drops those pieces before the next bucket is built.
-  private def scatterThenPublish[A](
-      inputs: Vector[A],
-      parts: Int,
-      parallelism: Int,
-  )(scatterOne: A => Vector[ColumnBatch]): Vector[ColumnBatch] =
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    val live = ownScattered(inputs, parallelism, scatterOne)
-    publishOwned(live, parts, parallelism)
-
-  private def ownScattered[A](
-      inputs: Vector[A],
-      parallelism: Int,
-      scatterOne: A => Vector[ColumnBatch],
-  ): Array[Array[ColumnBatch]] =
-    // Workers hand back arrays, so the scattered pieces go straight into `live` without a
-    // second Vector-to-Array copy per input.
-    MorselScheduler
-      .map(inputs, parallelism)((_, one) => scatterOne(one).toArray)
-      .toArray
-
-  private def publishOwned(
-      live: Array[Array[ColumnBatch]],
-      parts: Int,
-      parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if parts == 0 || live.length == 0 then Vector.empty
-    else
-      val memo = new DictionaryMemo
-      val out = new Array[ColumnBatch](parts)
-      var part = 0
-      while part < parts do
-        val published =
-          val width = live.length
-          val slices = new Array[ColumnBatch](width)
-          var row = 0
-          while row < width do
-            slices(row) = live(row)(part)
-            row += 1
-          ColumnBatches.concat(slices.toVector, memo)
-        out(part) = published
-        var row = 0
-        while row < live.length do
-          live(row)(part) = published
-          row += 1
-        part += 1
-      out.toVector
 
   private def dateAt(batch: ColumnBatch, ordinal: Int): DateColumn =
     ColumnKernel.columnAt(batch, ordinal) match
@@ -787,36 +880,6 @@ private[scarlet] object HashExchange:
     }
     indices.indices.map(part => gather(indices(part), counts(part))).toVector
 
-  private def scatterSelected(
-      column: Column,
-      rows: Array[Int],
-      count: Int,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    column match
-      case int32: Int32Column => scatterInt32Selected(int32, rows, count, dest, counts)
-      case other =>
-        throw new IllegalArgumentException(
-          s"selection scatter expected Int32, found ${other.logicalType}",
-        )
-
-  private def scatterSelectedUtf8(
-      column: Column,
-      rows: Array[Int],
-      count: Int,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    column match
-      case utf8: DictUtf8Column => scatterUtf8Rows(utf8, rows, count, dest, counts)
-      case int32: Int32Column => scatterInt32Selected(int32, rows, count, dest, counts)
-      case other =>
-        throw new IllegalArgumentException(
-          s"utf8 selection scatter expected Utf8Dict or Int32, found ${other.logicalType}",
-        )
-
-  // One method per kind keeps one copy loop per JIT unit; scatterValues expands into each.
   private def scatterInt32(c: Int32Column, dest: Array[Int], counts: Array[Int]): Vector[Column] =
     scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(Int32Column.of)
 
@@ -847,7 +910,7 @@ private[scarlet] object HashExchange:
       counts: Array[Int],
   ): Vector[Column] =
     scatterValues(c.codes, c.validity, dest, counts, dest.length, s => s)(
-      DictUtf8Column.of(c.dictionary, _, _, _),
+      c.withCodes(_, _, _),
     )
 
   private def scatterDecimal(
@@ -860,34 +923,6 @@ private[scarlet] object HashExchange:
     )
 
   /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */
-  private def scatterInt32Selected(
-      c: Int32Column,
-      rows: Array[Int],
-      count: Int,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    scatterValues(c.values, c.validity, dest, counts, count, s => rows(s))(Int32Column.of)
-
-  /**
-   * Same builders as [[scatterUtf8]]. Each read is `codes(rows(slot))`. The dictionary is shared.
-   */
-  private def scatterUtf8Rows(
-      c: DictUtf8Column,
-      rows: Array[Int],
-      count: Int,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    scatterValues(c.codes, c.validity, dest, counts, count, s => rows(s))(
-      DictUtf8Column.of(c.dictionary, _, _, _),
-    )
-
-  /**
-   * Copies slot `s`'s value and validity bit, read at row `rowOf(s)`, to the next free index of
-   * part `dest(s)`; a negative part drops the slot. Inline, so each caller gets its own loop over
-   * its own primitive array type.
-   */
   private inline def scatterValues[A: ClassTag](
       values: Array[A],
       validity: Validity,

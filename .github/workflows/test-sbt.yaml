@@ -57,6 +57,13 @@ jobs:
           sbt -J-Xmx4g -batch \
             ";checkFileLength; scalafixAll --check; scalafmtCheck; scarlet-bench/checkFileLength; scarlet-bench/scalafmtCheck"
 
+      # The cluster harness tests need no cluster and no sbt.
+      - name: Cluster harness tests
+        run: |
+          sh bench/cluster/test-score.sh
+          sh bench/cluster/test-run.sh
+          sh bench/cluster/test-cpus.sh
+
   gates:
     runs-on: ubuntu-latest
     timeout-minutes: 25

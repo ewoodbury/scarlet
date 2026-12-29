@@ -1,14 +1,9 @@
 package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.arithmetic.{
-  Addition,
-  Concat as Pipe,
-  Division,
-  Multiplication,
-  Subtraction,
-}
-import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
+import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
+import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
+import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
@@ -19,14 +14,15 @@ import com.ewoodbury.scarlet.sql.SqlParam
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
+ * A column stays put. A literal, arithmetic, modulo, minute, year, month, day, hour, second, dow,
  * quarter, week, isodow, isoyear, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`,
  * `CONCAT`, `||`, `LEFT`, `RIGHT`, a searched case, a numeric `CAST`, `IS NULL`, `COALESCE`,
- * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A date literal and a month or day interval fold
- * to one literal. A fractional token is a scaled decimal. An exponent is refused. An integer
- * literal stays an integer. An integer compared with a scaled decimal gains that scale. The new
- * ordinal is the one just appended. [[scalar]] is the same set [[SqlConvert.aggregate]] excludes,
- * so a listed scalar is not classified as an aggregate.
+ * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A comparison, `BETWEEN`, `IN` list, `AND`, `OR`,
+ * and `NOT` append a boolean compute through [[SqlPred]]. A date literal and a month or day
+ * interval fold to one literal. A fractional token is a scaled decimal. An exponent is refused. An
+ * integer literal stays an integer. An integer compared with a scaled decimal gains that scale.
+ * The new ordinal is the one just appended. [[scalar]] is the same set [[SqlConvert.aggregate]]
+ * excludes, so a listed scalar is not classified as an aggregate.
  */
 private[sql] object SqlExpr:
 
@@ -64,6 +60,7 @@ private[sql] object SqlExpr:
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
@@ -80,6 +77,14 @@ private[sql] object SqlExpr:
           )
       case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
       case like: LikeExpression => SqlPred.condition(like, frame)
+      case and: AndExpression => SqlPred.condition(and, frame)
+      case or: OrExpression => SqlPred.condition(or, frame)
+      case not: NotExpression => SqlPred.condition(not, frame)
+      case between: Between => SqlPred.condition(between, frame)
+      case in: InExpression => SqlPred.condition(in, frame)
+      case _: EqualsTo | _: NotEqualsTo | _: GreaterThan | _: GreaterThanEquals | _: MinorThan |
+          _: MinorThanEquals =>
+        SqlPred.condition(expr, frame)
       case other => SqlConvert.unsupported(other)
 
   private val extractParts: Vector[(Vector[String], Int => ColumnExpr, String)] = Vector(
@@ -152,6 +157,7 @@ private[sql] object SqlExpr:
   ] =
     Vector(
       (dateTrunc, truncMinute),
+      (SqlTrunc.mentioned, SqlTrunc.bind),
       (exactHost, replaceHost),
       (SqlSubstring.mentioned, SqlSubstring.bind),
       (SqlCoalesce.mentioned, SqlCoalesce.bind),
@@ -159,6 +165,13 @@ private[sql] object SqlExpr:
       (SqlTextCall.mentioned, SqlTextCall.bind),
       (SqlPosition.mentioned, SqlPosition.bind),
       (SqlConcatWs.mentioned, SqlConcatWs.bind),
+      (modFunction, modOf),
+      (SqlRound.mentioned, SqlRound.bind),
+      (SqlMath.mentioned, SqlMath.bind),
+      (SqlDateDiff.mentioned, SqlDateDiff.bind),
+      (SqlDate.mentioned, SqlDate.bind),
+      (SqlRegexp.mentioned, SqlRegexp.bind),
+      (iifFunction, iifOf),
       (length, lengthOf),
     )
 
@@ -212,6 +225,22 @@ private[sql] object SqlExpr:
       case ColumnKind.Utf8 => placed.bind(ColumnExpr.Host(ordinal))
       case other => throw ScarletFailure.unsupported(s"replace of $other is not supported")
 
+  /** `IIF(cond, a, b)` is `CASE WHEN cond THEN a ELSE b END`, so arm widening applies as-is. */
+  private def iifFunction(function: Function): Boolean =
+    SqlString.named(function.getName, "iif") && !function.isDistinct && !function.isUnique &&
+      SqlConvert.arguments(function).size == 3
+
+  private def iifOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if !iifFunction(function) then SqlConvert.unsupported(function)
+    val args = SqlConvert.arguments(function)
+    val (cond, thenArm, elseArm) =
+      (args.lift(0), args.lift(1), args.lift(2)) match
+        case (Some(c), Some(t), Some(e)) => (c, t, e)
+        case _ => SqlConvert.unsupported(function)
+    val searched = new CaseExpression(new WhenClause(cond, thenArm))
+    searched.setElseExpression(elseArm)
+    SqlCase.bind(searched, frame)
+
   private[sql] def length(function: Function): Boolean =
     SqlString.named(function.getName, "length") && !function.isDistinct && !function.isUnique
 
@@ -222,6 +251,46 @@ private[sql] object SqlExpr:
       case _ => SqlConvert.unsupported(function)
     val (placed, ordinal) = side(arg, frame)
     placed.bind(ColumnExpr.Len(ordinal))
+
+  /**
+   * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward
+   * zero. A zero divisor fails in the division. A null input stays null. Any other kind stays
+   * refused.
+   */
+  private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
+    then SqlConvert.unsupported(expr)
+    remainderOf(rightFrame, left, right)
+
+  private def remainderOf(
+      frame: SqlConvert.Frame,
+      left: Int,
+      right: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
+    val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
+    product.bind(ColumnExpr.Sub(left, prod))
+
+  private def modFunction(function: Function): Boolean =
+    SqlString.named(function.getName, "mod") && !function.isDistinct && !function.isUnique
+
+  private def modOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.scalarFunction(function)
+    SqlConvert.arguments(function) match
+      case List(leftExpr, rightExpr) =>
+        val (leftFrame, left) = side(leftExpr, frame)
+        val (rightFrame, right) = side(rightExpr, leftFrame)
+        if !whole(SqlConvert.kindAt(rightFrame, left)) ||
+          !whole(SqlConvert.kindAt(rightFrame, right))
+        then SqlConvert.unsupported(function)
+        remainderOf(rightFrame, left, right)
+      case _ => SqlConvert.unsupported(function)
+
+  private def whole(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case _ => false
 
   private def binary(
       expr: BinaryExpression,
@@ -328,7 +397,26 @@ private[sql] object SqlExpr:
         frame.bind(ColumnExpr.Lit(fractional(inner, sign == '-')))
       case inner: JdbcParameter if sign == '-' || sign == '+' =>
         SqlParams.projectSigned(inner, sign == '-', frame)
-      case other => SqlConvert.unsupported(other)
+      case other =>
+        if sign == '+' then side(other, frame)
+        else if sign == '-' then negateSide(other, frame)
+        else SqlConvert.unsupported(other)
+
+  /**
+   * `-x` for a non-literal operand: bind `x`, then lower `0 - x`. Non-numeric kinds still refuse.
+   */
+  private def negateSide(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val (placed, ordinal) = side(expr, frame)
+    val kind = SqlConvert.kindAt(placed, ordinal)
+    kind match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Decimal(_, _) =>
+        val (zeroFrame, zero) = placed.bind(ColumnExpr.Lit(literalFor(0L, kind)))
+        zeroFrame.bind(ColumnExpr.Sub(zero, ordinal))
+      case _ => SqlConvert.unsupported(expr)
 
   /**
    * A signed fractional token beside a decimal or Float32 column. The Float32 literal is `toFloat`

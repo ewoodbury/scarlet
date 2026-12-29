@@ -100,14 +100,22 @@ private[parquet] object ParquetGroupDecode:
           if count == 0 then None
           else Some(selected(reader, group, schema, indices, decoded, None, survivors, count))
 
+  private def resolveLeaves(
+      schema: Vector[ColumnField],
+      names: Vector[String],
+  ): Option[Vector[Int]] =
+    val resolved = names.map(name => schema.indexWhere(_.name == name))
+    if resolved.contains(-1) then None else Some(resolved)
+
   /** The distinct schema leaves named by `compares`, or `None` when any name is unknown. */
   private def compareLeaves(
       schema: Vector[ColumnField],
       compares: Vector[ScanColumnCompare],
   ): Option[Vector[Int]] =
-    val names = compares.flatMap(compare => Vector(compare.left, compare.right)).distinct
-    val resolved = names.map(name => schema.indexWhere(_.name == name))
-    if resolved.contains(-1) then None else Some(resolved)
+    resolveLeaves(
+      schema,
+      compares.flatMap(compare => Vector(compare.left, compare.right)).distinct,
+    )
 
   /**
    * Decodes any compared column not already decoded and filters `survivors` by every compare.
@@ -247,14 +255,7 @@ private[parquet] object ParquetGroupDecode:
     )
 
   /** Every row in order, as a candidate set. */
-  private def identityRows(rows: Int): Array[Int] =
-    @tailrec
-    def fill(row: Int, all: Array[Int]): Array[Int] =
-      if row >= rows then all
-      else
-        all(row) = row
-        fill(row + 1, all)
-    fill(0, new Array[Int](rows))
+  private def identityRows(rows: Int): Array[Int] = keptRows(rows)(_ => true)._1
 
   /** The rows in `[0, rows)` kept by `keeps`, packed into a fresh array with their count. */
   private def keptRows(rows: Int)(keeps: Int => Boolean): (Array[Int], Int) =
@@ -439,19 +440,23 @@ private[parquet] object ParquetGroupDecode:
         stagedSelect(rest, out, stage.keep(candidates, count, out))
 
   /** Each dictionary-coded UTF-8 predicate column by name. */
+  private def codedEntries(
+      leaves: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+      schema: Array[ColumnField],
+  ): Vector[Option[(String, CodedUtf8)]] =
+    leaves.zip(buffers).map { (leaf, buffer) =>
+      buffer match
+        case utf8: Utf8Buffer => utf8.codedColumn.map(coded => schema(leaf).name -> coded)
+        case _ => None
+    }
+
   private def schemaNames(
       leaves: Vector[Int],
       buffers: Vector[ColumnBuffer],
       schema: Array[ColumnField],
   ): Map[String, CodedUtf8] =
-    leaves
-      .zip(buffers)
-      .flatMap { (leaf, buffer) =>
-        buffer match
-          case utf8: Utf8Buffer => utf8.codedColumn.map(coded => schema(leaf).name -> coded)
-          case _ => None
-      }
-      .toMap
+    codedEntries(leaves, buffers, schema).flatten.toMap
 
   /**
    * The survivor rows of each requested column. A column not already decoded is decoded and
@@ -497,12 +502,7 @@ private[parquet] object ParquetGroupDecode:
       leaves: Vector[Int],
       buffers: Vector[ColumnBuffer],
   ): Option[Map[String, CodedUtf8]] =
-    val schemaArray = schema.toArray
-    val collected = leaves.zip(buffers).map { (leaf, buffer) =>
-      buffer match
-        case utf8: Utf8Buffer => utf8.codedColumn.map(coded => schemaArray(leaf).name -> coded)
-        case _ => None
-    }
+    val collected = codedEntries(leaves, buffers, schema.toArray)
     if collected.forall(_.isDefined) then Some(collected.flatten.toMap) else None
 
   private def decode(
@@ -540,13 +540,7 @@ private[parquet] object ParquetGroupDecode:
       pushed: TablePredicate,
   ): Option[Vector[Int]] =
     val names = predicateNames(pushed).distinct
-    if names.isEmpty then None
-    else
-      val resolved = names.map { name =>
-        val found = schema.indexWhere(_.name == name)
-        if found < 0 then -1 else found
-      }
-      if resolved.contains(-1) then None else Some(resolved)
+    if names.isEmpty then None else resolveLeaves(schema, names)
 
   private def predicateNames(pushed: TablePredicate): Vector[String] = pushed match
     case TablePredicate.Compare(column, _, _) => Vector(column)

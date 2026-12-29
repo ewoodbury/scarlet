@@ -81,6 +81,7 @@ private[sql] object SqlPred:
       case function: Function if boolFunction(function) =>
         val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case _: NullValue => dropUnknown(frame)
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
       case other =>
@@ -270,6 +271,7 @@ private[sql] object SqlPred:
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
+      case _: NullValue => SqlParams.unknownBool(frame)
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other =>

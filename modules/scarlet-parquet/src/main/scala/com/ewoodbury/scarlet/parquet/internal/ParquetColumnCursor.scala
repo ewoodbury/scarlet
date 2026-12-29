@@ -4,6 +4,11 @@ import java.nio.charset.StandardCharsets
 
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
+private object ParquetColumnCursor:
+
+  /** A Snappy page is decompressed this many bytes at a time. */
+  private val PageStep = 1 << 16
+
 /**
  * Stateful page-by-page cursor for one column chunk of a Parquet row group. Decodes in bounded
  * chunks into a reused [[ReusableChunk]], skips unread pages without decompressing when no rows
@@ -16,6 +21,8 @@ private[parquet] final class ParquetColumnCursor(
     val leafIndex: Int,
     val field: ColumnField,
 ):
+  import ParquetColumnCursor.*
+
   val leaf: LeafSchema = reader.leafOf(leafIndex)
   private val chunk: ParquetMeta.ColumnChunkMeta = reader.chunkMeta(groupIndex, leafIndex)
   private val where: String = s"row group $groupIndex, column '${leaf.name}'"
@@ -28,6 +35,11 @@ private[parquet] final class ParquetColumnCursor(
 
   // Current decompressed page state
   private var page: Array[Byte] = Array.emptyByteArray
+  private var pageFrom: Int = 0
+  // The page's bytes before `ready` are decompressed. `packed` holds the rest until it is.
+  private var ready: Int = 0
+  private var packed: Array[Byte] = Array.emptyByteArray
+  private val snappy = new SnappyPage
   private var pageEncoding: Int = -1
   private var pageRow: Int = 0
   private var pageTotal: Int = 0
@@ -81,8 +93,7 @@ private[parquet] final class ParquetColumnCursor(
               Some(reader.readDictionary(where, leaf, raw, header.numValues))
             }
         case ParquetFormat.DataPage =>
-          val raw = reader.readDecompressedPage(chunk.codec, pageStart, header, where)
-          initDataPage(raw, header)
+          initDataPage(pageStart, header)
           remainingInChunk -= header.numValues
           loaded = true
         case ParquetFormat.DataPageV2 =>
@@ -94,8 +105,70 @@ private[parquet] final class ParquetColumnCursor(
         case other =>
           throw new IllegalArgumentException(s"$where: page type $other is not supported")
 
-  private def initDataPage(raw: Array[Byte], header: ParquetMeta.PageHeaderInfo): Unit =
+  /** Gives the page's array back to the reader. The cursor reads nothing after this. */
+  def release(): Unit =
+    val held = page
+    page = Array.emptyByteArray
+    pageTotal = 0
+    pageRow = 0
+    ready = 0
+    reader.recycle(held)
+    endPacked()
+
+  private def endPacked(): Unit =
+    val held = packed
+    packed = Array.emptyByteArray
+    snappy.close()
+    reader.recycle(held)
+
+  /** Loads the page, whole unless it is a long Snappy page of plain values. */
+  private def openPage(start: Long, header: ParquetMeta.PageHeaderInfo): Array[Byte] =
+    val size = header.uncompressedSize
+    if chunk.codec == ParquetFormat.Snappy && header.encoding == ParquetFormat.Plain &&
+      leaf.physical != ParquetFormat.TypeBoolean && size > PageStep
+    then
+      val out = reader.blank(size, "uncompressed", where)
+      packed = reader.blank(header.compressedSize, "compressed", where)
+      reader.readPacked(start, packed, header.compressedSize, where)
+      ParquetCompressionCodecs.named(where) {
+        snappy.open(packed, header.compressedSize, out, out.length - size, size)
+      }
+      ready = out.length - size
+      out
+    else
+      val out = reader.readPageAtEnd(chunk.codec, start, header, where)
+      ready = out.length
+      out
+
+  /** Decompresses the page at least up to index `end`, in steps that stay in the CPU cache. */
+  private def need(end: Long): Unit =
+    if end > ready.toLong && ready < page.length then
+      val goal = math.min(math.max(end, ready.toLong + PageStep), page.length.toLong).toInt
+      ParquetCompressionCodecs.named(where)(snappy.fill(goal))
+      ready = snappy.ready
+      if ready == page.length then endPacked()
+
+  /** Decompresses the page up to the end of its next `values` plain values. */
+  private def needPlain(values: Int): Unit =
+    if ready < page.length then
+      if leaf.physical == ParquetFormat.TypeByteArray then
+        var at = plainPos
+        var i = 0
+        while i < values do
+          at = nextText(at)
+          i += 1
+        need(at.toLong)
+      else need(plainPos.toLong + values.toLong * fixedWidth)
+
+  private def initDataPage(start: Long, header: ParquetMeta.PageHeaderInfo): Unit =
+    release()
+    java.util.Arrays.fill(likeHits, -1)
+    val raw = openPage(start, header)
     page = raw
+    // The page ends where its array ends, so a read past the page fails.
+    val first = raw.length - header.uncompressedSize
+    pageFrom = first
+    if leaf.optional then need(first + 4L)
     pageEncoding = header.encoding
     pageRow = 0
     pageTotal = header.numValues
@@ -105,17 +178,18 @@ private[parquet] final class ParquetColumnCursor(
     else
       val defLength =
         if leaf.optional then
-          val length = Cursor(raw, 0).littleEndian(4).toInt
-          if length < 0 || 4 + length > raw.length then
+          val length = Cursor(raw, first).littleEndian(4).toInt
+          if length < 0 || length > header.uncompressedSize - 4 then
             throw new IllegalArgumentException(
               s"$where: the definition-level section claims $length bytes, past the end of the page",
             )
           length
         else 0
-      val ones = leaf.optional && defLength >= 2 && Rle.allOnes(raw, 4, pageTotal)
+      if leaf.optional then need(first + 4L + defLength)
+      val ones = leaf.optional && defLength >= 2 && Rle.allOnes(raw, first + 4, pageTotal)
       pageAllPresent = !leaf.optional || ones
-      if !pageAllPresent then defCursor.reset(raw, 4, 1)
-      val valueStart = if leaf.optional then 4 + defLength else 0
+      if !pageAllPresent then defCursor.reset(raw, first + 4, 1)
+      val valueStart = if leaf.optional then first + 4 + defLength else first
       pageEncoding match
         case ParquetFormat.Plain =>
           plainPos = valueStart
@@ -146,7 +220,7 @@ private[parquet] final class ParquetColumnCursor(
   private def countPageNonNull(raw: Array[Byte]): Int =
     if pageAllPresent then pageTotal
     else
-      val levels = Rle.decodeInts(raw, 4, pageTotal, 1)
+      val levels = Rle.decodeInts(raw, pageFrom + 4, pageTotal, 1)
       var nonNull = 0
       var i = 0
       while i < pageTotal do
@@ -188,8 +262,7 @@ private[parquet] final class ParquetColumnCursor(
             if (header.encoding == ParquetFormat.RleDictionary ||
                 header.encoding == ParquetFormat.PlainDictionary) && dictionary.isEmpty
             then dictionary = reader.loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
-            val raw = reader.readDecompressedPage(chunk.codec, pageStart, header, where)
-            initDataPage(raw, header)
+            initDataPage(pageStart, header)
             remainingInChunk -= header.numValues
             skipInCurrentPage(left)
             left = 0
@@ -231,14 +304,18 @@ private[parquet] final class ParquetColumnCursor(
           var p = plainPos
           var i = 0
           while i < nonNull do
-            val len = (page(p) & 0xff) |
-              ((page(p + 1) & 0xff) << 8) |
-              ((page(p + 2) & 0xff) << 16) |
-              ((page(p + 3) & 0xff) << 24)
-            p += 4 + len
+            p = nextText(p)
             i += 1
           plainPos = p
         case _ => ()
+
+  /** Where the value after the one at `at` starts. A length below zero would step backwards. */
+  private def nextText(at: Int): Int =
+    need(at + 4L)
+    val length = Rle.IntView.get(page, at): Int
+    if length < 0 then
+      throw new IllegalArgumentException(s"$where: a value has a length of $length")
+    at + 4 + length
 
   /**
    * Decodes the next `count` rows into `out`. When `codesOnlyIfDict` is true and all `count` rows
@@ -253,6 +330,14 @@ private[parquet] final class ParquetColumnCursor(
     if pageRemaining == 0 then loadNextPage()
     if count <= pageRemaining && isDictPage then
       decodeDictSlice(out, 0, count, codesOnlyIfDict)
+      pageRow += count
+    else if plainUtf8Gate(out, count) then
+      val _ = out.ensureLikeMask()
+      if likeHits.length < out.likeCount then likeHits = Array.fill(out.likeCount)(-1)
+      out.likeApply = true
+      decodePlainSlice(out, 0, count)
+      out.likeApply = false
+      out.likeMasked = true
       pageRow += count
     else if count <= pageRemaining && pageEncoding == ParquetFormat.Plain then
       decodePlainSlice(out, 0, count)
@@ -291,8 +376,48 @@ private[parquet] final class ParquetColumnCursor(
         pageRow += take
         filled += take
 
+  /**
+   * [[decodeChunk]] for a caller that reads only rows `sel(0 until selCount)`. A few rows of one
+   * dictionary page are decoded alone; the other rows then hold some valid entry of that
+   * dictionary, or an old value once expanded.
+   */
+  def decodeChunkAt(
+      count: Int,
+      sel: Array[Int],
+      selCount: Int,
+      out: ReusableChunk,
+      codesOnlyIfDict: Boolean,
+  ): Unit =
+    if selCount > 0 && sparse(count, selCount) then
+      if pageRemaining == 0 then loadNextPage()
+      if count <= pageRemaining && pageAllPresent && isDictPage then
+        val dict = dictionary.getOrElse(
+          throw new IllegalArgumentException(
+            s"$where: a dictionary-encoded page has no dictionary",
+          ),
+        )
+        out.reset(count)
+        val codes = out.ensureCodes()
+        java.util.Arrays.fill(codes, 0, count, 0)
+        dictCursor.decodeAt(codes, sel, selCount, count)
+        validateCodes(codes, 0, count, dict.size)
+        out.dictionary = dictionary
+        out.codesOnly = true
+        if !codesOnlyIfDict then out.materializeAt(sel, selCount)
+        pageRow += count
+      else decodeChunk(count, out, codesOnlyIfDict)
+    else decodeChunk(count, out, codesOnlyIfDict)
+
+  /** Whether reading the selected codes one by one costs less than unpacking all of them. */
+  private def sparse(count: Int, selCount: Int): Boolean = selCount <= count / 3
+
   private def isDictPage: Boolean =
     pageEncoding == ParquetFormat.RleDictionary || pageEncoding == ParquetFormat.PlainDictionary
+
+  /** One whole PLAIN UTF-8 page, and this decode was asked to match `LIKE` on the bytes. */
+  private def plainUtf8Gate(out: ReusableChunk, count: Int): Boolean =
+    out.likeRequested && count <= pageRemaining && pageEncoding == ParquetFormat.Plain &&
+      leaf.physical == ParquetFormat.TypeByteArray && field.kind == ColumnKind.Utf8
 
   private def decodeDictSlice(
       out: ReusableChunk,
@@ -351,8 +476,19 @@ private[parquet] final class ParquetColumnCursor(
     else out.expandDictionary(dict, outCodes, dstOffset, take, out.allPresent)
 
   private def validateCodes(codes: Array[Int], from: Int, count: Int, size: Int): Unit =
-    var i = from
+    // The sign bit of `outside` is set when any code is negative or past the last entry.
+    val last = size - 1
     val end = from + count
+    var outside = 0
+    var at = from
+    while at < end do
+      val c = codes(at)
+      outside |= c | (last - c)
+      at += 1
+    if outside < 0 then failOutside(codes, from, end, size)
+
+  private def failOutside(codes: Array[Int], from: Int, end: Int, size: Int): Unit =
+    var i = from
     while i < end do
       val c = codes(i)
       if java.lang.Integer.compareUnsigned(c, size) >= 0 then
@@ -383,9 +519,31 @@ private[parquet] final class ParquetColumnCursor(
           val pres = out.ensurePresent()
           if dstOffset > 0 then java.util.Arrays.fill(pres, 0, dstOffset, true)
           out.allPresent = false
+        needPlain(nonNull)
         decodePlainNullable(out, dstOffset, take, lv)
 
+  /** Where each `LIKE` text was last found in this page; see [[ReusableChunk.likeKeep]]. */
+  private var likeHits = Array.emptyIntArray
+
+  /** One PLAIN UTF-8 value. A gated row keeps its `String` only when every `LIKE` passes. */
+  private def acceptPlainUtf8(
+      cur: Cursor,
+      out: ReusableChunk,
+      at: Int,
+      arr: Array[String],
+  ): Unit =
+    val len = cur.littleEndian(4).toInt
+    if out.likeApply then
+      val pass = out.likeKeep(cur.bytes, ready, cur.position, len, likeHits)
+      out.likeMask(at) = pass
+      if pass && !out.likeOnly then
+        arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+      else arr(at) = ""
+    else arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+    cur.advance(len)
+
   private def decodePlainDense(out: ReusableChunk, dstOffset: Int, take: Int): Unit =
+    needPlain(take)
     val p = plainPos
     val end = dstOffset + take
     (leaf.physical, field.kind) match
@@ -394,10 +552,7 @@ private[parquet] final class ParquetColumnCursor(
         var at = dstOffset
         var pos = p
         while at < end do
-          arr(at) = (page(pos) & 0xff) |
-            ((page(pos + 1) & 0xff) << 8) |
-            ((page(pos + 2) & 0xff) << 16) |
-            ((page(pos + 3) & 0xff) << 24)
+          arr(at) = Rle.IntView.get(page, pos): Int
           at += 1
           pos += 4
         plainPos = pos
@@ -408,10 +563,7 @@ private[parquet] final class ParquetColumnCursor(
         var at = dstOffset
         var pos = p
         while at < end do
-          arr(at) = ((page(pos) & 0xff) |
-            ((page(pos + 1) & 0xff) << 8) |
-            ((page(pos + 2) & 0xff) << 16) |
-            ((page(pos + 3) & 0xff) << 24)).toLong
+          arr(at) = (Rle.IntView.get(page, pos): Int).toLong
           at += 1
           pos += 4
         plainPos = pos
@@ -458,11 +610,16 @@ private[parquet] final class ParquetColumnCursor(
         val arr = out.ensureStrings()
         val cur = Cursor(page, p)
         var at = dstOffset
-        while at < end do
-          val len = cur.littleEndian(4).toInt
-          arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
-          cur.advance(len)
-          at += 1
+        if out.likeApply then
+          while at < end do
+            acceptPlainUtf8(cur, out, at, arr)
+            at += 1
+        else
+          while at < end do
+            val len = cur.littleEndian(4).toInt
+            arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+            cur.advance(len)
+            at += 1
         plainPos = cur.position
       case (ParquetFormat.TypeByteArray, ColumnKind.Binary) =>
         val arr = out.ensureBinaries()
@@ -608,17 +765,29 @@ private[parquet] final class ParquetColumnCursor(
       case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) =>
         val arr = out.ensureStrings()
         var r = 0
-        while r < take do
-          val at = dstOffset + r
-          if lv(r) == 1 then
-            pres(at) = true
-            val len = cur.littleEndian(4).toInt
-            arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
-            cur.advance(len)
-          else
-            pres(at) = false
-            arr(at) = ""
-          r += 1
+        if out.likeApply then
+          while r < take do
+            val at = dstOffset + r
+            if lv(r) == 1 then
+              pres(at) = true
+              acceptPlainUtf8(cur, out, at, arr)
+            else
+              pres(at) = false
+              arr(at) = ""
+              out.likeMask(at) = false
+            r += 1
+        else
+          while r < take do
+            val at = dstOffset + r
+            if lv(r) == 1 then
+              pres(at) = true
+              val len = cur.littleEndian(4).toInt
+              arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+              cur.advance(len)
+            else
+              pres(at) = false
+              arr(at) = ""
+            r += 1
         plainPos = cur.position
       case (ParquetFormat.TypeByteArray, ColumnKind.Binary) =>
         val arr = out.ensureBinaries()
@@ -701,9 +870,172 @@ private[parquet] final class ParquetColumnCursor(
       then
         decodePlainFixedSelected(count, sel, selCount, target)
         pageRow += count
+      else if count <= pageRemaining && pageAllPresent && pageEncoding == ParquetFormat.Plain &&
+        leaf.physical == ParquetFormat.TypeByteArray
+      then
+        decodePlainByteArraySelected(count, sel, selCount, target)
+        pageRow += count
+      else if count <= pageRemaining && pageAllPresent && isDictPage &&
+        decodeDictSelected(count, sel, selCount, target)
+      then pageRow += count
       else
         decodeChunk(count, scratch, codesOnlyIfDict = true)
         scratch.appendSelectedTo(target, sel, selCount)
+
+  private def decodePlainByteArraySelected(
+      count: Int,
+      sel: Array[Int],
+      selCount: Int,
+      target: ColumnBuffer,
+  ): Unit =
+    needPlain(count)
+    var p = plainPos
+    var row = 0
+    var si = 0
+    target match
+      case typed: Utf8Buffer =>
+        while row < count do
+          val next = nextText(p)
+          if si < selCount && row == sel(si) then
+            typed.add(new String(page, p + 4, next - p - 4, StandardCharsets.UTF_8))
+            si += 1
+          p = next
+          row += 1
+      case typed: BinaryBuffer =>
+        while row < count do
+          val next = nextText(p)
+          if si < selCount && row == sel(si) then
+            typed.add(BinaryBytes.ofStored(java.util.Arrays.copyOfRange(page, p + 4, next)))
+            si += 1
+          p = next
+          row += 1
+      case _ =>
+        throw new IllegalArgumentException(
+          s"$where: unexpected byte-array selected decode for ${field.kind}",
+        )
+    plainPos = p
+
+  private def decodeDictSelected(
+      count: Int,
+      sel: Array[Int],
+      selCount: Int,
+      target: ColumnBuffer,
+  ): Boolean =
+    val dict = dictionary.getOrElse(
+      throw new IllegalArgumentException(s"$where: a dictionary-encoded page has no dictionary"),
+    )
+    val dictSize = dict.size
+    val sc = ensureScratchCodes(count)
+    if sparse(count, selCount) then dictCursor.decodeAt(sc, sel, selCount, count)
+    else dictCursor.decode(sc, 0, count)
+    (dict, target) match
+      case (Dictionary.Ints(values, _), typed: IntValueBuffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(values(c).toInt)
+          i += 1
+        true
+      case (Dictionary.Ints(values, valid), typed: DecimalBuffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          val v = values(c)
+          if valid then typed.addValidated(v) else typed.add(v)
+          i += 1
+        true
+      case (Dictionary.Ints(values, _), typed: LongValueBuffer) =>
+        val millis = field.kind == ColumnKind.Timestamp && leaf.timestampMillis
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          val raw = values(c)
+          typed.add(if millis then scaleMillis(raw) else raw)
+          i += 1
+        true
+      case (Dictionary.Doubles(values), typed: Float64Buffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(values(c))
+          i += 1
+        true
+      case (Dictionary.Floats(values), typed: Float32Buffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(values(c))
+          i += 1
+        true
+      case (Dictionary.Strings(entries), typed: Utf8Buffer) =>
+        val values = entries.all
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.addFromDictionary(values, c)
+          i += 1
+        true
+      case (Dictionary.Texts(values), typed: Utf8Buffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(new String(values(c), StandardCharsets.UTF_8))
+          i += 1
+        true
+      case (Dictionary.Texts(values), typed: BinaryBuffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(BinaryBytes(values(c)))
+          i += 1
+        true
+      case (Dictionary.Uuids(ms, ls), typed: UuidBuffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(ms(c), ls(c))
+          i += 1
+        true
+      case _ =>
+        throw new IllegalArgumentException(
+          s"$where: unexpected dictionary selected decode for ${field.kind}",
+        )
 
   private def fixedWidth: Int = leaf.physical match
     case ParquetFormat.TypeInt32 | ParquetFormat.TypeFloat => 4
@@ -717,6 +1049,7 @@ private[parquet] final class ParquetColumnCursor(
       selCount: Int,
       target: ColumnBuffer,
   ): Unit =
+    needPlain(count)
     val basePos = plainPos
     val w = fixedWidth
     (leaf.physical, target) match
@@ -724,10 +1057,7 @@ private[parquet] final class ParquetColumnCursor(
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val v = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val v = Rle.IntView.get(page, p): Int
           typed.add(v)
           i += 1
       case (ParquetFormat.TypeInt32, typed: DecimalBuffer) =>
@@ -737,48 +1067,28 @@ private[parquet] final class ParquetColumnCursor(
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val v = ((page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)).toLong
+          val v = (Rle.IntView.get(page, p): Int).toLong
           if valid then typed.addValidated(v) else typed.add(v)
           i += 1
       case (ParquetFormat.TypeInt64, typed: LongValueBuffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 8
-          val v = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          val v = Rle.LongView.get(page, p): Long
           typed.add(v)
           i += 1
       case (ParquetFormat.TypeDouble, typed: Float64Buffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 8
-          val bits = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          val bits = Rle.LongView.get(page, p): Long
           typed.add(java.lang.Double.longBitsToDouble(bits))
           i += 1
       case (ParquetFormat.TypeFloat, typed: Float32Buffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val bits = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val bits = Rle.IntView.get(page, p): Int
           typed.add(java.lang.Float.intBitsToFloat(bits))
           i += 1
       case (ParquetFormat.TypeFixed, typed: LongValueBuffer) =>

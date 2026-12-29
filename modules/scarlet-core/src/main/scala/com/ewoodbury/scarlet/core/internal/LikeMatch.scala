@@ -1,11 +1,17 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.nio.charset.StandardCharsets
+
 /**
  * SQL `LIKE` against one JVM string.
  *
  * `%` in the pattern is any sequence, including empty. A `%` in the text is an ordinary character.
  * `_` is one UTF-16 code unit. There is no escape. Matching is case sensitive. `"é"` and
  * `"e\u0301"` do not match each other.
+ *
+ * [[matchesUtf8]] is the same predicate on PLAIN UTF-8 bytes, so a scan can reject a value before
+ * it builds a `String`. It agrees with [[matches]] on `new String(bytes, UTF_8)`, including
+ * invalid UTF-8.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object LikeMatch:
@@ -81,8 +87,8 @@ private[scarlet] object LikeMatch:
 
   /**
    * A pattern with no `_` matches by literal segments between `%` wildcards: anchored prefix and
-   * suffix use `regionMatches`, and each middle segment is searched with `regionMatches` from the
-   * previous match. No per-call segment array is allocated.
+   * suffix use `regionMatches`, and each middle segment is searched from the previous match, one
+   * `regionMatches` per occurrence of its first character. No per-call segment array is allocated.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def simpleNoUnderscore(text: String, pattern: String): Boolean =
@@ -118,12 +124,13 @@ private[scarlet] object LikeMatch:
       val end = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent
       val length = end - at
       if length > 0 then
-        var from = textAt
         val last = limit - length
-        var found = -1
-        while found < 0 && from <= last do
-          if text.regionMatches(from, pattern, at, length) then found = from
-          else from += 1
+        // `indexOf` jumps to the next first character; the literal itself is not copied out.
+        val first = pattern.charAt(at)
+        var found = text.indexOf(first, textAt)
+        while found >= 0 && found <= last && !text.regionMatches(found, pattern, at, length) do
+          found = text.indexOf(first, found + 1)
+        if found > last then found = -1
         if found < 0 then return false
         textAt = found + length
       at = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent + 1
@@ -158,3 +165,23 @@ private[scarlet] object LikeMatch:
 
   private def one(pattern: Char, text: Char): Boolean =
     pattern == '_' || pattern == text
+
+  /**
+   * `matches(new String(bytes, offset, length, UTF_8), pattern)`. An ASCII pattern with no `_`
+   * searches the raw bytes: an ASCII byte is never consumed by a multibyte or invalid sequence, so
+   * the literal segments line up with the decoded string. Any other pattern decodes one string. A
+   * caller with many values keeps one [[ByteLike]].
+   */
+  def matchesUtf8(bytes: Array[Byte], offset: Int, length: Int, pattern: String): Boolean =
+    if asciiNoUnderscore(pattern) then new ByteLike(pattern).matches(bytes, offset, length)
+    else matches(new String(bytes, offset, length, StandardCharsets.UTF_8), pattern)
+
+  /** True when every character is ASCII and the pattern has no `_`. `%` is allowed. */
+  def asciiNoUnderscore(pattern: String): Boolean =
+    var i = 0
+    var ok = true
+    while i < pattern.length && ok do
+      val c = pattern.charAt(i)
+      if c == '_' || c > 127 then ok = false
+      i += 1
+    ok

@@ -9,13 +9,20 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnKind}
  * rows whose key is definitely absent before payload columns are decoded. A null key is never
  * dropped by the scan; the join keeps its own null handling. This type is shared by the runtime
  * filter builder (columnar) and the scan-side evaluation (parquet), so both hash identically.
+ * `others` are filters of more joins, by the name of the column each one tests. A scan may leave
+ * them out.
  */
 private[scarlet] final class ScanBloom(
     val kind: ColumnKind,
     val blocks: Array[Long],
     bits: Array[Long] = Array.emptyLongArray,
     base: Long = 0L,
+    val others: Vector[(String, ScanBloom)] = Vector.empty,
 ):
+  /** The same filter with the filters of more joins. */
+  def and(more: Vector[(String, ScanBloom)]): ScanBloom =
+    if more.isEmpty then this else new ScanBloom(kind, blocks, bits, base, others ++ more)
+
   private val mask = blocks.length - 1
   private val exact = bits.length > 0
   private val span = bits.length.toLong * 64L
@@ -26,6 +33,60 @@ private[scarlet] final class ScanBloom(
       val at = value - base
       at >= 0L && at < span && (bits((at >>> 6).toInt) & (1L << (at & 63L))) != 0L
     else mightContain(ScanBloom.mix64(value))
+
+  /**
+   * Writes the rows of `sel(0 until count)` whose key may be present to `out`; returns how many.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def selectInts(values: Array[Int], sel: Array[Int], count: Int, out: Array[Int]): Int =
+    var kept = 0
+    var i = 0
+    if exact then
+      val words = bits
+      while i < count do
+        val row = sel(i)
+        val at = values(row).toLong - base
+        out(kept) = row
+        if java.lang.Long.compareUnsigned(at, span) < 0 then
+          kept += (words((at >>> 6).toInt) >>> at).toInt & 1
+        i += 1
+    else
+      val table = blocks
+      while i < count do
+        val row = sel(i)
+        val hash = ScanBloom.mix64(values(row).toLong)
+        val wanted = ScanBloom.bitMask(hash)
+        out(kept) = row
+        kept += (if (table(ScanBloom.blockIndex(hash, mask)) & wanted) == wanted then 1 else 0)
+        i += 1
+    kept
+
+  /**
+   * Writes the rows of `sel(0 until count)` whose key may be present to `out`; returns how many.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def selectLongs(values: Array[Long], sel: Array[Int], count: Int, out: Array[Int]): Int =
+    var kept = 0
+    var i = 0
+    if exact then
+      val words = bits
+      while i < count do
+        val row = sel(i)
+        val at = values(row) - base
+        out(kept) = row
+        if java.lang.Long.compareUnsigned(at, span) < 0 then
+          kept += (words((at >>> 6).toInt) >>> at).toInt & 1
+        i += 1
+    else
+      val table = blocks
+      while i < count do
+        val row = sel(i)
+        val hash = ScanBloom.mix64(values(row))
+        val wanted = ScanBloom.bitMask(hash)
+        out(kept) = row
+        kept += (if (table(ScanBloom.blockIndex(hash, mask)) & wanted) == wanted then 1 else 0)
+        i += 1
+    kept
 
   def mightContain(hash: Long): Boolean =
     val bits = ScanBloom.bitMask(hash)
