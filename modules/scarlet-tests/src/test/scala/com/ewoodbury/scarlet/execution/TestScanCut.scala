@@ -42,7 +42,8 @@ class TestScanCut extends AnyFlatSpec with Matchers with BeforeAndAfterEach with
       .foldLeft((Vector.empty[Step], Width)) { case ((steps, width), n) =>
         random.nextInt(3) match
           case 0 =>
-            val spec = Vector.tabulate(1 + random.nextInt(width))(i => (random.nextInt(width), i))
+            val picked = random.shuffle(Vector.range(0, width)).take(1 + random.nextInt(width))
+            val spec = picked.zipWithIndex
             (steps :+ Step.Project(spec.map((from, i) => (from, s"p$n$i"))), spec.size)
           case _ =>
             val sum = ColumnExpr.Add(random.nextInt(width), random.nextInt(width))
