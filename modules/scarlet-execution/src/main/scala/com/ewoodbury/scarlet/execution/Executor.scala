@@ -335,12 +335,16 @@ private[execution] object Executor:
     compiled(op).map(JoinLiveness.annotate).map { tree =>
       scoped(query) {
         val finished = eval(tree, query)
-        finished.map { part =>
-          Partition(
-            WideColumnExchange
-              .slicesOf(part)
-              .flatMap(slice => ExecutorBounded.rowsOf((slice.fields, slice.batch))),
-          )
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          ResultRows.scoped(query.memory) { rows =>
+            finished.map { part =>
+              Partition(
+                WideColumnExchange
+                  .slicesOf(part)
+                  .flatMap(slice => rows.of(slice.fields, slice.batch)),
+              )
+            }
+          }
         }
       }
     }

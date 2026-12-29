@@ -1,14 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.SortKey
+import com.ewoodbury.scarlet.core.internal.{SortKey, Texts}
 
 /**
  * Sorts batches that do not fit the memory budget once more as keys and sorted rows. Pieces of the
  * input that fit are sorted into files, and [[SortRuns]] merges those. The rows and their order
  * are those of [[WideOrder.sort]].
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[execution] object SortSpill:
 
   /** Rows of a piece, and of a batch in a merge, at least, whatever the budget. */
@@ -24,11 +24,14 @@ private[execution] object SortSpill:
     val rows = input.iterator.map(_.length.toLong).sum
     val width = input.headOption.fold(0)(_.columns.size)
     val estimate = WideOrderSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, width)
+    // A value and a flag for each key of a row, two row numbers, and the strings of text keys.
+    val order = rows * (9L * keys.size + 8L) + keyStrings(input, keys)
     if !query.memory.enabled || rows == 0L then
-      query.memory.withReservation(estimate)(Vector(inMemory))
+      // The sorted rows go on using the texts of the input.
+      val copy = HeldBytes.ofRows(input.iterator)
+      query.memory.withReservation(math.max(estimate, copy + order))(Vector(inMemory))
     else
-      // The sorted copy, a value and a flag for each key of a row, and two row numbers.
-      val need = math.max(estimate, HeldBytes.of(input.iterator) + rows * (9L * keys.size + 8L))
+      val need = math.max(estimate, HeldBytes.of(input.iterator) + order)
       val own = new SpillReservation(query.memory)
       try
         if own.fits(need) then Vector(inMemory)
@@ -37,6 +40,17 @@ private[execution] object SortSpill:
           Vector(inMemory)
         else spill(input.filter(_.length > 0), keys, rows, need, limit, own, query)
       finally own.close()
+
+  /** What the sort adds for text keys, which it compares as strings. */
+  private def keyStrings(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
+    val texts = new java.util.IdentityHashMap[Texts, Texts]
+    input.iterator
+      .flatMap(batch => keys.flatMap(key => batch.columns.lift(key.ordinal)).map((batch, _)))
+      .collect {
+        case (batch, column: DictUtf8Column) if texts.put(column.texts, column.texts) eq null =>
+          column.texts.unmade(batch.length)
+      }
+      .sum
 
   private def spill(
       input: Vector[ColumnBatch],
@@ -49,7 +63,7 @@ private[execution] object SortSpill:
   ): Vector[ColumnBatch] =
     val conf = query.conf
     var want = need / 2L
-    while want > query.memory.leastSpill && !own.fits(want) do want /= 2L
+    while want > query.memory.leastPart && !own.fits(want) do want /= 2L
     val share = math.ceil(rows.toDouble * want / need).toLong
     val runRows = math.min(math.max(share, LeastRows.toLong), Int.MaxValue.toLong).toInt
     val batchRows =
