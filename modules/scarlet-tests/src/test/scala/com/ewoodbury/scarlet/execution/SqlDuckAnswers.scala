@@ -30,7 +30,7 @@ trait SqlDuckAnswers extends SqlQueryCheck:
     case Cell.Float64(value) => plain(BigDecimal(value))
     case Cell.Decimal(_, scale, unscaled) => plain(BigDecimal(unscaled, scale))
     case Cell.Date(days) => plain(BigDecimal(days))
-    case other => other.toString
+    case other => String.valueOf(other)
 
   private def plain(value: BigDecimal): String =
     value.bigDecimal.stripTrailingZeros.toPlainString

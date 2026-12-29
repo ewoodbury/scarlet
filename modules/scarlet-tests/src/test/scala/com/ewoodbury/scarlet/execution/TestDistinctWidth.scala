@@ -52,7 +52,7 @@ class TestDistinctWidth extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
             val found = Sql.run(sql, tables) match
               case QueryResult.Rows(rows) => rows.collect().toList
               case QueryResult.Value(_, _) => fail("expected rows")
-            found.map(_.fields.map(_.name).toVector).distinct shouldBe List(names)
+            found.map(_.fields.map(_.name)).distinct shouldBe List(names)
             found.map(_.cells.toString).sorted shouldBe expected
           }
       }
@@ -63,7 +63,7 @@ class TestDistinctWidth extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       for columnar <- List(true, false) do
         EngineConfig.set(base.copy(columnarExecution = columnar))
         val found = rows.distinct().collect().toList
-        found.map(_.fields.map(_.name).toVector).distinct shouldBe List(Vector("y", "m", "s"))
+        found.map(_.fields.map(_.name)).distinct shouldBe List(Vector("y", "m", "s"))
         found.toSet shouldBe rows.collect().toSet
         found.size shouldBe found.toSet.size
     }

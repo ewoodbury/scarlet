@@ -172,5 +172,5 @@ class TestSqlLeftJoinRightKey extends AnyFlatSpec with SqlBatch with SqlDuckAnsw
   private def projections(sql: String): Int =
     Sql.run(sql, longs) match
       case QueryResult.Rows(found) =>
-        "Project\\(".r.findAllIn(found.plan.toString).size
+        "Project\\(".r.findAllIn(String.valueOf(found.plan)).size
       case QueryResult.Value(_, _) => fail("expected rows")

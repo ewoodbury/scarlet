@@ -24,9 +24,9 @@ class TestSqlParseCache extends AnyFlatSpec with Matchers:
     val cache = new SqlParse.Cache(parse)
     val pool = Executors.newFixedThreadPool(2)
     try
-      val slow = pool.submit(task(cache.load("select id from slow").toString))
+      val slow = pool.submit(task(String.valueOf(cache.load("select id from slow"))))
       started.await(patience, TimeUnit.SECONDS) shouldBe true
-      val other = pool.submit(task(cache.load("select id from other").toString))
+      val other = pool.submit(task(String.valueOf(cache.load("select id from other"))))
       other.get(patience, TimeUnit.SECONDS) should include("other")
       slow.isDone shouldBe false
       finish.countDown()
