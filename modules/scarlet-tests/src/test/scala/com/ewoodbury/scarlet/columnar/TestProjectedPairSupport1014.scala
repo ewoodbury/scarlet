@@ -2,13 +2,12 @@ package com.ewoodbury.scarlet.columnar
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.columnar.internal.ProjectedPairSupport
-import com.ewoodbury.scarlet.columnar.internal.Selection
-import com.ewoodbury.scarlet.columnar.internal.StringPairProject
+import com.ewoodbury.scarlet.columnar.internal.{ProjectedPairSupport, Selection, StringPairProject}
 
-/** Pins the helpers consolidated into `ProjectedPairSupport` (1014): string/long slot
-  * dispatch, their refusal messages, and the open-addressed `locate` probe.
-  */
+/**
+ * Pins the helpers consolidated into `ProjectedPairSupport` (1014): string/long slot dispatch,
+ * their refusal messages, and the open-addressed `locate` probe.
+ */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
 final class TestProjectedPairSupport1014 extends AnyFlatSpec with ColumnKernelFixture:
 
