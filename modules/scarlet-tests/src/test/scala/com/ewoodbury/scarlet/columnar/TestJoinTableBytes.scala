@@ -50,7 +50,8 @@ class TestJoinTableBytes extends AnyFlatSpec with Matchers:
       // One column of the two is held twice for a while, and never both.
       val alone = new Memory(Long.MaxValue)
       val _ = probe(Vector(ColumnBatches.concat(parts)), new Reservation(Some(alone)))
-      alone.used shouldBe memory.used +- 1000L
+      // The columns of a small batch may share one map of nulls, which takes a bit for each row.
+      alone.used shouldBe memory.used +- (20000L / 8L + 64L)
       memory.most should be < alone.most + columns * 6L / 10L
       val out = table.run(batch(19990, 20, step))
       out.length shouldBe 10
