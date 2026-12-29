@@ -18,14 +18,15 @@ import com.ewoodbury.scarlet.sql.QueryResult
  * or more compatible selects.
  *
  * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal, except
- * int/long/decimal pairs, which widen to a common kind. Names come from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
- * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
- * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by
- * multiplicity, in left order. An ORDER BY expression is computed, then dropped from the output; a
- * bare integer is a 1-based output position. Date, timestamp, and time columns order with the
- * other comparable kinds. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH
- * together with LIMIT are refused. A non-recursive `WITH` binds named selects first. A scalar arm
- * is one row of that long; names come from an alias or `count`.
+ * int/long/decimal pairs, which widen to a common kind. Names come from the first arm. `UNION`
+ * distinct keeps the first copy of each tuple; nulls compare equal. `INTERSECT` keeps first-seen
+ * left tuples that appear on the right. `EXCEPT` keeps first-seen left tuples that do not.
+ * `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by multiplicity, in left order. An
+ * ORDER BY expression is computed, then dropped from the output; a bare integer is a 1-based
+ * output position. Date, timestamp, and time columns order with the other comparable kinds. FETCH
+ * FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH together with LIMIT are refused. A
+ * non-recursive `WITH` binds named selects first. A scalar arm is one row of that long; names come
+ * from an alias or `count`.
  */
 private[sql] object SqlUnion:
 
