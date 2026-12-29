@@ -177,7 +177,8 @@ object DuckDbProfile:
 
   private def wanted(settings: Settings, name: String): Boolean =
     settings.part == "all" || settings.part == name ||
-      (name == "tpch" && settings.part == "tpch-sf10")
+      (name == "tpch" && settings.part == "tpch-sf10") ||
+      (name == "click" && settings.part == "click-10m")
 
   /** `PROFILE_QUERY` is empty or a comma-separated list of query names (`Q7`, `Q05`). */
   private def queryNames(settings: Settings): Set[String] =
@@ -427,6 +428,8 @@ object DuckDbProfile:
     )
     val sources = Map("hits" -> ParquetReader.source(path, hitsSchema))
     val rowCount = scalar(connection, "SELECT count(*) FROM hits")
+    if settings.part == "click-10m" && rowCount != "10000000" then
+      throw new IllegalStateException(s"click-10m needs hits10m.parquet with 10000000 rows, found $rowCount")
     println(
       s"click parquetBytes=${Files.size(path)} rows=$rowCount columns=${hitsSchema.length}",
     )

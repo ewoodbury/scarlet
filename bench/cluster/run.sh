@@ -41,7 +41,7 @@ case $MODE in
   *) echo "bad BENCH_MODE $MODE" >&2; exit 1 ;;
 esac
 case $PART in
-  all|tpch|click|tpch-sf10) ;;
+  all|tpch|click|tpch-sf10|click-10m) ;;
   *) echo "bad PROFILE_PART $PART" >&2; exit 1 ;;
 esac
 case $QUERY in
@@ -74,7 +74,13 @@ if [ "$PART" = "tpch-sf10" ]; then
 else
   export PROFILE_SF=1
 fi
-export PROFILE_HITS_PATH="$ROOT/data/hits1m.parquet"
+if [ "$PART" = "click-10m" ]; then
+  # ClickBench at 10 million rows: the 10M file only, never the 1M file.
+  export PROFILE_HITS=10000000
+  export PROFILE_HITS_PATH="$ROOT/data/hits10m.parquet"
+else
+  export PROFILE_HITS_PATH="$ROOT/data/hits1m.parquet"
+fi
 export PROFILE_PART="$PART"
 export PROFILE_QUERY="$QUERY"
 # Fill the DuckDB peak column by default: one child process per query. Set
@@ -217,7 +223,12 @@ kv queue_s "$QUEUE_S"
   "$JAVA" -version 2>&1 | head -n 1 || true
 } | tee "$OUT/meta.txt"
 
-if [ "$PART" = "tpch-sf10" ]; then
+if [ "$PART" = "click-10m" ]; then
+  if [ ! -r "$ROOT/data/hits10m.parquet" ]; then
+    echo "click-10m data missing: $ROOT/data/hits10m.parquet" >&2
+    exit 1
+  fi
+elif [ "$PART" = "tpch-sf10" ]; then
   # SF10 data is not generated here and never falls back to SF1.
   for table in customer lineitem nation orders part partsupp region supplier; do
     if [ ! -r "$ROOT/data/tpch-sf-10.0/${table}.parquet" ]; then
@@ -729,7 +740,7 @@ withdraw() {
 confirm_calls() {
   for suite in TPC-H ClickBench; do
     if [ "$suite" = ClickBench ]; then
-      part_name=click
+      if [ "$PART" = "click-10m" ]; then part_name=click-10m; else part_name=click; fi
     elif [ "$PART" = "tpch-sf10" ]; then
       part_name=tpch-sf10
     else
