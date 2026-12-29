@@ -398,36 +398,178 @@ private[scarlet] object Float64Pipeline:
   ): ColumnBatch =
     fuse(morsel, false, (value, gate) => accept(gate, fourth(third(second(first(value))))))
 
-  def sumFF(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate): Double = Float64SumPipeline.sumFF(batch, first, second)
-  def sumPF(batch: ColumnBatch, first: Float64Map, second: Float64Predicate): Double = Float64SumPipeline.sumPF(batch, first, second)
-  def sumFP(batch: ColumnBatch, first: Float64Predicate, second: Float64Map): Double = Float64SumPipeline.sumFP(batch, first, second)
-  def sumPP(batch: ColumnBatch, first: Float64Map, second: Float64Map): Double = Float64SumPipeline.sumPP(batch, first, second)
-  def sumFFF(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate, third: Float64Predicate): Double = Float64SumPipeline.sumFFF(batch, first, second, third)
-  def sumPFF(batch: ColumnBatch, first: Float64Map, second: Float64Predicate, third: Float64Predicate): Double = Float64SumPipeline.sumPFF(batch, first, second, third)
-  def sumFPF(batch: ColumnBatch, first: Float64Predicate, second: Float64Map, third: Float64Predicate): Double = Float64SumPipeline.sumFPF(batch, first, second, third)
-  def sumPPF(batch: ColumnBatch, first: Float64Map, second: Float64Map, third: Float64Predicate): Double = Float64SumPipeline.sumPPF(batch, first, second, third)
-  def sumFFP(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate, third: Float64Map): Double = Float64SumPipeline.sumFFP(batch, first, second, third)
-  def sumPFP(batch: ColumnBatch, first: Float64Map, second: Float64Predicate, third: Float64Map): Double = Float64SumPipeline.sumPFP(batch, first, second, third)
-  def sumFPP(batch: ColumnBatch, first: Float64Predicate, second: Float64Map, third: Float64Map): Double = Float64SumPipeline.sumFPP(batch, first, second, third)
-  def sumPPP(batch: ColumnBatch, first: Float64Map, second: Float64Map, third: Float64Map): Double = Float64SumPipeline.sumPPP(batch, first, second, third)
-  def sumFFFF(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate, third: Float64Predicate, fourth: Float64Predicate): Double = Float64SumPipeline.sumFFFF(batch, first, second, third, fourth)
-  def sumPFFF(batch: ColumnBatch, first: Float64Map, second: Float64Predicate, third: Float64Predicate, fourth: Float64Predicate): Double = Float64SumPipeline.sumPFFF(batch, first, second, third, fourth)
-  def sumFPFF(batch: ColumnBatch, first: Float64Predicate, second: Float64Map, third: Float64Predicate, fourth: Float64Predicate): Double = Float64SumPipeline.sumFPFF(batch, first, second, third, fourth)
-  def sumPPFF(batch: ColumnBatch, first: Float64Map, second: Float64Map, third: Float64Predicate, fourth: Float64Predicate): Double = Float64SumPipeline.sumPPFF(batch, first, second, third, fourth)
-  def sumFFPF(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate, third: Float64Map, fourth: Float64Predicate): Double = Float64SumPipeline.sumFFPF(batch, first, second, third, fourth)
-  def sumPFPF(batch: ColumnBatch, first: Float64Map, second: Float64Predicate, third: Float64Map, fourth: Float64Predicate): Double = Float64SumPipeline.sumPFPF(batch, first, second, third, fourth)
-  def sumFPPF(batch: ColumnBatch, first: Float64Predicate, second: Float64Map, third: Float64Map, fourth: Float64Predicate): Double = Float64SumPipeline.sumFPPF(batch, first, second, third, fourth)
-  def sumPPPF(batch: ColumnBatch, first: Float64Map, second: Float64Map, third: Float64Map, fourth: Float64Predicate): Double = Float64SumPipeline.sumPPPF(batch, first, second, third, fourth)
-  def sumFFFP(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate, third: Float64Predicate, fourth: Float64Map): Double = Float64SumPipeline.sumFFFP(batch, first, second, third, fourth)
-  def sumPFFP(batch: ColumnBatch, first: Float64Map, second: Float64Predicate, third: Float64Predicate, fourth: Float64Map): Double = Float64SumPipeline.sumPFFP(batch, first, second, third, fourth)
-  def sumFPFP(batch: ColumnBatch, first: Float64Predicate, second: Float64Map, third: Float64Predicate, fourth: Float64Map): Double = Float64SumPipeline.sumFPFP(batch, first, second, third, fourth)
-  def sumPPFP(batch: ColumnBatch, first: Float64Map, second: Float64Map, third: Float64Predicate, fourth: Float64Map): Double = Float64SumPipeline.sumPPFP(batch, first, second, third, fourth)
-  def sumFFPP(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate, third: Float64Map, fourth: Float64Map): Double = Float64SumPipeline.sumFFPP(batch, first, second, third, fourth)
-  def sumPFPP(batch: ColumnBatch, first: Float64Map, second: Float64Predicate, third: Float64Map, fourth: Float64Map): Double = Float64SumPipeline.sumPFPP(batch, first, second, third, fourth)
-  def sumFPPP(batch: ColumnBatch, first: Float64Predicate, second: Float64Map, third: Float64Map, fourth: Float64Map): Double = Float64SumPipeline.sumFPPP(batch, first, second, third, fourth)
-  def sumPPPP(batch: ColumnBatch, first: Float64Map, second: Float64Map, third: Float64Map, fourth: Float64Map): Double = Float64SumPipeline.sumPPPP(batch, first, second, third, fourth)
-  def sumFiltered(batch: ColumnBatch, predicate: Float64Predicate): Double = Float64SumPipeline.sumFiltered(batch, predicate)
-  def sumProjected(batch: ColumnBatch, mapper: Float64Map): Double = Float64SumPipeline.sumProjected(batch, mapper)
+  def sumFF(batch: ColumnBatch, first: Float64Predicate, second: Float64Predicate): Double =
+    Float64SumPipeline.sumFF(batch, first, second)
+  def sumPF(batch: ColumnBatch, first: Float64Map, second: Float64Predicate): Double =
+    Float64SumPipeline.sumPF(batch, first, second)
+  def sumFP(batch: ColumnBatch, first: Float64Predicate, second: Float64Map): Double =
+    Float64SumPipeline.sumFP(batch, first, second)
+  def sumPP(batch: ColumnBatch, first: Float64Map, second: Float64Map): Double =
+    Float64SumPipeline.sumPP(batch, first, second)
+  def sumFFF(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Predicate,
+      third: Float64Predicate,
+  ): Double = Float64SumPipeline.sumFFF(batch, first, second, third)
+  def sumPFF(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Predicate,
+      third: Float64Predicate,
+  ): Double = Float64SumPipeline.sumPFF(batch, first, second, third)
+  def sumFPF(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Map,
+      third: Float64Predicate,
+  ): Double = Float64SumPipeline.sumFPF(batch, first, second, third)
+  def sumPPF(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Map,
+      third: Float64Predicate,
+  ): Double = Float64SumPipeline.sumPPF(batch, first, second, third)
+  def sumFFP(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Predicate,
+      third: Float64Map,
+  ): Double = Float64SumPipeline.sumFFP(batch, first, second, third)
+  def sumPFP(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Predicate,
+      third: Float64Map,
+  ): Double = Float64SumPipeline.sumPFP(batch, first, second, third)
+  def sumFPP(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Map,
+      third: Float64Map,
+  ): Double = Float64SumPipeline.sumFPP(batch, first, second, third)
+  def sumPPP(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Map,
+      third: Float64Map,
+  ): Double = Float64SumPipeline.sumPPP(batch, first, second, third)
+  def sumFFFF(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Predicate,
+      third: Float64Predicate,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumFFFF(batch, first, second, third, fourth)
+  def sumPFFF(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Predicate,
+      third: Float64Predicate,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumPFFF(batch, first, second, third, fourth)
+  def sumFPFF(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Map,
+      third: Float64Predicate,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumFPFF(batch, first, second, third, fourth)
+  def sumPPFF(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Map,
+      third: Float64Predicate,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumPPFF(batch, first, second, third, fourth)
+  def sumFFPF(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Predicate,
+      third: Float64Map,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumFFPF(batch, first, second, third, fourth)
+  def sumPFPF(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Predicate,
+      third: Float64Map,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumPFPF(batch, first, second, third, fourth)
+  def sumFPPF(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Map,
+      third: Float64Map,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumFPPF(batch, first, second, third, fourth)
+  def sumPPPF(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Map,
+      third: Float64Map,
+      fourth: Float64Predicate,
+  ): Double = Float64SumPipeline.sumPPPF(batch, first, second, third, fourth)
+  def sumFFFP(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Predicate,
+      third: Float64Predicate,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumFFFP(batch, first, second, third, fourth)
+  def sumPFFP(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Predicate,
+      third: Float64Predicate,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumPFFP(batch, first, second, third, fourth)
+  def sumFPFP(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Map,
+      third: Float64Predicate,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumFPFP(batch, first, second, third, fourth)
+  def sumPPFP(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Map,
+      third: Float64Predicate,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumPPFP(batch, first, second, third, fourth)
+  def sumFFPP(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Predicate,
+      third: Float64Map,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumFFPP(batch, first, second, third, fourth)
+  def sumPFPP(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Predicate,
+      third: Float64Map,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumPFPP(batch, first, second, third, fourth)
+  def sumFPPP(
+      batch: ColumnBatch,
+      first: Float64Predicate,
+      second: Float64Map,
+      third: Float64Map,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumFPPP(batch, first, second, third, fourth)
+  def sumPPPP(
+      batch: ColumnBatch,
+      first: Float64Map,
+      second: Float64Map,
+      third: Float64Map,
+      fourth: Float64Map,
+  ): Double = Float64SumPipeline.sumPPPP(batch, first, second, third, fourth)
+  def sumFiltered(batch: ColumnBatch, predicate: Float64Predicate): Double =
+    Float64SumPipeline.sumFiltered(batch, predicate)
+  def sumProjected(batch: ColumnBatch, mapper: Float64Map): Double =
+    Float64SumPipeline.sumProjected(batch, mapper)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class Gate:

@@ -5,10 +5,11 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.columnar.internal.Float64Pipeline
 import com.ewoodbury.scarlet.columnar.internal.Float64SumPipeline
 
-/** Pins the sum kernels moved from `Float64Pipeline` into `Float64SumPipeline` (1013):
-  * forwarding entry points and direct entry points agree, accumulation order and NULL
-  * handling are unchanged, and null slots never reach a predicate or mapper.
-  */
+/**
+ * Pins the sum kernels moved from `Float64Pipeline` into `Float64SumPipeline` (1013): forwarding
+ * entry points and direct entry points agree, accumulation order and NULL handling are unchanged,
+ * and null slots never reach a predicate or mapper.
+ */
 final class TestFloat64SumSplit1013 extends AnyFlatSpec with ColumnKernelFixture:
 
   private val batch = nullableFloats(
@@ -46,8 +47,15 @@ final class TestFloat64SumSplit1013 extends AnyFlatSpec with ColumnKernelFixture
 
   "an all-null batch" should "sum to zero without calling a predicate or mapper" in {
     val empty = nullableFloats(Array(42.0), Array(false))
-    Float64Pipeline.sumFF(empty, _ => throw new IllegalStateException("predicate saw a null"), _ > 0.0) shouldBe 0.0
-    Float64Pipeline.sumProjected(empty, _ => throw new IllegalStateException("mapper saw a null")) shouldBe 0.0
+    Float64Pipeline.sumFF(
+      empty,
+      _ => throw new IllegalStateException("predicate saw a null"),
+      _ > 0.0,
+    ) shouldBe 0.0
+    Float64Pipeline.sumProjected(
+      empty,
+      _ => throw new IllegalStateException("mapper saw a null"),
+    ) shouldBe 0.0
   }
 
 end TestFloat64SumSplit1013
