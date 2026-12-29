@@ -18,6 +18,13 @@ private[columnar] final class SlotTally(found: Array[Int], rows: Int, val slots:
 
   def usable: Boolean = counts.length > 0
 
+  /** Adds the rows of each slot to `totals`. */
+  def addCounts(totals: Array[Long]): Unit =
+    var slot = 0
+    while slot < counts.length do
+      totals(slot) += counts(slot)
+      slot += 1
+
   private lazy val lanes = new Array[Long](slots * Lanes)
 
   /** Adds each row's value to its slot of `sums`. The caller knows that no sum can overflow. */
