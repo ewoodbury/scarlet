@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * non-ASCII text. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on
  * and off, the row path, and the DuckDB oracle.
  *
- * Seven `ESCAPE` shapes are pinned as named refusals (`LIKE is not supported`, raised by
+ * Eight `ESCAPE` shapes are pinned as named refusals (`LIKE is not supported`, raised by
  * `SqlPred.refuseLike`): the escape character is not yet threaded through the core
  * `LikeMatch` matcher. Their DuckDB answers are recorded in the assignment's `## Results`.
  */
