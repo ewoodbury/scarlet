@@ -842,7 +842,12 @@ private[execution] object Executor:
           if leftKind.contains(field.kind) &&
             TableScanRun.streamedRows(parts).forall(_ > leftRows * 2L)
           then
-            val built = RuntimeFilter.build(slices.map(_.batch), leftKey, field.kind)
+            val built = RuntimeFilter.build(
+              slices.map(_.batch),
+              leftKey,
+              field.kind,
+              TableScanRun.streamedRows(parts).getOrElse(0L),
+            )
             built.foreach { found =>
               val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
             }
@@ -856,19 +861,24 @@ private[execution] object Executor:
             val buildParts = eval(right, query)
             val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
             val buildFields = slices.headOption.map(_.fields)
+            val scanned = JoinRuntimePushdown.probeScanInfo(left, leftKey)
+            // Rows of a group whose key cannot match are not needed either.
+            val grouped = JoinRuntimePushdown.groupScanInfo(left, leftKey)
+            val probeRows =
+              scanned.orElse(grouped).flatMap((parts, _) => TableScanRun.streamedRows(parts))
             val built = buildFields.flatMap(fields =>
               fields.lift(rightKey).flatMap { field =>
-                RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
+                RuntimeFilter.build(
+                  slices.map(_.batch),
+                  rightKey,
+                  field.kind,
+                  probeRows.getOrElse(0L),
+                )
               },
             )
-            // Rows of a group whose key cannot match are not needed either.
-            val probeScan = JoinRuntimePushdown
-              .probeScanInfo(left, leftKey)
-              .orElse(
-                JoinRuntimePushdown
-                  .groupScanInfo(left, leftKey)
-                  .filter((_, field) => built.exists(_.kind == field.kind)),
-              )
+            val probeScan = scanned.orElse(
+              grouped.filter((_, field) => built.exists(_.kind == field.kind)),
+            )
             probeScan.foreach { (parts, field) =>
               built.foreach { found =>
                 val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)

@@ -21,6 +21,11 @@ private[scarlet] object RuntimeFilter:
   private val MinDistinctSlots: Int = 8192
   private val MaxDistinctSlots: Int = 524288
   private val MaxBloomBlocks: Int = 262144
+  // A larger build pays for itself when the scan has this many rows for each of its own.
+  private val ProbeShare: Long = 4L
+  // Two longs a row, as the joined rows themselves take at least that.
+  private val WordsPerRow: Long = 2L
+  private val MaxBitmapWords: Long = 1L << 26
 
   private val builtCount = new AtomicInteger
   private val skippedCount = new AtomicInteger
@@ -47,33 +52,69 @@ private[scarlet] object RuntimeFilter:
 
   /**
    * Builds a filter from `batches` over key ordinal `key`. Returns `None` when the build is empty,
-   * too large, too high-cardinality, or of an unsupported kind.
+   * too large, too high-cardinality, or of an unsupported kind. An integer build of any size is
+   * small enough when the scan it filters, of `probeRows` rows, is [[ProbeShare]] times as large.
    */
-  def build(batches: Seq[ColumnBatch], key: Int, kind: ColumnKind): Option[JoinFilter] =
+  def build(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      kind: ColumnKind,
+      probeRows: Long = 0L,
+  ): Option[JoinFilter] =
     val total = batches.iterator.map(_.length.toLong).sum
-    if !supported(kind) || total <= 0L || total > MaxBuildRows then
-      val _ = skippedCount.incrementAndGet()
-      None
-    else
-      val blocks = ColumnHash.nextPowerOfTwo(math.max(16, total.toInt))
-      if blocks > MaxBloomBlocks then
-        val _ = skippedCount.incrementAndGet()
-        None
-      else
-        val distinctSlots =
-          math.min(
-            MaxDistinctSlots,
-            ColumnHash.nextPowerOfTwo(math.max(MinDistinctSlots, total.toInt * 2)),
-          )
-        val builder = new Builder(kind, blocks, distinctSlots)
-        if absorbBatches(batches, key, kind, builder) && builder.usable then
-          val _ = builtCount.incrementAndGet()
-          Some(new JoinFilter(kind, builder.bounds, bitmapped(batches, key, kind, builder)))
-        else
-          val _ = skippedCount.incrementAndGet()
-          None
+    val small =
+      if !supported(kind) || total <= 0L || total > MaxBuildRows then None
+      else hashed(batches, key, kind, total.toInt)
+    val built = small.orElse {
+      if total > 0L && total <= probeRows / ProbeShare then exact(batches, key, kind) else None
+    }
+    val _ = (if built.isDefined then builtCount else skippedCount).incrementAndGet()
+    built
 
-  @SuppressWarnings(Array("org.wartremover.warts.All"))
+  private def hashed(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      kind: ColumnKind,
+      total: Int,
+  ): Option[JoinFilter] =
+    val blocks = ColumnHash.nextPowerOfTwo(math.max(16, total))
+    if blocks > MaxBloomBlocks then None
+    else
+      val distinctSlots =
+        math.min(
+          MaxDistinctSlots,
+          ColumnHash.nextPowerOfTwo(math.max(MinDistinctSlots, total * 2)),
+        )
+      val builder = new Builder(kind, blocks, distinctSlots)
+      Option.when(absorbBatches(batches, key, kind, builder) && builder.usable)(
+        new JoinFilter(kind, builder.bounds, bitmapped(batches, key, kind, builder)),
+      )
+
+  /**
+   * A filter with one bit for each key from the least to the greatest, for a build too large for
+   * [[build]]'s other limits. It never takes more than [[WordsPerRow]] longs a build row.
+   */
+  private def exact(batches: Seq[ColumnBatch], key: Int, kind: ColumnKind): Option[JoinFilter] =
+    val columns = batches.iterator.filter(_.length > 0).flatMap(_.columns.lift(key)).toVector
+    val ranges = columns.flatMap(KeyRanges.of)
+    val low = ranges.foldLeft(Long.MaxValue)((least, range) => math.min(least, range.low))
+    val high = ranges.foldLeft(Long.MinValue)((most, range) => math.max(most, range.high))
+    val words = ((high - low) >>> 6) + 1L
+    val rows = columns.iterator.map(_.length.toLong).sum
+    Option
+      .when(
+        bitmapKind(kind) && ranges.nonEmpty && high - low >= 0L && words <= rows * WordsPerRow &&
+          words <= MaxBitmapWords,
+      )(bitsOf(columns, low, words.toInt))
+      .flatten
+      .map { bits =>
+        // Integer keys are read from the bits. The one full block never drops a key.
+        new JoinFilter(kind, Some(Bounds.Longs(low, high)), new ScanBloom(kind, Array(-1L), bits, low))
+      }
+
+  private def bitmapKind(kind: ColumnKind): Boolean =
+    kind == ColumnKind.Int32 || kind == ColumnKind.Int64 || kind == ColumnKind.Date
+
   private def bitmapped(
       batches: Seq[ColumnBatch],
       key: Int,
@@ -81,37 +122,39 @@ private[scarlet] object RuntimeFilter:
       builder: Builder,
   ): ScanBloom =
     builder.bounds match
-      case Some(Bounds.Longs(min, max)) if max - min >= 0L && max - min < (1L << 25) =>
-        val bits = new Array[Long](((max - min) >>> 6).toInt + 1)
-        var typed = true
-        batches.foreach { batch =>
-          var row = 0
-          batch.columns.lift(key) match
-            case Some(c: Int32Column) =>
-              while row < batch.length do
-                if Validity.isSet(c.validity.words, row) then
-                  val at = c.values(row).toLong - min
-                  bits((at >>> 6).toInt) |= 1L << (at & 63L)
-                row += 1
-            case Some(c: DateColumn) =>
-              while row < batch.length do
-                if Validity.isSet(c.validity.words, row) then
-                  val at = c.values(row).toLong - min
-                  bits((at >>> 6).toInt) |= 1L << (at & 63L)
-                row += 1
-            case Some(c: Int64Column) =>
-              while row < batch.length do
-                if Validity.isSet(c.validity.words, row) then
-                  val at = c.values(row) - min
-                  bits((at >>> 6).toInt) |= 1L << (at & 63L)
-                row += 1
-            case _ => typed = false
-        }
-        val denseKind =
-          kind == ColumnKind.Int32 || kind == ColumnKind.Int64 || kind == ColumnKind.Date
-        if typed && denseKind then new ScanBloom(kind, builder.blocks, bits, min)
-        else new ScanBloom(kind, builder.blocks)
+      case Some(Bounds.Longs(min, max))
+          if bitmapKind(kind) && max - min >= 0L && max - min < (1L << 25) =>
+        bitsOf(batches.flatMap(_.columns.lift(key)).toVector, min, ((max - min) >>> 6).toInt + 1)
+          .fold(new ScanBloom(kind, builder.blocks))(new ScanBloom(kind, builder.blocks, _, min))
       case _ => new ScanBloom(kind, builder.blocks)
+
+  /** One bit for each present key, from `low` up; None for a column that is not int, long or date. */
+  private def bitsOf(columns: Vector[Column], low: Long, words: Int): Option[Array[Long]] =
+    val bits = new Array[Long](words)
+    val marked = columns.forall {
+      case ints: Int32Column =>
+        mark(bits, ints.validity.words, ints.length, low)(row => ints.values(row).toLong)
+        true
+      case days: DateColumn =>
+        mark(bits, days.validity.words, days.length, low)(row => days.values(row).toLong)
+        true
+      case longs: Int64Column =>
+        mark(bits, longs.validity.words, longs.length, low)(row => longs.values(row))
+        true
+      case _ => false
+    }
+    Option.when(marked)(bits)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private inline def mark(bits: Array[Long], words: Array[Long], rows: Int, low: Long)(
+      inline key: Int => Long,
+  ): Unit =
+    var row = 0
+    while row < rows do
+      if Validity.isSet(words, row) then
+        val at = key(row) - low
+        bits((at >>> 6).toInt) |= 1L << (at & 63L)
+      row += 1
 
   private def absorbBatches(
       batches: Seq[ColumnBatch],

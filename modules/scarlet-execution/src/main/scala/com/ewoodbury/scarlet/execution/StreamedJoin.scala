@@ -108,7 +108,12 @@ private[execution] object StreamedJoin:
         for
           (scanned, field) <- JoinRuntimePushdown.probeScanInfo(join.left, join.leftKey)
           key <- fields.lift(join.rightKey)
-          found <- RuntimeFilter.build(ColumnSlices.batches(parts), join.rightKey, key.kind)
+          found <- RuntimeFilter.build(
+            ColumnSlices.batches(parts),
+            join.rightKey,
+            key.kind,
+            TableScanRun.streamedRows(scanned).getOrElse(0L),
+          )
         do
           val _ = TableScanRun.installRuntimeFilter(scanned, found, field.name)
         parts
