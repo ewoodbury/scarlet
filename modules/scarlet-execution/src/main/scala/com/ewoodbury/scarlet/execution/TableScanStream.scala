@@ -235,7 +235,10 @@ private[execution] object TableScanStream:
               case Some((batches, _)) =>
                 replay.set(Some((batches, 0)))
                 pull()
-              case None => None
+              case None =>
+                // The cache was dropped since the check above, so this scan reads all itself.
+                fallback.set(true)
+                pull()
       else
         try
           CancellationToken.checkCurrent()
