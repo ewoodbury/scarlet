@@ -25,6 +25,7 @@ private[scarlet] object WideGroupPair:
       ordinals: Vector[Int],
       sides: Vector[Measures],
       picks: Vector[(Int, Int)],
+      top: Option[GroupTop],
   ): ColumnBatch =
     val table = new PairKeys(
       sides,
@@ -32,7 +33,7 @@ private[scarlet] object WideGroupPair:
       WideGroup.fieldKind(fields, key2),
     )
     table.absorb(batches, key, key2, ordinals)
-    table.emit(picks)
+    table.emit(picks, top)
 
   /** The values of one key column. `present` is empty when no row is null. */
   private def pairKey(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
@@ -119,7 +120,19 @@ private[scarlet] object WideGroupPair:
           slots(row) = slotOf(values0(row), values1(row), first | second)
           row += 1
 
-    def emit(picks: Vector[(Int, Int)]): ColumnBatch =
+    def emit(picks: Vector[(Int, Int)], top: Option[GroupTop]): ColumnBatch =
+      GroupTop.prefix(top, size, 2, sides, picks).fold(emitAll(picks))(emitSome(_, picks))
+
+    private def emitSome(slots: Array[Int], picks: Vector[(Int, Int)]): ColumnBatch =
+      def column(kind: ColumnKind, at: Int): Column =
+        val values = slots.map(slot => keys(slot * 2 + at))
+        val present =
+          if nulls then slots.map(slot => (flags(slot) & (1 << at)) != 0)
+          else Array.emptyBooleanArray
+        keyColumn(kind, values, Array.empty[String], slots.length, present = present)
+      WideGroup.laid(Vector(column(leftKind, 0), column(rightKind, 1)), sides, slots, picks)
+
+    private def emitAll(picks: Vector[(Int, Int)]): ColumnBatch =
       val none = Array.empty[String]
       def column(kind: ColumnKind, at: Int): Column =
         val values = new Array[Long](size)

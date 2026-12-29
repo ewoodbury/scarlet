@@ -127,6 +127,7 @@ private[scarlet] object WideGroup:
       present: Boolean,
       picks: Vector[(Int, Int)],
       countOnly: Boolean = false,
+      top: Option[GroupTop] = None,
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
     val sides = sidesFor(kinds, present, picks, countOnly)
@@ -136,10 +137,10 @@ private[scarlet] object WideGroup:
         val table = keysFor(kinds, fieldKind(fields, at), present)
         table.keepRequestedSums(picks, countOnly)
         table.absorb(batches, at, columns)
-        table.emit(picks)
+        table.emit(picks, top)
       case Vector(at, other) if !many =>
-        WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
-      case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks)
+        WideGroupPair.listed(batches, fields, at, other, columns, sides, picks, top)
+      case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks, top)
 
   private def numericKeyKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
@@ -213,12 +214,14 @@ private[scarlet] object WideGroup:
    * table as the one-measure kernel: one accumulator per measure column. With no key the list is
    * one group without the table. A decimal sum keeps the source scale, skips nulls, and refuses a
    * 19th digit. None for a decimal key, a distinct beside a decimal measure, or any other list.
+   * Groups that `top` does not keep may be left out.
    */
   def listed(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
+      top: Option[GroupTop] = None,
   ): Option[(Vector[ColumnField], ColumnBatch)] =
     val (body, distinct) = measures.lastOption match
       case Some(Measure.Distinct(at)) => (measures.dropRight(1), Some(at))
@@ -316,6 +319,7 @@ private[scarlet] object WideGroup:
                 present,
                 chosen,
                 countOnly = columns.isEmpty,
+                top = top.filter(_.reads(key.size, out.size) && distinct.isEmpty),
               )
           val grouped =
             if columns.nonEmpty then full
@@ -857,10 +861,17 @@ private[scarlet] object WideGroup:
       val _ = set.add(value)
 
     /** Key, then the columns [[laid]] writes, then the distinct count when one is attached. */
-    def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
+    def emit(
+        picks: Vector[(Int, Int)] = Vector.empty,
+        top: Option[GroupTop] = None,
+    ): ColumnBatch =
       val _ = emits.incrementAndGet()
-      val rows = size
-      val slots = if contiguous then Array.emptyIntArray else liveSlots(used, rows)
+      val slots =
+        if contiguous then Array.emptyIntArray
+        else
+          val live = liveSlots(used, size)
+          top.filter(_ => !hasDistinct).fold(live)(_.of(live, 1, sides, picks))
+      val rows = if contiguous then size else slots.length
       val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else Picked.of(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0

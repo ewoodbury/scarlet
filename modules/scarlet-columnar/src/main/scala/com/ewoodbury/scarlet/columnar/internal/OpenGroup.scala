@@ -26,7 +26,7 @@ private[scarlet] final class OpenGroup private (
 
   def result: (Vector[ColumnField], ColumnBatch) =
     val batch = table match
-      case Some(many) => many.emit(plan.picks)
+      case Some(many) => many.emit(plan.picks, None)
       case None => WideGroup.laid(Vector.empty, plan.sides, Array(0), plan.picks)
     (plan.fields, batch)
 

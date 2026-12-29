@@ -88,33 +88,10 @@ private[scarlet] object WideOrder:
     if count >= total then sort(indexed, keys)
     else
       val starts = indexed.scanLeft(0)(_ + _.length)
-      val leadKey = keys.headOption.getOrElse(
-        throw new IllegalArgumentException("sort needs at least one key"),
-      )
       val kept = MorselScheduler
         .map(indexed.zip(starts).toVector, parallelism) { (_, entry) =>
           val (batch, startOffset) = entry
-          val local = IndexedSeq(batch)
-          val rows =
-            if keys.length == 1 &&
-              columnAt(batch, leadKey.ordinal).logicalType == LogicalType.Utf8Dict
-            then textTop(batch, leadKey.ordinal, leadKey.descending, count)
-            else
-              def keyOf(key: OrderBy) =
-                sortKey(local, key.ordinal, key.descending, batch.length)
-              val lead = keyOf(leadKey)
-              // Later keys only break a tie on the lead, so they are read on the first tie.
-              lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
-              def before(left: Int, right: Int): Boolean =
-                val cmp = compareKeys(extracted, left, right)
-                if cmp != 0 then cmp < 0 else left < right
-              /* An int or long lead ranks rows in the shared heap; text and others keep main's
-               * heap. */
-              lead match
-                case number: SortKey.Number =>
-                  rankedTop(batch.length, count, number, keys.sizeIs == 1, before)
-                case _ => heapTop(batch.length, count, before)
-          rows.map(_ + startOffset)
+          best(batch, keys, count).map(_ + startOffset)
         }
         .flatten
         .toArray
@@ -122,6 +99,30 @@ private[scarlet] object WideOrder:
       // The per-batch heaps can keep `count` rows each. Order only the global `count`.
       if candidates.length > count then top(Seq(candidates), keys, count, 1)
       else limit(Seq(sort(Seq(candidates), keys)), count)
+
+  /** The first `count` rows of `batch` under `keys`, in no order. */
+  private[columnar] def best(batch: ColumnBatch, keys: Vector[OrderBy], count: Int): Array[Int] =
+    val leadKey = keys.headOption.getOrElse(
+      throw new IllegalArgumentException("sort needs at least one key"),
+    )
+    val local = IndexedSeq(batch)
+    if keys.length == 1 &&
+      columnAt(batch, leadKey.ordinal).logicalType == LogicalType.Utf8Dict
+    then textTop(batch, leadKey.ordinal, leadKey.descending, count)
+    else
+      def keyOf(key: OrderBy) =
+        sortKey(local, key.ordinal, key.descending, batch.length)
+      val lead = keyOf(leadKey)
+      // Later keys only break a tie on the lead, so they are read on the first tie.
+      lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
+      def before(left: Int, right: Int): Boolean =
+        val cmp = compareKeys(extracted, left, right)
+        if cmp != 0 then cmp < 0 else left < right
+      /* An int or long lead ranks rows in the shared heap; text and others keep main's heap. */
+      lead match
+        case number: SortKey.Number =>
+          rankedTop(batch.length, count, number, keys.sizeIs == 1, before)
+        case _ => heapTop(batch.length, count, before)
 
   /** Up to `count` best rows of `[0, until)` under `before`, in no order. */
   private def heapTop(

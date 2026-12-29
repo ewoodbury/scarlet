@@ -614,9 +614,8 @@ private[columnar] final class Measures(
 
   def columns(slots: Array[Int]): IndexedSeq[Column] =
     val rows = slots.length
-    val outCounts = Picked.of(slots, counts)
-    val present = Picked.of(slots, seen)
-    val validity = Validity.packed(present)
+    val outCounts = Picked.of(slots, rowCounts)
+    val validity = validityOf(slots)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
     if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
     else
@@ -626,7 +625,26 @@ private[columnar] final class Measures(
         if (wantMin) then dense(slots, validity, minimum = true) else countColumn,
         if (wantMax) then dense(slots, validity, false) else countColumn,
       ) ++
-        (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
+        (if !keepPresent then Vector.empty
+         else if plain then Vector(countColumn)
+         else Vector(presentColumn(slots)))
+
+  /** Column `at` of [[columns]], without the others. */
+  def column(slots: Array[Int], at: Int): Column =
+    at match
+      case 1 if !countOnly && sumKept => sumColumn(slots, validityOf(slots))
+      case 2 if !countOnly && wantMin => dense(slots, validityOf(slots), minimum = true)
+      case 3 if !countOnly && wantMax => dense(slots, validityOf(slots), minimum = false)
+      case 4 if !countOnly && !plain => presentColumn(slots)
+      case _ =>
+        val values = Picked.of(slots, rowCounts)
+        Int64Column.of(values, Validity.allValid(slots.length), slots.length)
+
+  private def validityOf(slots: Array[Int]): Validity =
+    if plain then Validity.allValid(slots.length)
+    else
+      val present = Picked.of(slots, seen)
+      Validity.packed(present)
 
   /** The same columns as [[columns]] when live slots are `0` until `rows`. */
   def columnsPrefix(rows: Int): IndexedSeq[Column] =
@@ -753,8 +771,8 @@ private[columnar] object Measures:
 
   /**
    * Lets `sides` keep one count of the rows together where they can. The table must be new, find a
-   * slot for every row, and call only [[takeFound]], [[Measures.resizeTo]] and
-   * [[Measures.columnsPrefix]] of them.
+   * slot for every row, and call only [[takeFound]] and, of [[Measures]], `resizeTo`, `column`,
+   * `columns` and `columnsPrefix`.
    */
   def share(sides: Vector[Measures]): Unit =
     val first = sides.headOption
