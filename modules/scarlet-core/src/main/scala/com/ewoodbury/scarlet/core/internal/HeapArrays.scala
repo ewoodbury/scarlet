@@ -12,9 +12,11 @@ private[scarlet] object HeapArrays:
   private inline val Header = 16L
 
   /**
-   * What a heap array of `length` elements of `width` bytes takes, header and padding included.
+   * What a heap array of `length` elements of `width` bytes takes, header and padding included. An
+   * empty array counts as nothing, so an empty input passes any limit.
    */
-  def bytes(length: Int, width: Int): Long = (Header + length.toLong * width + 7L) & ~7L
+  def bytes(length: Int, width: Int): Long =
+    if length == 0 then 0L else (Header + length.toLong * width + 7L) & ~7L
 
   /**
    * A reference takes four bytes while the heap is under 32 GB, which is where the JVM packs it.

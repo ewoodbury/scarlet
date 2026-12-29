@@ -218,9 +218,8 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         val measured = wideGroup.collectMeasured()
         measured.metrics.spillFileCount should be > 0L
         measured.metrics.spillByteCount should be > 0L
-        // Spilling trades the reservation for files: the spill path does not reserve, so
-        // nothing is accounted and the peak stays zero. The non-spill test pins peak > 0.
-        measured.metrics.peakAccountedBytes shouldBe 0L
+        // The table goes to files and is not reserved. Its input stays in memory and is.
+        measured.metrics.peakAccountedBytes should be > 0L
         SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
       }
     }
