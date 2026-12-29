@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -15,10 +14,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * off, the row path, and DuckDB on the same tables. Queries are ordered deterministically (unique
  * tiebreakers) so row order is part of the comparison.
  */
-final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def edge: Map[String, Dataset[Row]] =
     Map(

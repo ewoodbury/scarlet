@@ -13,10 +13,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Float inputs are dyadic (multiples of 0.25) so sums and rounded results are exactly
  * representable; decimal inputs are `Decimal(8, 2)`.
  */
-final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val m: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(

@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `GREATEST`, `LEAST`, `ABS`, and `CHAR_LENGTH`, lowered onto `CASE`, `Compare`, `Sub`, and `Len`.
@@ -14,10 +13,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * in every numeric kind. `GREATEST` and `LEAST` ignore a null argument and return null only when
  * every argument is null.
  */
-final class TestGreatestLeastAbsCharLength803 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestGreatestLeastAbsCharLength803 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(

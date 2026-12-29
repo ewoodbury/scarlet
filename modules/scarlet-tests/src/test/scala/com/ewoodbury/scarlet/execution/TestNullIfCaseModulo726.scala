@@ -4,18 +4,16 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * NULLIF on strings and decimals, a CASE arm that mixes an int with a decimal, and integer `%`.
  * Each accepted query runs through [[SqlQueryCheck.duckPaths]]. A float arm beside a decimal stays
  * refused. `%` of a non-integer stays refused. A zero divisor fails the way division does.
  */
-final class TestNullIfCaseModulo726 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestNullIfCaseModulo726 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val tables: Map[String, Dataset[Row]] =
     Map(

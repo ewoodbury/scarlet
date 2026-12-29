@@ -1,13 +1,10 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.{LocalDate, LocalDateTime}
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Date and timestamp arithmetic against the DuckDB oracle through [[SqlQueryCheck.duckPaths]]:
@@ -18,15 +15,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `t + interval ...`) still needs a `ColumnExpr` kernel, so those stay pinned as refusals here
  * rather than being silently wrong.
  */
+import DifferentialFixtures.{day, input, micros}
+
 final class TestDateArithmeticDifferential890 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def micros(text: String): Long =
-    LocalDateTime.parse(text).toInstant(java.time.ZoneOffset.UTC).toEpochMilli * 1000L
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val tables: Map[String, Dataset[Row]] =
     Map(

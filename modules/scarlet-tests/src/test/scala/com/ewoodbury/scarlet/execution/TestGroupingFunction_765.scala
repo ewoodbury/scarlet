@@ -4,18 +4,16 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * Differential tests for `GROUPING()` over `GROUPING SETS`, `ROLLUP`, and `CUBE` against DuckDB
  * through [[SqlQueryCheck.duckPaths]]. A set that keeps the key reports 0, a set that leaves it
  * out reports 1, and a genuine NULL key in the input still reports 0 for the sets that keep it.
  */
-final class TestGroupingFunction_765 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestGroupingFunction_765 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val g: Map[String, Dataset[Row]] =
     Map(

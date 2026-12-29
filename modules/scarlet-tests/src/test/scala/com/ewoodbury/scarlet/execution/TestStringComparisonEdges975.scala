@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * String comparisons against DuckDB, pinned with [[SqlQueryCheck.agreePaths]] (optimize on and
@@ -18,10 +17,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * String literals compare as text beside a text column and beside another string literal.
  * `COLLATE` stays refused by name.
  */
-final class TestStringComparisonEdges975 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestStringComparisonEdges975 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val tables: Map[String, Dataset[Row]] = Map(
     "s" -> DatasetPlans.ofColumns(
