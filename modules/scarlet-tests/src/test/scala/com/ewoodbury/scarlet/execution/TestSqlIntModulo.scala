@@ -42,11 +42,21 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
     val source = table(2)(WideInput.ints("k", keys))
     columnarRows("select k from t where k - k / 1 * 1 <> 0 order by k", source) shouldBe
       keys.sorted.filter(key => key - key / 1 * 1 != 0).map(key => Vector(Cell.Int32(key))).toList
-    columnarRows("select k from t where k - k / (-1) * (-1) <> 0 order by k", source) shouldBe
-      keys.sorted
-        .filter(key => key - key / (-1) * (-1) != 0)
-        .map(key => Vector(Cell.Int32(key)))
-        .toList
+    // `Int.MinValue / -1` overflows, so the -1 case leaves `Int.MinValue` out.
+    columnarRows(
+      "select k from t where k - k / (-1) * (-1) <> 0 order by k",
+      table(2)(WideInput.ints("k", keys.filter(_ != Int.MinValue))),
+    ) shouldBe keys
+      .filter(_ != Int.MinValue)
+      .sorted
+      .filter(key => key - key / (-1) * (-1) != 0)
+      .map(key => Vector(Cell.Int32(key)))
+      .toList
+    the[IllegalArgumentException] thrownBy
+      columnarRows(
+        "select k from t where k - k / (-1) * (-1) <> 0 order by k",
+        table(2)(WideInput.ints("k", Array(Int.MinValue))),
+      ) should have message "integer overflow"
   }
 
   "a per-row divide by zero" should "still fail, while a zero-free divisor does not" in {

@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Global sums of `source + literal` fold in the scan's narrow pass instead of materializing a
- * computed column per sum. The fused sums wrap exactly as the materialized path does, skip null
- * sources, and stay null when no row presents.
+ * computed column per sum. The fused sums raise on an int overflow, as the materialized path does,
+ * skip null sources, and stay null when no row presents.
  */
 class TestAffineSumFusion extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -24,6 +24,14 @@ class TestAffineSumFusion extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       else if i == 9 then Int.MinValue + 3
       else i % 977,
     )
+
+  /** The same shape with the extremes in range, so every affine sum below stays in range. */
+  private val safeXs: Array[Int] =
+    Array.tabulate(rows)(i =>
+      if i == 7 then 100
+      else if i == 9 then -100
+      else i % 977,
+    )
   private val xPresent: Array[Boolean] = Array.tabulate(rows)(i => i % 13 != 0)
   private val ys: Array[Long] = Array.tabulate(rows)(i => (i.toLong * 1000003L) - 500000000000L)
 
@@ -33,17 +41,30 @@ class TestAffineSumFusion extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     WideInput.nullableInts("z", Array.fill(rows)(1), Array.fill(rows)(false)),
   )
 
+  private def safeInput = table(2)(
+    WideInput.nullableInts("x", safeXs, xPresent),
+    WideInput.longs("y", ys),
+    WideInput.nullableInts("z", Array.fill(rows)(1), Array.fill(rows)(false)),
+  )
+
+  private def intSumOf(values: Array[Int], delta: Int, keep: Int => Boolean): Option[Long] =
+    val present = (0 until rows).filter(i => xPresent(i) && keep(values(i)))
+    Option.when(present.nonEmpty)(present.map(i => (values(i) + delta).toLong).sum)
+
   private def intSum(delta: Int, keep: Int => Boolean = _ => true): Option[Long] =
-    val present = (0 until rows).filter(i => xPresent(i) && keep(xs(i)))
-    Option.when(present.nonEmpty)(present.map(i => (xs(i) + delta).toLong).sum)
+    intSumOf(safeXs, delta, keep)
 
   private def longSum(delta: Long): Option[Long] =
     Some((0 until rows).map(i => ys(i) + delta).sum)
 
   private def cell(value: Option[Long]): Cell = value.fold(Cell.Null: Cell)(Cell.Int64(_))
 
-  "affine int and long sums" should "fold with wrapped values" in {
-    val (got, _) = rows("select sum(x + 5), sum(x - 3), sum(y + 10), sum(x) from t", input, true)
+  "affine int and long sums" should "fold in range" in {
+    val (got, _) = rows(
+      "select sum(x + 5), sum(x - 3), sum(y + 10), sum(x) from t",
+      safeInput,
+      true,
+    )
     got shouldBe List(
       Vector(cell(intSum(5)), cell(intSum(-3)), cell(longSum(10L)), cell(intSum(0))),
     )
@@ -51,28 +72,30 @@ class TestAffineSumFusion extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "literal minus source sums" should "fold with the source negated" in {
-    val (got, _) = rows("select sum(5 - x), sum(1000000 - y) from t", input, true)
+    val (got, _) = rows("select sum(5 - x), sum(1000000 - y) from t", safeInput, true)
     val negatedInt = Option.when(xPresent.exists(identity))(
-      (0 until rows).filter(i => xPresent(i)).map(i => (5 - xs(i)).toLong).sum,
+      (0 until rows).filter(i => xPresent(i)).map(i => (5 - safeXs(i)).toLong).sum,
     )
     val negatedLong = Some((0 until rows).map(i => 1000000L - ys(i)).sum)
     got shouldBe List(Vector(cell(negatedInt), cell(negatedLong)))
     RunColumns.foldedAffineSumsForTest shouldBe 1
-    samePaths("select sum(5 - x), sum(1000000 - y) from t", input)._1 shouldBe
+    samePaths("select sum(5 - x), sum(1000000 - y) from t", safeInput)._1 shouldBe
       List(Vector(cell(negatedInt), cell(negatedLong)))
   }
 
-  "affine sums" should "agree with the row path on overflow rows" in {
-    samePaths(
+  "affine sums" should "raise on an overflowing int sum" in {
+    the[IllegalArgumentException] thrownBy rows(
       "select sum(x + 5), sum(x - 3) from t",
       input,
-    )._1 shouldBe List(Vector(cell(intSum(5)), cell(intSum(-3))))
+      true,
+    ) should have message "integer overflow"
+    RunColumns.foldedAffineSumsForTest shouldBe 1
   }
 
   "affine sums" should "keep filters before the computes" in {
     val (got, _) = rows(
       "select sum(x + 5), sum(x - 1) from t where x > 100",
-      input,
+      safeInput,
       true,
     )
     got shouldBe List(
@@ -88,9 +111,9 @@ class TestAffineSumFusion extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a non-affine sum" should "fall back to the staged group" in {
-    val (got, _) = rows("select sum(x * 2), sum(x + 1) from t", input, true)
+    val (got, _) = rows("select sum(x * 2), sum(x + 1) from t", safeInput, true)
     val present = (0 until rows).filter(i => xPresent(i))
-    val doubled = Option.when(present.nonEmpty)(present.map(i => (xs(i) * 2).toLong).sum)
+    val doubled = Option.when(present.nonEmpty)(present.map(i => (safeXs(i) * 2).toLong).sum)
     got shouldBe List(Vector(cell(doubled), cell(intSum(1))))
     RunColumns.foldedAffineSumsForTest shouldBe 0
   }

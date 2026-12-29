@@ -16,9 +16,9 @@ private[execution] final case class Affine(
 /**
  * Many affine sums of one source from one pass over it.
  *
- * Long sums wrap, so over `n` present rows `sum(source + delta)` is `sum(source) + n * delta` bit
- * for bit. A result wrapped as an int per row follows that only when no row of the chunk wraps,
- * which the chunk's least and greatest values decide.
+ * A long result sums in `Long` arithmetic, so over `n` present rows `sum(source + delta)` is
+ * `sum(source) + n * delta`. An int result whose per-row value would leave the int range raises,
+ * as the materialized compute does, which the chunk's least and greatest values decide.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[execution] object AffineSums:
@@ -69,7 +69,8 @@ private[execution] object AffineSums:
         val affine = affines(measure)
         val delta = affine.delta
         sums(measure) += (
-          if wraps(affine, ints != null, low, high) then wrapped(view, dense, sel, n, affine)
+          if wraps(affine, ints != null, low, high) then
+            throw new IllegalArgumentException("integer overflow")
           else if affine.negate then count * delta - total
           else count * delta + total
         )
@@ -83,21 +84,3 @@ private[execution] object AffineSums:
         if affine.negate then (delta - high, delta - low) else (low + delta, high + delta)
       affine.delta != delta || first < Int.MinValue || last > Int.MaxValue
     }
-
-  private def wrapped(
-      view: AffineSource,
-      dense: Boolean,
-      sel: Array[Int],
-      n: Int,
-      affine: Affine,
-  ): Long =
-    val delta = affine.delta.toInt
-    var total = 0L
-    var i = 0
-    while i < n do
-      val row = if dense then i else sel(i)
-      if view.pres == null || view.pres(row) then
-        val value = view.ints(view.off + row)
-        total += (if affine.negate then delta - value else value + delta).toLong
-      i += 1
-    total

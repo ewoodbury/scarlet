@@ -26,7 +26,14 @@ final class TestIntegerOverflow_724 extends AnyFlatSpec with SqlBatch with SqlQu
           input(
             "id",
             ColumnKind.Int32,
-            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5), Cell.Int32(6)),
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(4),
+              Cell.Int32(5),
+              Cell.Int32(6),
+            ),
           ),
           input(
             "i",
@@ -94,6 +101,13 @@ final class TestIntegerOverflow_724 extends AnyFlatSpec with SqlBatch with SqlQu
 
   "constant overflow" should "be refused by Scarlet and error in DuckDB" in {
     bothRefuse("SELECT 2147483647 + 1 AS r", Map.empty)
+    bothRefuse("SELECT 2147483647 * 2 AS r", Map.empty)
+  }
+
+  "unary minus and sums of ints" should "raise on overflow, as in DuckDB" in {
+    bothRefuse("SELECT id, -i FROM ov WHERE id = 2", ov)
+    bothRefuse("SELECT sum(i * 2) FROM ov", ov)
+    bothRefuse("SELECT sum(j * 2) FROM ov", ov)
   }
 
   "CAST from BIGINT to INT" should "agree with DuckDB in range" in {

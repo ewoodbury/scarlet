@@ -204,7 +204,7 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     run(none) shouldBe empty
   }
 
-  it should "divide by a literal exactly like Java division" in {
+  it should "divide by a literal exactly like Java division, except MinValue by -1" in {
     val edges = Array(
       Int.MinValue,
       Int.MinValue + 1,
@@ -243,16 +243,38 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     )
     val source = WideColumns(Vector(WideInput.ints("x", values)))
     divisors.foreach { divisor =>
-      val (fields, batch) = NarrowPipeline.run(
-        source.fields,
-        WideBatch.encode(source),
-        Vector(
-          Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(divisor)), "d"),
-          Step.Compute(ColumnExpr.Div(0, 1), "q"),
-        ),
-      )
-      val got = WideBatch.decode(batch, fields).map(row => row.cells(2))
-      got shouldBe values.toVector.map(x => Cell.Int32(x / divisor))
+      if divisor == -1 then
+        // `Int.MinValue / -1` overflows and raises, unlike Java's wrap.
+        the[IllegalArgumentException] thrownBy NarrowPipeline.run(
+          source.fields,
+          WideBatch.encode(source),
+          Vector(
+            Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(divisor)), "d"),
+            Step.Compute(ColumnExpr.Div(0, 1), "q"),
+          ),
+        )
+        val rest = WideColumns(Vector(WideInput.ints("x", values.filter(_ != Int.MinValue))))
+        val (fields, batch) = NarrowPipeline.run(
+          rest.fields,
+          WideBatch.encode(rest),
+          Vector(
+            Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(divisor)), "d"),
+            Step.Compute(ColumnExpr.Div(0, 1), "q"),
+          ),
+        )
+        WideBatch.decode(batch, fields).map(row => row.cells(2)) shouldBe
+          values.filter(_ != Int.MinValue).toVector.map(x => Cell.Int32(x / divisor))
+      else
+        val (fields, batch) = NarrowPipeline.run(
+          source.fields,
+          WideBatch.encode(source),
+          Vector(
+            Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(divisor)), "d"),
+            Step.Compute(ColumnExpr.Div(0, 1), "q"),
+          ),
+        )
+        WideBatch.decode(batch, fields).map(row => row.cells(2)) shouldBe
+          values.toVector.map(x => Cell.Int32(x / divisor))
     }
   }
 
@@ -362,7 +384,7 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "wrap on overflow and cast with Java's conversions" in {
+  it should "cast with Java's conversions and raise on overflow" in {
     val ints = Array(Int.MaxValue, Int.MinValue, -1, 0, 46341)
     val longs = Array(Long.MaxValue, Long.MinValue, -1L, 1L << 40, 3_000_000_000L)
     val doubles = Array(Double.NaN, 1e300, -1e300, -2.5, 2.9e9)
@@ -373,20 +395,45 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
         WideInput.doubles("d", doubles),
       ),
     )
-    val steps = Vector(
-      Step.Compute(ColumnExpr.Add(0, 0), "ii"),
-      Step.Compute(ColumnExpr.Mul(0, 0), "im"),
-      Step.Compute(ColumnExpr.Mul(1, 1), "lm"),
-      Step.Compute(ColumnExpr.Cast(1, ColumnKind.Int32), "li"),
-      Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int32), "di"),
-      Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int64), "dl"),
+    // `i + i` overflows at both int extremes, `i * i` at 46341, and `l * l` everywhere but
+    // -1 and 0; each raises instead of wrapping.
+    for steps <- List(
+        Vector(Step.Compute(ColumnExpr.Add(0, 0), "ii")),
+        Vector(Step.Compute(ColumnExpr.Mul(0, 0), "im")),
+        Vector(Step.Compute(ColumnExpr.Mul(1, 1), "lm")),
+        Vector(Step.Compute(ColumnExpr.Cast(1, ColumnKind.Int32), "li")),
+      )
+    do
+      the[IllegalArgumentException] thrownBy NarrowPipeline.run(
+        source.fields,
+        WideBatch.encode(source),
+        steps,
+      )
+    // Double casts still use Java's saturating conversions.
+    val (fields, batch) = NarrowPipeline.run(
+      source.fields,
+      WideBatch.encode(source),
+      Vector(
+        Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int32), "di"),
+        Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int64), "dl"),
+      ),
     )
-    val (fields, batch) = NarrowPipeline.run(source.fields, WideBatch.encode(source), steps)
-    WideBatch.decode(batch, fields).map(_.cells.drop(3)) shouldBe ints.indices.toVector.map { r =>
-      val (i, l, d) = (ints(r), longs(r), doubles(r))
-      Vector(Cell.Int32(i + i), Cell.Int32(i * i), Cell.Int64(l * l), Cell.Int32(l.toInt))
-        ++ Vector(Cell.Int32(d.toInt), Cell.Int64(d.toLong))
+    WideBatch.decode(batch, fields).map(_.cells.drop(3)) shouldBe doubles.indices.toVector.map {
+      r =>
+        val d = doubles(r)
+        Vector(Cell.Int32(d.toInt), Cell.Int64(d.toLong))
     }
+    // In-range int and long casts narrow as before.
+    val safe = WideColumns(
+      Vector(WideInput.longs("l", Array(1L, -2L, 3_000_000_000L / 1000L))),
+    )
+    val (safeFields, safeBatch) = NarrowPipeline.run(
+      safe.fields,
+      WideBatch.encode(safe),
+      Vector(Step.Compute(ColumnExpr.Cast(0, ColumnKind.Int32), "li")),
+    )
+    WideBatch.decode(safeBatch, safeFields).map(_.cells(1)) shouldBe
+      Vector(Cell.Int32(1), Cell.Int32(-2), Cell.Int32(3_000_000))
   }
 
   it should "sum a long column of the survivors, skipping nulls" in {
