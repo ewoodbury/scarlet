@@ -157,3 +157,26 @@ class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
       error.getMessage should include(MemoryPool.Property)
     }
   }
+
+  "a query that gives memory back" should "never use more than it has of the pool" in {
+    val pool = new MemoryPool(200 * MB, 50L)
+    (0 until 2000).foreach { _ =>
+      val a = started(pool)
+      a.reserve(90 * MB)
+      val together = new java.util.concurrent.CyclicBarrier(2)
+      val threads = Vector[() => Unit](
+        () => { val _ = a.release(90 * MB) },
+        () => { val _ = a.reserve(80 * MB) },
+      ).map(body =>
+        new Thread(() =>
+          val _ = together.await()
+          body(),
+        ),
+      )
+      threads.foreach(_.start())
+      threads.foreach(_.join())
+      pool.usedBytes should be >= a.usedBytes
+      a.reset()
+    }
+    pool.usedBytes shouldBe 0L
+  }

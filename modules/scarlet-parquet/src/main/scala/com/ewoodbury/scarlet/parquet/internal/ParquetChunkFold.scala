@@ -23,6 +23,17 @@ import com.ewoodbury.scarlet.core.internal.*
 )
 private[parquet] object ParquetChunkFold:
 
+  /** Waits until `thread` ends. True when this thread was interrupted, after `stop` was called. */
+  private def joined(thread: Thread, stop: () => Unit): Boolean =
+    var interrupted = false
+    while thread.isAlive do
+      try thread.join()
+      catch
+        case _: InterruptedException =>
+          interrupted = true
+          stop()
+    interrupted
+
   def foldChunks[S](
       path: Path,
       schema: Vector[ColumnField],
@@ -64,6 +75,10 @@ private[parquet] object ParquetChunkFold:
       val stopping = new AtomicBoolean(false)
       val failure = new AtomicReference[Option[Throwable]](None)
       val results = new Array[AnyRef](workerCount)
+
+      def stop(): Unit =
+        stopping.set(true)
+        queue.stop()
 
       @scala.annotation.nowarn(
         "id=E235",
@@ -164,8 +179,7 @@ private[parquet] object ParquetChunkFold:
         catch
           case error: Throwable =>
             val _ = failure.compareAndSet(None, Some(error))
-            stopping.set(true)
-            queue.stop()
+            stop()
         finally
           opened.get().foreach { reader =>
             try reader.close()
@@ -185,14 +199,16 @@ private[parquet] object ParquetChunkFold:
           thread.start()
           thread
         }
-        threads.foreach { thread =>
-          try thread.join()
-          catch
-            case _: InterruptedException =>
-              stopping.set(true)
-              queue.stop()
-              Thread.currentThread().interrupt()
+        // The workers write into states that the caller closes, so all of them end first.
+        val interrupted = threads.foldLeft(false) { (before, thread) =>
+          joined(thread, () => stop()) || before
         }
+        if interrupted then
+          Thread.currentThread().interrupt()
+          val _ = failure.compareAndSet(
+            None,
+            Some(new ScarletCancellationException("the thread of the query was interrupted")),
+          )
 
       failure.get().foreach(throw _)
       (0 until workerCount).iterator

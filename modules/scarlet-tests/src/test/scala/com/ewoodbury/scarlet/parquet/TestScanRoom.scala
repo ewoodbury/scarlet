@@ -40,3 +40,12 @@ class TestScanRoom extends AnyFlatSpec with Matchers:
     memory.free = MB
     Vector.fill(5)(scan.stays()) shouldBe Vector(false, false, false, true, true)
   }
+
+  it should "keep all workers when their pages are not what takes the memory" in {
+    val scan = room(Some(new Memory(4000 * MB, 4000 * MB)))
+    scan.workers shouldBe 8
+    val small = new Memory(4000 * MB, 4000 * MB)
+    val full = room(Some(small))
+    small.free = 0L
+    Vector.fill(8)(full.stays()) shouldBe Vector.fill(8)(true)
+  }

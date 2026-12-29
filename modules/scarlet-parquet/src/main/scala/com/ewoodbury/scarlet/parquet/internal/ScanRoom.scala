@@ -5,15 +5,23 @@ import com.ewoodbury.scarlet.core.internal.MemoryScope
 /**
  * Keeps the workers of one scan to as many as memory has room for. Each worker holds a dictionary
  * and a page of every column it reads, which for long text is many megabytes. A worker may also
- * leave between two row groups when little is left. One always stays, so every scan ends.
+ * leave between two row groups when little is left and the pages of the workers are a good part of
+ * what is held. One always stays, so every scan ends.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[parquet] final class ScanRoom private (val workers: Int, scope: Option[MemoryScope]):
+private[parquet] final class ScanRoom private (
+    val workers: Int,
+    each: Long,
+    scope: Option[MemoryScope],
+):
   private var active = workers
 
   /** Asked by a worker before each row group. False when it should stop and leave the rest. */
   def stays(): Boolean = synchronized {
-    val crowded = active > 1 && scope.exists(memory => memory.free < memory.limit / 8L)
+    // Rows that the workers keep for the query stay when a worker leaves, so that frees nothing.
+    val crowded = active > 1 && scope.exists { memory =>
+      memory.free < memory.limit / 8L && active * each >= memory.limit / 8L
+    }
     if crowded then active -= 1
     !crowded
   }
@@ -28,11 +36,13 @@ private[parquet] object ScanRoom:
 
   def of(meta: ParquetMeta.FileMeta, columns: Vector[Int], wanted: Int): ScanRoom =
     val scope = MemoryScope.current
+    val each =
+      if scope.isEmpty then 1L
+      else meta.rowGroups.iterator.map(group => bytes(group, columns)).foldLeft(1L)(math.max)
     val fitting = scope.fold(wanted.toLong) { memory =>
-      val each = meta.rowGroups.iterator.map(group => bytes(group, columns)).foldLeft(1L)(math.max)
       (memory.free - memory.limit / 4L) / each
     }
-    new ScanRoom(math.max(math.min(fitting, wanted.toLong), 1L).toInt, scope)
+    new ScanRoom(math.max(math.min(fitting, wanted.toLong), 1L).toInt, each, scope)
 
   /** What a reader of `columns` holds of one row group at a time. */
   private def bytes(group: ParquetMeta.RowGroupMeta, columns: Vector[Int]): Long =

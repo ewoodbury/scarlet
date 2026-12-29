@@ -7,9 +7,12 @@ import com.ewoodbury.scarlet.core.internal.HeapArrays
 /**
  * The heap bytes of the batches added so far. An array that several columns or batches share, such
  * as one dictionary for all chunks of a row group, counts once. One thread uses it.
+ *
+ * An array of `elsewhere` does not count, because its owner has reserved it.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
-private[scarlet] final class HeldBytes extends HeapArrays:
+private[scarlet] final class HeldBytes(elsewhere: HeldBytes.Arrays = HeldBytes.none)
+    extends HeapArrays:
   private val seen = new IdentityHashMap[AnyRef, AnyRef]
   private var sum = 0L
 
@@ -22,9 +25,21 @@ private[scarlet] final class HeldBytes extends HeapArrays:
     sum = 0L
 
   def held(array: AnyRef, bytes: Long): Unit =
-    if seen.put(array, array) eq null then sum += bytes
+    if !elsewhere.has(array) && (seen.put(array, array) eq null) then sum += bytes
 
 private[scarlet] object HeldBytes:
+
+  /** A fixed set of arrays, which threads may share. */
+  final class Arrays private[HeldBytes] (arrays: IdentityHashMap[AnyRef, AnyRef]):
+    def has(array: AnyRef): Boolean = !arrays.isEmpty && arrays.containsKey(array)
+
+  val none: Arrays = new Arrays(new IdentityHashMap[AnyRef, AnyRef])
+
+  /** Every array of `batches`. */
+  def arrays(batches: Iterator[ColumnBatch]): Arrays =
+    val found = new IdentityHashMap[AnyRef, AnyRef]
+    batches.foreach(visit(_, (array, _) => { val _ = found.put(array, array) }))
+    new Arrays(found)
 
   def of(batches: Iterator[ColumnBatch]): Long =
     val held = new HeldBytes

@@ -22,6 +22,9 @@ private[scarlet] final class JoinProbe private (
 
   import JoinProbe.pick
 
+  /** The right side as it is kept. Results share its texts. */
+  def held: ColumnBatch = build
+
   /** The joined rows of `probe`, which has at least one row. */
   def run(probe: ColumnBatch): ColumnBatch =
     val (buildAt, probeAt, rows) =
@@ -57,7 +60,9 @@ private[scarlet] object JoinProbe:
     held.add(HeldBytes.of(live.iterator.map(pick(_, read))))
     if live.sizeIs < 2 then WideJoin.concat(live.map(pick(_, read)), fields, Vector.empty, -1)
     else
-      val rows = Math.toIntExact(live.iterator.map(_.length.toLong).sum)
+      val total = live.iterator.map(_.length.toLong).sum
+      require(total <= Int.MaxValue.toLong, s"wide join has $total rows")
+      val rows = total.toInt
       val parts = read.map(at => live.map(pick(_, Vector(at)))).toArray
       val columns = parts.indices.toVector.map { at =>
         val size = HeldBytes.of(parts(at).iterator)
