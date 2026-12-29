@@ -55,7 +55,7 @@ private[scarlet] object ProjectedLongPairCount:
       batchSize: Int,
   ): Vector[ColumnBatch] =
     ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
-    val (column, keep) = slot(above)
+    val (column, keep) = ProjectedPairSupport.longSlot(above)
     if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
     else
       try
@@ -80,7 +80,7 @@ private[scarlet] object ProjectedLongPairCount:
       batchSize: Int,
   ): Vector[ColumnBatch] =
     ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
-    val (column, keep) = slot(above)
+    val (column, keep) = ProjectedPairSupport.longSlot(above)
     if (selected.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
     else
       try
@@ -98,19 +98,6 @@ private[scarlet] object ProjectedLongPairCount:
         }
         exchange(groups.map(_.length), partials, numPartitions, parallelism, batchSize)
       finally LongHashCount.releaseWorkers()
-
-  /**
-   * One long key or value. The predicate is the function the planner stored, not a second wrapper.
-   */
-  private def slot(step: Selection.Step): (Int, Long => Boolean) = step match
-    case Selection.Step.Int64(column, predicate) if column == 0 || column == 1 =>
-      (column, value => predicate(value))
-    case Selection.Step.Int64(column, _) =>
-      throw new IllegalStateException(s"pair slot must be a key or a value, got $column")
-    case Selection.Step.Int32(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-        Selection.Step.Utf8(_, _) | Selection.Step.IntPair(_) | Selection.Step.LongPair(_) |
-        Selection.Step.StringPair(_) | Selection.Step.IntTriple(_, _) =>
-      throw new IllegalStateException("slot above a long pair project is a long key or value")
 
   private def partial(morsel: Morsel, mapper: LongPairProject.LongPairMap): ColumnBatch =
     LongHashCount.partialKeys(morsel.length) { add =>
