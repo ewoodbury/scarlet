@@ -121,7 +121,7 @@ private[scarlet] object ProjectedStringPairCount:
         StringHashCount.dictionaryBytes(morsel.batch),
       )
       val dictionaryLength =
-        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).dictionary.length
+        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).texts.length
       val table = new Table(rows, dictionaryLength)
       StringPairProject.visitKeys(morsel.batch, morsel.start, rows, mapper, table)
       ColumnMetrics.fused()
@@ -141,7 +141,7 @@ private[scarlet] object ProjectedStringPairCount:
         StringHashCount.dictionaryBytes(morsel.batch),
       )
       val dictionaryLength =
-        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).dictionary.length
+        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).texts.length
       val table = new Table(rows, dictionaryLength)
       StringPairProject.visitFiltered(morsel.batch, morsel.start, rows, mapper, above, table)
       ColumnMetrics.fused()

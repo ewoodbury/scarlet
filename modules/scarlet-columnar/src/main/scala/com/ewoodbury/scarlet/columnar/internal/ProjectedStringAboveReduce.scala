@@ -72,7 +72,7 @@ private[scarlet] object ProjectedStringAboveReduce:
     if (rows == 0) then ColumnBatches.emptyStringPairs
     else
       val dictionaryLength =
-        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).dictionary.length
+        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).texts.length
       val table = new Table(rows, dictionaryLength, op)
       StringPairProject.visitReduced(morsel.batch, morsel.start, rows, mapper, above, table)
       ColumnMetrics.fused()

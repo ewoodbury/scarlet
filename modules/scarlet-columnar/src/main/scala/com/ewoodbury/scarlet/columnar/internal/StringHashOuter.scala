@@ -43,7 +43,7 @@ private[scarlet] object StringHashOuter:
         else
           StringHashJoinSpill.retainedBytes(
             rows,
-            side.keys.dictionary.length,
+            side.keys.texts.length,
             StringHashCount.dictionaryBytes(side.batch),
           )
       }.sum

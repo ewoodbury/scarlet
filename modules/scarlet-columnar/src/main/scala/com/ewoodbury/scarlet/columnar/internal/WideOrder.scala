@@ -450,7 +450,7 @@ private[scarlet] object WideOrder:
           var row = 0
           while row < length do
             if texts.isValid(row) then
-              keys(at) = texts.dictionary(texts.codes(row))
+              keys(at) = texts.texts(texts.codes(row))
               present(at) = true
             else keys(at) = ""
             at += 1
