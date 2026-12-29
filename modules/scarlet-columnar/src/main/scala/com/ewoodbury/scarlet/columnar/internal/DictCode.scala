@@ -239,8 +239,6 @@ private[columnar] object DictCode:
 )
 private[columnar] final class DictIntern:
   private val words = DictUtf8Column.Words.empty
-  // What [[hashOf]] gives, by code. Group order follows it, so it is not `String.hashCode`.
-  private var orders = new Array[Int](16)
 
   // The last few dictionaries [[idsOf]] mapped, and the ids found so far for each.
   private val mapped = new Array[Array[String]](DictIntern.Remembered)
@@ -251,12 +249,7 @@ private[columnar] final class DictIntern:
   def idOf(text: String): Int = idOf(text, StringHash.hash(text))
 
   private[columnar] def idOf(text: String, hash: Int): Int =
-    val before = words.count
-    val code = words.intern(text, hash)
-    if code == before then
-      if code == orders.length then orders = Arrays.copyOf(orders, code * 2)
-      orders(code) = fnv(text)
-    code + 1
+    words.intern(text, hash) + 1
 
   /**
    * The id of each dictionary code of `column`. A dictionary longer than the column maps only the
@@ -280,9 +273,10 @@ private[columnar] final class DictIntern:
     if known >= 0 && mappedWhole(known) then ()
     else if known < 0 && dictionary.length <= column.length then
       mappedWhole((nextMapped + DictIntern.Remembered - 1) % DictIntern.Remembered) = true
+      val adopted = words.adopt(column)
       var code = 0
       while code < dictionary.length do
-        out(code) = idOf(dictionary(code), hashes(code))
+        out(code) = if adopted then code + 1 else idOf(dictionary(code), hashes(code))
         code += 1
     else
       val codes = column.codes
@@ -296,18 +290,12 @@ private[columnar] final class DictIntern:
         row += 1
     out
 
-  def hashOf(id: Int): Int = orders(id - 1)
+  /** A column over the strings of this table. A code is an id less one. */
+  def column(codes: Array[Int], validity: Validity, length: Int): DictUtf8Column =
+    words.column(codes, validity, length).fitted(2 * length)
 
-  private def fnv(text: String): Int =
-    if text eq null then 0
-    else
-      var hash = 0x811c9dc5
-      var index = 0
-      while index < text.length do
-        hash ^= text.charAt(index).toInt
-        hash *= 0x01000193
-        index += 1
-      hash
+  /** Mixed, because an exchange has already split rows by the low bits of the string's hash. */
+  def hashOf(id: Int): Int = ColumnHash.mixHash(words.hashOf(id - 1))
 
 private[columnar] object DictIntern:
   /** One dictionary for each of a few key columns. */

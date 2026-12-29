@@ -481,14 +481,9 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     }
     (0 until cap).filter(i => table(i) != 0).map(i => stored(i)).toVector
 
-  private def fnv(text: String): Int =
-    var hash = 0x811c9dc5
-    var index = 0
-    while index < text.length do
-      hash ^= text.charAt(index).toInt
-      hash *= 0x01000193
-      index += 1
-    hash
+  private def mixed(text: String): Int =
+    val spread = text.hashCode * 0x9e3779b1
+    spread ^ (spread >>> 16)
 
   "output order" should "match the old hash-slot order for a string key over several grows" in {
     val fields = Vector(ColumnField("t", ColumnKind.Utf8), ColumnField("v", ColumnKind.Int32))
@@ -500,7 +495,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
       )
     }
     val got = run(fields, Vector(0), Vector(Measure.Sum(1)), batchesOf(fields, rows, 50))
-    got.map(r => at(r, 0)) shouldBe oldOrder(keys, key => fnv(key)).map(k => Some(Val.Text(k)))
+    got.map(r => at(r, 0)) shouldBe oldOrder(keys, key => mixed(key)).map(k => Some(Val.Text(k)))
   }
 
   it should "match the old hash-slot order for an int and string key over several grows" in {
@@ -514,7 +509,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
       Vector[Option[Val]](Some(Val.Num(k)), Some(Val.Text(t)), Some(Val.Num(1)))
     }
     val hashOf: ((Int, String)) => Int = { (k, t) =>
-      ColumnHash.mixLong(k.toLong) ^ Integer.rotateLeft(fnv(t), 13)
+      ColumnHash.mixLong(k.toLong) ^ Integer.rotateLeft(mixed(t), 13)
     }
     val got = run(fields, Vector(0, 1), Vector(Measure.Sum(2)), batchesOf(fields, rows, 40))
     got.map(r => (at(r, 0).get, at(r, 1).get)) shouldBe oldOrder(keys, hashOf).map { (k, t) =>

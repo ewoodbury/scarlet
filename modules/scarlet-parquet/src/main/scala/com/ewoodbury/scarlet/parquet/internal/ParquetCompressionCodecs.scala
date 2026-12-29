@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import io.airlift.compress.snappy.{SnappyCompressor, SnappyDecompressor}
+import io.airlift.compress.snappy.SnappyCompressor
 import io.airlift.compress.zstd.{ZstdCompressor, ZstdDecompressor}
 import io.airlift.compress.{Compressor, Decompressor}
 
@@ -47,39 +47,55 @@ private[parquet] object ParquetCompressionCodecs:
     val written = compressor.compress(input, 0, input.length, out, 0, capacity)
     java.util.Arrays.copyOf(out, written)
 
-  /** Decompresses a page payload into a buffer sized by the page header. */
+  /** An uncompressed page must be as long as its header says. */
+  def requireWhole(size: Int, uncompressedSize: Int, where: String): Unit =
+    if size != uncompressedSize then
+      throw new IllegalArgumentException(
+        s"$where: uncompressed page payload is $size bytes, header expects $uncompressedSize",
+      )
+
+  /** Decompresses the first `size` bytes of `input` into `uncompressedSize` bytes of `out`. */
   def decompress(
       codec: Int,
       input: Array[Byte],
+      size: Int,
+      out: Array[Byte],
+      at: Int,
       uncompressedSize: Int,
       where: String,
-  ): Array[Byte] =
-    requirePageSize(uncompressedSize, "uncompressed", where)
+  ): Unit =
     codec match
-      case ParquetFormat.Uncompressed =>
-        if input.length != uncompressedSize then
-          throw new IllegalArgumentException(
-            s"$where: uncompressed page payload is ${input.length} bytes, header expects $uncompressedSize",
-          )
-        input
       case ParquetFormat.Snappy =>
-        decompressWith(new SnappyDecompressor, input, uncompressedSize, where)
+        named(where) {
+          val block = new SnappyPage
+          block.open(input, size, out, at, uncompressedSize)
+          block.fill(at + uncompressedSize)
+        }
       case ParquetFormat.Zstd =>
-        decompressWith(new ZstdDecompressor, input, uncompressedSize, where)
+        unpack(new ZstdDecompressor, input, size, out, at, uncompressedSize, where)
       case other =>
         throw new IllegalArgumentException(
           s"$where: compression codec ${ParquetFormat.codecName(other)} ($other) is not supported",
         )
 
-  private def decompressWith(
+  /** Runs `step` of a Snappy page. What it refuses is reported with `where`. */
+  def named(where: String)(step: => Unit): Unit =
+    try step
+    catch
+      case error: RuntimeException =>
+        throw new IllegalArgumentException(s"$where: ${error.getMessage}", error)
+
+  private def unpack(
       decompressor: Decompressor,
       input: Array[Byte],
+      size: Int,
+      out: Array[Byte],
+      at: Int,
       uncompressedSize: Int,
       where: String,
-  ): Array[Byte] =
-    val out = new Array[Byte](uncompressedSize)
+  ): Unit =
     val written =
-      try decompressor.decompress(input, 0, input.length, out, 0, uncompressedSize)
+      try decompressor.decompress(input, 0, size, out, at, uncompressedSize)
       catch
         case error: RuntimeException =>
           throw new IllegalArgumentException(
@@ -90,4 +106,3 @@ private[parquet] object ParquetCompressionCodecs:
       throw new IllegalArgumentException(
         s"$where: compressed page decoded to $written bytes, header expects $uncompressedSize",
       )
-    out

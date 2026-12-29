@@ -3,10 +3,27 @@ package com.ewoodbury.scarlet.core.internal
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
-private[scarlet] final class WideColumns private (private val buffers: Vector[WideColumn])
-    extends Iterable[Row]:
-  val fields: Vector[ColumnField] = buffers.map(_.field)
-  val length: Int = buffers.headOption.map(_.length).getOrElse(0)
+private[scarlet] final class WideColumns private (
+    val fields: Vector[ColumnField],
+    val length: Int,
+    held: Vector[Option[WideColumn]],
+) extends Iterable[Row]:
+
+  private def this(buffers: Vector[WideColumn]) =
+    this(
+      buffers.map(_.field),
+      buffers.headOption.map(_.length).getOrElse(0),
+      buffers.map(Some(_)),
+    )
+
+  // A column that was not read gets its nulls when a reader of rows asks for them.
+  private lazy val buffers: Vector[WideColumn] =
+    held.lazyZip(fields).map((found, field) => found.getOrElse(nulls(field)))
+
+  private def nulls(field: ColumnField): WideColumn = WideInput.allNull(field, length).toColumn
+
+  /** Each column, or None for one that was not read and is null in every row. */
+  private[scarlet] def read: Vector[Option[WideColumn]] = held
 
   override def knownSize: Int = length
 
@@ -55,6 +72,25 @@ private[scarlet] final class WideColumns private (private val buffers: Vector[Wi
       )
 
 private[scarlet] object WideColumns:
+
+  /** A table of `fields` where `read` has the columns by ordinal, and all others are null. */
+  private[scarlet] def ofRead(
+      fields: Vector[ColumnField],
+      length: Int,
+      read: Vector[Option[WideInput]],
+  ): WideColumns =
+    require(fields.nonEmpty && fields.size == read.size, "a wide row needs a field per column")
+    require(fields.map(_.name).distinct.size == fields.size, "column names must be unique")
+    val held = read.map(_.map(_.toColumn))
+    fields.lazyZip(held).foreach { (field, found) =>
+      found.foreach { column =>
+        require(
+          column.field == field && column.length == length,
+          s"column ${column.field.name} has length ${column.length}, expected $length",
+        )
+      }
+    }
+    new WideColumns(fields, length, held)
 
   private[scarlet] def apply(inputs: Vector[WideInput]): WideColumns =
     require(inputs.nonEmpty, "a wide row needs at least one column")

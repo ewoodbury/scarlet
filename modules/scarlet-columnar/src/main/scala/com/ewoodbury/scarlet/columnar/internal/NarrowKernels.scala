@@ -44,6 +44,12 @@ private[columnar] object NarrowKernels:
     val bytes = new Array[Array[Byte]](count)
     val off = new Array[Int](count)
     val pres = new Array[Array[Boolean]](count)
+
+    /** At least the magnitude of every selected decimal in a register; zero when not known. */
+    val high = new Array[Long](count)
+
+    /** The batch column behind a register when one chunk is all of it, else null. */
+    val whole = new Array[DecimalColumn](count)
     val sel = new Array[Int](rows)
     var n = 0
     var dense = true
@@ -68,6 +74,8 @@ private[columnar] object NarrowKernels:
     private var longs: Array[Long] = null
     private var doubles: Array[Double] = null
     private var bytes: Array[Byte] = null
+    // The largest `State.high` of the chunks so far; negative once one was not known.
+    private var high = 0L
     private val present = if nullable then new Array[Boolean](capacity) else null
 
     private def open(): Unit = kind match
@@ -85,10 +93,15 @@ private[columnar] object NarrowKernels:
       longs = s.longs(r)
       doubles = s.doubles(r)
       bytes = s.bytes(r)
+      note(s.high(r))
+
+    private def note(bound: Long): Unit =
+      high = if bound <= 0L || high < 0L then -1L else math.max(high, bound)
 
     /** A null slot stores 0: a scratch column may hold an earlier chunk's value there. */
     def append(s: State, r: Int, at: Int): Unit =
       open()
+      note(s.high(r))
       val (p, o, n, sel) = (s.pres(r), s.off(r), s.n, s.sel)
       var i = 0
       if present != null then
@@ -107,6 +120,7 @@ private[columnar] object NarrowKernels:
     /** The first `total` rows of `column`, as if every chunk of them had been appended. */
     def prefix(column: Column, total: Int): Unit =
       open()
+      high = -1L
       column match
         case c: Int32Column => System.arraycopy(c.values, 0, ints, 0, total)
         case c: Int64Column => System.arraycopy(c.values, 0, longs, 0, total)
@@ -151,7 +165,10 @@ private[columnar] object NarrowKernels:
       kind match
         case I => Int32Column.of(fit(ints, total), valid, total)
         case L => Int64Column.of(fit(longs, total), valid, total)
-        case M => DecimalColumn.trusted(digits._1, digits._2, fit(longs, total), valid, total)
+        case M =>
+          DecimalColumn
+            .trusted(digits._1, digits._2, fit(longs, total), valid, total)
+            .bounded(high)
         case D => Float64Column.of(fit(doubles, total), valid, total)
         case _ => BoolColumn.of(fit(bytes, total), valid, total)
 
