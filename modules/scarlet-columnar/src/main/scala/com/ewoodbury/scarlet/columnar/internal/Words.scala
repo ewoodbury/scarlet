@@ -187,7 +187,8 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
         leaf += 1
       // A few short strings must not keep whole chunks of a file alive. A table for one part of a
       // split uses little of each chunk too, but the other parts use the rest.
-      if used <= Words.SmallBytes || (used < kept / Words.Sparse && used < Words.MostBytes) then held.packed
+      if used <= Words.SmallBytes || (used < kept / Words.Sparse && used < Words.MostBytes) then
+        held.packed
       else Texts.pick(Arrays.copyOf(leaves, leafCount), Arrays.copyOf(refs, size), size, ascii)
 
   private def held(ref: Long): Int = leaves((ref >>> 32).toInt).size(ref.toInt)

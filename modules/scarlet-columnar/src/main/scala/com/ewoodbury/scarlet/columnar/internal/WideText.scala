@@ -475,8 +475,7 @@ private[scarlet] object WideText:
           while row < count do
             if texts.isValid(row) then
               present(row) = true
-              if compiled.matcher(texts.texts(texts.codes(row))).find() then
-                values(row) = 1.toByte
+              if compiled.matcher(texts.texts(texts.codes(row))).find() then values(row) = 1.toByte
             row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
       case other =>

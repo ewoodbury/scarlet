@@ -192,4 +192,3 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     page(Seq(raw('?'))).indexOf("\ud800") shouldBe -1
     page(Seq(raw('a'), raw(0xff))).encoded shouldBe false
   }
-

@@ -140,7 +140,7 @@ private[scarlet] object Texts:
 
   /** Retains `strings`. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  def of(strings: Array[String]): Texts = 
+  def of(strings: Array[String]): Texts =
     new Texts(null, null, 0, strings.length, false, strings, null, null)
 
   /**

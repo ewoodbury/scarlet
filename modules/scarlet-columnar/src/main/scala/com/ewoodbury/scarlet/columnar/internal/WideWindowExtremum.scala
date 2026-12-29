@@ -116,11 +116,8 @@ private[scarlet] object WideWindowExtremum:
         best match
           case None => best = Some(code)
           case Some(current)
-              if (if minimum then
-                    TextRule.compare(source.texts(code), source.texts(current)) < 0
-                  else
-                    TextRule.compare(source.texts(code), source.texts(current)) > 0
-              ) =>
+              if (if minimum then TextRule.compare(source.texts(code), source.texts(current)) < 0
+                  else TextRule.compare(source.texts(code), source.texts(current)) > 0) =>
             best = Some(code)
           case _ => ()
     def write(row: Int): Unit =
