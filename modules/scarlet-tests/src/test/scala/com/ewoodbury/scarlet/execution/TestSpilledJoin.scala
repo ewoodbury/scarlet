@@ -159,6 +159,11 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
 
   it should "end when most rows of a side have one key" in {
     same("select l_id, r_name from l join r on l_hot = r_k", Small, Tiny)
+    // `r` is the smaller side and is hashed. Most of its rows have one key.
+    same("select l_id, r_long from l join r on l_k = r_hot", Tiny)
+    val (_, again, parts) = PairJoin.runsForTest
+    again should be > 0
+    parts should be > 0
     // A left join hashes its right side, which has the hot key here.
     def rows = tables("f").leftJoinColumns(tables("r"), 0, 5).collect().toVector.map(_.cells)
     EngineConfig.set(base)

@@ -408,5 +408,6 @@ private[execution] object SpilledJoin:
     SpillPublish.using("join") {
       val files = parts.finishAll()
       files.flatten.foreach(file => query.metrics.spillPublished(file.size))
+      WideExchange.noteFiles(files.count(_.isDefined))
       files
     }
