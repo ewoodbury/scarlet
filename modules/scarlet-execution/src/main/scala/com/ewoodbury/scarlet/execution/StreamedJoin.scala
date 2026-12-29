@@ -202,31 +202,35 @@ private[execution] object StreamedJoin:
       )
       .getOrElse(throw new IllegalStateException("a scan that could be streamed no longer can"))
     val _ = runs.incrementAndGet()
-    val groups = workers.flatMap(_.finish()).groupMap(_._1)(_._2).toVector.sortBy(_._1)
+    // Sorting keeps the batches of one piece in the order the worker made them.
+    val batches = workers.flatMap(_.finish()).sortBy((group, piece, _) => (group, piece))
+    val groups = batches.groupMap(_._1)(_._3).toVector.sortBy(_._1)
     if groups.isEmpty then ColumnSlices.one(pipe.fields, ColumnSlices.empty(pipe.fields))
     else groups.map((_, batches) => Partition(batches.map(new ColumnSlice(pipe.fields, _))))
 
   /** Rows a worker puts into one batch when the joins leave few of each batch they get. */
   private val FullRows = 4096
 
-  /** One worker's results. A worker reads whole row groups, so each group's rows stay in order. */
+  /** One worker's results. A worker reads whole pieces of row groups, in order. */
   @SuppressWarnings(
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
   )
   private final class Collector(align: ScanAlign.Worker, pipe: ChunkPipe.Runner):
-    private val done = new ArrayBuffer[(Int, ColumnBatch)]
+    private val done = new ArrayBuffer[(Int, Int, ColumnBatch)]
     private val small = new ArrayBuffer[ColumnBatch]
     private var smallRows = 0
     private val bytes = new HeldBytes
     private val reserved = new Reservation(MemoryScope.current)
     private var group = -1
+    private var piece = -1
     private var doneBytes = 0L
 
     /** True when no array of `inputs` is read again. */
     def add(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
-      if span.group != group then
+      if span.group != group || span.piece != piece then
         join()
         group = span.group
+        piece = span.piece
       val out = pipe.run(align(inputs, span.rows))
       if out.length == 0 then
         pipe.reuse()
@@ -244,17 +248,18 @@ private[execution] object StreamedJoin:
       if smallRows > 0 then
         done += ((
           group,
+          piece,
           small.headOption
             .filter(_ => small.sizeIs == 1)
             .getOrElse(ColumnBatches.concat(small.toVector)),
         ))
         small.clear()
         smallRows = 0
-        done.lastOption.foreach((_, batch) => doneBytes += HeldBytes.of(Iterator(batch)))
+        done.lastOption.foreach((_, _, batch) => doneBytes += HeldBytes.of(Iterator(batch)))
         bytes.clear()
         reserved.set(doneBytes)
 
-    def finish(): Vector[(Int, ColumnBatch)] =
+    def finish(): Vector[(Int, Int, ColumnBatch)] =
       join()
       // The caller reserves the rows for as long as it keeps them.
       reserved.close()

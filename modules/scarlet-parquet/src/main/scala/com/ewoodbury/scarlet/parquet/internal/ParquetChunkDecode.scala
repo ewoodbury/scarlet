@@ -79,12 +79,35 @@ private[parquet] object ParquetChunkDecode:
       consumer: DecodedChunkConsumer,
       compares: Vector[ScanColumnCompare] = Vector.empty,
   ): Unit =
-    val totalRows = math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
-    if totalRows > 0 then
-      val handed = new GroupPass.Handed(consumer, group)
-      GroupPass
-        .of(reader, group, schema.toArray, indices, predicate, bloom, bloomLeaf, compares, handed)
+    if reader.numRows(group) > 0L then
+      passOf(reader, group, schema, indices, predicate, bloom, bloomLeaf, consumer, compares, None)
         .run()
+
+  /** The pass of [[decodeChunks]], for a caller that runs it over parts of the row group. */
+  def passOf(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      bloom: Option[ScanBloom],
+      bloomLeaf: Option[Int],
+      consumer: DecodedChunkConsumer,
+      compares: Vector[ScanColumnCompare],
+      split: Option[SplitGroup],
+  ): GroupPass =
+    GroupPass.of(
+      reader,
+      group,
+      schema.toArray,
+      indices,
+      predicate,
+      bloom,
+      bloomLeaf,
+      compares,
+      new GroupPass.Handed(consumer, group),
+      split,
+    )
 
   private[parquet] def conjuncts(predicate: TablePredicate): Vector[TablePredicate] =
     predicate match

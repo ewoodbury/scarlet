@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Parallel row-group chunk folder for [[ParquetReaderInternal.ParquetTable]]. Each decode worker
- * claims row groups atomically, prunes by statistics/dictionary, and streams surviving 4096-row
- * chunks straight into the caller's per-worker accumulator without materializing whole row-group
- * batches.
+ * takes row groups from a [[GroupQueue]], prunes by statistics/dictionary, and streams surviving
+ * 4096-row chunks straight into the caller's per-worker accumulator without materializing whole
+ * row-group batches. When no group is left, it helps to read a large one: see [[SplitGroup]].
  */
 @SuppressWarnings(
   Array(
@@ -47,16 +47,20 @@ private[parquet] object ParquetChunkFold:
 
     if groupCount == 0 then Vector.empty[S]
     else
+      val columns = ParquetGroupDecode.readColumns(schema, indices, predicate, bloomLeaf)
+      val pieces = SplitGroup.piecesOf(meta, columns)
       val room = ScanRoom.of(
         meta,
-        ParquetGroupDecode.readColumns(schema, indices, predicate, bloomLeaf),
+        columns,
         math.min(
           math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
-          groupCount,
+          pieces.sum,
         ),
       )
       val workerCount = room.workers
-      val nextClaim = new AtomicInteger(0)
+      val queue = new GroupQueue(groupCount)
+      val spares = new PageSpares
+      val running = new AtomicInteger(workerCount)
       val stopping = new AtomicBoolean(false)
       val failure = new AtomicReference[Option[Throwable]](None)
       val results = new Array[AnyRef](workerCount)
@@ -74,6 +78,7 @@ private[parquet] object ParquetChunkFold:
             file,
             meta,
             (_, _) => ParquetPages.note(),
+            Some(spares),
           )
           opened.set(Some(reader))
           val state = newState()
@@ -95,35 +100,78 @@ private[parquet] object ParquetChunkFold:
             ): Unit =
               if !stopping.get() then gather.add(columns, sel, selCount, group, chunk)
 
-          def claim(): Int = if room.stays() then nextClaim.getAndIncrement() else groupCount
+          def passOf(group: Int, split: Option[SplitGroup]): GroupPass =
+            ParquetChunkDecode.passOf(
+              reader,
+              group,
+              schema,
+              indices,
+              predicate,
+              bloom,
+              bloomLeaf,
+              consumer,
+              compares,
+              split,
+            )
 
-          var group = claim()
-          while group < groupCount && !stopping.get() do
+          def readPieces(split: SplitGroup): Unit =
+            val pass = passOf(split.group, Some(split))
+            var piece = split.take()
+            while piece >= 0 && !stopping.get() do
+              gather.begin(piece)
+              pass.over(split.startOf(piece), split.startOf(piece + 1))
+              if !stopping.get() then gather.flush()
+              split.finish(piece)
+              piece = split.take()
+            pass.release()
+
+          def readGroup(group: Int): Unit =
+            val kept = reader.numRows(group) > 0L &&
+              ParquetGroupDecode.kept(reader, group, schema, predicate)
+            val split = pieces
+              .lift(group)
+              .filter(_ > 1 && kept)
+              .map(new SplitGroup(group, reader.numRows(group).toInt, _))
+            // What the check of the filter has read is not read again.
+            split.foreach(shared =>
+              columns.foreach { leaf =>
+                val _ = shared.dictionary(leaf)(reader.cachedDictionary(group, leaf))
+              },
+            )
+            queue.opened(split)
+            split match
+              case Some(shared) => readPieces(shared)
+              case None if kept =>
+                gather.begin(0)
+                passOf(group, None).run()
+                if !stopping.get() then gather.flush()
+              case None => ()
+
+          def claim(): GroupQueue.Work =
+            if room.stays() then queue.take()
+            else
+              spares.shed()
+              GroupQueue.Work.Done
+
+          var going = true
+          while going && !stopping.get() do
             CancellationToken.checkCurrent()
-            if ParquetGroupDecode.kept(reader, group, schema, predicate) then
-              ParquetChunkDecode.decodeChunks(
-                reader,
-                group,
-                schema,
-                indices,
-                predicate,
-                bloom,
-                bloomLeaf,
-                consumer,
-                compares,
-              )
-            if !stopping.get() then gather.flush()
-            group = claim()
+            claim() match
+              case GroupQueue.Work.Open(group) => readGroup(group)
+              case GroupQueue.Work.Help(split) => readPieces(split)
+              case GroupQueue.Work.Done => going = false
           results(slot) = state.asInstanceOf[AnyRef]
         catch
           case error: Throwable =>
             val _ = failure.compareAndSet(None, Some(error))
             stopping.set(true)
+            queue.stop()
         finally
           opened.get().foreach { reader =>
             try reader.close()
             catch case _: Exception => ()
           }
+          if running.decrementAndGet() == 0 then spares.close()
 
       if workerCount == 1 then runWorker(0)
       else
@@ -142,6 +190,7 @@ private[parquet] object ParquetChunkFold:
           catch
             case _: InterruptedException =>
               stopping.set(true)
+              queue.stop()
               Thread.currentThread().interrupt()
         }
 

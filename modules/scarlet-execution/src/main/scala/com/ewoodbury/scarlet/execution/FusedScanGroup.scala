@@ -358,6 +358,7 @@ private[execution] object FusedScanGroup:
             private var opened = keys.isEmpty
             var pendingRows: Int = 0
             var pendingGroup: Int = -1
+            private var pendingPiece = -1
             private val pipeline = pipe.open()
             val partials = new ArrayBuffer[ColumnBatch](8)
             var partialRows: Int = 0
@@ -412,11 +413,14 @@ private[execution] object FusedScanGroup:
                 val post = pipeline.run(batch)
                 if post.length == 0 then true
                 else
-                  // A worker's next row group is far from its last. Folding them apart keeps the
-                  // key range of each partial table narrow.
-                  if group != pendingGroup then
+                  // A worker's next row group is far from its last, and so is a piece that does
+                  // not follow the last one. Folding them apart keeps the key range of each
+                  // partial table narrow.
+                  val follows = span.piece == pendingPiece || span.piece == pendingPiece + 1
+                  if group != pendingGroup || !follows then
                     if mode.get() == ModeClustered then flushPending()
                     pendingGroup = group
+                  pendingPiece = span.piece
                   pending += post
                   pendingRows += post.length
                   pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)

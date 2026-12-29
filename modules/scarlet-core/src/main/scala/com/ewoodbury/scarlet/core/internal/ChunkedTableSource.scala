@@ -4,9 +4,16 @@ import com.ewoodbury.scarlet.core.{TablePredicate, TableSource}
 
 /**
  * Where the rows of one batch come from: `rows` rows of row group `group`, from its chunks `first`
- * to `last`.
+ * to `last`. These chunks are in one `piece` of the group. A worker gets all rows of a piece in
+ * order, but other workers may get the pieces before and after it.
  */
-private[scarlet] final case class ChunkSpan(rows: Int, group: Int, first: Int, last: Int)
+private[scarlet] final case class ChunkSpan(
+    rows: Int,
+    group: Int,
+    first: Int,
+    last: Int,
+    piece: Int,
+)
 
 /**
  * A [[TableSource]] that can decode row groups in bounded chunks directly on parallel worker

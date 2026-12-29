@@ -20,6 +20,7 @@ private[parquet] final class ParquetColumnCursor(
     groupIndex: Int,
     val leafIndex: Int,
     val field: ColumnField,
+    split: Option[SplitGroup] = None,
 ):
   import ParquetColumnCursor.*
 
@@ -32,14 +33,18 @@ private[parquet] final class ParquetColumnCursor(
   private var remainingInChunk: Long = chunk.numValues
   private var decodedNotified: Boolean = false
   private var dictionary: Option[Dictionary] = None
+  // A dictionary page that was passed before anything needed it.
+  private var passed = Option.empty[(Long, ParquetMeta.PageHeaderInfo)]
 
   // Current decompressed page state
+  private var open = Option.empty[OpenPage]
+  private var openAt: Long = 0L
   private var page: Array[Byte] = Array.emptyByteArray
   private var pageFrom: Int = 0
-  // The page's bytes before `ready` are decompressed. `packed` holds the rest until it is.
+  // The page's bytes before `ready` are known to be decompressed.
   private var ready: Int = 0
-  private var packed: Array[Byte] = Array.emptyByteArray
-  private val snappy = new SnappyPage
+  // A search for text goes no further than this. Rows after it may be another worker's to read.
+  private var searched: Int = 0
   private var pageEncoding: Int = -1
   private var pageRow: Int = 0
   private var pageTotal: Int = 0
@@ -57,7 +62,7 @@ private[parquet] final class ParquetColumnCursor(
   private def notifyDecodeOnce(): Unit =
     if !decodedNotified then
       ParquetCompressionCodecs.requireSupported(chunk.codec, where)
-      reader.noteDecode(groupIndex, leafIndex)
+      if split.forall(_.notes(leafIndex)) then reader.noteDecode(groupIndex, leafIndex)
       decodedNotified = true
 
   private def ensureScratchLevels(n: Int): Array[Int] =
@@ -86,12 +91,8 @@ private[parquet] final class ParquetColumnCursor(
       offset = pageStart + header.compressedSize
       header.pageType match
         case ParquetFormat.DictionaryPage =>
-          dictionary = reader
-            .loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
-            .orElse {
-              val raw = reader.readDecompressedPage(chunk.codec, pageStart, header, where)
-              Some(reader.readDictionary(where, leaf, raw, header.numValues))
-            }
+          passed = Some((pageStart, header))
+          findDictionary()
         case ParquetFormat.DataPage =>
           initDataPage(pageStart, header)
           remainingInChunk -= header.numValues
@@ -105,52 +106,49 @@ private[parquet] final class ParquetColumnCursor(
         case other =>
           throw new IllegalArgumentException(s"$where: page type $other is not supported")
 
-  /** Gives the page's array back to the reader. The cursor reads nothing after this. */
+  private def findDictionary(): Unit =
+    def read = reader.loadDictionary(groupIndex, leafIndex, chunk, leaf, where).orElse {
+      passed.map { (start, header) =>
+        val raw = reader.readDecompressedPage(chunk.codec, start, header, where)
+        reader.readDictionary(where, leaf, raw, header.numValues)
+      }
+    }
+    dictionary = split.fold(read)(_.dictionary(leafIndex)(read))
+
+  /** Gives the page back. The cursor reads nothing of it after this. */
   def release(): Unit =
-    val held = page
+    val held = open
+    open = None
     page = Array.emptyByteArray
     pageTotal = 0
     pageRow = 0
     ready = 0
-    reader.recycle(held)
-    endPacked()
-
-  private def endPacked(): Unit =
-    val held = packed
-    packed = Array.emptyByteArray
-    snappy.close()
-    reader.recycle(held)
+    held.foreach(last => split.fold(last.close())(_.leave(openAt)))
 
   /** Loads the page, whole unless it is a long Snappy page of plain values. */
-  private def openPage(start: Long, header: ParquetMeta.PageHeaderInfo): Array[Byte] =
+  private def openPage(start: Long, header: ParquetMeta.PageHeaderInfo): OpenPage =
     val size = header.uncompressedSize
     if chunk.codec == ParquetFormat.Snappy && header.encoding == ParquetFormat.Plain &&
       leaf.physical != ParquetFormat.TypeBoolean && size > PageStep
     then
       val out = reader.blank(size, "uncompressed", where)
-      packed = reader.blank(header.compressedSize, "compressed", where)
+      val packed = reader.blank(header.compressedSize, "compressed", where)
       reader.readPacked(start, packed, header.compressedSize, where)
       ParquetCompressionCodecs.named(where) {
-        snappy.open(packed, header.compressedSize, out, out.length - size, size)
+        OpenPage.snappy(packed, header.compressedSize, out, size, reader.spares)
       }
-      ready = out.length - size
-      out
-    else
-      val out = reader.readPageAtEnd(chunk.codec, start, header, where)
-      ready = out.length
-      out
+    else OpenPage.whole(reader.readPageAtEnd(chunk.codec, start, header, where), reader.spares)
 
   /** Decompresses the page at least up to index `end`, in steps that stay in the CPU cache. */
   private def need(end: Long): Unit =
     if end > ready.toLong && ready < page.length then
       val goal = math.min(math.max(end, ready.toLong + PageStep), page.length.toLong).toInt
-      ParquetCompressionCodecs.named(where)(snappy.fill(goal))
-      ready = snappy.ready
-      if ready == page.length then endPacked()
+      open.foreach(held => ready = ParquetCompressionCodecs.named(where)(held.fill(goal)))
 
   /** Decompresses the page up to the end of its next `values` plain values. */
   private def needPlain(values: Int): Unit =
-    if ready < page.length then
+    searched = page.length
+    if ready < page.length || split.isDefined then
       if leaf.physical == ParquetFormat.TypeByteArray then
         var at = plainPos
         var i = 0
@@ -158,12 +156,21 @@ private[parquet] final class ParquetColumnCursor(
           at = nextText(at)
           i += 1
         need(at.toLong)
+        // A value that ends past the page is refused when it is read.
+        if split.isDefined && at >= 0 then searched = at
       else need(plainPos.toLong + values.toLong * fixedWidth)
 
   private def initDataPage(start: Long, header: ParquetMeta.PageHeaderInfo): Unit =
     release()
     java.util.Arrays.fill(likeHits, -1)
-    val raw = openPage(start, header)
+    val from = chunk.numValues - remainingInChunk
+    val held = split.fold(openPage(start, header))(
+      _.page(start, from, from + header.numValues)(openPage(start, header)),
+    )
+    openAt = start
+    open = Some(held)
+    ready = held.ready
+    val raw = held.bytes
     page = raw
     // The page ends where its array ends, so a read past the page fails.
     val first = raw.length - header.uncompressedSize
@@ -250,8 +257,8 @@ private[parquet] final class ParquetColumnCursor(
       offset = pageStart + header.compressedSize
       header.pageType match
         case ParquetFormat.DictionaryPage =>
-          // Remember dictionary offset; load lazily only if a later page is actually read.
-          ()
+          // Loaded only if a later page is read.
+          passed = Some((pageStart, header))
         case ParquetFormat.DataPage =>
           if header.numValues <= left then
             // Skip whole page without decompressing!
@@ -261,7 +268,7 @@ private[parquet] final class ParquetColumnCursor(
             notifyDecodeOnce()
             if (header.encoding == ParquetFormat.RleDictionary ||
                 header.encoding == ParquetFormat.PlainDictionary) && dictionary.isEmpty
-            then dictionary = reader.loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
+            then findDictionary()
             initDataPage(pageStart, header)
             remainingInChunk -= header.numValues
             skipInCurrentPage(left)
@@ -590,7 +597,8 @@ private[parquet] final class ParquetColumnCursor(
         System.arraycopy(plainBools, plainBoolSlot, arr, dstOffset, take)
         plainBoolSlot += take
       case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) if take == out.length =>
-        plainPos = out.readTexts(page, ready, p, Array.emptyIntArray, likeHits, where)
+        plainPos =
+          out.readTexts(page, math.min(ready, searched), p, Array.emptyIntArray, likeHits, where)
       case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) =>
         val arr = out.ensureStrings()
         val cur = Cursor(page, p)
@@ -747,7 +755,8 @@ private[parquet] final class ParquetColumnCursor(
         while r < take do
           pres(r) = lv(r) == 1
           r += 1
-        plainPos = out.readTexts(page, ready, cur.position, lv, likeHits, where)
+        plainPos =
+          out.readTexts(page, math.min(ready, searched), cur.position, lv, likeHits, where)
       case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) =>
         val arr = out.ensureStrings()
         var r = 0

@@ -81,7 +81,7 @@ private[parquet] object ParquetCompressionCodecs:
         )
 
   /** Runs `step` of a Snappy page. What it refuses is reported with `where`. */
-  def named(where: String)(step: => Unit): Unit =
+  def named[A](where: String)(step: => A): A =
     try step
     catch
       case error: RuntimeException =>

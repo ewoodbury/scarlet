@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.internal.{ByteLike, LikeMatch, TextGather, Tex
  * The entries of one UTF-8 dictionary page. An entry becomes a `String` when it is first read, and
  * a filter that ASCII bytes can decide makes none, so a scan that keeps few rows makes few.
  *
- * One reader owns it. `starts(i)` is where entry `i` begins in `page`, and each entry ends four
- * bytes before the next one begins.
+ * Several workers may read it. `starts(i)` is where entry `i` begins in `page`, and each entry
+ * ends four bytes before the next one begins.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[parquet] final class TextEntries private (page: Array[Byte], starts: Array[Int]):
@@ -36,12 +36,13 @@ private[parquet] final class TextEntries private (page: Array[Byte], starts: Arr
   def addTo(gather: TextGather, code: Int): Int = gather.add(page, starts(code), end(code))
 
   /** Which entries pass one comparison. The caller does not change the mask. */
-  def matching(op: TableCompareOp, text: String): Array[Boolean] =
+  def matching(op: TableCompareOp, text: String): Array[Boolean] = synchronized {
     if (askedText eq null) || askedOp != op || askedText != text then
       answer = decide(op, text)
       askedOp = op
       askedText = text
     answer
+  }
 
   private def decide(op: TableCompareOp, text: String): Array[Boolean] =
     val mask = new Array[Boolean](size)

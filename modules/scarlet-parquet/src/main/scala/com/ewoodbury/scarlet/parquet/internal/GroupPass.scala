@@ -19,6 +19,7 @@ private[parquet] final class GroupPass private (
     schema: Array[ColumnField],
     leaves: Array[Int],
     val chunkRows: Int,
+    split: Option[SplitGroup],
 ):
   import GroupPass.*
   import ParquetChunkDecode.{ChunkSize, EveryRow}
@@ -26,13 +27,16 @@ private[parquet] final class GroupPass private (
   reader.working(leaves.length)
 
   val cursors: Array[ParquetColumnCursor] =
-    leaves.map(leaf => new ParquetColumnCursor(reader, group, leaf, schema(leaf)))
+    leaves.map(leaf => new ParquetColumnCursor(reader, group, leaf, schema(leaf), split))
   val chunks: Array[ReusableChunk] =
     leaves.map(leaf => new ReusableChunk(schema(leaf), reader.leafOf(leaf), ChunkSize))
   val loaded = new Array[Boolean](leaves.length)
   private val pendingSkip = new Array[Int](leaves.length)
   private val selA = new Array[Int](ChunkSize)
   private val selB = new Array[Int](ChunkSize)
+
+  /** The number of the chunk in its row group. */
+  var chunk = 0
 
   /** The rows of the chunk, and those still selected: `sel(0 until count)`. */
   var rows = 0
@@ -83,11 +87,26 @@ private[parquet] final class GroupPass private (
 
   private var acts = Array.empty[Act]
 
+  /** Goes over the whole row group. */
   def run(): Unit =
-    var from = 0
-    while from < chunkRows do
+    over(0, chunkRows)
+    release()
+
+  // The row after the last one of the last chunk.
+  private var reached = 0
+
+  /** Goes over rows `start` until `end`, which come after all rows of an earlier call. */
+  def over(start: Int, end: Int): Unit =
+    var at = 0
+    while at < pendingSkip.length do
+      pendingSkip(at) += start - reached
+      at += 1
+    reached = end
+    var from = start
+    while from < end do
       CancellationToken.checkCurrent()
-      rows = math.min(ChunkSize, chunkRows - from)
+      rows = math.min(ChunkSize, end - from)
+      chunk = from / ChunkSize
       java.util.Arrays.fill(loaded, false)
       sel = EveryRow
       out = selA
@@ -98,7 +117,9 @@ private[parquet] final class GroupPass private (
         next += 1
       go(Pass, this)
       from += rows
-    cursors.foreach(_.release())
+
+  /** Gives the pages back. Nothing is read after this. */
+  def release(): Unit = cursors.foreach(_.release())
 
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] object GroupPass:
@@ -171,7 +192,6 @@ private[parquet] object GroupPass:
   /** Hands each chunk to `consumer`. */
   final class Handed(consumer: DecodedChunkConsumer, group: Int) extends Take:
     private var chunks = Array.empty[ReusableChunk]
-    private var ordinal = 0
     def run(pass: GroupPass): Unit =
       if chunks.isEmpty then chunks = slots.map(pass.chunks(_))
       var k = 0
@@ -181,8 +201,7 @@ private[parquet] object GroupPass:
         if !pass.loaded(slot) then pass.load(slot, false, keepCodes)
         else if !keepCodes then pass.chunks(slot).materialize()
         k += 1
-      consumer.onChunk(chunks, pass.sel, pass.count, group, ordinal)
-      ordinal += 1
+      consumer.onChunk(chunks, pass.sel, pass.count, group, pass.chunk)
 
   /** Collects the rows of the whole row group. */
   final class Kept(filtered: Boolean) extends Take:
@@ -220,6 +239,7 @@ private[parquet] object GroupPass:
       bloomLeaf: Option[Int],
       compares: Vector[ScanColumnCompare],
       take: Take,
+      split: Option[SplitGroup] = None,
   ): GroupPass =
     val stages = buildStages(predicate.map(conjuncts).getOrElse(Vector.empty), schema).toVector
     val pairs = resolveCompares(compares, schema)
@@ -240,6 +260,7 @@ private[parquet] object GroupPass:
       schema,
       leaves.toArray,
       math.min(chunkRows, Int.MaxValue.toLong).toInt,
+      split,
     )
     val filters = stages.map {
       case single: SingleColStage =>

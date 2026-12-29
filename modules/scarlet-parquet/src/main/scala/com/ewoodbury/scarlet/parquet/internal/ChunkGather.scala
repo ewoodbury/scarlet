@@ -20,6 +20,12 @@ private[parquet] final class ChunkGather(give: (Vector[WideInput], ChunkSpan) =>
   private var group = -1
   private var first = 0
   private var last = 0
+  private var piece = 0
+
+  /** Hands out the rows held back. The next ones are of piece `next` of a row group. */
+  def begin(next: Int): Unit =
+    flush()
+    piece = next
 
   /** Appends rows `sel(0 until count)` of one chunk. */
   def add(chunks: Array[ReusableChunk], sel: Array[Int], count: Int, in: Int, chunk: Int): Unit =
@@ -48,7 +54,7 @@ private[parquet] final class ChunkGather(give: (Vector[WideInput], ChunkSpan) =>
       val rows = filled
       filled = 0
       val batch = columns.iterator.map(_.input(rows)).toVector
-      val again = give(batch, ChunkSpan(rows, group, first, last))
+      val again = give(batch, ChunkSpan(rows, group, first, last, piece))
       // A short batch has arrays of its own length.
       if rows == Size then columns.foreach(_.done(again))
 

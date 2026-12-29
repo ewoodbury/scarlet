@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
@@ -25,6 +25,7 @@ private[parquet] final class ParquetFileReader(
     val file: RandomAccessFile,
     val meta: ParquetMeta.FileMeta,
     onDecode: (Int, Int) => Unit = (_, _) => (),
+    sharedPages: Option[PageSpares] = None,
 ):
   private val groupArray: Array[ParquetMeta.RowGroupMeta] = meta.rowGroups.toArray
   private val leafArray: Array[LeafSchema] = meta.leaves.toArray
@@ -99,7 +100,9 @@ private[parquet] final class ParquetFileReader(
     }
 
   def close(): Unit =
-    spares.close()
+    chunks.close()
+    // Other readers may still use shared arrays, so only the one that is this reader's own goes.
+    if sharedPages.isEmpty then spares.close() else spares.count(0, packed.length)
     file.close()
 
   /**
@@ -415,17 +418,21 @@ private[parquet] final class ParquetFileReader(
       throw new IllegalArgumentException(s"$where: the page index is truncated")
     bytes
 
-  private val spares = new PageSpares
+  private[parquet] val spares = sharedPages.getOrElse(new PageSpares)
+  private val chunks = new Reservation(MemoryScope.current)
 
   /** Counts the arrays a pass over `columns` columns decodes into, until this is closed. */
-  private[parquet] def working(columns: Int): Unit = spares.working(columns)
-
-  /** Takes back an array from [[readPageAtEnd]] that nothing reads any more. */
-  private[parquet] def recycle(page: Array[Byte]): Unit = spares.give(page)
+  private[parquet] def working(columns: Int): Unit =
+    chunks.set(
+      math.max(
+        chunks.bytes,
+        columns.toLong * ParquetFileReader.RowBytes * ParquetChunkDecode.ChunkSize,
+      ),
+    )
 
   /**
    * One page's bytes after decompression, at the end of an array that may be longer. The array is
-   * used again after [[recycle]].
+   * given to [[spares]] when nothing reads it any more.
    */
   private[parquet] def readPageAtEnd(
       codec: Int,
@@ -439,7 +446,7 @@ private[parquet] final class ParquetFileReader(
     fillPage(codec, pageStart, header, out, where)
     out
 
-  /** A page array that nothing reads yet, for [[recycle]] later. */
+  /** A page array that nothing reads yet, for [[spares]] later. */
   private[parquet] def blank(size: Int, label: String, where: String): Array[Byte] =
     ParquetCompressionCodecs.requirePageSize(size, label, where)
     spares.take(size)
@@ -497,7 +504,8 @@ private[parquet] final class ParquetFileReader(
     if size > 0 && file.read(into, at, size) != size then
       throw new IllegalArgumentException(s"$where: the file ends inside a page")
 
-  private def cachedDictionary(groupIndex: Int, leafIndex: Int): Option[Dictionary] =
+  /** The dictionary of a chunk, when this reader has it already. */
+  private[parquet] def cachedDictionary(groupIndex: Int, leafIndex: Int): Option[Dictionary] =
     if groupIndex != cachedGroup then None
     else
       cachedChunkInfo(leafIndex) match
@@ -1163,3 +1171,7 @@ private[parquet] final class ParquetFileReader(
       index += 1
 
 end ParquetFileReader
+
+private object ParquetFileReader:
+  /** Values, codes, marks and levels of one row, as decoded and again as gathered. */
+  private inline val RowBytes = 30L
