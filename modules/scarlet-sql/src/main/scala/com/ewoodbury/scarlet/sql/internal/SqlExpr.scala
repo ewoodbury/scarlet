@@ -59,7 +59,7 @@ private[sql] object SqlExpr:
       case sub: Subtraction =>
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
-      case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case div: Division => divide(div, frame)
       case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
@@ -253,11 +253,56 @@ private[sql] object SqlExpr:
     placed.bind(ColumnExpr.Len(ordinal))
 
   /**
+   * Division by a literal zero, as DuckDB answers it: `x / 0` is infinity with the sign of `x`,
+   * and `0 / 0` is NaN, all as a double. The division kernels refuse a zero divisor, so a
+   * numeric dividend is rewritten to `cast(x as double) * infinity`, which the multiplication
+   * kernels evaluate by the same IEEE rules and keep nulls null. Any other divisor, or a
+   * non-numeric dividend, binds as before.
+   */
+  private def divide(expr: Division, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    zeroSign(expr.getRightExpression) match
+      case Some(negative) =>
+        val (leftFrame, left) = side(expr.getLeftExpression, frame)
+        if SqlExpr.numericKind(SqlConvert.kindAt(leftFrame, left)) then
+          val (castFrame, casted) = leftFrame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+          val (infFrame, inf) = castFrame.bind(
+            ColumnExpr.Lit(
+              ColumnLiteral.Float64(
+                if negative then Double.NegativeInfinity else Double.PositiveInfinity,
+              ),
+            ),
+          )
+          infFrame.bind(ColumnExpr.Mul(casted, inf))
+        else binary(expr, frame, ColumnExpr.Div.apply)
+      case None => binary(expr, frame, ColumnExpr.Div.apply)
+
+  /** `Some(negative)` when `expr` is a signed or unsigned literal zero, else `None`. */
+  private def zeroSign(expr: Expression): Option[Boolean] =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => if value.getValue == 0L then Some(false) else None
+      case value: DoubleValue => if value.getValue == 0.0 then Some(false) else None
+      case signed: SignedExpression =>
+        SqlConvert.unwrap(signed.getExpression) match
+          case value: LongValue if value.getValue == 0L => Some(signed.getSign == '-')
+          case value: DoubleValue if value.getValue == 0.0 => Some(signed.getSign == '-')
+          case _ => None
+      case _ => None
+
+  /** True for an int, long, float, or decimal kind. */
+  private def numericKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+        ColumnKind.Decimal(_, _) =>
+      true
+    case _ => false
+
+  /**
    * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward
    * zero. A zero divisor fails in the division. A null input stays null. Any other kind stays
    * refused.
    */
   private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if zeroSign(expr.getRightExpression).isDefined then
+      throw ScarletFailure.unsupported("divide by zero")
     val (leftFrame, left) = side(expr.getLeftExpression, frame)
     val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
     if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
@@ -280,6 +325,8 @@ private[sql] object SqlExpr:
     SqlConvert.scalarFunction(function)
     SqlConvert.arguments(function) match
       case List(leftExpr, rightExpr) =>
+        if zeroSign(rightExpr).isDefined then
+          throw ScarletFailure.unsupported("divide by zero")
         val (leftFrame, left) = side(leftExpr, frame)
         val (rightFrame, right) = side(rightExpr, leftFrame)
         if !whole(SqlConvert.kindAt(rightFrame, left)) ||
