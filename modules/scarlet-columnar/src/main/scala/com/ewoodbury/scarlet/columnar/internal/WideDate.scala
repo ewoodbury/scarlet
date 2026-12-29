@@ -130,6 +130,79 @@ private[scarlet] object WideDate:
     }
     DateColumn.of(out, Validity.pack(count, at => present(at)), count)
 
+  private val MicrosPerSecond = 1_000_000L
+
+  private val MicrosPerDay = 86_400_000_000L
+
+  // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
+  private val MinSafeDays = -106751990L
+
+  private val MaxSafeDays = 106751990L
+
+  /**
+   * Microseconds since the epoch: day counts and dates at midnight, an int64 epoch in seconds, and
+   * a timestamp's own microseconds. A null stays null.
+   */
+  def epochMicros(column: Column, count: Int): Int64Column =
+    val out = new Array[Long](count)
+    val present = new Array[Boolean](count)
+    var row = 0
+    while (row < count) {
+      if column.isValid(row) then
+        present(row) = true
+        out(row) = epochMicrosOf(column, row)
+      row += 1
+    }
+    Int64Column.of(out, Validity.pack(count, at => present(at)), count)
+
+  private def epochMicrosOf(column: Column, row: Int): Long =
+    column match
+      case days: Int32Column => dayMicros(days.values(row).toLong)
+      case dates: DateColumn => dayMicros(dates.values(row).toLong)
+      case seconds: Int64Column => secondMicros(seconds.values(row))
+      case stamps: TimestampColumn => stamps.values(row)
+      case other =>
+        throw new IllegalArgumentException(
+          s"epoch micros of ${other.logicalType} is not supported",
+        )
+
+  private def dayMicros(days: Long): Long =
+    if days < MinSafeDays || days > MaxSafeDays then
+      throw new IllegalArgumentException(s"the day $days is outside the TIMESTAMP range")
+    else days * MicrosPerDay
+
+  private def secondMicros(seconds: Long): Long =
+    if seconds < Long.MinValue / MicrosPerSecond || seconds > Long.MaxValue / MicrosPerSecond then
+      throw new IllegalArgumentException(s"the epoch $seconds is outside the TIMESTAMP range")
+    else seconds * MicrosPerSecond
+
+  /**
+   * Seconds after the epoch as a timestamp: whole seconds scaled, a fraction rounded to the
+   * nearest microsecond. A null stays null.
+   */
+  def epochTimestamp(column: Column, count: Int): TimestampColumn =
+    val out = new Array[Long](count)
+    val present = new Array[Boolean](count)
+    var row = 0
+    while (row < count) {
+      if column.isValid(row) then
+        present(row) = true
+        out(row) = epochTimestampOf(column, row)
+      row += 1
+    }
+    TimestampColumn.of(out, Validity.pack(count, at => present(at)), count)
+
+  private def epochTimestampOf(column: Column, row: Int): Long =
+    column match
+      case seconds: Int32Column => secondMicros(seconds.values(row).toLong)
+      case seconds: Int64Column => secondMicros(seconds.values(row))
+      case seconds: Float32Column => Math.round(seconds.values(row).toDouble * MicrosPerSecond)
+      case seconds: Float64Column => Math.round(seconds.values(row) * MicrosPerSecond)
+      case other =>
+        throw new IllegalArgumentException(
+          s"to_timestamp of ${other.logicalType} is not supported",
+        )
+
   private def part(
       column: Column,
       count: Int,

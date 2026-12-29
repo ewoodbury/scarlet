@@ -144,6 +144,17 @@ private[scarlet] enum ColumnExpr:
   /** The last day of the month of a date or timestamp. */
   case LastDay(input: Int)
 
+  /**
+   * Microseconds since the epoch of a day count, an epoch in seconds, a date, or a timestamp, as a
+   * long. A day count is midnight; a timestamp keeps its fraction.
+   */
+  case MicrosOf(input: Int)
+
+  /**
+   * The timestamp `input` seconds after the epoch, from an int, long, or float, as a timestamp.
+   */
+  case ToTimestamp(input: Int)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -215,6 +226,8 @@ private[scarlet] object ColumnExpr:
     case Sign(i) => Sign(at(i))
     case MakeDate(y, m, d) => MakeDate(at(y), at(m), at(d))
     case LastDay(i) => LastDay(at(i))
+    case MicrosOf(i) => MicrosOf(at(i))
+    case ToTimestamp(i) => ToTimestamp(at(i))
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -346,6 +359,24 @@ private[scarlet] object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Date || column.kind == ColumnKind.Timestamp)
         .map(_ => ColumnKind.Date)
+    case ColumnExpr.MicrosOf(input) =>
+      field(fields, input)
+        .filter(column =>
+          column.kind match
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+              true
+            case _ => false,
+        )
+        .map(_ => ColumnKind.Int64)
+    case ColumnExpr.ToTimestamp(input) =>
+      field(fields, input)
+        .filter(column =>
+          column.kind match
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
+              true
+            case _ => false,
+        )
+        .map(_ => ColumnKind.Timestamp)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.

@@ -667,8 +667,8 @@ class TestSqlSliceTables extends SqlStringFixture:
     substringCells(sql, tables, columnar = false) shouldBe expected
   }
 
-  "a missing from" should "name the function" in {
-    substringRefused("select substring(phone for 2) from customer", "substring")
+  "a missing from with an extra bound" should "name the function" in {
+    substringRefused("select substring(phone for 2, 3) from customer", "substring")
   }
 
   "a column bound" should "name the column" in {

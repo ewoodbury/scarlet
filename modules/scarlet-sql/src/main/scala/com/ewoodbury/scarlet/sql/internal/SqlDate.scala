@@ -6,7 +6,13 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Addition, Subtraction}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DateRule,
+  ScarletFailure,
+}
 
 /**
  * A date literal, a timestamp literal, a time literal, and the one interval folded onto a date.
@@ -23,6 +29,87 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * refusal.
  */
 private[sql] object SqlDate:
+
+  /** `EPOCH`, `EPOCH_MS`, and `TO_TIMESTAMP` bind here, as date functions. */
+  private[sql] def mentioned(function: Function): Boolean =
+    SqlString.named(function.getName, "epoch") ||
+      SqlString.named(function.getName, "epoch_ms") ||
+      SqlString.named(function.getName, "to_timestamp")
+
+  private[sql] def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.scalarFunction(function)
+    val name = function.getName
+    if SqlString.named(name, "to_timestamp") then toTimestampOf(function, frame)
+    else if SqlString.named(name, "epoch") then epochOf(function, frame, millis = false)
+    else epochOf(function, frame, millis = true)
+
+  /** `EPOCH` as a double of seconds, or `EPOCH_MS` as a long of milliseconds. */
+  private def epochOf(
+      function: Function,
+      frame: SqlConvert.Frame,
+      millis: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    nullResult(function) match
+      case Some(kind) => SqlParams.nullColumn(kind, frame)
+      case None =>
+        val (placed, ordinal) = SqlExpr.side(argument(function), frame)
+        SqlConvert.kindAt(placed, ordinal) match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+            val (microsFrame, micros) = placed.bind(ColumnExpr.MicrosOf(ordinal))
+            if millis then
+              // DuckDB rounds epoch_ms to the nearest millisecond, half away from zero, so
+              // nudge the microsecond count by half a millisecond before the truncating
+              // division by 1000, in the direction of the sign.
+              val (zeroFrame, zero) =
+                microsFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(0L)))
+              val (condFrame, cond) =
+                zeroFrame.bind(ColumnExpr.Compare(CompareOp.Ge, micros, zero))
+              val (halfFrame, half) =
+                condFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(500L)))
+              val (upFrame, up) = halfFrame.bind(ColumnExpr.Add(micros, half))
+              val (downFrame, down) = upFrame.bind(ColumnExpr.Sub(micros, half))
+              val (chosenFrame, chosen) =
+                downFrame.bind(ColumnExpr.Case(cond, Some(up), Some(down)))
+              val (divisorFrame, divisor) =
+                chosenFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(1_000L)))
+              divisorFrame.bind(ColumnExpr.Div(chosen, divisor))
+            else
+              val (castFrame, seconds) =
+                microsFrame.bind(ColumnExpr.Cast(micros, ColumnKind.Float64))
+              val (divisorFrame, divisor) =
+                castFrame.bind(ColumnExpr.Lit(ColumnLiteral.Float64(1_000_000.0)))
+              divisorFrame.bind(ColumnExpr.Div(seconds, divisor))
+          case other =>
+            throw ScarletFailure.unsupported(s"${function.getName} of $other is not supported")
+
+  /** `TO_TIMESTAMP` of seconds after the epoch, as a timestamp. */
+  private def toTimestampOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    nullResult(function) match
+      case Some(kind) => SqlParams.nullColumn(kind, frame)
+      case None =>
+        val (placed, ordinal) = SqlExpr.side(argument(function), frame)
+        SqlConvert.kindAt(placed, ordinal) match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
+            placed.bind(ColumnExpr.ToTimestamp(ordinal))
+          case ColumnKind.Decimal(_, _) =>
+            val (casted, seconds) = placed.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
+            casted.bind(ColumnExpr.ToTimestamp(seconds))
+          case other =>
+            throw ScarletFailure.unsupported(s"${function.getName} of $other is not supported")
+
+  /** The result kind when the single argument is the null literal, else none. */
+  private def nullResult(function: Function): Option[ColumnKind] =
+    SqlConvert.arguments(function) match
+      case List(only) if SqlString.isNull(only) =>
+        if SqlString.named(function.getName, "epoch") then Some(ColumnKind.Float64)
+        else if SqlString.named(function.getName, "epoch_ms") then Some(ColumnKind.Int64)
+        else Some(ColumnKind.Timestamp)
+      case _ => None
+
+  private def argument(function: Function): Expression =
+    SqlConvert.arguments(function) match
+      case List(only) => only
+      case _ => SqlConvert.unsupported(function)
 
   private val SecondsPerDay = 86400L
 
