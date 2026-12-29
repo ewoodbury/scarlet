@@ -2,12 +2,12 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure, Partition, SortKey}
+import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure}
 
 /**
- * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[Executor]].
+ * Invokes the existing [[WideGroupSpill]] helper from [[Executor]].
  *
- * Those helpers are still built on numbered [[Row]]s. This adapter decodes a bucket, calls the
+ * That helper is still built on numbered [[Row]]s. This adapter decodes a bucket, calls the
  * helper, and encodes the result back to a column batch. Spill off, or an estimate at or under the
  * budget, is not used; the caller keeps the in-memory kernel.
  */
@@ -42,39 +42,6 @@ private[execution] object ColumnSpill:
         () => (),
       )
       encode(folded, fields, keys, measures)
-
-  def sort(
-      tables: Seq[(Vector[ColumnField], ColumnBatch)],
-      fields: Vector[ColumnField],
-      keys: Vector[SortKey],
-      query: QueryContext,
-  )(inMemory: => ColumnBatch): ColumnBatch =
-    val rows = tables.iterator.map(_._2.length).foldLeft(0)(_ + _)
-    val estimate = WideOrderSpill.retainedBytes(rows, fields.size)
-    if !query.memory.shouldSpill(estimate) then query.memory.withReservation(estimate)(inMemory)
-    else
-      val parts = tables.map { (partFields, batch) =>
-        Partition(WideBatch.decode(batch, partFields))
-      }
-      WideOrderSpill.sort(
-        WideColumnSortOp(SortKey.pairs(keys), fields),
-        parts,
-        fields,
-        query.conf,
-        query.metrics,
-        query.queryId,
-      ) match
-        case None => inMemory
-        case Some(spilled) =>
-          val rows = spilled.iterator.flatMap(_.data.iterator).toVector
-          if rows.isEmpty then
-            tables.headOption
-              .map(_._2)
-              .getOrElse(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
-          else
-            WideBatch.encode(
-              WidePack.toColumns(rows, rows.headOption.map(_.fields).getOrElse(fields)),
-            )
 
   def classicMeasures(
       fields: Vector[ColumnField],

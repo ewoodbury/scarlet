@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * An inner join drops the right key and keeps the left one. TPC-H 21 still names the right key.
+ * An inner join drops the right key and keeps the left one. TPC-H 21 still names the right key. A
+ * left join reads the right key itself, which is null on an unmatched row.
  */
 class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
 
@@ -28,11 +29,9 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  "a left join" should "still hide the right key" in {
-    val failed = the[IllegalArgumentException] thrownBy {
-      val _ = cells(outer, named, columnar = false)
-    }
-    failed.getMessage should include("not in the table")
+  "a left join" should "read its own right key" in {
+    run(outer, named) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
+    run(outer, unmatched) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
   }
 
   "query 21" should "count suppliers who are the only late line" in {
@@ -124,6 +123,9 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.ints("extra", Array(8, 9)),
       ),
     )
+
+  private def unmatched: Map[String, Dataset[Row]] =
+    named.updated("b", columns(WideInput.ints("id", Array(1)), WideInput.ints("extra", Array(8))))
 
   private def waiting: Map[String, Dataset[Row]] =
     Map(

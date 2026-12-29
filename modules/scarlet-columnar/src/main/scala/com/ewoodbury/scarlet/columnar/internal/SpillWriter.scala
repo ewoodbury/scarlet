@@ -21,20 +21,27 @@ private[scarlet] final class SpillWriter private[columnar] (
 ) extends AutoCloseable:
 
   private var batches = 0
+  private var counted = 0L
   private var rows = 0
   private var finished = false
   private var aborted = false
 
   def write(batch: ColumnBatch): Unit =
     require(!finished && !aborted, "spill writer is closed")
-    inner.write(batch)
+    SpillStore.naming(store.directory)(inner.write(batch))
+    val size = channel.position()
+    val fresh = size - counted
+    counted = size
+    store.wrote(fresh)
     batches += 1
     rows += batch.length
 
   def rowCount: Int = rows
 
+  def finish(): Option[SpillFile] = SpillStore.naming(store.directory)(published())
+
   @nowarn("id=E235") // Must clean up temp/destination files even on OOM before rethrowing.
-  def finish(): Option[SpillFile] =
+  private def published(): Option[SpillFile] =
     require(!finished && !aborted, "spill writer is closed")
     store.pendingRemove(this)
     if batches == 0 then
@@ -45,15 +52,14 @@ private[scarlet] final class SpillWriter private[columnar] (
         inner.finish()
         channel.close()
         val size = Files.size(temporary)
-        try
-          Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
-          SpillStore.syncDirectory(store.directory)
+        uncount()
+        try Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
         catch
           case thrown: Throwable =>
             val _ = Files.deleteIfExists(temporary)
             throw thrown
         val file =
-          try store.publishFinished(destination, size)
+          try store.publishFinished(destination, inner.tags, size)
           catch
             case thrown: Throwable =>
               val _ = Files.deleteIfExists(destination)
@@ -73,8 +79,13 @@ private[scarlet] final class SpillWriter private[columnar] (
   def close(): Unit =
     if !finished && !aborted then abort()
 
+  private def uncount(): Unit =
+    store.wrote(-counted)
+    counted = 0L
+
   private def abortQuietly(): Unit =
     aborted = true
+    uncount()
     try channel.close()
     catch case NonFatal(_) => ()
     val _ = Files.deleteIfExists(temporary)

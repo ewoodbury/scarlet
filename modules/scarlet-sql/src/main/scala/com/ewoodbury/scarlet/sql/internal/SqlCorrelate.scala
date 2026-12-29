@@ -139,6 +139,7 @@ private[sql] object SqlCorrelate:
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
+    SqlClauses.refuseGroupedTail(plain)
     val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, frame, inner)
     if !sameKind(SqlConvert.kindAt(frame, outerKey), SqlConvert.kindAt(inner, innerKey)) then
       mismatch()

@@ -107,6 +107,11 @@ private[scarlet] object WideGroupText:
 
     def groups: Int = size
 
+    /** About what the table takes, without the strings of its keys: they are in the input. */
+    def bytes: Long =
+      val group = width * 9L + 4L + sides.map(_.groupBytes).sum
+      groupCap * group + cap * 4L
+
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       keys match

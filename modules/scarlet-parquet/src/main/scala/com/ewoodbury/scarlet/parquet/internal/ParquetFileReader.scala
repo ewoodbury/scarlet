@@ -98,7 +98,9 @@ private[parquet] final class ParquetFileReader(
       )
     }
 
-  def close(): Unit = file.close()
+  def close(): Unit =
+    spares.close()
+    file.close()
 
   /**
    * UTF-8 bounds a predicate may use. Deprecated bounds are included only when this leaf's column
@@ -421,6 +423,9 @@ private[parquet] final class ParquetFileReader(
 
   private val spares = new PageSpares
 
+  /** Counts the arrays a pass over `columns` columns decodes into, until this is closed. */
+  private[parquet] def working(columns: Int): Unit = spares.working(columns)
+
   /** Takes back an array from [[readPageAtEnd]] that nothing reads any more. */
   private[parquet] def recycle(page: Array[Byte]): Unit = spares.give(page)
 
@@ -479,7 +484,10 @@ private[parquet] final class ParquetFileReader(
       ParquetCompressionCodecs.requireWhole(size, header.uncompressedSize, where)
       readBytes(pageStart, out, at, size, where)
     else
-      if packed.length < size then packed = new Array[Byte](math.max(size, packed.length * 2))
+      if packed.length < size then
+        val length = math.max(size, packed.length * 2)
+        spares.count(length, packed.length)
+        packed = new Array[Byte](length)
       readBytes(pageStart, packed, 0, size, where)
       ParquetCompressionCodecs
         .decompress(codec, packed, size, out, at, header.uncompressedSize, where)

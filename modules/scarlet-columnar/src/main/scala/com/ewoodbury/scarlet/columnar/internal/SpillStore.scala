@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import java.nio.channels.FileChannel
+import java.io.IOException
+import java.nio.channels.{ClosedChannelException, FileChannel}
 import java.nio.charset.StandardCharsets
 import java.nio.file.attribute.{FileAttribute, PosixFilePermission, PosixFilePermissions}
 import java.nio.file.{FileSystems, Files, Path, StandardCopyOption, StandardOpenOption}
@@ -11,8 +12,8 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.QueryOptions
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess}
+import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -45,9 +46,9 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOpt
  * the store never tightens a directory that is more permissive. On a file system without the
  * `posix` attribute view the directory and the files keep the platform defaults.
  *
- * [[sweep]] removes every `*.tmp` file and every spill file whose pid fails `pidIsAlive`. The
- * constructor runs that sweep before the first write, so opening a store drops temp files and
- * files left by a dead process.
+ * [[sweep]] removes every `*.tmp` file and every spill file whose pid fails `pidIsAlive`, or
+ * belongs to a process that started after the file was written. The constructor runs that sweep
+ * before the first write, so opening a store drops temp files and files left by a dead process.
  *
  * [[SpillStore.withSpill]] and [[close]] delete the files this store published. Both run on
  * success, on failure, and when the body is cancelled.
@@ -72,8 +73,10 @@ private[scarlet] final class SpillStore private (
   locally {
     require(maxFiles > 0, s"maxFiles must be > 0, got $maxFiles")
     require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
-    SpillStore.createPrivate(directory)
-    sweep(SpillStore.processAlive)
+    SpillStore.naming(directory) {
+      SpillStore.createPrivate(directory)
+      sweep(SpillStore.processAlive)
+    }
     SpillJobs.register(this)
   }
 
@@ -99,7 +102,7 @@ private[scarlet] final class SpillStore private (
   // Cleanup must delete temp/destination files even on OOM or other Error before rethrowing.
   @nowarn("id=E235")
   private def publish(tags: Vector[Int])(emit: SpillBatchWriter => Unit): SpillFile =
-    synchronized {
+    writing {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
         val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
@@ -129,9 +132,7 @@ private[scarlet] final class SpillStore private (
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)
           throw thrown
-      try
-        Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
-        SpillStore.syncDirectory(directory)
+      try Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
       catch
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)
@@ -142,11 +143,13 @@ private[scarlet] final class SpillStore private (
         case thrown: Throwable =>
           try
             val _ = Files.deleteIfExists(destination)
-          catch case _: java.io.IOException => ()
+          catch case _: IOException => ()
           throw thrown
       SpillPublish.note(size)
-      new SpillFile(destination, forget)
+      new SpillFile(destination, tags, forget)
     }
+
+  private def writing[A](body: => A): A = SpillStore.naming(directory)(synchronized(body))
 
   private def temporaryPaths(): (Path, Path) =
     val pid = ProcessHandle.current().pid
@@ -180,7 +183,10 @@ private[scarlet] final class SpillStore private (
    */
   def sweep(pidIsAlive: Long => Boolean): Unit = synchronized {
     val removed = SpillStore.listFiles(directory).filter { path =>
-      Files.isRegularFile(path) && SpillStore.condemned(path.getFileName.toString, pidIsAlive)
+      Files.isRegularFile(path) &&
+      SpillStore.pidOf(path.getFileName.toString).exists { pid =>
+        !pidIsAlive(pid) || SpillStore.startedAfter(pid, path)
+      }
     }
     // A temp file belongs to the process in its name; a live writer keeps it.
     val gone = removed.filter { path =>
@@ -200,13 +206,19 @@ private[scarlet] final class SpillStore private (
    * [[SpillWriter.finish]]. An unused writer should be aborted so the temp file is removed.
    */
   // Cleanup must close the channel and delete the temp file even on OOM before rethrowing.
-  @nowarn("id=E235")
   def openWriter(schema: IndexedSeq[LogicalType]): SpillWriter =
-    schema.foreach { logicalType =>
-      val _ = SpillLayout.tag(logicalType)
-    }
-    val tags = schema.map(SpillLayout.tag).toVector
-    synchronized {
+    openTagged(schema.map(SpillLayout.tag).toVector)
+
+  /** [[openWriter]] for a file that keeps text as the bytes it is held in. */
+  def openPacked(schema: IndexedSeq[LogicalType]): SpillWriter =
+    openTagged(schema.map {
+      case LogicalType.Utf8Dict => SpillLayout.PackedTextTag
+      case other => SpillLayout.tag(other)
+    }.toVector)
+
+  @nowarn("id=E235")
+  private def openTagged(tags: Vector[Int]): SpillWriter =
+    writing {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
         val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
@@ -231,13 +243,25 @@ private[scarlet] final class SpillStore private (
 
   private val pending = new AtomicReference(Vector.empty[SpillWriter])
 
+  // Bytes in files that are still being written.
+  private val unpublished = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  /** Counts bytes that an open writer wrote, and refuses them past the cap. */
+  private[columnar] def wrote(bytes: Long): Unit =
+    val open = unpublished.addAndGet(bytes)
+    if bytes > 0L then checkByteCap(published.get, open)
+
   private def pendingAdd(writer: SpillWriter): Unit =
     val _ = pending.updateAndGet(_ :+ writer)
 
   private[columnar] def pendingRemove(writer: SpillWriter): Unit =
     val _ = pending.updateAndGet(_.filterNot(w => w eq writer))
 
-  private[columnar] def publishFinished(destination: Path, size: Long): SpillFile =
+  private[columnar] def publishFinished(
+      destination: Path,
+      tags: Vector[Int],
+      size: Long,
+  ): SpillFile =
     synchronized {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       val records = published.get
@@ -245,16 +269,23 @@ private[scarlet] final class SpillStore private (
       checkByteCap(records, size)
       val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
       SpillPublish.note(size)
-      new SpillFile(destination, forget)
+      new SpillFile(destination, tags, forget)
     }
 
   def close(): Unit =
     SpillJobs.unregister(this)
-    val leftover = pending.getAndSet(Vector.empty[SpillWriter])
-    leftover.foreach(_.abort())
-    val records = synchronized {
-      if (closed.getAndSet(true)) then Vector.empty[SpillStore.Stored]
-      else published.getAndSet(Vector.empty[SpillStore.Stored])
+    // From here on no writer opens and no file is published, so nothing is missed.
+    val (writers, records) = synchronized {
+      closed.set(true)
+      (
+        pending.getAndSet(Vector.empty[SpillWriter]),
+        published.getAndSet(Vector.empty[SpillStore.Stored]),
+      )
+    }
+    // One file that cannot be deleted must not keep the others.
+    writers.foreach { writer =>
+      try writer.abort()
+      catch case NonFatal(_) => ()
     }
     records.foreach { record =>
       try
@@ -310,6 +341,19 @@ private[scarlet] object SpillStore:
    */
   private[columnar] def createPrivate(directory: Path): Unit =
     val _ = Files.createDirectories(directory, directoryAttributes*)
+
+  /**
+   * Runs `body` and says what failed when the disk does. The system's own message is often only a
+   * path, or does not say that this is about spilling.
+   */
+  private[columnar] def naming[A](directory: Path)(body: => A): A =
+    try body
+    catch
+      case failed: (SpillFailure | ClosedChannelException) =>
+        // Said already, or the thread was interrupted.
+        throw failed
+      case failed: IOException =>
+        throw new SpillFailure(s"cannot write spill files in $directory: $failed", failed)
 
   /** Opens `temporary` `CREATE_NEW` for writing; `rw-------` at creation on POSIX. */
   private def openPrivateTemporary(temporary: Path): FileChannel =
@@ -412,7 +456,22 @@ private[scarlet] object SpillStore:
     batches.foreach(batch => require(batch.schema == schema, "spill batches must share a schema"))
     schema
 
-  private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
+  /**
+   * Whether the process that has `pid` now started after `path` was last written, so that another
+   * one with the same pid wrote it. In a container the first process has the same pid every time.
+   */
+  private def startedAfter(pid: Long, path: Path): Boolean =
+    try
+      val written = Files.getLastModifiedTime(path).toInstant
+      val started = ProcessHandle.of(pid).flatMap(_.info.startInstant)
+      started.isPresent && written.plusSeconds(ClockSlack).isBefore(started.get)
+    catch case _: IOException => false
+
+  /** Seconds that the start of a process and the time of a file may be apart in error. */
+  private val ClockSlack = 5L
+
+  /** The pid in the name of a file that a store wrote. */
+  private def pidOf(name: String): Option[Long] =
     val digits =
       if (name.endsWith(".tmp")) then
         val trimmed = name.dropRight(4)
@@ -424,24 +483,13 @@ private[scarlet] object SpillStore:
           case FinalName(_, found) => Some(found)
           case _ => None
     // A file without a parseable pid cannot be attributed; leave it for a human.
-    digits.flatMap(parsePid).exists(pid => !pidIsAlive(pid))
+    digits.flatMap(parsePid)
 
   private def parsePid(digits: String): Option[Long] =
     if (digits.length > 19) then None
     else
       try Some(java.lang.Long.parseLong(digits))
       catch case _: NumberFormatException => None
-
-  /**
-   * Forces the directory entry after a rename, so a crash cannot lose the file's name. Not every
-   * platform allows opening a directory for read, so a failure here is not fatal.
-   */
-  private[columnar] def syncDirectory(directory: Path): Unit =
-    try
-      val channel = FileChannel.open(directory, StandardOpenOption.READ)
-      try channel.force(true)
-      finally channel.close()
-    catch case _: java.io.IOException => ()
 
   /** Lists the files in a spill directory. Tests use this to assert cleanup. */
   private[scarlet] def listForTest(directory: Path): Vector[Path] = listFiles(directory)
@@ -453,22 +501,35 @@ private[scarlet] object SpillStore:
       try stream.iterator().asScala.toVector
       finally stream.close()
 
+/** The disk refused to take a spill file. Trying again at once does not help. */
+private[scarlet] final class SpillFailure(message: String, cause: IOException)
+    extends IOException(message, cause)
+    with NonRetryable
+
 /** One published spill file. [[read]] and [[batches]] check checksums before they return rows. */
 private[scarlet] final class SpillFile private[columnar] (
     val location: Path,
+    tags: Vector[Int],
     release: Path => Unit,
 ):
 
-  def read(): Vector[ColumnBatch] = SpillCodec.read(location)
+  def read(): Vector[ColumnBatch] =
+    val all = batches()
+    try all.toVector
+    finally all.close()
 
   /**
    * Batches in file order, one at a time. The footer CRC is checked before this returns the first
    * batch. Each batch CRC is checked before that batch is returned. The channel closes when the
    * iterator is exhausted, when a checksum fails, and when `AutoCloseable.close` runs.
    */
-  def batches(): Iterator[ColumnBatch] & AutoCloseable = SpillCodec.batches(location)
+  def batches(): Iterator[ColumnBatch] & AutoCloseable =
+    SpillCodec.batches(location, Some(tags))
 
   def delete(): Unit = release(location)
+
+  /** Bytes on disk. */
+  def size: Long = Files.size(location)
 
 /** Accepts one batch of a spill file that is still being written. */
 private[columnar] trait SpillBatchWriter:
@@ -529,6 +590,12 @@ private[columnar] object SpillLayout:
    */
   val UuidTag: Int = 13
 
+  /**
+   * Text as it is held: a form, then for form 0 the dictionary of [[Utf8Tag]], else the entry
+   * count, where each entry starts, and all UTF-8 bytes. Form 2 means that every byte is ASCII.
+   */
+  val PackedTextTag: Int = 14
+
   /** Offset, length, row count, and the CRC32 of that batch. */
   val FooterEntryBytes: Int = 24
 
@@ -574,6 +641,7 @@ private[columnar] object SpillLayout:
         case Int32Tag => LogicalType.Int32
         case Int64Tag | Int64AbsentTag => LogicalType.Int64
         case Utf8Tag => LogicalType.Utf8Dict
+        case PackedTextTag if version >= BinaryVersion => LogicalType.Utf8Dict
         case Float64Tag if version >= FloatVersion => LogicalType.Float64
         case Float32Tag if version >= FloatVersion => LogicalType.Float32
         case BoolTag if version >= FloatVersion => LogicalType.Bool

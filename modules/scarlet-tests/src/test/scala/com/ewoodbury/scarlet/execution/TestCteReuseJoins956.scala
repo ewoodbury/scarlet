@@ -43,14 +43,10 @@ final class TestCteReuseJoins956 extends AnyFlatSpec with SqlBatch with SqlQuery
     ),
   )
 
-  "a cte" should "refuse a self-join when referenced twice on the equi key" in {
-    // DuckDB returns (1, 2), (2, 1), (3, 3), (4, 4), (6, 6). The columnar fallback
-    // rejects the joined frame because both sides carry the same column names;
-    // recorded in Results. The row path is not reached by agreePaths here.
-    refusedAtCollect(
+  "a cte" should "join itself when referenced twice on the equi key" in {
+    val _ = duckPaths(
       "with o as (select * from orders) select a.id, b.id from o a join o b " +
         "on a.cid = b.cid order by a.id, b.id",
-      "column names must be unique",
       tables,
     )
   }

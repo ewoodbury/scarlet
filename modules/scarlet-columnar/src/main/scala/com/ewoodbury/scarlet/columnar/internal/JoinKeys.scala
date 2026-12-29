@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.Reservation
 
 /** The long column a [[LongHashJoin]] hashes for a [[WideJoin]] key. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -30,9 +31,17 @@ private[columnar] object JoinKeys:
    * An index over two int or long build keys in one long, or None when a value needs more than 32
    * bits or a key has another kind.
    */
-  def packed(build: ColumnBatch, first: Int, second: Int): Option[LongHashJoin.BuildOnce] =
+  def packed(
+      build: ColumnBatch,
+      first: Int,
+      second: Int,
+      held: Reservation,
+  ): Option[LongHashJoin.BuildOnce] =
     val narrow = fits(build, first) && fits(build, second)
-    Option.when(narrow)(LongHashJoin.buildOnce(pairs(build, first, second)))
+    Option.when(narrow) {
+      held.add(build.length * 8L)
+      LongHashJoin.buildOnce(pairs(build, first, second), held)
+    }
 
   /** Both keys of each row in one long. A null or a value past 32 bits matches nothing: null. */
   def pairs(batch: ColumnBatch, first: Int, second: Int): Int64Column =

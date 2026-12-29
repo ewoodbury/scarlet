@@ -11,8 +11,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  *
  * A large input whose columns all hash-partition goes through the parallel grouped path
  * (`GroupList` over every column with no measures), which keeps one row per distinct key tuple.
- * Small inputs, and inputs with a kind the hash exchange cannot partition, keep the first-seen
- * `WideUnique` path, so their row order is unchanged.
+ * That path adds a row count after the keys, which is dropped here. Small inputs, and inputs with
+ * a kind the hash exchange cannot partition, keep the first-seen `WideUnique` path, so their row
+ * order is unchanged.
  */
 private[execution] object ColumnDistinct:
 
@@ -31,7 +32,10 @@ private[execution] object ColumnDistinct:
         val input = ColumnSlices.batchesOrEmpty(parts, fields)
         // The grouped path does not keep null keys, so a hole anywhere keeps the first-seen path.
         if input.map(_.length).sum > ParallelThreshold && partitionable(fields) && dense(input)
-        then ColumnGroup.list(parts, (0 until fields.length).toVector, Vector.empty, query)
+        then
+          ColumnGroup
+            .list(parts, (0 until fields.length).toVector, Vector.empty, query)
+            .map(part => Partition(part.data.map(slice => keysOnly(slice, fields))))
         else
           // The grouped path above reserves through ColumnSpill.group; the first-seen path
           // builds a hash table and a kept-index array here, so reserve that working set once.
@@ -47,6 +51,16 @@ private[execution] object ColumnDistinct:
                 WideUnique(input)
               },
             )
+
+  private def keysOnly(
+      slice: WideColumnExchange.ColumnSlice,
+      fields: Vector[ColumnField],
+  ): WideColumnExchange.ColumnSlice =
+    val columns = slice.batch.columns.take(fields.size)
+    WideColumnExchange.ColumnSlice(
+      fields,
+      new ColumnBatch(columns.map(_.logicalType), columns, slice.batch.length),
+    )
 
   private def dense(input: Seq[ColumnBatch]): Boolean =
     input.forall { batch =>

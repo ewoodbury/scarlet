@@ -184,11 +184,11 @@ private[execution] object ExecutorBounded:
     pieces.foldLeft(parts) { (current, piece) =>
       piece match
         case Executor.Piece.Narrow(steps) =>
-          query.memory.withReservation(liveBytes(current)) {
+          query.memory.holding(batchesOf(current)) {
             narrowSlices(current, steps, query)
           }
         case Executor.Piece.Limit(count, skip) =>
-          query.memory.withReservation(liveBytes(current)) {
+          query.memory.holding(batchesOf(current)) {
             Seq(limitSlices(current, count, skip))
           }
         case _ => current
@@ -251,11 +251,9 @@ private[execution] object ExecutorBounded:
       )
       applySimplePieces(Vector(bounded), after, query)
 
-  private[execution] def liveBytes(parts: Seq[Partition[?]]): Long =
-    parts.iterator
-      .flatMap(WideColumnExchange.slicesOf)
-      .map(slice => WideOrderSpill.retainedBytes(slice.batch.length, slice.fields.size))
-      .foldLeft(0L)(_ + _)
+  private[execution] def batchesOf(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+  ): Iterator[ColumnBatch] = parts.iterator.flatMap(_.data.iterator).map(_.batch)
 
   /**
    * One task of a narrow stage: rows `[from, until)` of a scan table, or every slice of `part`

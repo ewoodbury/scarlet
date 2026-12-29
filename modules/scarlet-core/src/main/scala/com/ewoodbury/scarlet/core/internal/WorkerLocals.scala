@@ -8,6 +8,7 @@ private[scarlet] final class WorkerSnapshot private[core] (
     private[core] val job: Option[Long],
     private[core] val options: QueryOptions,
     private[core] val conf: Option[EngineConfig],
+    private[core] val memory: Option[MemoryScope],
 )
 
 /**
@@ -16,9 +17,10 @@ private[scarlet] final class WorkerSnapshot private[core] (
  * schedulers snapshot on the submitting thread and restore around the worker body. The snapshot
  * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged with
  * the submitting job, the [[QueryOptions]] bound on the submitting thread so the worker's
- * checkpoints, spill stores, and nested actions see the same per-query options, and the
- * thread-scoped [[com.ewoodbury.scarlet.core.internal.EngineConfig]] engine override so a
- * ScarletEngine's conf reaches its workers.
+ * checkpoints, spill stores, and nested actions see the same per-query options, the query's
+ * [[MemoryScope]] so what a worker allocates is counted for the query, and the thread-scoped
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig]] engine override so a ScarletEngine's conf
+ * reaches its workers.
  */
 @SuppressWarnings(
   Array(
@@ -42,13 +44,16 @@ private[scarlet] object WorkerLocals:
       JobScope.current,
       QueryOptions.current,
       Option(EngineConfig.currentOverride),
+      MemoryScope.current,
     )
 
   def using[A](captured: WorkerSnapshot)(body: => A): A =
     def restore(): A =
       JobScope.restore(captured.job) {
         QueryOptions.using(captured.options) {
-          use(captured.raw, () => body).asInstanceOf[A]
+          MemoryScope.using(captured.memory) {
+            use(captured.raw, () => body).asInstanceOf[A]
+          }
         }
       }
     captured.conf match

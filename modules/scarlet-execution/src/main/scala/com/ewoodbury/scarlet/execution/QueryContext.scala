@@ -9,13 +9,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   SpillStore,
 }
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  EngineConfig,
-  JobScope,
-  MorselExecutor,
-  QueryWatchdog,
-  RetryPolicy,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -326,6 +320,7 @@ private[scarlet] object QueryContext:
     "id=E235",
   ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
+    val nested = MemoryScope.current.isDefined
     val recordEnd = ScarletJfr.queryEndEnabled
     val started = if recordEnd then System.nanoTime() else 0L
     if ScarletJfr.queryStartEnabled then ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
@@ -338,7 +333,9 @@ private[scarlet] object QueryContext:
               withMetrics(query) {
                 checkToken(query)
                 val value =
-                  try body(query)
+                  try
+                    query.memory.attach(MemoryPool.shared, nested, () => checkToken(query))
+                    body(query)
                   catch
                     case failed: Throwable =>
                       try query.release()
@@ -375,11 +372,16 @@ private[scarlet] object QueryContext:
       )
     result
 
-  /** Binds the effective options unless the thread already holds that same instance. */
+  /**
+   * Binds the query's memory account, and its effective options unless the thread already holds
+   * that same instance.
+   */
   private def withOptions[A](query: QueryContext)(body: => A): A =
     val effective = query.effectiveOptions
-    if QueryOptions.current eq effective then body
-    else QueryOptions.using(effective)(body)
+    MemoryScope.using(Some(query.memory)) {
+      if QueryOptions.current eq effective then body
+      else QueryOptions.using(effective)(body)
+    }
 
   private def checkToken(query: QueryContext): Unit =
     query.token match

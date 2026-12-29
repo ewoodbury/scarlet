@@ -1082,10 +1082,15 @@ private[scarlet] object WideOrder:
           if valid then
             column match
               case source: DictUtf8Column =>
-                codes(slot) = words.intern(source.dictionary(source.codes(local)))
+                val code = source.codes(local)
+                codes(slot) = words.intern(
+                  source.texts,
+                  code,
+                  DictUtf8Column.hashAt(source.hashesFor(count), source.texts, code),
+                )
               case _ => disagree()
         }
-        DictUtf8Column.of(words.toArray, codes, validity, count)
+        words.column(codes, validity, count)
       case _: UuidColumn =>
         val msbs = new Array[Long](count)
         val lsbs = new Array[Long](count)
