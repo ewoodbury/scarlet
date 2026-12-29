@@ -23,6 +23,8 @@ private[parquet] final class GroupPass private (
   import GroupPass.*
   import ParquetChunkDecode.{ChunkSize, EveryRow}
 
+  reader.working(leaves.length)
+
   val cursors: Array[ParquetColumnCursor] =
     leaves.map(leaf => new ParquetColumnCursor(reader, group, leaf, schema(leaf)))
   val chunks: Array[ReusableChunk] =

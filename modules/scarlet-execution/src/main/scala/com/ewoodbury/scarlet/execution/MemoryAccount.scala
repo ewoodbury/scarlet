@@ -7,6 +7,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, HeldBytes}
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
+import com.ewoodbury.scarlet.core.internal.MemoryScope
 
 /**
  * One query-scoped memory account for shuffle, group, and sort working sets.
@@ -27,7 +28,7 @@ private[scarlet] final class MemoryAccount(
     budgetOf: () => Long,
     enabledOf: () => Boolean,
     limitOf: () => Option[Long],
-):
+) extends MemoryScope:
 
   private val used = new AtomicLong(0L)
   private val high = new AtomicLong(0L)

@@ -356,7 +356,8 @@ private[execution] object FusedScanGroup:
             private val partialHeld = new HeldBytes
 
             private def updateReservation(): Unit =
-              val want = pendingHeld.total + rawHeld.total + partialHeld.total
+              val want = pendingHeld.total + rawHeld.total + partialHeld.total +
+                open.fold(0L)(_.bytes)
               val delta = want - reservedBytes
               if delta > 0L then
                 val _ = query.memory.reserve(delta)
@@ -406,6 +407,7 @@ private[execution] object FusedScanGroup:
             private def feed(table: OpenGroup, batch: ColumnBatch): Unit =
               table.add(batch)
               openRows += batch.length
+              updateReservation()
               if table.groups > OpenGroups then
                 closeTable()
                 open = None

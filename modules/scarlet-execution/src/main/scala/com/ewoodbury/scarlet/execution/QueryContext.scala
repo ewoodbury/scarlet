@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
 }
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{
+  MemoryScope,
   EngineConfig,
   JobScope,
   MorselExecutor,
@@ -375,11 +376,16 @@ private[scarlet] object QueryContext:
       )
     result
 
-  /** Binds the effective options unless the thread already holds that same instance. */
+  /**
+   * Binds the query's memory account, and its effective options unless the thread already holds
+   * that same instance.
+   */
   private def withOptions[A](query: QueryContext)(body: => A): A =
     val effective = query.effectiveOptions
-    if QueryOptions.current eq effective then body
-    else QueryOptions.using(effective)(body)
+    MemoryScope.using(Some(query.memory)) {
+      if QueryOptions.current eq effective then body
+      else QueryOptions.using(effective)(body)
+    }
 
   private def checkToken(query: QueryContext): Unit =
     query.token match

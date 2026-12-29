@@ -117,9 +117,17 @@ private[scarlet] final class Texts private (
         code += step
       length * HeapArrays.EmptyString + units * length / read
 
+  private lazy val textBytes: Long =
+    if picked then
+      refs.iterator.take(length).map(ref => leaves((ref >>> 32).toInt).size(ref.toInt).toLong).sum
+    else (starts(length) - starts(0)).toLong
+
   /** Names the arrays the entries take. Strings made from bytes are counted once all are made. */
   def visit(out: HeapArrays): Unit =
-    if encoded then
+    if picked then
+      out.held(refs, HeapArrays.bytes(refs.length, 8))
+      leaves.foreach(_.visit(out))
+    else if encoded then
       out.held(bytes, HeapArrays.bytes(bytes.length, 1))
       out.held(starts, HeapArrays.bytes(starts.length, 4))
     val held = made
@@ -127,7 +135,7 @@ private[scarlet] final class Texts private (
       val slots = HeapArrays.bytes(held.length, HeapArrays.Reference)
       val text =
         if !encoded then stringBytes
-        else if complete then length * HeapArrays.EmptyString + sizeOf(length)
+        else if complete then length * HeapArrays.EmptyString + textBytes
         else 0L
       out.held(held, slots + text)
 

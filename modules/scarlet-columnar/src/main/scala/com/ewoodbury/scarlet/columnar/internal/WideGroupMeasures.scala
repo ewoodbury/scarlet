@@ -64,6 +64,10 @@ private[columnar] final class Measures(
   private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
     if (keep) then new Array[A](width) else Array.empty[A]
 
+  /** What one more group adds to the arrays: the count, the mark, and the values kept. */
+  def groupBytes: Long =
+    9L + (if keepPresent then 8L else 0L) + (if sumWanted then 8L else 0L) + 16L
+
   /** Drops the count of present values, which no output column reads. */
   def skipPresent(): Unit =
     keepPresent = false

@@ -21,6 +21,9 @@ private[scarlet] final class OpenGroup private (
     case None =>
       plan.sides.lazyZip(plan.columns).foreach((side, column) => side.takeZero(batch, column))
 
+  /** About what the table takes. */
+  def bytes: Long = table.fold(0L)(_.bytes)
+
   /** Groups found so far. */
   def groups: Int = table.fold(1)(_.groups)
 
