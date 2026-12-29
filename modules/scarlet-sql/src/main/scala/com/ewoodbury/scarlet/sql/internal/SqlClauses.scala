@@ -117,10 +117,12 @@ private[sql] object SqlClauses:
       refuse(brackets.getUnPivot != null, "UNPIVOT")
     case _ => ()
 
-  /** The parser gives an empty name for a part that was not written. */
+  /** With no `@`, the parser gives the table's own name as the link name. */
   private def qualifiedTable(table: Table): Boolean =
-    List(table.getSchemaName, table.getDatabaseName, table.getDBLinkName)
-      .exists(part => Option(part).exists(_.nonEmpty))
+    named(table.getSchemaName) || named(table.getDatabaseName) ||
+      (named(table.getDBLinkName) && table.getDBLinkName != table.getName)
+
+  private def named(part: String): Boolean = part != null && part.nonEmpty
 
   private def join(node: Join): Unit =
     val on = node.getOnExpressions
