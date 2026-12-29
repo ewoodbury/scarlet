@@ -52,6 +52,8 @@ private[parquet] final class ParquetColumnCursor(
   private val defCursor: RleCursor = new RleCursor
   private val dictCursor: RleCursor = new RleCursor
   private var plainPos: Int = 0
+  // How many values of the page are before `plainPos`. Kept only for the texts of a split group.
+  private var plainValue: Int = 0
   private var plainBools: Array[Boolean] = Array.emptyBooleanArray
   private var plainBoolSlot: Int = 0
 
@@ -150,11 +152,7 @@ private[parquet] final class ParquetColumnCursor(
     searched = page.length
     if ready < page.length || split.isDefined then
       if leaf.physical == ParquetFormat.TypeByteArray then
-        var at = plainPos
-        var i = 0
-        while i < values do
-          at = nextText(at)
-          i += 1
+        val at = passTexts(plainPos, values)
         need(at.toLong)
         // A value that ends past the page is refused when it is read.
         if split.isDefined && at >= 0 then searched = at
@@ -178,6 +176,7 @@ private[parquet] final class ParquetColumnCursor(
     if leaf.optional then need(first + 4L)
     pageEncoding = header.encoding
     pageRow = 0
+    plainValue = 0
     pageTotal = header.numValues
     if pageTotal == 0 then
       pageAllPresent = true
@@ -308,13 +307,33 @@ private[parquet] final class ParquetColumnCursor(
           plainPos += nonNull * w
         case ParquetFormat.TypeBoolean => plainBoolSlot += nonNull
         case ParquetFormat.TypeByteArray =>
-          var p = plainPos
-          var i = 0
-          while i < nonNull do
-            p = nextText(p)
-            i += 1
-          plainPos = p
+          plainPos = passTexts(plainPos, nonNull)
         case _ => ()
+
+  /** Where the text `count` after the one at `from` starts. */
+  private def passTexts(from: Int, count: Int): Int =
+    if split.isDefined then open.fold(from)(passMarked(_, from, count))
+    else
+      var at = from
+      var i = 0
+      while i < count do
+        at = nextText(at)
+        i += 1
+      at
+
+  /** [[passTexts]] from the last text that some worker has marked, marking those after it. */
+  private def passMarked(held: OpenPage, from: Int, count: Int): Int =
+    val end = plainValue + count
+    val known = held.markBefore(end)
+    val jumps = known > plainValue
+    var value = if jumps then known else plainValue
+    var at = if jumps then held.markedAt(known) else from
+    while value < end do
+      if value % OpenPage.MarkStep == 0 then held.mark(value, at)
+      at = nextText(at)
+      value += 1
+    plainValue = end
+    at
 
   /** Where the value after the one at `at` starts. A length below zero would step backwards. */
   private def nextText(at: Int): Int =
