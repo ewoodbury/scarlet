@@ -9,14 +9,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   SpillStore,
 }
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  MemoryScope,
-  EngineConfig,
-  JobScope,
-  MorselExecutor,
-  QueryWatchdog,
-  RetryPolicy,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,

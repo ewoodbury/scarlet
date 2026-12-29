@@ -4,15 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  ColumnBatches,
-  HeldBytes,
-  JoinProbe,
-  LongHashJoin,
-  RuntimeFilter,
-  WideJoin,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.{
   ChunkSpan,
   MemoryScope,
