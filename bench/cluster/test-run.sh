@@ -58,14 +58,22 @@ args=${1#@}
 grep test-classes "$args" | sed "s|:.*||; s|.*/src/||; s|/test.*|| ; s|^|w$PROFILE_WARMUP |" >> "$T/ran"
 echo "duckPeak=${PROFILE_DUCK_PEAK:-unset}" >> "$T/ran"
 echo "sf=${PROFILE_SF:-unset}" >> "$T/ran"
+echo "hits=${PROFILE_HITS:-unset}" >> "$T/ran"
+echo "hits_path=${PROFILE_HITS_PATH:-unset}" >> "$T/ran"
 [ "$answer" = crash ] && exit 9
-echo "RANKED TPC-H"
-if [ "$answer" = refused ]; then printf 'Q1\t\t\t\th\trefused decimal value does not fit precision 18\t\t\t\t\t\n'
-elif [ "$answer" = unsupported ]; then printf 'Q1\t\t\t\th\tunsupported IllegalArgumentException: something else\t\t\t\t\t\n'
-elif [ "$answer" = mismatch ]; then printf 'Q1\t\t\t\th\tmismatch x\t\t\t\t\t\n'
+if [ "$PROFILE_PART" = "click-10m" ] || [ "$PROFILE_PART" = "click" ]; then
+  echo "RANKED ClickBench"
+  query_name=Q01
+else
+  echo "RANKED TPC-H"
+  query_name=Q1
+fi
+if [ "$answer" = refused ]; then printf '%s\t\t\t\th\trefused decimal value does not fit precision 18\t\t\t\t\t\n' "$query_name"
+elif [ "$answer" = unsupported ]; then printf '%s\t\t\t\th\tunsupported IllegalArgumentException: something else\t\t\t\t\t\n' "$query_name"
+elif [ "$answer" = mismatch ]; then printf '%s\t\t\t\th\tmismatch x\t\t\t\t\t\n' "$query_name"
 else
   case $answer in match) ms=100.0 ;; *) ms=$answer ;; esac
-  printf 'Q1\t%s\t100.0\t1\th\tmatch\t1\t0\t1\t0\t0\n' "$ms"
+  printf '%s\t%s\t100.0\t1\th\tmatch\t1\t0\t1\t0\t0\n' "$query_name" "$ms"
 fi
 S
 cat > "$TMP/h/interference.sh" <<'S'
@@ -152,6 +160,30 @@ passes 4
 [ "$(grep -c '^sf=1$' "$T/ran")" -eq 4 ] || no "the default part did not run at SF1"
 echo "a quiet run is four passes and exit 0, with the DuckDB peak column on by default"
 
+# Like go, but for part click-10m. click10mmissing keeps no hits file at all,
+# to prove there is no fallback to hits1m.parquet.
+go_click10m() {
+  T="$TMP/$1"
+  export T
+  if [ "$1" != click10mmissing ]; then
+    mkdir -p "$T/data"
+    : > "$T/data/hits10m.parquet"
+  fi
+  mkdir -p "$T"
+  echo 0 > "$T/n"
+  cat > "$T/plan"
+  set +e
+  PATH="$TMP/bin:$PATH" BENCH_ROOT="$T" BENCH_REPO="$TMP/repo" BENCH_JAVA="$TMP/bin/java" \
+    SBT="$TMP/bin/sbt" BENCH_QUIET_WAIT=0 BENCH_ID=x BENCH_MODE=$2 BENCH_BASE=$3 BENCH_HEAD=$4 \
+    PROFILE_PART=click-10m PROFILE_QUERY=Q01 \
+    sh "$TMP/h/run.sh" > "$T/log" 2>&1
+  rc=$?
+  set -e
+  O="$T/results/x"
+  [ "$rc" -eq "$5" ] || no "$1 exited $rc, wanted $5"
+  [ "$(cat "$O/exit_code")" = "$5" ] || no "$1 wrote exit_code $(cat "$O/exit_code")"
+}
+
 go_sf10 sf10quiet full "$OLD" "$ENGINE" 0 <<'P'
 ok refused
 ok refused
@@ -166,6 +198,21 @@ echo "tpch-sf10 runs at SF10 and reports the Q1 refusal without failing"
 go_sf10 sf10missing full "$OLD" "$ENGINE" 1 </dev/null
 grep -q 'tpch-sf10 data missing' "$T/log" || no "missing SF10 data was not named"
 echo "missing SF10 data fails naming the path, with no fallback to SF1"
+
+go_click10m click10mquiet full "$OLD" "$ENGINE" 0 <<'P'
+ok match
+ok match
+ok match
+ok match
+P
+passes 4
+[ "$(grep -c '^hits=10000000$' "$T/ran")" -eq 4 ] || no "click-10m did not run at 10000000 hits"
+[ "$(grep -c 'hits_path=.*hits10m.parquet$' "$T/ran")" -eq 4 ] || no "click-10m did not use hits10m.parquet"
+echo "click-10m uses the 10M file at 10000000 rows and reports four passes"
+
+go_click10m click10mmissing full "$OLD" "$ENGINE" 1 </dev/null
+grep -q 'click-10m data missing' "$T/log" || no "missing 10M data was not named"
+echo "missing 10M data fails naming the path, with no fallback to hits1m"
 
 go_sf10 sf10unexpected full "$OLD" "$ENGINE" 3 <<'P'
 ok unsupported
