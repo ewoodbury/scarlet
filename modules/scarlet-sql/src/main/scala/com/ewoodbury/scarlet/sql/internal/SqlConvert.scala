@@ -409,12 +409,17 @@ private[sql] object SqlConvert:
     val name = function.getName
     if name != null && Set("string_agg", "listagg").contains(name.toLowerCase(Locale.ROOT)) then
       throw ScarletFailure.unsupported(s"${name.toLowerCase(Locale.ROOT)} is not supported")
-    else if name == null || !name.equalsIgnoreCase("count") then unsupported(function)
-    else if countStar(function) then unsupported(function)
+    else if name == null then unsupported(function)
+    else if name.equalsIgnoreCase("count") then
+      if countStar(function) then unsupported(function)
+      else
+        arguments(function) match
+          case List(only) => Aggregate.Distinct(only)
+          case _ => unsupported(function)
     else
-      arguments(function) match
-        case List(only) => Aggregate.Distinct(only)
-        case _ => unsupported(function)
+      throw ScarletFailure.unsupported(
+        s"${name.toLowerCase(Locale.ROOT)}(distinct) is not supported",
+      )
 
   private def plainAggregate(function: Function): Aggregate =
     val name = function.getName

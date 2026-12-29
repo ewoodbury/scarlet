@@ -140,7 +140,7 @@ private[scarlet] object ParquetAggregates:
   ): Option[Cell] =
     field.kind match
       case ColumnKind.Utf8 =>
-        val (minBytes, maxBytes) = ParquetPredicateEval.usableText(stats, orderKnown)
+        val (minBytes, maxBytes) = ParquetPageEval.usableText(stats, orderKnown)
         val chosen = if least then minBytes else maxBytes
         chosen.flatMap(utf8).map(Cell.Utf8(_))
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
