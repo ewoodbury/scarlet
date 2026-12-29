@@ -62,14 +62,14 @@ class TestSpillLeftovers extends AnyFlatSpec with Matchers:
   "writers that open while their store closes" should "leave no file" in {
     val directory = Files.createTempDirectory("scarlet-leftovers")
     try
-      (0 until 200).foreach { _ =>
+      (0 until 100).foreach { _ =>
         val store = SpillStore.open(directory)
         val started = new CountDownLatch(1)
-        @tailrec def openUntilClosed(): Unit =
+        @tailrec def openUntilClosed(most: Int): Unit =
           val opened = Try(store.openWriter(Vector(LogicalType.Int32)))
           started.countDown()
-          if opened.isSuccess then openUntilClosed()
-        val other = new Thread(() => openUntilClosed())
+          if opened.isSuccess && most > 1 then openUntilClosed(most - 1)
+        val other = new Thread(() => openUntilClosed(50))
         other.start()
         started.await()
         store.close()

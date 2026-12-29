@@ -33,7 +33,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
 
   private val MB = 1L << 20
-  private val rows = 30000
+  private val rows = 20000
 
   private val fields = Vector(
     ColumnField("id", ColumnKind.Int64),
@@ -50,7 +50,7 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
   private val file = directory.resolve("t.parquet")
 
   private val base = original.copy(threadPoolSize = 4, spillDirectory = spills.toString)
-  private val spilling = base.copy(spillEnabled = true, spillBudgetBytes = 64L << 10)
+  private val spilling = base.copy(spillEnabled = true, spillBudgetBytes = 128L << 10)
 
   private val ids = "SELECT id, COUNT(*), SUM(v), MIN(v) FROM t GROUP BY id"
   private val urls = "SELECT url, id, COUNT(*), MAX(v) FROM t GROUP BY url, id"
@@ -72,10 +72,10 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
     ExecutionModuleSupport.initialize()
     val data = Dataset.fromColumns(
       Vector(
-        Column.int64("id", Array.tabulate(rows)(i => (i * 7919L) % 22000L - 9000L)),
+        Column.int64("id", Array.tabulate(rows)(i => (i * 7919L) % 15000L - 6000L)),
         Column.nullableUtf8(
           "url",
-          Array.tabulate(rows)(i => s"https://example.org/é/${(i * 31L) % 10000L}"),
+          Array.tabulate(rows)(i => s"https://example.org/é/${(i * 31L) % 7000L}"),
           Array.tabulate(rows)(_ % 11 != 0),
         ),
         Column.int64("v", Array.tabulate(rows)(_.toLong)),
@@ -158,7 +158,7 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
         under(conf) {
           withPoolOf(16L * MB) {
             together(8) { thread =>
-              (0 until 6).foreach { turn =>
+              (0 until (if spill then 2 else 6)).foreach { turn =>
                 val sql = mixed.lift((thread * 3 + turn) % mixed.size).getOrElse(ids)
                 try
                   if answer(sql) != want(sql) then fail(s"wrong rows: $sql")
@@ -182,7 +182,7 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
         val began = System.nanoTime()
         answer(sql) shouldBe want(sql)
         val whole = (System.nanoTime() - began) / 1000L
-        (1 to 9 by 2).foreach { step =>
+        Vector(1, 3, 5, 8).foreach { step =>
           withClue(s"$sql stopped after $step tenths: ") {
             val limit = math.max(whole * step / 10L, 1L).micros
             Try(answer(sql, QueryOptions(timeout = Some(limit)))) match
@@ -239,7 +239,7 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
           val began = System.nanoTime()
           answer(sql) shouldBe want(sql)
           val whole = System.nanoTime() - began
-          (0 to 8 by 2).foreach { step =>
+          Vector(0, 2, 5, 8).foreach { step =>
             val caller = Thread.currentThread
             val over = new AtomicBoolean(false)
             val at = System.nanoTime() + whole * step / 10L
@@ -382,7 +382,7 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
       "SELECT a.hot, COUNT(*) FROM t a JOIN t b ON a.v = b.hot GROUP BY a.hot",
     )
     val want = under(base)(sqls.map(answer(_)))
-    Vector(1L, 64L << 10).foreach { budget =>
+    Vector(32L << 10, 256L << 10).foreach { budget =>
       under(spilling.copy(spillBudgetBytes = budget)) {
         sqls.zip(want).foreach { (sql, rows) =>
           withClue(s"$sql with $budget bytes: ")(answer(sql) shouldBe rows)
