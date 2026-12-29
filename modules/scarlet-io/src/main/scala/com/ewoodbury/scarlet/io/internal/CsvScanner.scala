@@ -143,7 +143,11 @@ private[io] final class CsvScanner(
           throw new IllegalArgumentException(
             s"line $currentLine: unexpected text after the closing quote",
           )
-        else if b == '"' && fieldLen == 0 && !fieldPending then
+        else if b == '"' && !fieldPending ||
+          b == '"' && fieldLen > 0 && whitespacePrefix
+        then
+          // A quote opens a field at its start, or after only spaces or tabs, which are dropped.
+          fieldLen = 0
           quoted = true
           fieldQuoted = true
           fieldPending = true
@@ -159,6 +163,14 @@ private[io] final class CsvScanner(
     sink(fieldLen, fieldQuoted)
     fieldLen = 0
     fieldQuoted = false
+
+  /** True when the field so far holds only spaces, so a quote still opens the field. */
+  private def whitespacePrefix: Boolean =
+    var i = 0
+    while i < fieldLen do
+      if field(i) != ' '.toByte then return false
+      i += 1
+    true
 
   private def nextByte(): Int =
     if pos < end then
