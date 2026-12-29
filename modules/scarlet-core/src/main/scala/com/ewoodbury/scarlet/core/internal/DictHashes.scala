@@ -55,6 +55,13 @@ private[scarlet] final class DictHashes(dictionary: Texts):
       }
     slots ne null
 
+  /** Names the arrays made so far. */
+  def visit(out: HeapArrays): Unit =
+    val hashes = made
+    if hashes ne null then out.held(hashes, HeapArrays.bytes(hashes.length, 4))
+    val table = slots
+    if table ne null then out.held(table, HeapArrays.bytes(table.length, 4))
+
   /** The code of `text`, or -1. */
   def codeOf(text: String): Int =
     if !checked || (slots eq null) then dictionary.indexOf(text)

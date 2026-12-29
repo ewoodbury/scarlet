@@ -351,12 +351,12 @@ private[execution] object FusedScanGroup:
             var rawRows: Int = 0
             var outFields: Vector[ColumnField] = Vector.empty
             var reservedBytes: Long = 0L
+            private val pendingHeld = new HeldBytes
+            private val rawHeld = new HeldBytes
+            private val partialHeld = new HeldBytes
 
             private def updateReservation(): Unit =
-              val outWidth = if outFields.nonEmpty then outFields.size else postFields.size
-              val want =
-                WideGroupSpill.retainedBytes(pendingRows + rawRows, postFields.size) +
-                  WideGroupSpill.retainedBytes(partialRows, outWidth)
+              val want = pendingHeld.total + rawHeld.total + partialHeld.total
               val delta = want - reservedBytes
               if delta > 0L then
                 val _ = query.memory.reserve(delta)
@@ -397,6 +397,7 @@ private[execution] object FusedScanGroup:
                       true
                     case _ =>
                       val free = pipeline.keep()
+                      pendingHeld.add(post)
                       hold()
                       free
 
@@ -451,14 +452,18 @@ private[execution] object FusedScanGroup:
               if pending.nonEmpty then
                 // The exchange copies every row once more. Joining chunks first is worth another
                 // copy only when the filters left few rows in each.
-                if pendingRows >= pending.size * WholeChunkRows then rawBatches ++= pending
-                else rawBatches += ColumnBatches.concat(pending.toVector)
+                val more =
+                  if pendingRows >= pending.size * WholeChunkRows then pending.toVector
+                  else Vector(ColumnBatches.concat(pending.toVector))
+                rawBatches ++= more
+                more.foreach(rawHeld.add)
                 rawRows += pendingRows
                 clearPending()
                 updateReservation()
 
             private def clearPending(): Unit =
               pending.clear()
+              pendingHeld.clear()
               pendingPositions.clear()
               pendingEnds.clear()
               pendingRows = 0
@@ -483,6 +488,7 @@ private[execution] object FusedScanGroup:
               if outFields.isEmpty then outFields = fields
               if partial.length > 0 then
                 partials += partial
+                partialHeld.add(partial)
                 partialRows += partial.length
                 if mode.get() != ModeClustered && partials.size >= CollapseCount &&
                   (keys.isEmpty || partialRows <= MaxCollapseRows)
@@ -494,6 +500,8 @@ private[execution] object FusedScanGroup:
                 val merged = mergePartialBatches(partials.toVector, outFields, merge)
                 partials.clear()
                 partials += merged
+                partialHeld.clear()
+                partialHeld.add(merged)
                 partialRows = merged.length
                 updateReservation()
 

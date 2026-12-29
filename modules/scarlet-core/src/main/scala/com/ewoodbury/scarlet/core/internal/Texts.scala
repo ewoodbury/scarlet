@@ -90,6 +90,35 @@ private[scarlet] final class Texts private (
         code += 1
       (out, from)
 
+  /** What `count` strings take, from the sizes of a few hundred of them. */
+  private lazy val stringBytes: Long =
+    if length == 0 then 0L
+    else
+      val step = math.max(length / Texts.Sampled, 1)
+      var units = 0L
+      var read = 0
+      var code = 0
+      while code < length do
+        val text = given0(code)
+        if text ne null then units += text.length
+        read += 1
+        code += step
+      length * HeapArrays.EmptyString + units * length / read
+
+  /** Names the arrays the entries take. Strings made from bytes are counted once all are made. */
+  def visit(out: HeapArrays): Unit =
+    if encoded then
+      out.held(bytes, HeapArrays.bytes(bytes.length, 1))
+      out.held(starts, HeapArrays.bytes(starts.length, 4))
+    val held = made
+    if held ne null then
+      val slots = HeapArrays.bytes(held.length, HeapArrays.Reference)
+      val text =
+        if !encoded then stringBytes
+        else if complete then length * HeapArrays.EmptyString + sizeOf(length)
+        else 0L
+      out.held(held, slots + text)
+
   /** `String.hashCode` of the entry, or zero for a null one. */
   def hash(code: Int): Int =
     if bytes ne null then TextBytes.hash(bytes, starts(code), end(code))
@@ -120,6 +149,9 @@ private[scarlet] final class Texts private (
     if code < length then code else -1
 
 private[scarlet] object Texts:
+
+  /** How many strings are read to tell how long they are. */
+  private inline val Sampled = 256
 
   val empty: Texts = of(Array.empty[String])
 

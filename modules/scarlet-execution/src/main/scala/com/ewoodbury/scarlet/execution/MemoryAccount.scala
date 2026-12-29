@@ -1,9 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, HeldBytes}
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
 
 /**
@@ -20,6 +22,7 @@ import com.ewoodbury.scarlet.core.MemoryLimitExceededException
  * names the limit and the observed bytes. The limit bounds only what this account tracks, not the
  * heap; the account is reset when the job is released.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] final class MemoryAccount(
     budgetOf: () => Long,
     enabledOf: () => Boolean,
@@ -66,8 +69,52 @@ private[scarlet] final class MemoryAccount(
     used.updateAndGet(current => if current > sub then current - sub else 0L)
 
   def reset(): Unit =
+    holds.synchronized(holds.clear())
     used.set(0L)
     high.set(0L)
+
+  // The arrays some operator holds, with how many hold each. Guarded by itself.
+  private val holds = new IdentityHashMap[AnyRef, MemoryAccount.Held]
+
+  /**
+   * Runs `body` with the arrays of `batches` reserved at their real size. An array that is held
+   * already, by an operator above this one or by another batch, is not reserved again.
+   */
+  def holding[A](batches: Iterator[ColumnBatch])(body: => A): A =
+    val arrays = new IdentityHashMap[AnyRef, java.lang.Long]
+    batches.foreach(
+      HeldBytes.visit(_, (array, bytes) => { val _ = arrays.put(array, Long.box(bytes)) }),
+    )
+    take(arrays)
+    try body
+    finally drop(arrays)
+
+  private def take(arrays: IdentityHashMap[AnyRef, java.lang.Long]): Unit =
+    holds.synchronized {
+      var fresh = 0L
+      arrays.forEach((array, bytes) => if !holds.containsKey(array) then fresh += bytes.longValue)
+      // This throws when the limit refuses it, before anything is written down.
+      val _ = reserve(fresh)
+      arrays.forEach { (array, bytes) =>
+        val held = holds.computeIfAbsent(array, _ => new MemoryAccount.Held(bytes.longValue))
+        held.holders += 1
+      }
+    }
+
+  private def drop(arrays: IdentityHashMap[AnyRef, java.lang.Long]): Unit =
+    holds.synchronized {
+      var freed = 0L
+      arrays.forEach { (array, _) =>
+        val held = holds.get(array)
+        // Nothing is left after a reset.
+        if held ne null then
+          held.holders -= 1
+          if held.holders == 0 then
+            val _ = holds.remove(array)
+            freed += held.bytes
+      }
+      val _ = release(freed)
+    }
 
   /** Sums two non-negative byte counts, clamping at Long.MaxValue instead of wrapping. */
   private def saturatingAdd(left: Long, right: Long): Long =
@@ -79,3 +126,10 @@ private[scarlet] final class MemoryAccount(
     try body
     finally
       val _ = release(bytes)
+
+private[scarlet] object MemoryAccount:
+
+  /** One array that is held: what it was reserved for, and by how many. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private final class Held(val bytes: Long):
+    var holders: Int = 0
