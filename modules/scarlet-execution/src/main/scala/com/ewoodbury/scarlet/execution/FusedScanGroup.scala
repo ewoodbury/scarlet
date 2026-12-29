@@ -622,7 +622,7 @@ private[execution] object FusedScanGroup:
                 finished.foreach(own => spill.addRaw(own._3, keys)(foldRaw))
               else finished.foreach(own => spill.add(own._2))
               // The end of the query closes it when something fails before this.
-              try spread(spill.finish(), partialFields, query)
+              try ColumnGroup.spread(spill.finish(), partialFields, query)
               finally spill.close()
             else if ordered then
               // Decode ran in parallel, but the fold replays the tagged batches in file
@@ -689,19 +689,6 @@ private[execution] object FusedScanGroup:
                   ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(fold)
           }
       case _ => None
-
-  /** Finished groups in the usual number of partitions. */
-  private def spread(
-      groups: Vector[ColumnBatch],
-      fields: Vector[ColumnField],
-      query: QueryContext,
-  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val width = math.max(query.conf.defaultPartitions, 1)
-    Vector.tabulate(width) { at =>
-      val own = groups.indices.collect { case i if i % width == at => groups(i) }
-      val slices = if own.isEmpty then Vector(ColumnSlices.empty(fields)) else own.toVector
-      Partition(slices.map(WideColumnExchange.ColumnSlice(fields, _)))
-    }
 
   private def emptyKeyed(
       postFields: Vector[ColumnField],

@@ -65,6 +65,10 @@ class TestGroupSpill extends AnyFlatSpec with Matchers:
     "SELECT url, id, COUNT(*), MIN(url) FROM t GROUP BY url, id",
     "SELECT near, COUNT(*), SUM(id) FROM t GROUP BY near",
     "SELECT few, COUNT(*), SUM(v) FROM t GROUP BY few",
+    // Not over a scan, so these take the rows of a join and of another group.
+    "SELECT a.url, COUNT(*), MAX(b.v) FROM t a JOIN t b ON a.v = b.v GROUP BY a.url",
+    "SELECT n, COUNT(*) FROM (SELECT id, url, COUNT(*) AS n FROM t GROUP BY id, url) x GROUP BY n",
+    "SELECT DISTINCT id, few FROM t WHERE v % 7 <> 1",
   )
 
   "a group of a scan" should "give the same groups when it spills" in withFile { (path, spills) =>
