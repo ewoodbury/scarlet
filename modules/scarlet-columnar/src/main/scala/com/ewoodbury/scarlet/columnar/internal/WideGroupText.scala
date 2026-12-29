@@ -77,7 +77,9 @@ private[scarlet] object WideGroupText:
     private var combined = Array.emptyIntArray
     private var founds = Array.emptyIntArray
 
-    private val rowSlots = new WideGroup.RowSlots(sides)
+    Measures.share(sides)
+    // The group of each row of a batch.
+    private var rowSlots = Array.emptyIntArray
     private val width = kinds.size
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
     // One table for each string key. Its strings are the dictionary of the key column that comes
@@ -108,6 +110,19 @@ private[scarlet] object WideGroupText:
     private var dictionarySlots = Array.emptyIntArray
 
     def groups: Int = size
+
+    /** Finds the group of every row, which never moves, and then adds one measure at a time. */
+    private inline def feed(batch: ColumnBatch, ordinals: Vector[Int])(
+        inline slotAt: Int => Int,
+    ): Unit =
+      val rows = batch.length
+      if rowSlots.length < rows then rowSlots = new Array[Int](rows)
+      val found = rowSlots
+      var row = 0
+      while row < rows do
+        found(row) = slotAt(row)
+        row += 1
+      Measures.takeFound(sides, ordinals, batch, found)
 
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
@@ -182,7 +197,7 @@ private[scarlet] object WideGroupText:
         at: Array[Int],
         found: Array[Int],
     ): Unit =
-      rowSlots.feed(batch, ordinals) { row =>
+      feed(batch, ordinals) { row =>
         val known = found(at(row))
         if known != 0 then known - 1 else openSmall(read, row, at(row), found)
       }
@@ -236,7 +251,7 @@ private[scarlet] object WideGroupText:
             )
             codeSlot(code) = slotOfId(id, intern.hashOf(id))
         row += 1
-      rowSlots.feed(batch, ordinals) { row =>
+      feed(batch, ordinals) { row =>
         if Validity.isSet(words, row) then codeSlot(codes(row)) else nullTextSlotOf()
       }
 
@@ -290,7 +305,7 @@ private[scarlet] object WideGroupText:
       // Rows of one group often come one after another.
       var last = -1
       var lastHash = 0
-      rowSlots.feed(batch, ordinals) { row =>
+      feed(batch, ordinals) { row =>
         val hash = rowHash(row)
         if last < 0 || lastHash != hash || !sameMixed(last, read, row) then
           last = slotOfMixed(read, row, hash)
