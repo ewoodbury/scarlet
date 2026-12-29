@@ -855,7 +855,6 @@ private[scarlet] object WideExpr:
 
   // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
   private val MinSafeDays = -106751990L
-
   private val MaxSafeDays = 106751990L
 
   private def castText(column: Column, row: Int): String = column match
