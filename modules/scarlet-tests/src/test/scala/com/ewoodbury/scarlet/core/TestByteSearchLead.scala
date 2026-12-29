@@ -34,7 +34,7 @@ class TestByteSearchLead extends AnyFlatSpec with Matchers:
         else Seq.fill(width)(('a' + random.nextInt(2)).toChar).mkString
       val from = random.nextInt(size - width + 1)
       val last = from + random.nextInt(size - width + 1 - from)
-      ByteSearch.indexOf(bytes, from, last, literal, 0, width) shouldBe
+      new ByteSearch(literal).indexOf(bytes, from, last) shouldBe
         naive(bytes, from, last, literal)
   }
 
@@ -44,7 +44,7 @@ class TestByteSearchLead extends AnyFlatSpec with Matchers:
     for literal <- Seq("a", "b", "c", "`", "ab", "bc", "cb", "a`b", "zz"); from <- bytes.indices
     do
       val last = bytes.length - literal.length
-      ByteSearch.indexOf(bytes, from, last, literal, 0, literal.length) shouldBe
+      new ByteSearch(literal).indexOf(bytes, from, last) shouldBe
         naive(bytes, from, last, literal)
   }
 

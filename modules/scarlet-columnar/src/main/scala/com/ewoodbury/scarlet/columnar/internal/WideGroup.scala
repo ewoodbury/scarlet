@@ -327,6 +327,26 @@ private[scarlet] object WideGroup:
               distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _))
           (out, attached)
 
+  /** The accumulators [[listed]] fills for a key of text, when every measure reads a column. */
+  private[columnar] def open(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[OpenGroup.Plan] =
+    // No batch, so this only tells whether [[listed]] takes the shape, and its output fields.
+    listed(Vector.empty, fields, keys, measures).filter(_ => measures.nonEmpty).map { (out, _) =>
+      val columns = measures.map(_.source).distinct
+      val picks = measures.map(measure => (columns.indexOf(measure.source), slotOf(measure)))
+      val kinds = columns.map(fieldKind(fields, _))
+      OpenGroup.Plan(out, columns, sidesFor(kinds, picks.exists(_._2 == 4), picks), picks)
+    }
+
+  private def slotOf(measure: Measure): Int = measure match
+    case Measure.Sum(_) => 1
+    case Measure.Min(_) => 2
+    case Measure.Max(_) => 3
+    case Measure.Present(_) | Measure.Distinct(_) => 4
+
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an
    * accumulator and 1 sum, 2 min, 3 max, or 4 present.
@@ -371,17 +391,6 @@ private[scarlet] object WideGroup:
       index += 1
     }
     slots
-
-  /** `source` at each of `slots`, in order. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] inline def picked[T: ClassTag](slots: Array[Int], source: Array[T]): Array[T] =
-    val out = new Array[T](slots.length)
-    var row = 0
-    while (row < slots.length) {
-      out(row) = source(slots(row))
-      row += 1
-    }
-    out
 
   /**
    * One key lookup per row for every measure side. A string key resolves its dictionary to slots
@@ -848,7 +857,7 @@ private[scarlet] object WideGroup:
       val _ = emits.incrementAndGet()
       val rows = size
       val slots = if contiguous then Array.emptyIntArray else liveSlots(used, rows)
-      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else picked(slots, keys)
+      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else Picked.of(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0
       while (intKey && at < rows) {

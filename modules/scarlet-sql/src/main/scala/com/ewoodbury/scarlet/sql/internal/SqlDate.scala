@@ -6,7 +6,13 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Addition, Subtraction}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DateRule,
+  ScarletFailure,
+}
 
 /**
  * A date literal, a timestamp literal, a time literal, and the one interval folded onto a date.
@@ -16,11 +22,94 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * Compared with a date column a date literal is a day count and a timestamp is its midnight
  * microseconds; compared with a timestamp column a date is midnight microseconds and a timestamp
  * is microseconds. A `HH:MM:SS[.ffffff]` literal is a time microsecond count beside a time column.
- * A month or a year is [[DateRule.plusMonth]] repeated, and only from the first of a month. A day
- * interval adds or subtracts days, including a zero count. Anything else is absent, so the caller
- * keeps its old refusal.
+ * A month or a year shifts the calendar month, clamping the day to the target month's last day, as
+ * DuckDB does. An hour, minute, or second interval on a date or a timestamp shifts the
+ * microseconds, and a day interval on a timestamp keeps its time of day. A day interval adds or
+ * subtracts days, including a zero count. Anything else is absent, so the caller keeps its old
+ * refusal.
  */
 private[sql] object SqlDate:
+
+  /** `EPOCH`, `EPOCH_MS`, and `TO_TIMESTAMP` bind here, as date functions. */
+  private[sql] def mentioned(function: Function): Boolean =
+    SqlString.named(function.getName, "epoch") ||
+      SqlString.named(function.getName, "epoch_ms") ||
+      SqlString.named(function.getName, "to_timestamp")
+
+  private[sql] def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.scalarFunction(function)
+    val name = function.getName
+    if SqlString.named(name, "to_timestamp") then toTimestampOf(function, frame)
+    else if SqlString.named(name, "epoch") then epochOf(function, frame, millis = false)
+    else epochOf(function, frame, millis = true)
+
+  /** `EPOCH` as a double of seconds, or `EPOCH_MS` as a long of milliseconds. */
+  private def epochOf(
+      function: Function,
+      frame: SqlConvert.Frame,
+      millis: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    nullResult(function) match
+      case Some(kind) => SqlParams.nullColumn(kind, frame)
+      case None =>
+        val (placed, ordinal) = SqlExpr.side(argument(function), frame)
+        SqlConvert.kindAt(placed, ordinal) match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+            val (microsFrame, micros) = placed.bind(ColumnExpr.MicrosOf(ordinal))
+            if millis then
+              // DuckDB rounds epoch_ms to the nearest millisecond, half away from zero, so
+              // nudge the microsecond count by half a millisecond before the truncating
+              // division by 1000, in the direction of the sign.
+              val (zeroFrame, zero) =
+                microsFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(0L)))
+              val (condFrame, cond) =
+                zeroFrame.bind(ColumnExpr.Compare(CompareOp.Ge, micros, zero))
+              val (halfFrame, half) =
+                condFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(500L)))
+              val (upFrame, up) = halfFrame.bind(ColumnExpr.Add(micros, half))
+              val (downFrame, down) = upFrame.bind(ColumnExpr.Sub(micros, half))
+              val (chosenFrame, chosen) =
+                downFrame.bind(ColumnExpr.Case(cond, Some(up), Some(down)))
+              val (divisorFrame, divisor) =
+                chosenFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int64(1_000L)))
+              divisorFrame.bind(ColumnExpr.Div(chosen, divisor))
+            else
+              val (castFrame, seconds) =
+                microsFrame.bind(ColumnExpr.Cast(micros, ColumnKind.Float64))
+              val (divisorFrame, divisor) =
+                castFrame.bind(ColumnExpr.Lit(ColumnLiteral.Float64(1_000_000.0)))
+              divisorFrame.bind(ColumnExpr.Div(seconds, divisor))
+          case other =>
+            throw ScarletFailure.unsupported(s"${function.getName} of $other is not supported")
+
+  /** `TO_TIMESTAMP` of seconds after the epoch, as a timestamp. */
+  private def toTimestampOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    nullResult(function) match
+      case Some(kind) => SqlParams.nullColumn(kind, frame)
+      case None =>
+        val (placed, ordinal) = SqlExpr.side(argument(function), frame)
+        SqlConvert.kindAt(placed, ordinal) match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
+            placed.bind(ColumnExpr.ToTimestamp(ordinal))
+          case ColumnKind.Decimal(_, _) =>
+            val (casted, seconds) = placed.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
+            casted.bind(ColumnExpr.ToTimestamp(seconds))
+          case other =>
+            throw ScarletFailure.unsupported(s"${function.getName} of $other is not supported")
+
+  /** The result kind when the single argument is the null literal, else none. */
+  private def nullResult(function: Function): Option[ColumnKind] =
+    SqlConvert.arguments(function) match
+      case List(only) if SqlString.isNull(only) =>
+        if SqlString.named(function.getName, "epoch") then Some(ColumnKind.Float64)
+        else if SqlString.named(function.getName, "epoch_ms") then Some(ColumnKind.Int64)
+        else Some(ColumnKind.Timestamp)
+      case _ => None
+
+  private def argument(function: Function): Expression =
+    SqlConvert.arguments(function) match
+      case List(only) => only
+      case _ => SqlConvert.unsupported(function)
 
   private val SecondsPerDay = 86400L
 
@@ -172,7 +261,8 @@ private[sql] object SqlDate:
         case interval: IntervalExpression =>
           read(left) match
             case Found.Day(day) => applyInterval(day, interval, subtract)
-            case Found.Stamp(_) | Found.Time(_) =>
+            case Found.Stamp(micros) => applyIntervalStamp(micros, interval, subtract)
+            case Found.Time(_) =>
               Found.Bad("that interval is not supported", unsupported = true)
             case other => other
         case _ =>
@@ -181,31 +271,98 @@ private[sql] object SqlDate:
             case _ => Found.Absent
 
   private def applyInterval(day: Int, interval: IntervalExpression, subtract: Boolean): Found =
+    intervalCount(interval) match
+      case None => Found.Bad("that interval is not supported", unsupported = true)
+      case Some((count, kind)) => step(day, count, kind, subtract)
+
+  private def applyIntervalStamp(
+      micros: Long,
+      interval: IntervalExpression,
+      subtract: Boolean,
+  ): Found =
+    intervalCount(interval) match
+      case None => Found.Bad("that interval is not supported", unsupported = true)
+      case Some((count, kind)) => stepStamp(micros, count, kind, subtract)
+
+  /**
+   * A count and a unit from an interval. `interval 1 day` and `interval '1' day` carry the unit in
+   * the kind; DuckDB's `interval '1 hour'` carries it inside the quoted parameter, with no kind. A
+   * zero count only counts for days, as before.
+   */
+  private def intervalCount(interval: IntervalExpression): Option[(Int, String)] =
     val parameter = interval.getParameter
     val kind = interval.getIntervalType
-    if parameter == null || kind == null then
-      Found.Bad("that interval is not supported", unsupported = true)
+    if parameter == null then None
+    else if kind != null then countOf(parameter, kind).map(count => (count, kind))
     else
-      countOf(parameter, kind) match
-        case None => Found.Bad("that interval is not supported", unsupported = true)
-        case Some(count) => step(day, count, kind, subtract)
+      val text = unquoted(parameter).split("\\s+").toVector
+      text match
+        case Vector(digits, unit)
+            if digits.nonEmpty && digits.length <= 4 &&
+              digits.forall(ch => ch >= '0' && ch <= '9') =>
+          val value = Integer.parseInt(digits)
+          val dayKind = unit.equalsIgnoreCase("day") || unit.equalsIgnoreCase("days")
+          if value == 0 && !dayKind then None else Some((value, unit))
+        case _ => None
 
   private def step(day: Int, count: Int, kind: String, subtract: Boolean): Found =
     kind.toLowerCase(Locale.ENGLISH) match
       case "day" | "days" if subtract => Found.Day(DateRule.minusDays(day, count))
       case "day" | "days" => Found.Day(DateRule.minusDays(day, -count))
-      case "month" if !subtract => plusMonths(day, count)
-      case "year" if !subtract => plusMonths(day, count * 12)
+      case "month" | "months" => shiftMonths(day, if subtract then -count else count)
+      case "year" | "years" =>
+        shiftMonths(day, if subtract then -count * 12 else count * 12)
+      case "hour" | "hours" | "minute" | "minutes" | "second" | "seconds" =>
+        Found.Stamp(day.toLong * MicrosPerDay + signed(count, unitMicros(kind), subtract))
       case _ => Found.Bad("that interval is not supported", unsupported = true)
 
-  /** `count` calls of [[DateRule.plusMonth]]. None unless every step starts on the 1st. */
-  private def plusMonths(day: Int, count: Int): Found =
-    val stepped = (1 to count).foldLeft(Option(day)) { (current, _) =>
-      current.flatMap(DateRule.plusMonth)
-    }
-    stepped match
-      case Some(next) => Found.Day(next)
-      case None => Found.Bad("a month interval needs the first of the month", unsupported = false)
+  private def signed(count: Int, unitMicros: Long, subtract: Boolean): Long =
+    if subtract then -count.toLong * unitMicros else count.toLong * unitMicros
+
+  private def unitMicros(kind: String): Long =
+    kind.toLowerCase(Locale.ENGLISH) match
+      case "hour" | "hours" => 3600L * MicrosPerSecond
+      case "minute" | "minutes" => 60L * MicrosPerSecond
+      case _ => MicrosPerSecond
+
+  /**
+   * Shift a day count by signed months, clamping the day to the target month's last day, as DuckDB
+   * does: `2024-01-31 + interval 1 month` is `2024-02-29`, and `2024-03-31 - interval 1 month` is
+   * `2024-02-29`.
+   */
+  private def shiftMonths(day: Int, months: Int): Found =
+    val total = DateRule.yearOfDay(day) * 12 + (DateRule.monthOfDay(day) - 1) + months
+    val year = Math.floorDiv(total, 12)
+    val month = Math.floorMod(total, 12) + 1
+    val first = DateRule.dayOf(year, month, 1)
+    first match
+      case None => Found.Bad("that interval is not supported", unsupported = true)
+      case Some(firstDay) =>
+        val lastDayOfMonth = DateRule.dayOfMonth(DateRule.lastDayOf(firstDay))
+        val clamped = Math.min(DateRule.dayOfMonth(day), lastDayOfMonth)
+        DateRule.dayOf(year, month, clamped) match
+          case Some(next) => Found.Day(next)
+          case None => Found.Bad("that interval is not supported", unsupported = true)
+
+  private def stepStamp(micros: Long, count: Int, kind: String, subtract: Boolean): Found =
+    kind.toLowerCase(Locale.ENGLISH) match
+      case "day" | "days" => Found.Stamp(micros + signed(count, MicrosPerDay, subtract))
+      case "hour" | "hours" | "minute" | "minutes" | "second" | "seconds" =>
+        Found.Stamp(micros + signed(count, unitMicros(kind), subtract))
+      case "month" | "months" =>
+        shiftStampMonths(micros, if subtract then -count else count)
+      case "year" | "years" =>
+        shiftStampMonths(micros, if subtract then -count * 12 else count * 12)
+      case _ => Found.Bad("that interval is not supported", unsupported = true)
+
+  /** Shift the day part of a timestamp by signed months, keeping its time of day. */
+  private def shiftStampMonths(micros: Long, months: Int): Found =
+    val day = DateRule.floorDay(micros)
+    shiftMonths(day, months) match
+      case found @ Found.Bad(_, _) => found
+      case Found.Day(next) =>
+        Found.Stamp(next.toLong * MicrosPerDay + (micros - day.toLong * MicrosPerDay))
+      case other => other
 
   private def countOf(parameter: String, kind: String): Option[Int] =
     val text = unquoted(parameter)

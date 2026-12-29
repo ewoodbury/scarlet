@@ -55,11 +55,17 @@ private[scarlet] object WideExpr:
       case ColumnExpr.Sqrt(input) =>
         mathUnary(at(batch, input), length, value => Math.sqrt(value))
       case ColumnExpr.Power(left, right) =>
-        mathBinary(at(batch, left), at(batch, right), length)
+        mathBinary(at(batch, left), at(batch, right), length, Math.pow)
       case ColumnExpr.Ln(input) =>
         mathUnary(at(batch, input), length, value => Math.log(value))
       case ColumnExpr.Log10(input) =>
         mathUnary(at(batch, input), length, value => Math.log10(value))
+      case ColumnExpr.Log2(input) =>
+        mathUnary(at(batch, input), length, value => Math.log(value) / Math.log(2.0))
+      case ColumnExpr.Cbrt(input) =>
+        mathUnary(at(batch, input), length, value => Math.cbrt(value))
+      case ColumnExpr.LogBase(base, value) =>
+        mathBinary(at(batch, base), at(batch, value), length, (b, v) => Math.log(v) / Math.log(b))
       case ColumnExpr.Exp(input) =>
         mathUnary(at(batch, input), length, value => Math.exp(value))
       case ColumnExpr.Lit(value) =>
@@ -116,6 +122,8 @@ private[scarlet] object WideExpr:
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>
         WideText.reverse(at(batch, input), length)
+      case ColumnExpr.Md5(input) =>
+        WideText.md5(at(batch, input), length)
       case ColumnExpr.Lpad(input, width, pad) =>
         WideText.lpad(at(batch, input), at(batch, width), at(batch, pad), length)
       case ColumnExpr.Rpad(input, width, pad) =>
@@ -152,6 +160,10 @@ private[scarlet] object WideExpr:
         WideDate.makeDate(at(batch, year), at(batch, month), at(batch, day), length)
       case ColumnExpr.LastDay(input) =>
         WideDate.lastDay(at(batch, input), length)
+      case ColumnExpr.MicrosOf(input) =>
+        WideDate.epochMicros(at(batch, input), length)
+      case ColumnExpr.ToTimestamp(input) =>
+        WideDate.epochTimestamp(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>
@@ -394,7 +406,12 @@ private[scarlet] object WideExpr:
     Float64Column.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def mathBinary(left: Column, right: Column, length: Int): Column =
+  private def mathBinary(
+      left: Column,
+      right: Column,
+      length: Int,
+      fn: (Double, Double) => Double,
+  ): Column =
     val out = new Array[Double](length)
     val present = new Array[Boolean](length)
     val leftLive = presence(left, length)
@@ -403,15 +420,12 @@ private[scarlet] object WideExpr:
     while row < length do
       if leftLive(row) && rightLive(row) then
         present(row) = true
-        out(row) = Math.pow(castDouble(left, row), castDouble(right, row))
+        out(row) = fn(castDouble(left, row), castDouble(right, row))
       row += 1
     Float64Column.of(out, Validity.packed(present), length)
 
   private def divFloat(left: Float, right: Float): Float =
-    if (right == 0.0f) then refuseZero() else left / right
-
-  private def refuseZero(): Nothing =
-    throw new IllegalArgumentException("divide by zero")
+    if (right == 0.0f) then throw new IllegalArgumentException("divide by zero") else left / right
 
   // The constant binary fill walks the rows by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -981,23 +995,17 @@ private[scarlet] object WideExpr:
             .setScale(0, java.math.RoundingMode.HALF_UP)
         catch case _: NumberFormatException | _: ArithmeticException => notNumber(text)
 
-  private def doubleOf(text: String): Double =
-    try floatTextOf(text)
+  private inline def parseOf[A](text: String)(inline parse: String => A): A =
+    try parse(bodyOf(text))
     catch case _: NumberFormatException => notNumber(text)
 
-  private def floatOf(text: String): Float =
-    try floatTextOf(text).toFloat
-    catch case _: NumberFormatException => notNumber(text)
+  private def doubleOf(text: String): Double = parseOf(text)(java.lang.Double.parseDouble)
 
-  private def floatTextOf(text: String): Double =
+  private def floatOf(text: String): Float = parseOf(text)(java.lang.Float.parseFloat)
+
+  private def bodyOf(text: String): String =
     val body = trimmed(text)
-    if body.isEmpty then notNumber(text)
-    else
-      body.toLowerCase(java.util.Locale.ROOT) match
-        case "inf" | "+inf" | "infinity" | "+infinity" => Double.PositiveInfinity
-        case "-inf" | "-infinity" => Double.NegativeInfinity
-        case "nan" => Double.NaN
-        case _ => java.lang.Double.parseDouble(WideNumberText.dropUnderscores(body))
+    if body.isEmpty then notNumber(text) else body
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def trimmed(text: String): String =

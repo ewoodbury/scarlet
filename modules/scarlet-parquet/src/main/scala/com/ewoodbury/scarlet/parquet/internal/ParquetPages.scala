@@ -21,12 +21,12 @@ private[parquet] enum Dictionary:
   case Floats(values: Array[Float])
   case Bools(values: Array[Boolean])
   case Texts(values: Array[Array[Byte]])
-  case Strings(values: Array[String])
+  case Strings(entries: TextEntries)
   case Uuids(msbs: Array[Long], lssbs: Array[Long])
 
   /** The hashes of a string dictionary, shared by every chunk that reads it. */
   lazy val textHashes: DictHashes = this match
-    case Strings(values) => new DictHashes(values)
+    case Strings(entries) => new DictHashes(entries.all)
     case other => throw new IllegalArgumentException(s"$other holds no strings")
 
   def size: Int = this match
@@ -35,7 +35,7 @@ private[parquet] enum Dictionary:
     case Floats(values) => values.length
     case Bools(values) => values.length
     case Texts(values) => values.length
-    case Strings(values) => values.length
+    case Strings(entries) => entries.size
     case Uuids(msbs, _) => msbs.length
 end Dictionary
 

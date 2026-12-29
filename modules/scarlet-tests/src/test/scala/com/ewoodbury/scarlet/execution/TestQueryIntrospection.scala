@@ -137,7 +137,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |physical:
         |WideFilter1(Scan)""".stripMargin
     Sql.explain("select id, sum(amount) from sales group by id", tables) should
-      include("WideProject(WideGroup(Scan))")
+      include("WideProject(WideGroupList(Scan))")
     // A scalar describes the rows its aggregate reads; the fold is an action on them.
     Sql.explain("select count(*) from sales", tables) shouldBe
       """plan:

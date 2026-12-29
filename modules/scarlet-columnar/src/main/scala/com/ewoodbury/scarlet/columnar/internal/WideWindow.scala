@@ -11,14 +11,17 @@ import com.ewoodbury.scarlet.core.internal.*
  * keys compare as their stored days or microseconds. Binary keys compare as unsigned bytes,
  * shorter prefix first; uuid keys compare both halves as unsigned longs. `row_number` is the
  * 1-based offset in that partition. `rank` shares a number when the window keys compare equal and
- * then skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the
- * whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current
- * row, with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
- * preceding or following. A RANGE literal offset is a value distance on a single numeric ORDER BY
- * key, peers included. A sum or average is null when no value was present. `lag` and `lead` use a
- * literal offset in the partition order. `first_value` and `last_value` use the frame, and are
- * null when the frame is empty. `IGNORE NULLS` skips null source rows on lag, lead, first_value,
- * and last_value. This does not spill.
+ * then skips. `dense_rank` shares a number and does not skip. `percent_rank` is `(rank - 1)` over
+ * the partition size less one (0 for a single-row partition). `cume_dist` is the rows up to and
+ * including the peer group over the partition size. Both are Float64, never null, and need no
+ * ORDER BY. `sum`, `count`, and `avg` use the whole partition when there is no ORDER BY, otherwise
+ * RANGE unbounded preceding to the current row, with peers included. An explicit ROWS frame can
+ * use unbounded, current row, or a literal N preceding or following. A RANGE literal offset is a
+ * value distance on a single numeric ORDER BY key, peers included. A sum or average is null when
+ * no value was present. `lag` and `lead` use a literal offset in the partition order.
+ * `first_value` and `last_value` use the frame, and are null when the frame is empty.
+ * `IGNORE NULLS` skips null source rows on lag, lead, first_value, and last_value. This does not
+ * spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindow:
@@ -37,7 +40,15 @@ private[scarlet] object WideWindow:
     val ranks = numbering(sorted, partitions, keys, calls)
     val aggregates = measures(sorted, partitions, keys, calls, frame)
     val shifted = values(sorted, partitions, keys, calls, frame)
-    append(sorted, calls, ranks, aggregates, shifted)
+    val ratios = WideWindowRatios.ratiosOf(
+      sorted,
+      partitions,
+      keys,
+      calls,
+      compareOrdinals,
+      compareKeys,
+    )
+    append(sorted, calls, ranks, aggregates, shifted, ratios)
 
   private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
     val indexed = batches.toIndexedSeq
@@ -446,9 +457,38 @@ private[scarlet] object WideWindow:
       case WindowFn.Lead(column, offset, default, ignoreNulls) =>
         Some(offsetColumn(batch, partitions, column, offset, lag = false, default, ignoreNulls))
       case WindowFn.FirstValue(column, ignoreNulls) =>
-        Some(frameColumn(batch, partitions, keys, frame, column, first = true, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => edgeIn(source, lo, hi, true, ignoreNulls),
+          ),
+        )
       case WindowFn.LastValue(column, ignoreNulls) =>
-        Some(frameColumn(batch, partitions, keys, frame, column, first = false, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => edgeIn(source, lo, hi, false, ignoreNulls),
+          ),
+        )
+      case WindowFn.NthValue(column, nth, ignoreNulls) =>
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
+          ),
+        )
       case _ => None
 
   private def offsetColumn(
@@ -501,14 +541,13 @@ private[scarlet] object WideWindow:
         from = if lag then from - 1 else from + 1
       found
 
-  private def frameColumn(
+  private def framePick(
       batch: ColumnBatch,
       partitions: Vector[Int],
       keys: Vector[SortKey],
       frame: WindowFrame,
       column: Int,
-      first: Boolean,
-      ignoreNulls: Boolean,
+      pick: (Column, Int, Int) => Int,
   ): Column =
     val source = WideGroup.columnAt(batch, column)
     val length = batch.length
@@ -521,11 +560,11 @@ private[scarlet] object WideWindow:
       while partEnd < length && compareOrdinals(batch, partitions, partEnd, partStart) == 0 do
         partEnd += 1
       if WindowFrame.isWholePartition(frame) then
-        val pick = edgeIn(source, partStart, partEnd, first, ignoreNulls)
-        if pick >= 0 then
+        val chosen = pick(source, partStart, partEnd)
+        if chosen >= 0 then
           var at = partStart
           while at < partEnd do
-            picked(at) = pick
+            picked(at) = chosen
             at += 1
       else if frame.units match
           case WindowUnits.Rows => true
@@ -534,8 +573,8 @@ private[scarlet] object WideWindow:
         var at = partStart
         while at < partEnd do
           val (lo, hi) = rowRange(at, frame.start, frame.end, partStart, partEnd)
-          val pick = edgeIn(source, lo, hi, first, ignoreNulls)
-          if pick >= 0 then picked(at) = pick
+          val chosen = pick(source, lo, hi)
+          if chosen >= 0 then picked(at) = chosen
           at += 1
       else
         var group = partStart
@@ -547,15 +586,31 @@ private[scarlet] object WideWindow:
             while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
               groupEnd += 1
           val (lo, hi) = rangeSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
-          val pick = edgeIn(source, lo, hi, first, ignoreNulls)
-          if pick >= 0 then
+          val chosen = pick(source, lo, hi)
+          if chosen >= 0 then
             var at = groupStart
             while at < groupEnd do
-              picked(at) = pick
+              picked(at) = chosen
               at += 1
           group = groupEnd
       row = partEnd
     copyPicked(source, picked, None)
+
+  private def nthIn(source: Column, lo: Int, hi: Int, nth: Int, ignoreNulls: Boolean): Int =
+    if lo >= hi then -1
+    else if !ignoreNulls then
+      val at = lo.toLong + nth.toLong - 1L
+      if at < hi.toLong then at.toInt else -1
+    else
+      var at = lo
+      var seen = 0
+      var found = -1
+      while found < 0 && at < hi do
+        if source.isValid(at) then
+          seen += 1
+          if seen == nth then found = at
+        at += 1
+      found
 
   private def edgeIn(source: Column, lo: Int, hi: Int, first: Boolean, ignoreNulls: Boolean): Int =
     if lo >= hi then -1
@@ -837,9 +892,10 @@ private[scarlet] object WideWindow:
 
   private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
     call.fn match
-      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Ntile(_) |
-          WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) |
-          WindowFn.LastValue(_, _) =>
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
+          WindowFn.CumeDist | WindowFn.Ntile(_) | WindowFn.Lag(_, _, _, _) |
+          WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) | WindowFn.LastValue(_, _) |
+          WindowFn.NthValue(_, _, _) =>
         EmptyWriter
       case WindowFn.CountStar =>
         CountWriter(batch.length, None)
@@ -895,13 +951,16 @@ private[scarlet] object WideWindow:
       ranks: Vector[Array[Long]],
       aggregates: Vector[Option[Column]],
       shifted: Vector[Option[Column]],
+      ratios: Vector[Option[Column]],
   ): ColumnBatch =
     val added = shifted
       .lazyZip(aggregates)
       .lazyZip(ranks)
-      .map { (shift, aggregate, rank) =>
+      .lazyZip(ratios)
+      .map { (shift, aggregate, rank, ratio) =>
         shift
           .orElse(aggregate)
+          .orElse(ratio)
           .getOrElse(Int64Column.of(rank, Validity.allValid(batch.length), batch.length))
       }
       .take(calls.size)
