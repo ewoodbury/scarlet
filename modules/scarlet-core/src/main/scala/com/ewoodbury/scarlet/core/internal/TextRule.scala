@@ -61,21 +61,19 @@ private[scarlet] object TextRule:
   def concatWs(sep: String, parts: Seq[String]): String = parts.mkString(sep)
 
   def left(text: String, units: Int): String =
-    if units >= 0 then slice(text, 1, units)
-    else
-      val keep = text.length.toLong + units.toLong
-      if keep <= 0L then "" else slice(text, 1, keep.toInt)
+    val count = text.codePointCount(0, text.length)
+    val keep = if units >= 0 then math.min(count.toLong, units.toLong) else count.toLong + units.toLong
+    if keep <= 0L then "" else text.substring(0, text.offsetByCodePoints(0, keep.toInt))
 
   def right(text: String, units: Int): String =
-    val count = text.length
+    val count = text.codePointCount(0, text.length)
     if units >= 0 then
       if units >= count then text
       else if units == 0 then ""
-      else slice(text, count - units + 1, units)
+      else text.substring(text.offsetByCodePoints(0, count - units))
     else
       val drop = -units.toLong
-      if drop >= count then ""
-      else slice(text, (drop + 1L).toInt, (count - drop).toInt)
+      if drop >= count.toLong then "" else text.substring(text.offsetByCodePoints(0, drop.toInt))
 
   def startsWith(text: String, prefix: String): Boolean = text.startsWith(prefix)
 

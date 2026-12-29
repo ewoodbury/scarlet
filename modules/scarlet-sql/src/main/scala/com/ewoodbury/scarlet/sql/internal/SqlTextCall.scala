@@ -22,7 +22,7 @@ import com.ewoodbury.scarlet.core.internal.{
  * count. Accepted kinds follow DuckDB, so they differ on purpose: `LEFT`, `RIGHT`, `REPEAT`, and
  * `SPLIT_PART` take an int or a bigint count, while `LPAD`, `RPAD`, and `CHR` take an int only.
  *
- * Semantics live in the kernels: `LEFT`/`RIGHT` count UTF-16 units and a negative count drops from
+ * Semantics live in the kernels: `LEFT`/`RIGHT` count Unicode code points and a negative count drops from
  * the other end; `REPEAT` of a non-positive count is empty; `CONTAINS`, `STARTS_WITH` (`PREFIX`),
  * and `ENDS_WITH` (`SUFFIX`) are case-sensitive with literal wildcards; `LPAD`/`RPAD` width is
  * code points; `REPLACE` is non-overlapping left to right; `TRANSLATE` maps code points; `ASCII`
@@ -228,6 +228,7 @@ private[sql] object SqlTextCall:
           if arguments.length != call.args.length then SqlConvert.unsupported(function)
           else if arguments.exists(SqlString.isNull) then nullOf(call.result, frame)
           else
+            refuseTextCount(function, call, arguments)
             val (bound, ordinals) =
               arguments.zip(call.args).foldLeft((frame, Vector.empty[Int])) {
                 case ((acc, placed), (expr, arg)) =>
@@ -248,6 +249,17 @@ private[sql] object SqlTextCall:
                 throw ScarletFailure.unsupported(s"$label${arg.noun} of $kind is not supported")
               case None => bound.bind(call.build(ordinals))
         case _ => SqlConvert.unsupported(function)
+
+  /**
+   * A text literal in a count position (as in `left(s, '2')`) is refused by function name, rather
+   * than as a bare string: DuckDB coerces it, and Scarlet does not.
+   */
+  private def refuseTextCount(function: Function, call: Call, arguments: List[Expression]): Unit =
+    val label = if call.rawName then function.getName else call.names.headOption.getOrElse(function.getName)
+    call.args.zip(arguments).foreach { case (arg, expr) =>
+      if !arg.text && SqlConvert.unwrap(expr).isInstanceOf[StringValue] then
+        throw ScarletFailure.unsupported(s"$label${arg.noun} of Utf8 is not supported")
+    }
 
   /** `GREATEST` and `LEAST` of two or more arguments, ignoring a null argument. */
   private def extremeOf(
