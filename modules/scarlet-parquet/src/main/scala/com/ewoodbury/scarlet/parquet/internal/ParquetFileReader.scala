@@ -104,7 +104,7 @@ private[parquet] final class ParquetFileReader(
    * UTF-8 bounds a predicate may use. Deprecated bounds are included only when this leaf's column
    * order is the type order, and a truncated side is omitted.
    */
-  def textBounds(groupIndex: Int): Vector[ParquetPredicateEval.TextBound] =
+  def textBounds(groupIndex: Int): Vector[ParquetPageEval.TextBound] =
     chunkArrays(groupIndex)
       .zip(leafArray)
       .zipWithIndex
@@ -113,13 +113,13 @@ private[parquet] final class ParquetFileReader(
           if leaf.kind == ColumnKind.Utf8 then
             chunk.statistics match
               case Some(stats) =>
-                ParquetPredicateEval.usableText(
+                ParquetPageEval.usableText(
                   stats,
                   meta.columnOrders.lift(index).contains(true),
                 )
               case None => (None, None)
           else (None, None)
-        ParquetPredicateEval.TextBound(leaf.name, min, max)
+        ParquetPageEval.TextBound(leaf.name, min, max)
       }
       .toVector
 
@@ -128,7 +128,7 @@ private[parquet] final class ParquetFileReader(
    * page. The mask is one bit per data page, shared by every column.
    */
   def pageMask(groupIndex: Int, predicate: TablePredicate): Option[Vector[Boolean]] =
-    alignedPages(groupIndex).flatMap(pages => ParquetPredicateEval.pageKeep(predicate, pages))
+    alignedPages(groupIndex).flatMap(pages => ParquetPageEval.pageKeep(predicate, pages))
 
   /**
    * Reads one row group, skipping data pages the mask marks false. A group whose indexes do not
@@ -167,9 +167,9 @@ private[parquet] final class ParquetFileReader(
     ParquetMeta.statLong(leaf.physical, bytes)
 
   private var cachedPagesGroup: Int = -1
-  private var cachedPages = Option.empty[ParquetPredicateEval.IndexedPages]
+  private var cachedPages = Option.empty[ParquetPageEval.IndexedPages]
 
-  private def alignedPages(groupIndex: Int): Option[ParquetPredicateEval.IndexedPages] =
+  private def alignedPages(groupIndex: Int): Option[ParquetPageEval.IndexedPages] =
     if groupIndex == cachedPagesGroup then cachedPages
     else
       val loaded = loadAligned(groupIndex)
@@ -177,7 +177,7 @@ private[parquet] final class ParquetFileReader(
       cachedPages = loaded
       loaded
 
-  private def loadAligned(groupIndex: Int): Option[ParquetPredicateEval.IndexedPages] =
+  private def loadAligned(groupIndex: Int): Option[ParquetPageEval.IndexedPages] =
     val chunks = chunkArrays(groupIndex)
     if chunks.exists(_.pageIndex.isEmpty) then None
     else
@@ -201,7 +201,7 @@ private[parquet] final class ParquetFileReader(
         if stats.exists(_.length != reference.length) then None
         else
           Some(
-            ParquetPredicateEval.IndexedPages(
+            ParquetPageEval.IndexedPages(
               leafArray.toVector,
               meta.columnOrders,
               locations,
