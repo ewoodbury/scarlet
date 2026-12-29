@@ -22,10 +22,11 @@ private[execution] final class SpillReservation(memory: MemoryAccount) extends A
 
   /**
    * [[fits]], but an owner with less than is worth a file goes on past the spill budget. It writes
-   * that little too when the query or the pool has no room for it.
+   * that little too when the query or the pool has no room for it. Every worker may have such an
+   * owner, so under a small limit it is less: together they leave room for what cannot be written.
    */
   def fitsOrLittle(bytes: Long): Boolean =
-    fits(bytes) || bytes <= memory.leastSpill && {
+    fits(bytes) || bytes <= math.min(memory.leastSpill, memory.limit / 64L) && {
       try
         set(bytes)
         true
