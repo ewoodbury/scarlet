@@ -83,7 +83,10 @@ private[scarlet] object TextRule:
 
   def contains(text: String, needle: String): Boolean = text.contains(needle)
 
-  def position(text: String, needle: String): Int = text.indexOf(needle) + 1
+  /** The 1-based character (code point) start of the needle, or 0 when it is absent. */
+  def position(text: String, needle: String): Int =
+    val at = text.indexOf(needle)
+    if at < 0 then 0 else text.codePointCount(0, at) + 1
 
   def replace(text: String, from: String, to: String): String =
     if from.isEmpty then text else text.replace(from, to)
