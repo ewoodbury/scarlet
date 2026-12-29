@@ -22,6 +22,28 @@ queries (`Q00`–`Q42`) unless `part` or `query` narrows that set. A query has
 to appear once. `Q15` is both a TPC-H query and a ClickBench query, so a
 targeted rerun names the suite.
 
+## Parts
+
+`part` selects the data set. The default is `all`: TPC-H at SF1 plus
+ClickBench. `tpch` is TPC-H at SF1 alone, and `click` is ClickBench alone.
+`tpch-sf10` is TPC-H at SF10 alone, off by default: `all`, `tpch`, `click`,
+and CI runs never select it. Select it with `PROFILE_PART=tpch-sf10`, with
+`bench-submit <base> <head> tpch-sf10 [query] [mode]`, or with a manual
+workflow run. Named queries narrow it the same way as the other parts:
+`PROFILE_QUERY=Q1,Q3` or `bench-submit <base> <head> tpch-sf10 Q1,Q3 target`.
+A `target` run needs a query list.
+
+SF10 data must already be present, as uncompressed Parquet under
+`$PROFILE_DIR/tpch-sf-10.0/` (the read-only data mount). `run.sh` checks for
+each of the eight tables before building and fails, naming the missing path,
+when one is absent. It never falls back to the SF1 data and never generates
+SF10 data.
+
+At SF10, Q1's decimal sums pass 18 digits, so Scarlet refuses it. The
+scorer reports that one refusal as `refused`, with the reason, and leaves it
+out of the timing aggregates; it does not fail the run. Any other failure,
+including an unexpected Q1 failure or a wrong Q1 result, still fails.
+
 ## How a query is called
 
 Both head passes have to be more than 5% beyond both base passes. That alone
@@ -111,7 +133,7 @@ frees up.
 From the dev pod:
 
 ```sh
-bench-submit <base-sha> <head-sha> [all|tpch|click] [query] [full|check|target]
+bench-submit <base-sha> <head-sha> [all|tpch|click|tpch-sf10] [query] [full|check|target]
 bench-submit status
 bench-submit logs <job> all
 ```

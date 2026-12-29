@@ -39,7 +39,7 @@ private[scarlet] object WideTryCast:
 
   /** The nine convertible targets, with the column type matched once per batch. */
   private def fill(column: Column, to: ColumnKind, length: Int): Column =
-    val live = presence(column, length)
+    val live = WideTryCastSources.presence(column, length)
     column match
       case texts: DictUtf8Column => dictFill(texts, to, length, live)
       case values: Int32Column => int32Fill(values, to, length, live)
@@ -97,7 +97,7 @@ private[scarlet] object WideTryCast:
         var entry = 0
         while (entry < texts.dictionary.length) {
           try
-            values(entry) = intOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.intOf(texts.dictionary(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -118,7 +118,7 @@ private[scarlet] object WideTryCast:
         var entry = 0
         while (entry < texts.dictionary.length) {
           try
-            values(entry) = longOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.longOf(texts.dictionary(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -139,7 +139,7 @@ private[scarlet] object WideTryCast:
         var entry = 0
         while (entry < texts.dictionary.length) {
           try
-            values(entry) = floatOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.floatOf(texts.dictionary(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -160,7 +160,7 @@ private[scarlet] object WideTryCast:
         var entry = 0
         while (entry < texts.dictionary.length) {
           try
-            values(entry) = doubleOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.doubleOf(texts.dictionary(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -180,11 +180,11 @@ private[scarlet] object WideTryCast:
         val ok = new Array[Boolean](texts.dictionary.length)
         var entry = 0
         while (entry < texts.dictionary.length) {
-          val body = trimmed(texts.dictionary(entry))
+          val body = WideTryCastSources.trimmed(texts.dictionary(entry))
           WideNumberText.decimalOf(body) match
             case Some(value) =>
               try
-                values(entry) = scaled(value, precision, scale)
+                values(entry) = WideTryCastSources.scaled(value, precision, scale)
                 ok(entry) = true
               catch case _: IllegalArgumentException | _: ArithmeticException => ()
             case None => ()
@@ -244,7 +244,7 @@ private[scarlet] object WideTryCast:
             case None =>
               DateRule.parseDay(text) match
                 case Some(days) =>
-                  values(entry) = days.toLong * MicrosPerDay
+                  values(entry) = days.toLong * WideTryCastSources.MicrosPerDay
                   ok(entry) = true
                 case None => ()
           entry += 1
@@ -342,8 +342,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && decimalFromInt32(values, row, precision, scale, out)) then
-            present(row) = true
+          if (live(row) && WideTryCastSources.decimalFromInt32(values, row, precision, scale, out))
+          then present(row) = true
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
@@ -370,7 +370,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && intFromInt64(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.intFromInt64(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int32Column.of(out, Validity.packed(present), length)
@@ -412,8 +413,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && decimalFromInt64(values, row, precision, scale, out)) then
-            present(row) = true
+          if (live(row) && WideTryCastSources.decimalFromInt64(values, row, precision, scale, out))
+          then present(row) = true
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
@@ -440,7 +441,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && intFromFloat32(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.intFromFloat32(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int32Column.of(out, Validity.packed(present), length)
@@ -449,7 +451,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && longFromFloat32(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.longFromFloat32(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int64Column.of(out, Validity.packed(present), length)
@@ -480,8 +483,16 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && decimalFromFloat32(values, row, precision, scale, out)) then
-            present(row) = true
+          if (
+              live(row) && WideTryCastSources.decimalFromFloat32(
+                values,
+                row,
+                precision,
+                scale,
+                out,
+              )
+            )
+          then present(row) = true
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
@@ -500,7 +511,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && intFromFloat64(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.intFromFloat64(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int32Column.of(out, Validity.packed(present), length)
@@ -509,7 +521,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && longFromFloat64(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.longFromFloat64(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int64Column.of(out, Validity.packed(present), length)
@@ -540,8 +553,16 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && decimalFromFloat64(values, row, precision, scale, out)) then
-            present(row) = true
+          if (
+              live(row) && WideTryCastSources.decimalFromFloat64(
+                values,
+                row,
+                precision,
+                scale,
+                out,
+              )
+            )
+          then present(row) = true
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
@@ -560,7 +581,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && intFromDecimal(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.intFromDecimal(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int32Column.of(out, Validity.packed(present), length)
@@ -569,7 +591,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && longFromDecimal(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.longFromDecimal(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Int64Column.of(out, Validity.packed(present), length)
@@ -578,7 +601,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && floatFromDecimal(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.floatFromDecimal(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Float32Column.of(out, Validity.packed(present), length)
@@ -587,7 +611,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && doubleFromDecimal(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.doubleFromDecimal(values, row, out)) then
+            present(row) = true
           row += 1
         }
         Float64Column.of(out, Validity.packed(present), length)
@@ -596,8 +621,16 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && decimalFromDecimal(values, row, precision, scale, out)) then
-            present(row) = true
+          if (
+              live(row) && WideTryCastSources.decimalFromDecimal(
+                values,
+                row,
+                precision,
+                scale,
+                out,
+              )
+            )
+          then present(row) = true
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
@@ -676,7 +709,8 @@ private[scarlet] object WideTryCast:
         val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
-          if (live(row) && timestampFromDate(values, row, out)) then present(row) = true
+          if (live(row) && WideTryCastSources.timestampFromDate(values, row, out)) then
+            present(row) = true
           row += 1
         }
         TimestampColumn.of(out, Validity.packed(present), length)
@@ -727,7 +761,7 @@ private[scarlet] object WideTryCast:
         val texts = new Array[String](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then textFromTimestamp(values, row, texts)
+          if (live(row)) then WideTryCastSources.textFromTimestamp(values, row, texts)
           row += 1
         }
         DictUtf8Column.fromIterable(texts)
@@ -764,246 +798,3 @@ private[scarlet] object WideTryCast:
         }
         DictUtf8Column.fromIterable(texts)
       case _ => nullsOf(to, length)
-
-  // -- Typed per-row conversions: write the result and return whether the row is present. ------
-
-  private def intFromInt64(values: Int64Column, row: Int, out: Array[Int]): Boolean =
-    if (values.values(row) >= Int.MinValue && values.values(row) <= Int.MaxValue) then
-      out(row) = values.values(row).toInt
-      true
-    else false
-
-  private def intFromFloat32(values: Float32Column, row: Int, out: Array[Int]): Boolean =
-    try
-      out(row) = roundedInt(values.values(row).toDouble)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def intFromFloat64(values: Float64Column, row: Int, out: Array[Int]): Boolean =
-    try
-      out(row) = roundedInt(values.values(row))
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def intFromDecimal(values: DecimalColumn, row: Int, out: Array[Int]): Boolean =
-    try
-      out(row) = roundedInt(
-        new java.math.BigDecimal(
-          java.math.BigInteger.valueOf(values.values(row)),
-          values.scale,
-        ),
-      )
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def longFromFloat32(values: Float32Column, row: Int, out: Array[Long]): Boolean =
-    try
-      out(row) = roundedLong(values.values(row).toDouble)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def longFromFloat64(values: Float64Column, row: Int, out: Array[Long]): Boolean =
-    try
-      out(row) = roundedLong(values.values(row))
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def longFromDecimal(values: DecimalColumn, row: Int, out: Array[Long]): Boolean =
-    try
-      out(row) = roundedLong(
-        new java.math.BigDecimal(
-          java.math.BigInteger.valueOf(values.values(row)),
-          values.scale,
-        ),
-      )
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def decimalFromInt32(
-      values: Int32Column,
-      row: Int,
-      precision: Int,
-      scale: Int,
-      out: Array[Long],
-  ): Boolean =
-    try
-      out(row) = DecimalRules.fromLong(values.values(row).toLong, precision, scale)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def decimalFromInt64(
-      values: Int64Column,
-      row: Int,
-      precision: Int,
-      scale: Int,
-      out: Array[Long],
-  ): Boolean =
-    try
-      out(row) = DecimalRules.fromLong(values.values(row), precision, scale)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def decimalFromFloat32(
-      values: Float32Column,
-      row: Int,
-      precision: Int,
-      scale: Int,
-      out: Array[Long],
-  ): Boolean =
-    try
-      out(row) = scaledDouble(values.values(row).toDouble, precision, scale)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def decimalFromFloat64(
-      values: Float64Column,
-      row: Int,
-      precision: Int,
-      scale: Int,
-      out: Array[Long],
-  ): Boolean =
-    try
-      out(row) = scaledDouble(values.values(row), precision, scale)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def decimalFromDecimal(
-      values: DecimalColumn,
-      row: Int,
-      precision: Int,
-      scale: Int,
-      out: Array[Long],
-  ): Boolean =
-    try
-      out(row) = scaled(
-        new java.math.BigDecimal(
-          java.math.BigInteger.valueOf(values.values(row)),
-          values.scale,
-        ),
-        precision,
-        scale,
-      )
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def floatFromDecimal(values: DecimalColumn, row: Int, out: Array[Float]): Boolean =
-    try
-      out(row) = DecimalRules.toDouble(values.values(row), values.scale).toFloat
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def doubleFromDecimal(values: DecimalColumn, row: Int, out: Array[Double]): Boolean =
-    try
-      out(row) = DecimalRules.toDouble(values.values(row), values.scale)
-      true
-    catch case _: IllegalArgumentException | _: ArithmeticException => false
-
-  private def timestampFromDate(values: DateColumn, row: Int, out: Array[Long]): Boolean =
-    val days = values.values(row).toLong
-    if (days >= MinSafeDays && days <= MaxSafeDays) then
-      out(row) = days * MicrosPerDay
-      true
-    else false
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def textFromTimestamp(values: TimestampColumn, row: Int, out: Array[String]): Unit =
-    DateRule.microsText(values.values(row)) match
-      case None => ()
-      case Some(text) =>
-        val spaced = text.replace("T", " ")
-        val dot = spaced.indexOf('.')
-        if dot < 0 then out(row) = spaced
-        else
-          var end = spaced.length
-          while end > dot + 1 && spaced.charAt(end - 1) == '0' do end -= 1
-          if end == dot then out(row) = spaced.substring(0, dot)
-          else out(row) = spaced.substring(0, end)
-
-  private def roundedInt(value: Double): Int =
-    new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
-
-  private def roundedInt(value: java.math.BigDecimal): Int =
-    value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
-
-  private def roundedLong(value: Double): Long =
-    new java.math.BigDecimal(value)
-      .setScale(0, java.math.RoundingMode.HALF_UP)
-      .longValueExact()
-
-  private def roundedLong(value: java.math.BigDecimal): Long =
-    value.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
-
-  private def scaledDouble(value: Double, precision: Int, scale: Int): Long =
-    if (java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value)) then
-      throw new IllegalArgumentException(s"$value does not fit in a DECIMAL($precision, $scale)")
-    else scaled(new java.math.BigDecimal(value), precision, scale)
-
-  private def scaled(exact: java.math.BigDecimal, precision: Int, scale: Int): Long =
-    val unscaled =
-      exact.setScale(scale, java.math.RoundingMode.HALF_UP).unscaledValue.longValueExact()
-    if (DecimalRules.fits(unscaled, precision)) then unscaled
-    else
-      throw new IllegalArgumentException(s"$exact does not fit in a DECIMAL($precision, $scale)")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def presence(column: Column, length: Int): Array[Boolean] =
-    val bits = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      bits(row) = column.isValid(row)
-      row += 1
-    }
-    bits
-
-  private def floatOf(text: String): Float =
-    try floatTextOf(text).toFloat
-    catch
-      case _: NumberFormatException => throw new IllegalArgumentException(s"$text is not a number")
-
-  private def doubleOf(text: String): Double =
-    try floatTextOf(text)
-    catch
-      case _: NumberFormatException => throw new IllegalArgumentException(s"$text is not a number")
-
-  private def floatTextOf(text: String): Double =
-    val body = trimmed(text)
-    if body.isEmpty then throw new IllegalArgumentException(s"$text is not a number")
-    else
-      body.toLowerCase(java.util.Locale.ROOT) match
-        case "inf" | "+inf" | "infinity" | "+infinity" => Double.PositiveInfinity
-        case "-inf" | "-infinity" => Double.NegativeInfinity
-        case "nan" => Double.NaN
-        case _ => java.lang.Double.parseDouble(WideNumberText.dropUnderscores(body))
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def trimmed(text: String): String =
-    var start = 0
-    var end = text.length
-    while start < end && Character.isWhitespace(text.charAt(start)) do start += 1
-    while end > start && Character.isWhitespace(text.charAt(end - 1)) do end -= 1
-    if start == 0 && end == text.length then text else text.substring(start, end)
-
-  private def intOf(text: String): Int =
-    try whole(text).intValueExact()
-    catch
-      case _: ArithmeticException =>
-        throw new IllegalArgumentException(s"$text does not fit in an INT32")
-
-  private def longOf(text: String): Long =
-    try whole(text).longValueExact()
-    catch
-      case _: ArithmeticException =>
-        throw new IllegalArgumentException(s"$text does not fit in an INT64")
-
-  private def whole(text: String): java.math.BigDecimal =
-    val body = trimmed(text)
-    if body.isEmpty then throw new IllegalArgumentException(s"$text is not a number")
-    WideNumberText
-      .wholeOf(body)
-      .getOrElse(throw new IllegalArgumentException(s"$text is not a number"))
-
-  private val MicrosPerDay = 86_400_000_000L
-
-  // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
-  private val MinSafeDays = -106751990L
-  private val MaxSafeDays = 106751990L

@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 936: set operations under GROUP BY and correlated subqueries over nulls. A
  * UNION/EXCEPT in a derived table that is then grouped, GROUP BY results combined by UNION ALL,
  * and correlated EXISTS / scalar subqueries whose correlation key is null. Every query runs
- * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
- * oracle). Sale 4 has a null key and sale 5 a null group.
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
+ * Sale 4 has a null key and sale 5 a null group.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 final class TestSetOpGroupCorrelated936 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -90,22 +90,27 @@ final class TestSetOpGroupCorrelated936 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  // SELECT-list subquery forms are refused by name: EXISTS and correlated count(*) and IN over
-  // a subquery are bound only as WHERE predicates (see the two tests after these). Supporting
-  // them in a select list needs SqlExpr/SqlCorrelate/SqlIn/SqlFrom together, past this
-  // assignment's one-file limit, so the refusals are pinned instead of the DuckDB values.
+  // SELECT-list subquery forms are refused by name: EXISTS and IN over a subquery are bound
+  // only as WHERE predicates (see the two tests after these). The correlated count(*) below is
+  // supported since assignment 981, so it pins the DuckDB values instead of a refusal.
   "exists" should "be refused in a select list" in {
     refused(
       "select s.id, exists (select * from other o where o.k = s.k) as hit from sales s",
-      "that SQL syntax is not supported",
+      "EXISTS is not supported",
       tables,
     )
   }
 
-  "a scalar subquery" should "be refused in a select list for count" in {
-    refused(
-      "select s.id, (select count(*) from other o where o.k = s.k) as n from sales s",
-      "that function is not supported",
+  "a scalar subquery" should "count the matching rows per key, zero for a null or unmatched key" in {
+    val _ = agreePaths(
+      "select s.id, (select count(*) from other o where o.k = s.k) as n from sales s order by s.id",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1L)),
+        Vector(Cell.Int32(2), Cell.Int64(1L)),
+        Vector(Cell.Int32(3), Cell.Int64(1L)),
+        Vector(Cell.Int32(4), Cell.Int64(0L)),
+        Vector(Cell.Int32(5), Cell.Int64(0L)),
+      ),
       tables,
     )
   }
