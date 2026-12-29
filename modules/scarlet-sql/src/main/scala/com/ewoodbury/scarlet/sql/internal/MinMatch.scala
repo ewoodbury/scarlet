@@ -129,7 +129,7 @@ private[sql] object MinMatch:
   private def opened(plain: PlainSelect, frame: SqlConvert.Frame): Option[SqlFrom.Read] =
     val from = plain.getFromItem
     if from == null then None
-    else Some(SqlFrom.read(from, plain.getJoins, frame.tables, plain.getWhere))
+    else Some(SqlFrom.read(from, plain.getJoins, frame.tables, plain.getWhere, SqlReads.of(plain)))
 
   private def linked(
       where: Expression,

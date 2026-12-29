@@ -282,6 +282,10 @@ private[sql] object SqlPred:
   private def boolFunction(function: Function): Boolean =
     SqlTextCall.boolean(function)
 
+  /** `x is not null` and `x notnull` set different fields. */
+  private[sql] def notNull(isNull: IsNullExpression): Boolean =
+    isNull.isNot || isNull.isUseNotNull
+
   private[sql] def isNullOf(
       isNull: IsNullExpression,
       frame: SqlConvert.Frame,
@@ -290,7 +294,7 @@ private[sql] object SqlPred:
     if inner == null then SqlConvert.unsupported(isNull)
     val (placed, ordinal) = SqlExpr.side(inner, frame)
     val (flagged, flag) = placed.bind(ColumnExpr.IsNull(ordinal))
-    if isNull.isNot then flagged.bind(ColumnExpr.Not(flag)) else (flagged, flag)
+    if notNull(isNull) then flagged.bind(ColumnExpr.Not(flag)) else (flagged, flag)
 
   private def compareBool(
       op: CompareOp,
