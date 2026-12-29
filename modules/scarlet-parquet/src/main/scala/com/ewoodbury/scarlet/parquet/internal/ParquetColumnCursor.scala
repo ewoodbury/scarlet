@@ -105,6 +105,8 @@ private[parquet] final class ParquetColumnCursor(
         case other =>
           throw new IllegalArgumentException(s"$where: page type $other is not supported")
 
+  private val texts = new PageTexts
+
   /** Gives the page's array back to the reader. The cursor reads nothing after this. */
   def release(): Unit =
     val held = page
@@ -163,6 +165,7 @@ private[parquet] final class ParquetColumnCursor(
   private def initDataPage(start: Long, header: ParquetMeta.PageHeaderInfo): Unit =
     release()
     java.util.Arrays.fill(likeHits, -1)
+    texts.clear()
     val raw = openPage(start, header)
     page = raw
     // The page ends where its array ends, so a read past the page fails.
@@ -537,9 +540,9 @@ private[parquet] final class ParquetColumnCursor(
       val pass = out.likeKeep(cur.bytes, ready, cur.position, len, likeHits)
       out.likeMask(at) = pass
       if pass && !out.likeOnly then
-        arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+        arr(at) = texts(cur.bytes, cur.position, len)
       else arr(at) = ""
-    else arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+    else arr(at) = texts(cur.bytes, cur.position, len)
     cur.advance(len)
 
   private def decodePlainDense(out: ReusableChunk, dstOffset: Int, take: Int): Unit =
@@ -617,7 +620,7 @@ private[parquet] final class ParquetColumnCursor(
         else
           while at < end do
             val len = cur.littleEndian(4).toInt
-            arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+            arr(at) = texts(cur.bytes, cur.position, len)
             cur.advance(len)
             at += 1
         plainPos = cur.position
@@ -782,7 +785,7 @@ private[parquet] final class ParquetColumnCursor(
             if lv(r) == 1 then
               pres(at) = true
               val len = cur.littleEndian(4).toInt
-              arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+              arr(at) = texts(cur.bytes, cur.position, len)
               cur.advance(len)
             else
               pres(at) = false
@@ -897,7 +900,7 @@ private[parquet] final class ParquetColumnCursor(
         while row < count do
           val next = nextText(p)
           if si < selCount && row == sel(si) then
-            typed.add(new String(page, p + 4, next - p - 4, StandardCharsets.UTF_8))
+            typed.add(texts(page, p + 4, next - p - 4))
             si += 1
           p = next
           row += 1
