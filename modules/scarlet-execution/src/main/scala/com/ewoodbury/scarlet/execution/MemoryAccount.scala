@@ -48,24 +48,37 @@ private[scarlet] final class MemoryAccount(
   def shouldSpill(estimate: Long): Boolean =
     enabled && saturatingAdd(usedBytes, math.max(estimate, 0L)) > budgetBytes
 
+  // The part of `used` that its owners can write to disk.
+  private val spillable = new AtomicLong(0L)
+
   /**
-   * Reserves `bytes` that their owner can write to disk instead. False when they do not fit the
-   * budget, or would take the last quarter of the query's limit or of the pool, which is left for
-   * what cannot be written out.
+   * Reserves `bytes` that their owner can write to disk instead. False when they and all others
+   * like them do not fit the spill budget, or when they would take the last quarter of the query's
+   * limit or of the pool, which is left for what cannot be written out.
    */
   def tryReserve(bytes: Long): Boolean =
     val next = saturatingAdd(usedBytes, bytes)
-    val tight = next > budgetBytes || limitOf().exists(limit => next > limit - limit / 4L) ||
+    val tight = saturatingAdd(spillable.get(), bytes) > budgetBytes ||
+      limitOf().exists(limit => next > limit - limit / 4L) ||
       drawing.synchronized(pool.exists { shared =>
         val capacity = shared.capacity
         next > granted && shared.usedBytes + (next - granted) > capacity - capacity / 4L
       })
     !tight && {
       try
-        val _ = reserve(bytes)
+        reserveSpillable(bytes)
         true
       catch case _: MemoryLimitExceededException => false
     }
+
+  /** Reserves `bytes` that count as spillable, past the spill budget too. */
+  def reserveSpillable(bytes: Long): Unit =
+    val _ = reserve(bytes)
+    val _ = spillable.addAndGet(bytes)
+
+  def releaseSpillable(bytes: Long): Unit =
+    val _ = spillable.addAndGet(-bytes)
+    val _ = release(bytes)
 
   /** Less than this is not worth a file. */
   def leastSpill: Long = math.min(MemoryAccount.LeastSpill, budgetBytes / 16L)
@@ -135,6 +148,7 @@ private[scarlet] final class MemoryAccount(
   def reset(): Unit =
     holds.synchronized(holds.clear())
     used.set(0L)
+    spillable.set(0L)
     high.set(0L)
     drawing.synchronized {
       pool.foreach(_.leave(granted))

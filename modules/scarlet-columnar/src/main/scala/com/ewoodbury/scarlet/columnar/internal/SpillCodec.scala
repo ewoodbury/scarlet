@@ -90,9 +90,11 @@ private[columnar] object SpillCodec:
         writeValidity(channel, crc, int64.validity, int64.length) +
           writeLongs(channel, crc, int64.values, int64.length)
       case text: DictUtf8Column if tag == SpillLayout.PackedTextTag =>
+        // A batch split off a larger one still names the texts of all of it.
+        val own = SpillTexts.used(text)
         writeValidity(channel, crc, text.validity, text.length) +
-          writeTexts(channel, crc, text) +
-          writeInts(channel, crc, text.codes, text.length)
+          writeTexts(channel, crc, own.texts) +
+          writeInts(channel, crc, own.codes, text.length)
       case text: DictUtf8Column =>
         val utf8 = text.fitted(text.length)
         writeValidity(channel, crc, utf8.validity, utf8.length) +
@@ -128,18 +130,16 @@ private[columnar] object SpillCodec:
           writeLongs(channel, crc, uuid.msbs, uuid.length) +
           writeLongs(channel, crc, uuid.lssbs, uuid.length)
 
-  private def writeTexts(channel: FileChannel, crc: CRC32, column: DictUtf8Column): Long =
-    val texts = column.texts
+  private def writeTexts(channel: FileChannel, crc: CRC32, texts: Texts): Long =
     if !texts.encoded then
       writeFully(channel, crc, intBytes(0), checksum = true) +
         writeDictionary(channel, crc, texts.all)
     else
-      val packed = texts.packed
-      val (bytes, starts) = packed.stored
-      writeFully(channel, crc, intBytes(if packed.ascii then 2 else 1), checksum = true) +
-        writeFully(channel, crc, intBytes(packed.length), checksum = true) +
-        writeInts(channel, crc, starts, packed.length + 1) +
-        writeBytes(channel, crc, bytes, starts(packed.length))
+      val (bytes, starts) = texts.stored
+      writeFully(channel, crc, intBytes(if texts.ascii then 2 else 1), checksum = true) +
+        writeFully(channel, crc, intBytes(texts.length), checksum = true) +
+        writeInts(channel, crc, starts, texts.length + 1) +
+        writeBytes(channel, crc, bytes, starts(texts.length))
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
@@ -475,7 +475,6 @@ private[columnar] object SpillCodec:
       val _ = writeFully(channel, crc, footer, checksum = true)
       val _ = writeFully(channel, crc, intBytes(crc.getValue.toInt), checksum = false)
       patchHeader(channel, schema.length, spans.length, footerOffset, footer.length)
-      channel.force(true)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class BatchIterator(

@@ -357,7 +357,7 @@ private[execution] object FusedScanGroup:
             val rawBatches = new ArrayBuffer[ColumnBatch](8)
             var rawRows: Int = 0
             var outFields: Vector[ColumnField] = Vector.empty
-            var reservedBytes: Long = 0L
+            private val reserved = new SpillReservation(query.memory)
             private val pendingHeld = new HeldBytes
             private val rawHeld = new HeldBytes
             private val partialHeld = new HeldBytes
@@ -366,13 +366,10 @@ private[execution] object FusedScanGroup:
 
             private def updateReservation(): Unit =
               if !shedding then
-                val delta = held - reservedBytes
-                if delta > 0L && spills && mode.get() != ModeUndecided then
-                  if query.memory.tryReserve(delta) then reservedBytes += delta
-                  else
-                    if held > query.memory.leastSpill then shed()
-                    reserveHeld()
-                else reserveHeld()
+                if spills && mode.get() != ModeUndecided && !reserved.fits(held) &&
+                  held > query.memory.leastSpill
+                then shed()
+                reserved.set(held)
 
             private def held: Long =
               pendingHeld.total + rawHeld.total + partialHeld.total + open.fold(0L)(_.bytes)
@@ -397,20 +394,7 @@ private[execution] object FusedScanGroup:
                 partialRows = 0
               shedding = false
 
-            private def reserveHeld(): Unit =
-              val want = held
-              val delta = want - reservedBytes
-              if delta > 0L then
-                val _ = query.memory.reserve(delta)
-                reservedBytes = want
-              else if delta < 0L then
-                val _ = query.memory.release(-delta)
-                reservedBytes = want
-
-            def releaseAll(): Unit =
-              if reservedBytes > 0L then
-                val _ = query.memory.release(reservedBytes)
-                reservedBytes = 0L
+            def releaseAll(): Unit = reserved.close()
 
             /** True when no array of `inputs` is read again. */
             def addChunk(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
