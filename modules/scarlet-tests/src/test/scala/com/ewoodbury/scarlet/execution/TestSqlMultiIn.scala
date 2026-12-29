@@ -81,11 +81,11 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
     plain shouldBe expected
   }
 
-  "a null inner key" should "make a pair not in match nothing" in {
+  "a null inner key" should "make a pair not in drop only rows unknown against it" in {
     pairs(
       "select a, b from t where (a, b) not in (select x, y from u) order by a",
       Map("t" -> outer, "u" -> innerNull),
-    ) shouldBe Vector.empty[(Int, Int)]
+    ) shouldBe Vector((2, 20))
     pairs(
       "select a, b from t where (a, b) in (select x, y from u) order by a",
       Map("t" -> outer, "u" -> innerNull),
