@@ -56,9 +56,13 @@ n=$(cat "$T/n"); n=$((n + 1)); echo "$n" > "$T/n"
 answer=$(sed -n "${n}p" "$T/plan" | cut -d' ' -f2)
 args=${1#@}
 grep test-classes "$args" | sed "s|:.*||; s|.*/src/||; s|/test.*|| ; s|^|w$PROFILE_WARMUP |" >> "$T/ran"
+echo "duckPeak=${PROFILE_DUCK_PEAK:-unset}" >> "$T/ran"
+echo "sf=${PROFILE_SF:-unset}" >> "$T/ran"
 [ "$answer" = crash ] && exit 9
 echo "RANKED TPC-H"
-if [ "$answer" = mismatch ]; then printf 'Q1\t\t\t\th\tmismatch x\t\t\t\t\t\n'
+if [ "$answer" = refused ]; then printf 'Q1\t\t\t\th\trefused decimal value does not fit precision 18\t\t\t\t\t\n'
+elif [ "$answer" = unsupported ]; then printf 'Q1\t\t\t\th\tunsupported IllegalArgumentException: something else\t\t\t\t\t\n'
+elif [ "$answer" = mismatch ]; then printf 'Q1\t\t\t\th\tmismatch x\t\t\t\t\t\n'
 else
   case $answer in match) ms=100.0 ;; *) ms=$answer ;; esac
   printf 'Q1\t%s\t100.0\t1\th\tmatch\t1\t0\t1\t0\t0\n' "$ms"
@@ -104,6 +108,37 @@ go() {
   [ "$(cat "$O/exit_code")" = "$5" ] || no "$1 wrote exit_code $(cat "$O/exit_code")"
 }
 no() { echo "FAIL $1" >&2; cat "$T/log" >&2; exit 1; }
+
+# Like go, but for part tpch-sf10. sf10missing keeps the SF1 data and drops
+# the SF10 data, to prove there is no fallback to SF1.
+go_sf10() {
+  T="$TMP/$1"
+  export T
+  if [ "$1" = sf10missing ]; then
+    mkdir -p "$T/data/tpch-sf-1.0"
+    for t in customer lineitem nation orders part partsupp region supplier; do
+      : > "$T/data/tpch-sf-1.0/$t.parquet"
+    done
+  else
+    mkdir -p "$T/data/tpch-sf-10.0"
+    for t in customer lineitem nation orders part partsupp region supplier; do
+      : > "$T/data/tpch-sf-10.0/$t.parquet"
+    done
+  fi
+  : > "$T/data/hits1m.parquet"
+  echo 0 > "$T/n"
+  cat > "$T/plan"
+  set +e
+  PATH="$TMP/bin:$PATH" BENCH_ROOT="$T" BENCH_REPO="$TMP/repo" BENCH_JAVA="$TMP/bin/java" \
+    SBT="$TMP/bin/sbt" BENCH_QUIET_WAIT=0 BENCH_ID=x BENCH_MODE=$2 BENCH_BASE=$3 BENCH_HEAD=$4 \
+    PROFILE_PART=tpch-sf10 PROFILE_QUERY=Q1 \
+    sh "$TMP/h/run.sh" > "$T/log" 2>&1
+  rc=$?
+  set -e
+  O="$T/results/x"
+  [ "$rc" -eq "$5" ] || no "$1 exited $rc, wanted $5"
+  [ "$(cat "$O/exit_code")" = "$5" ] || no "$1 wrote exit_code $(cat "$O/exit_code")"
+}
 passes() { [ "$(cat "$T/n")" -eq "$1" ] || no "ran $(cat "$T/n") passes, wanted $1"; }
 
 go quiet full "$OLD" "$ENGINE" 0 <<'P'
@@ -113,7 +148,32 @@ ok match
 ok match
 P
 passes 4
-echo "a quiet run is four passes and exit 0"
+[ "$(grep -c '^duckPeak=1$' "$T/ran")" -eq 4 ] || no "PROFILE_DUCK_PEAK was not defaulted to 1"
+[ "$(grep -c '^sf=1$' "$T/ran")" -eq 4 ] || no "the default part did not run at SF1"
+echo "a quiet run is four passes and exit 0, with the DuckDB peak column on by default"
+
+go_sf10 sf10quiet full "$OLD" "$ENGINE" 0 <<'P'
+ok refused
+ok refused
+ok refused
+ok refused
+P
+passes 4
+[ "$(grep -c '^sf=10$' "$T/ran")" -eq 4 ] || no "tpch-sf10 did not run at SF10"
+grep -q '^refused	TPC-H	Q1' "$O/decision.txt" || no "SF10 Q1 was not reported as refused"
+echo "tpch-sf10 runs at SF10 and reports the Q1 refusal without failing"
+
+go_sf10 sf10missing full "$OLD" "$ENGINE" 1 </dev/null
+grep -q 'tpch-sf10 data missing' "$T/log" || no "missing SF10 data was not named"
+echo "missing SF10 data fails naming the path, with no fallback to SF1"
+
+go_sf10 sf10unexpected full "$OLD" "$ENGINE" 3 <<'P'
+ok unsupported
+ok unsupported
+ok unsupported
+ok unsupported
+P
+echo "an unexpected SF10 Q1 failure exits 3"
 
 go retry full "$OLD" "$ENGINE" 0 <<'P'
 ok match
@@ -147,7 +207,7 @@ hot match
 hot match
 P
 passes 2
-[ "$(sort -u "$T/ran" | cut -d' ' -f1 | sort -u)" = w0 ] || no "the correctness-only passes were timed"
+[ "$(grep '^w' "$T/ran" | sort -u | cut -d' ' -f1 | sort -u)" = w0 ] || no "the correctness-only passes were timed"
 echo "a machine that is never quiet still gets both revisions checked"
 
 mkdir -p "$TMP/busybad" && : > "$TMP/busybad/never-quiet"

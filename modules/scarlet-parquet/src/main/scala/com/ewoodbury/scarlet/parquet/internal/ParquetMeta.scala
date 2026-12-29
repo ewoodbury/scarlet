@@ -82,6 +82,12 @@ private[parquet] object ParquetMeta:
       numValues: Int,
       encoding: Int,
       headerBytes: Int,
+      /** Data-page-v2 counts and level lengths; the defaults are the v1 shape. */
+      numNulls: Int = -1,
+      numRows: Int = -1,
+      definitionLevelByteLength: Int = 0,
+      repetitionLevelByteLength: Int = 0,
+      isCompressed: Boolean = true,
   )
 
   private val Magic = Array[Byte]('P', 'A', 'R', '1')
@@ -418,6 +424,11 @@ private[parquet] object ParquetMeta:
     var uncompressedSize = 0
     var numValues = 0
     var encoding = ParquetFormat.Plain
+    var numNulls = -1
+    var numRows = -1
+    var definitionLevelByteLength = 0
+    var repetitionLevelByteLength = 0
+    var isCompressed = true
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => pageType = reader.zigZagInt()
@@ -430,8 +441,19 @@ private[parquet] object ParquetMeta:
         case 7 =>
           // DictionaryPageHeader: num_values; the dictionary itself is PLAIN.
           numValues = nested(reader)(parseDataPageHeaderFields)._1
+        case 8 =>
+          val v2 = nested(reader)(parseDataPageHeaderV2Fields)
+          numValues = v2.numValues
+          numNulls = v2.numNulls
+          numRows = v2.numRows
+          encoding = v2.encoding
+          definitionLevelByteLength = v2.definitionLevelByteLength
+          repetitionLevelByteLength = v2.repetitionLevelByteLength
+          isCompressed = v2.isCompressed
         case other => reader.skip(other & 0x0f)
     }
+    if pageType == ParquetFormat.DataPageV2 && numRows < 0 then
+      throw new IllegalArgumentException("a v2 data page header has no data_page_header_v2")
     PageHeaderInfo(
       pageType,
       compressedSize,
@@ -439,6 +461,62 @@ private[parquet] object ParquetMeta:
       numValues,
       encoding,
       reader.position,
+      numNulls,
+      numRows,
+      definitionLevelByteLength,
+      repetitionLevelByteLength,
+      isCompressed,
+    )
+
+  /** One `DataPageHeaderV2` struct: the v2 counts, level lengths, and compression flag. */
+  final case class DataPageHeaderV2(
+      numValues: Int,
+      numNulls: Int,
+      numRows: Int,
+      encoding: Int,
+      definitionLevelByteLength: Int,
+      repetitionLevelByteLength: Int,
+      isCompressed: Boolean,
+  )
+
+  private def parseDataPageHeaderV2Fields(reader: ThriftReader): DataPageHeaderV2 =
+    var numValues = -1
+    var numNulls = -1
+    var numRows = -1
+    var encoding = ParquetFormat.Plain
+    var definitionLevelByteLength = 0
+    var repetitionLevelByteLength = 0
+    var isCompressed = true
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => numValues = reader.zigZagInt()
+        case 2 => numNulls = reader.zigZagInt()
+        case 3 => numRows = reader.zigZagInt()
+        case 4 => encoding = reader.zigZagInt()
+        case 5 => definitionLevelByteLength = reader.zigZagInt()
+        case 6 => repetitionLevelByteLength = reader.zigZagInt()
+        case 7 =>
+          (header & 0x0f) match
+            case Thrift.BooleanTrue => isCompressed = true
+            case Thrift.BooleanFalse => isCompressed = false
+            case other =>
+              throw new IllegalArgumentException(
+                s"a v2 data page header's is_compressed is not a boolean (kind $other)",
+              )
+        case other => reader.skip(other & 0x0f)
+    }
+    if numValues < 0 || numNulls < 0 || numRows < 0 then
+      throw new IllegalArgumentException(
+        "a v2 data page header is missing num_values, num_nulls, or num_rows",
+      )
+    DataPageHeaderV2(
+      numValues,
+      numNulls,
+      numRows,
+      encoding,
+      definitionLevelByteLength,
+      repetitionLevelByteLength,
+      isCompressed,
     )
 
   /** The num_values and encoding fields shared by the data and dictionary page headers. */

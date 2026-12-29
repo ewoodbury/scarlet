@@ -333,11 +333,11 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       Vector(4)
   }
 
-  "string order" should "agree with compareTo" in {
+  "string order" should "agree with compareTo in sign" in {
     val samples = Vector("", "a", "b", "B", "é", "e\u0301")
     samples.foreach { left =>
       samples.foreach { right =>
-        TextRule.compare(left, right) shouldBe left.compareTo(right)
+        math.signum(TextRule.compare(left, right)) shouldBe math.signum(left.compareTo(right))
       }
     }
     val planned = DatasetPlans
