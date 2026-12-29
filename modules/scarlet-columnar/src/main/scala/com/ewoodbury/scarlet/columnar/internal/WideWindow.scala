@@ -457,11 +457,38 @@ private[scarlet] object WideWindow:
       case WindowFn.Lead(column, offset, default, ignoreNulls) =>
         Some(offsetColumn(batch, partitions, column, offset, lag = false, default, ignoreNulls))
       case WindowFn.FirstValue(column, ignoreNulls) =>
-        Some(frameColumn(batch, partitions, keys, frame, column, first = true, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => edgeIn(source, lo, hi, true, ignoreNulls),
+          ),
+        )
       case WindowFn.LastValue(column, ignoreNulls) =>
-        Some(frameColumn(batch, partitions, keys, frame, column, first = false, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => edgeIn(source, lo, hi, false, ignoreNulls),
+          ),
+        )
       case WindowFn.NthValue(column, nth, ignoreNulls) =>
-        Some(nthColumn(batch, partitions, keys, frame, column, nth, ignoreNulls))
+        Some(
+          framePick(
+            batch,
+            partitions,
+            keys,
+            frame,
+            column,
+            (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
+          ),
+        )
       case _ => None
 
   private def offsetColumn(
@@ -513,42 +540,6 @@ private[scarlet] object WideWindow:
           if need == 0 then found = from
         from = if lag then from - 1 else from + 1
       found
-
-  private def frameColumn(
-      batch: ColumnBatch,
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      frame: WindowFrame,
-      column: Int,
-      first: Boolean,
-      ignoreNulls: Boolean,
-  ): Column =
-    framePick(
-      batch,
-      partitions,
-      keys,
-      frame,
-      column,
-      (source, lo, hi) => edgeIn(source, lo, hi, first, ignoreNulls),
-    )
-
-  private def nthColumn(
-      batch: ColumnBatch,
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      frame: WindowFrame,
-      column: Int,
-      nth: Int,
-      ignoreNulls: Boolean,
-  ): Column =
-    framePick(
-      batch,
-      partitions,
-      keys,
-      frame,
-      column,
-      (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
-    )
 
   private def framePick(
       batch: ColumnBatch,

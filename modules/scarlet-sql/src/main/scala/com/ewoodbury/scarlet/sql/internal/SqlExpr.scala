@@ -169,6 +169,7 @@ private[sql] object SqlExpr:
       (SqlRound.mentioned, SqlRound.bind),
       (SqlMath.mentioned, SqlMath.bind),
       (SqlDateDiff.mentioned, SqlDateDiff.bind),
+      (SqlDate.mentioned, SqlDate.bind),
       (SqlRegexp.mentioned, SqlRegexp.bind),
       (iifFunction, iifOf),
       (length, lengthOf),
