@@ -116,7 +116,13 @@ class TestSplitGroups
 
   private def cells(inputs: Vector[WideInput], count: Int): Vector[Vector[Cell]] =
     val columns = inputs.map(_.toColumn)
-    Vector.tabulate(count)(row => columns.map(_.cell(row)))
+    Vector.tabulate(count)(row => columns.map(cell(_, row)))
+
+  /** A scan gives text as codes, without the strings. */
+  private def cell(column: WideColumn, row: Int): Cell = column match
+    case text: WideUtf8 if text.isPresent(row) =>
+      Cell.Utf8(text.coded.fold(text.values(row))(view => view.texts(view.codes(row))))
+    case other => other.cell(row)
 
   private def fold(
       name: String,
@@ -169,7 +175,7 @@ class TestSplitGroups
 
   it should "give the same batches to any number of workers" in {
     val like = TablePredicate.Compare("line", TableCompareOp.Like, Cell.Utf8("%needle%"))
-    val word = TablePredicate.Compare("word", TableCompareOp.Eq, Cell.Utf8("w5"))
+    val word = TablePredicate.Compare("word", TableCompareOp.Eq, Cell.Utf8("w8"))
     val late = TablePredicate.Compare("id", TableCompareOp.Ge, Cell.Int32(81920))
     val both = TablePredicate.And(word, like)
     for
@@ -240,10 +246,10 @@ class TestSplitGroups
 
   "queries over a split row group" should "answer the same with one thread and with eight" in {
     val sqls = Vector(
-      "select sum(part) as s, count(*) as n from t where id % 11 <> 3",
+      "select sum(part) as s, count(*) as n from t where word <> 'w5'",
       "select word, sum(id) as s, count(gap) as n, max(note) as m from t group by word order by word",
       "select line, count(*) as n from t group by line order by line limit 50",
-      "select t.id, t.note, u.word from t join u on t.id = u.id where u.id % 1009 = 7",
+      "select t.id, t.note, u.word from t join u on t.id = u.id where u.line like '%needle%'",
       "select id, note from t where line like '%needle%'",
       "select id, part from t order by part desc limit 10",
     )
