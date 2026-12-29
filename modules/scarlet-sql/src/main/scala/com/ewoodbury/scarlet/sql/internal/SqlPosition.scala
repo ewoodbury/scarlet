@@ -3,12 +3,15 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp, ScarletFailure}
 
 /**
  * `POSITION`, `STRPOS`, and `INSTR` of two UTF-8 strings, and the date-part function names `year`,
  * `month`, `day`, `dayofmonth`, `hour`, `minute`, `second`, `quarter`, `week`, `weekofyear`,
- * `dayofweek`, `dayofyear`, `isodow`, and `isoyear` of one date.
+ * `dayofweek`, `dayofyear`, `isodow`, and `isoyear` of one date. `dayname` and `monthname` give
+ * the English name of the weekday and month of a date or timestamp, as a searched case over the
+ * `dow` and `month` parts; it accepts the same kinds as the other date parts, a day count, an
+ * epoch, a date, or a timestamp.
  *
  * The result is the 1-based UTF-16 start of the needle, or 0 if it is missing. An empty needle is
  *   1. `POSITION` takes the needle first, only in the `IN` form. `STRPOS` and `INSTR` take the
@@ -26,7 +29,8 @@ private[sql] object SqlPosition:
   def mentioned(function: Function): Boolean =
     val name = function.getName
     SqlString.named(name, "position") || search(name) || datePartOf(name).isDefined ||
-    SqlString.named(name, "date_part")
+    SqlString.named(name, "date_part") || SqlString.named(name, "dayname") ||
+    SqlString.named(name, "monthname")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
@@ -34,10 +38,94 @@ private[sql] object SqlPosition:
     val name = function.getName
     if SqlString.named(name, "position") then bindPosition(function, frame)
     else if SqlString.named(name, "date_part") then bindDatePartFunction(function, frame)
+    else if SqlString.named(name, "dayname") then
+      bindName(function, frame, ColumnExpr.Dow.apply, dayNames, first = 0)
+    else if SqlString.named(name, "monthname") then
+      bindName(function, frame, ColumnExpr.Month.apply, monthNames, first = 1)
     else
       datePartOf(name) match
         case Some((builder, partClass)) => bindDatePart(function, frame, builder, partClass)
         case None => bindSearch(function, frame)
+
+  /** English weekday names by `dow`, Sunday first, and month names by `month`, January first. */
+  private val dayNames: Vector[String] =
+    Vector(
+      "Sunday",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+    )
+
+  private val monthNames: Vector[String] =
+    Vector(
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December",
+    )
+
+  /** `dayname` / `monthname`: a searched case over the `dow` / `month` part, text only. */
+  private def bindName(
+      function: Function,
+      frame: SqlConvert.Frame,
+      builder: Int => ColumnExpr,
+      names: Vector[String],
+      first: Int,
+  ): (SqlConvert.Frame, Int) =
+    if function.getNamedParameters != null then SqlConvert.unsupported(function)
+    SqlConvert.arguments(function) match
+      case List(only) =>
+        val (placed, ordinal) = SqlExpr.side(only, frame)
+        val kind = SqlConvert.kindAt(placed, ordinal)
+        if dateKind(kind, clock = false) then
+          val (withPart, part) = placed.bind(builder(ordinal))
+          nameChain(withPart, part, names, first)
+        else throw ScarletFailure.unsupported(s"${function.getName} of $kind is not supported")
+      case _ => SqlConvert.unsupported(function)
+
+  /** `part == index + first` arms from the last name back, ending in a null else arm. */
+  private def nameChain(
+      frame: SqlConvert.Frame,
+      part: Int,
+      names: Vector[String],
+      first: Int,
+  ): (SqlConvert.Frame, Int) =
+    nameChainStep(frame, part, names, first, names.length - 1, Option.empty[Int]) match
+      case (finalFrame, Some(ordinal)) => (finalFrame, ordinal)
+      case _ => SqlConvert.unsupported(frame)
+
+  private def nameChainStep(
+      frame: SqlConvert.Frame,
+      part: Int,
+      names: Vector[String],
+      first: Int,
+      at: Int,
+      rest: Option[Int],
+  ): (SqlConvert.Frame, Option[Int]) =
+    if at < 0 then (frame, rest)
+    else
+      names.lift(at) match
+        case Some(name) =>
+          val (withNumber, number) =
+            frame.bind(ColumnExpr.Lit(ColumnLiteral.Int32(at + first)))
+          val (withCondition, condition) =
+            withNumber.bind(ColumnExpr.Compare(CompareOp.Eq, part, number))
+          val (withText, text) = withCondition.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(name)))
+          val (chained, caseOrdinal) =
+            withText.bind(ColumnExpr.Case(condition, Some(text), rest))
+          nameChainStep(chained, part, names, first, at - 1, Some(caseOrdinal))
+        case None => (frame, rest)
 
   /** Date-part function names, as `EXTRACT` accepts them, with the kinds each accepts. */
   private val dateParts: Vector[(Vector[String], Int => ColumnExpr, PartClass)] = Vector(
