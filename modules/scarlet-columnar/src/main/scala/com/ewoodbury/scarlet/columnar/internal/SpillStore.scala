@@ -131,7 +131,6 @@ private[scarlet] final class SpillStore private (
           throw thrown
       try
         Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
-        SpillStore.syncDirectory(directory)
       catch
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)
@@ -445,17 +444,6 @@ private[scarlet] object SpillStore:
     else
       try Some(java.lang.Long.parseLong(digits))
       catch case _: NumberFormatException => None
-
-  /**
-   * Forces the directory entry after a rename, so a crash cannot lose the file's name. Not every
-   * platform allows opening a directory for read, so a failure here is not fatal.
-   */
-  private[columnar] def syncDirectory(directory: Path): Unit =
-    try
-      val channel = FileChannel.open(directory, StandardOpenOption.READ)
-      try channel.force(true)
-      finally channel.close()
-    catch case _: java.io.IOException => ()
 
   /** Lists the files in a spill directory. Tests use this to assert cleanup. */
   private[scarlet] def listForTest(directory: Path): Vector[Path] = listFiles(directory)

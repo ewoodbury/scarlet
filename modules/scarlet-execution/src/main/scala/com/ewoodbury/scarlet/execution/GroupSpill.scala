@@ -104,7 +104,7 @@ private[execution] final class GroupSpill(
   private final class Part(store: SpillStore, level: Int) extends AutoCloseable:
     private val held = new ArrayBuffer[ColumnBatch]
     private val bytes = new HeldBytes
-    private var reserved = 0L
+    private val reserved = new SpillReservation(query.memory)
     private var rows = 0
     private var merged = 0
     private var split = Option.empty[SpillParts]
@@ -139,18 +139,11 @@ private[execution] final class GroupSpill(
      * not worth another file, so it fails only when a limit refuses it.
      */
     private def fits(want: Long): Boolean =
-      if want <= reserved then
-        val _ = query.memory.release(reserved - want)
-        reserved = want
-        true
-      else if query.memory.tryReserve(want - reserved) then
-        reserved = want
-        true
-      else if level + 1 < SpillParts.Levels && want > query.memory.leastSpill then false
-      else
-        val _ = query.memory.reserve(want - reserved)
-        reserved = want
-        true
+      reserved.fits(want) || {
+        val whole = level + 1 >= SpillParts.Levels || want <= query.memory.leastSpill
+        if whole then reserved.set(want)
+        whole
+      }
 
     private def writeHeld(): Unit =
       val parts = split.getOrElse {
@@ -160,7 +153,7 @@ private[execution] final class GroupSpill(
       }
       held.foreach(parts.add)
       clear()
-      val _ = fits(0L)
+      reserved.close()
 
     /** All groups of the part, or the files it was split into. */
     def finish(): Either[ColumnBatch, Vector[SpillFile]] =
@@ -176,7 +169,7 @@ private[execution] final class GroupSpill(
 
     def close(): Unit =
       clear()
-      val _ = fits(0L)
+      reserved.close()
 
   /** Keeps finished groups reserved until all parts are done. */
   private final class Results extends AutoCloseable:

@@ -53,7 +53,6 @@ private[scarlet] final class SpillWriter private[columnar] (
         uncount()
         try
           Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
-          SpillStore.syncDirectory(store.directory)
         catch
           case thrown: Throwable =>
             val _ = Files.deleteIfExists(temporary)
