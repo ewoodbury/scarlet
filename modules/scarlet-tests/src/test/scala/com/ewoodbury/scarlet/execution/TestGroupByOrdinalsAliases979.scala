@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 
 /**
  * `GROUP BY` by ordinal, by alias, and by column, verified with [[SqlQueryCheck.agreePaths]]
@@ -13,6 +13,21 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * keys are included. Invalid ordinals and ambiguous aliases are pinned as refusals by name.
  */
 class TestGroupByOrdinalsAliases979 extends AnyFlatSpec with SqlQueryCheck:
+
+  "the shared path checks" should "restore EngineConfig after a query" in {
+    val before = EngineConfig.get
+    val _ = agreePaths(
+      "select name, count(*) from g group by 1 order by 1",
+      List(
+        Vector(Cell.Utf8("a"), Cell.Int64(3)),
+        Vector(Cell.Utf8("b"), Cell.Int64(2)),
+        Vector(Cell.Utf8("c"), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(1)),
+      ),
+      tables,
+    )
+    EngineConfig.get shouldBe before
+  }
 
   "GROUP BY one ordinal" should "group by the first select item" in {
     val _ = agreePaths(
