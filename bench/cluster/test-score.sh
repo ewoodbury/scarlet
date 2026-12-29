@@ -21,6 +21,14 @@ unsupported_row() {
   printf '%s\t\t\t\tgroup and aggregate\tunsupported overflow\t\t\t\t\t\n' "$1"
 }
 
+refused_row() {
+  printf '%s\t\t\t\th\trefused decimal value does not fit precision 18\t\t\t\t\t\n' "$1"
+}
+
+unexpected_row() {
+  printf '%s\t\t\t\th\tunsupported IllegalArgumentException: something else\t\t\t\t\t\n' "$1"
+}
+
 score() {
   out=$1
   mode=$2
@@ -349,6 +357,100 @@ if ! grep -q '^ok	ClickBench	Q15' "$TMP/fixed/decision.txt"; then
   fail "fixed unsupported was not ok" "$TMP/fixed/decision.txt"
 fi
 echo "base unsupported and head match is ok"
+
+mkdir -p "$TMP/sf10"
+{
+  echo "RANKED TPC-H"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  refused_row Q1
+  row Q2 100.0 match
+} > "$TMP/sf10/base1.log"
+cp "$TMP/sf10/base1.log" "$TMP/sf10/head1.log"
+cp "$TMP/sf10/base1.log" "$TMP/sf10/base2.log"
+cp "$TMP/sf10/base1.log" "$TMP/sf10/head2.log"
+printf 'TPC-H Q1\nTPC-H Q2\n' > "$TMP/sf10/expect.txt"
+: > "$TMP/sf10/crash.txt"
+rc=$(score "$TMP/sf10" full tpch-sf10 "Q1,Q2" "$TMP/sf10/expect.txt" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "expected SF10 Q1 refusal exited $rc" "$TMP/sf10/decision.txt"
+fi
+grep -q '^refused	TPC-H	Q1' "$TMP/sf10/decision.txt" || fail "Q1 was not reported as refused" "$TMP/sf10/decision.txt"
+grep -q 'refused=1' "$TMP/sf10/decision.txt" || fail "refused was not counted" "$TMP/sf10/decision.txt"
+grep -q '^noise	TPC-H	Q2' "$TMP/sf10/decision.txt" || fail "Q2 was not timed as usual" "$TMP/sf10/decision.txt"
+echo "tpch-sf10 Q1 decimal refusal is refused, untimed, and passes"
+
+mkdir -p "$TMP/sf10all"
+{
+  echo "RANKED TPC-H"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  i=1
+  while [ "$i" -le 22 ]; do
+    if [ "$i" = 1 ]; then refused_row Q1; else row "Q$i" 100.0 match; fi
+    i=$((i + 1))
+  done
+} > "$TMP/sf10all/base1.log"
+cp "$TMP/sf10all/base1.log" "$TMP/sf10all/head1.log"
+cp "$TMP/sf10all/base1.log" "$TMP/sf10all/base2.log"
+cp "$TMP/sf10all/base1.log" "$TMP/sf10all/head2.log"
+: > "$TMP/sf10all/crash.txt"
+rc=$(score "$TMP/sf10all" full tpch-sf10 "" "" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "full tpch-sf10 set exited $rc" "$TMP/sf10all/decision.txt"
+fi
+grep -q 'refused=1' "$TMP/sf10all/decision.txt" || fail "full tpch-sf10 set did not count the refusal" "$TMP/sf10all/decision.txt"
+echo "tpch-sf10 expects all 22 queries with Q1 refused"
+
+mkdir -p "$TMP/sf10bad"
+{
+  echo "RANKED TPC-H"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  unexpected_row Q1
+  row Q2 100.0 match
+} > "$TMP/sf10bad/base1.log"
+cp "$TMP/sf10bad/base1.log" "$TMP/sf10bad/head1.log"
+cp "$TMP/sf10bad/base1.log" "$TMP/sf10bad/base2.log"
+cp "$TMP/sf10bad/base1.log" "$TMP/sf10bad/head2.log"
+printf 'TPC-H Q1\nTPC-H Q2\n' > "$TMP/sf10bad/expect.txt"
+: > "$TMP/sf10bad/crash.txt"
+rc=$(score "$TMP/sf10bad" full tpch-sf10 "Q1,Q2" "$TMP/sf10bad/expect.txt" 0)
+if [ "$rc" -ne 3 ]; then
+  fail "unexpected SF10 Q1 failure exited $rc" "$TMP/sf10bad/decision.txt"
+fi
+echo "an unexpected SF10 Q1 failure exits 3"
+
+mkdir -p "$TMP/sf10mm"
+{
+  echo "RANKED TPC-H"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  mismatch_row Q1
+  row Q2 100.0 match
+} > "$TMP/sf10mm/base1.log"
+cp "$TMP/sf10mm/base1.log" "$TMP/sf10mm/head1.log"
+cp "$TMP/sf10mm/base1.log" "$TMP/sf10mm/base2.log"
+cp "$TMP/sf10mm/base1.log" "$TMP/sf10mm/head2.log"
+printf 'TPC-H Q1\nTPC-H Q2\n' > "$TMP/sf10mm/expect.txt"
+: > "$TMP/sf10mm/crash.txt"
+rc=$(score "$TMP/sf10mm" full tpch-sf10 "Q1,Q2" "$TMP/sf10mm/expect.txt" 0)
+if [ "$rc" -ne 3 ]; then
+  fail "SF10 Q1 mismatch exited $rc" "$TMP/sf10mm/decision.txt"
+fi
+echo "an SF10 Q1 mismatch exits 3"
+
+mkdir -p "$TMP/sf1refused"
+{
+  echo "RANKED TPC-H"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  refused_row Q1
+} > "$TMP/sf1refused/base1.log"
+cp "$TMP/sf1refused/base1.log" "$TMP/sf1refused/head1.log"
+cp "$TMP/sf1refused/base1.log" "$TMP/sf1refused/base2.log"
+cp "$TMP/sf1refused/base1.log" "$TMP/sf1refused/head2.log"
+: > "$TMP/sf1refused/crash.txt"
+rc=$(score "$TMP/sf1refused" full tpch Q1 "" 0)
+if [ "$rc" -ne 3 ]; then
+  fail "refused row at SF1 exited $rc" "$TMP/sf1refused/decision.txt"
+fi
+echo "the refused treatment is tpch-sf10 only"
 
 sh "$HERE/interference.sh" selftest
 

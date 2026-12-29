@@ -210,7 +210,7 @@ private[parquet] object ParquetGroupDecode:
     case Some(pushed) =>
       if QueryOptions.current.maxInputRows.isDefined then true
       else
-        ParquetPredicateEval.groupMayMatch(
+        ParquetPageEval.groupMayMatch(
           pushed,
           schema,
           reader.statisticsOf(group),

@@ -90,7 +90,7 @@ read_item() {
   case $item_id in *[!A-Za-z0-9._-]*|"") return 1 ;; esac
   case $item_base in *[!0-9a-fA-F]*|"") return 1 ;; esac
   case $item_head in *[!0-9a-fA-F]*|"") return 1 ;; esac
-  case $item_part in all|tpch|click) ;; *) return 1 ;; esac
+  case $item_part in all|tpch|click|tpch-sf10|click-10m) ;; *) return 1 ;; esac
   case $item_mode in full|check|target) ;; *) return 1 ;; esac
   case $item_query in *[!A-Za-z0-9,]*) return 1 ;; esac
   case $item_queued in *[!0-9]*|"") return 1 ;; esac
