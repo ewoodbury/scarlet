@@ -4,8 +4,6 @@ import java.io.RandomAccessFile
 import java.nio.file.Path
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
-import scala.util.control.NonFatal
-
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -58,6 +56,9 @@ private[parquet] object ParquetChunkFold:
       val failure = new AtomicReference[Option[Throwable]](None)
       val results = new Array[AnyRef](workerCount)
 
+      @scala.annotation.nowarn(
+        "id=E235",
+      ) // The reader waits for this thread, so it must hear of any end.
       def runWorker(slot: Int): Unit =
         val opened = new AtomicReference[Option[ParquetFileReader]](None)
         try
@@ -108,7 +109,7 @@ private[parquet] object ParquetChunkFold:
             group = nextClaim.getAndIncrement()
           results(slot) = state.asInstanceOf[AnyRef]
         catch
-          case NonFatal(error) =>
+          case error: Throwable =>
             val _ = failure.compareAndSet(None, Some(error))
             stopping.set(true)
         finally

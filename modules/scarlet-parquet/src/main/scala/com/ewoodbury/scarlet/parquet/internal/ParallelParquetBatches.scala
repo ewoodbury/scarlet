@@ -8,7 +8,6 @@ import java.util.concurrent.locks.ReentrantLock
 
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
-import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput, WorkerLocals}
@@ -176,6 +175,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         thread
       })
 
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // The reader waits for this thread, so it must hear of any end.
   private def runWorker(): Unit =
     val opened = new AtomicReference[Option[ParquetFileReader]](None)
     try
@@ -190,7 +192,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     catch
       case _: InterruptedException =>
         Thread.currentThread().interrupt()
-      case NonFatal(error) =>
+      case error: Throwable =>
         recordFailure(nextClaim.get(), error)
     finally
       opened.get().foreach { reader =>
@@ -228,6 +230,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       waitInside()
     finally lock.unlock()
 
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // The reader waits for this thread, so it must hear of any end.
   private def decodeOne(reader: ParquetFileReader, group: Int): Unit =
     try
       val batch =
@@ -256,7 +261,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       overLimit.foreach(error => recordFailure(group, error))
     catch
       case error: InterruptedException => throw error
-      case NonFatal(error) => recordFailure(group, error)
+      case error: Throwable => recordFailure(group, error)
 
   /** Retained estimate for one decoded group: 16 bytes per row of each input, plus a header. */
   private def retainedBytes(batch: Option[Vector[WideInput]]): Long =
