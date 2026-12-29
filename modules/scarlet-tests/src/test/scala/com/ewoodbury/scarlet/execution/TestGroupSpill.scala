@@ -88,7 +88,12 @@ class TestGroupSpill extends AnyFlatSpec with Matchers:
         val texts = Vector.tabulate(1000)(i => if i % 5 == 0 then None else Some(s"text-$i-é"))
         Vector(texts, None +: Some("\ud800") +: texts.drop(2)).foreach { given0 =>
           val all = DictUtf8Column.fromNullable(given0)
-          val few = DictUtf8Column.of(all.texts, all.codes.take(10), all.validity, 10)
+          val few = DictUtf8Column.of(
+            all.texts,
+            all.codes.take(10),
+            Validity.pack(10, row => all.isValid(row)),
+            10,
+          )
           val writer = store.openPacked(Vector(LogicalType.Utf8Dict))
           writer.write(new ColumnBatch(Vector(LogicalType.Utf8Dict), Vector(few), 10))
           val file = writer.finish().getOrElse(fail("nothing was written"))
