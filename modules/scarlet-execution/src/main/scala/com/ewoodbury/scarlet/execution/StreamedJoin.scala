@@ -58,7 +58,7 @@ private[execution] object StreamedJoin:
     }
     for
       wanted <- group
-      plan <- joinsOf(tree, query)
+      plan <- joinsOf(tree)
     yield
       val builds = buildsOf(plan, query)
       holding(builds, query) {
@@ -168,7 +168,7 @@ private[execution] object StreamedJoin:
 
   /** The rows of a whole tree of joins over a scan, or None when `tree` is not one. */
   def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
-    joinsOf(tree, query).map { plan =>
+    joinsOf(tree).map { plan =>
       val builds = buildsOf(plan, query)
       holding(builds, query)(collected(plan, pipeOf(plan, builds), query))
     }
@@ -184,9 +184,8 @@ private[execution] object StreamedJoin:
       query.memory.withReservation(indexes)(body)
     }
 
-  private def joinsOf(tree: Tree, query: QueryContext): Option[Plan] =
-    if query.memory.enabled || query.conf.spillEnabled then None
-    else planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))
+  private def joinsOf(tree: Tree): Option[Plan] =
+    planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))
 
   /** The rows `pipe` gives, a partition for each row group that has any, in the file's order. */
   private def collected(
