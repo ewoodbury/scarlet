@@ -7,11 +7,11 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{HostText, WideInput}
 
 /**
- * Assignment 925: REGEXP_REPLACE and REGEXP_EXTRACT match DuckDB or are refused by name. No
- * `ColumnExpr` node computes a regex replace or extract, so every form except the one bound host
- * extraction (`SqlExpr.replaceHost`) is refused by name in `SqlRegexp`. The host form and
- * `regexp_matches` still run through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row
- * path, and the DuckDB oracle).
+ * Assignment 925: REGEXP_REPLACE and REGEXP_EXTRACT match DuckDB or are refused by name.
+ * No `ColumnExpr` node computes a regex replace or extract, so every form except the one
+ * bound host extraction (`SqlExpr.replaceHost`) is refused by name in `SqlRegexp`. The host
+ * form and `regexp_matches` still run through [[SqlQueryCheck.agreePaths]] (optimize on and
+ * off, the row path, and the DuckDB oracle).
  */
 final class TestRegexpReplaceExtract925 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

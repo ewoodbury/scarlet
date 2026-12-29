@@ -10,49 +10,34 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Assignment 967: correlated `EXISTS`/`IN` subqueries against the DuckDB oracle through
  * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle):
- * one-column correlation (including against an empty inner side and under an outer `GROUP BY`),
- * `IN`/`NOT IN` with NULLs in the inner side. Multi-column correlation and inner
- * `GROUP BY`/`HAVING` are refused by name (`exists needs one outer column`, `in needs one key`,
- * `that SQL syntax is not supported`) and are pinned with `refused` and recorded in the
- * assignment's Results rather than dropped. NULLs, empty inputs, and duplicate keys are included.
+ * one-column correlation (including against an empty inner side and under an outer
+ * `GROUP BY`), `IN`/`NOT IN` with NULLs in the inner side. Multi-column correlation and
+ * inner `GROUP BY`/`HAVING` are refused by name (`exists needs one outer column`,
+ * `in needs one key`, `that SQL syntax is not supported`) and are pinned with `refused`
+ * and recorded in the assignment's Results rather than dropped. NULLs, empty inputs, and
+ * duplicate keys are included.
  */
 final class TestCorrelatedMulti967 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val tables: Map[String, Dataset[Row]] = Map(
     "p" -> DatasetPlans.ofColumns(
       Vector(
-        WideInput.nullableInts(
-          "grp",
-          Array(1, 1, 2, 0, 1, 3, 2),
-          Array(true, true, true, false, true, true, true),
-        ),
+        WideInput.nullableInts("grp", Array(1, 1, 2, 0, 1, 3, 2), Array(true, true, true, false, true, true, true)),
         WideInput.nullableInts("v", Array(10, 20, 10, 10, 30, 10, 20), Array.fill(7)(true)),
       ),
       1,
     ),
     "q" -> DatasetPlans.ofColumns(
       Vector(
-        WideInput.nullableInts(
-          "grp",
-          Array(1, 1, 2, 0, 1, 2, 2),
-          Array(true, true, true, false, true, true, true),
-        ),
-        WideInput.nullableInts(
-          "v",
-          Array(10, 10, 10, 10, 40, 20, 0),
-          Array(true, true, true, true, true, true, false),
-        ),
+        WideInput.nullableInts("grp", Array(1, 1, 2, 0, 1, 2, 2), Array(true, true, true, false, true, true, true)),
+        WideInput.nullableInts("v", Array(10, 10, 10, 10, 40, 20, 0), Array(true, true, true, true, true, true, false)),
         WideInput.nullableInts("w", Array(100, 200, 300, 400, 500, 600, 700), Array.fill(7)(true)),
       ),
       1,
     ),
     "r" -> DatasetPlans.ofColumns(
       Vector(
-        WideInput.nullableInts(
-          "grp",
-          Array(1, 1, 2, 1, 0, 2),
-          Array(true, true, true, true, false, true),
-        ),
+        WideInput.nullableInts("grp", Array(1, 1, 2, 1, 0, 2), Array(true, true, true, true, false, true)),
         WideInput.nullableInts("v", Array(10, 10, 10, 20, 10, 20), Array.fill(6)(true)),
         WideInput.nullableInts("amt", Array(5, 7, 3, 1, 9, 2), Array.fill(6)(true)),
       ),

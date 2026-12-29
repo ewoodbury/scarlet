@@ -54,8 +54,8 @@ class TestWideJoinBroadcast extends AnyFlatSpec with Matchers:
     val probes = (0 until 8).map { at =>
       batch(Seq((Some(1), Some(100 + at)), (Some(2), Some(200 + at)), (Some(3), Some(300 + at))))
     }.toVector
-    val parallel: WideJoin.BucketEval =
-      (ids, worker) => MorselScheduler.map(ids, 4)((_, id) => worker(id))
+    val parallel: WideJoin.BucketEval = (ids, worker) =>
+      MorselScheduler.map(ids, 4)((_, id) => worker(id))
     val (_, sequential) = WideJoin.broadcast(probes, Seq(build), leftFields, rightFields, 0, 0)
     (0 until 5).foreach { _ =>
       val (_, out) =
