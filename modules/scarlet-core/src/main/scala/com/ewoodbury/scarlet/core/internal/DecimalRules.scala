@@ -34,29 +34,6 @@ private[scarlet] object DecimalRules:
     require(scale >= 0 && scale <= MaxPrecision, s"decimal power $scale")
     powers(scale)
 
-  /**
-   * Every bit set in some of the first `rows` values. When it is not negative, no value is, and
-   * none is larger. Four parts that do not wait for each other take less time than one.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  def bitsOf(values: Array[Long], rows: Int): Long =
-    var a = 0L
-    var b = 0L
-    var c = 0L
-    var d = 0L
-    val whole = rows & ~3
-    var row = 0
-    while row < whole do
-      a |= values(row)
-      b |= values(row + 1)
-      c |= values(row + 2)
-      d |= values(row + 3)
-      row += 4
-    while row < rows do
-      a |= values(row)
-      row += 1
-    a | b | c | d
-
   /** True when `unscaled` has at most `precision` digits. Zero fits every precision. */
   def fits(unscaled: Long, precision: Int): Boolean =
     require(precision >= 1 && precision <= MaxPrecision, s"decimal precision $precision")

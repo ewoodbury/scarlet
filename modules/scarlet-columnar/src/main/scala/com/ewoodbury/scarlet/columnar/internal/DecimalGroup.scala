@@ -76,11 +76,6 @@ private[columnar] object DecimalGroup:
    * Every bit set in the magnitude of some of the first `rows` values, so at least the largest.
    */
   def magnitude(values: Array[Long], rows: Int): Long =
-    // Without a negative value the bits of the values are those of their magnitudes.
-    val bits = DecimalRules.bitsOf(values, rows)
-    if (bits >= 0L) then bits + 1L else signedMagnitude(values, rows)
-
-  private def signedMagnitude(values: Array[Long], rows: Int): Long =
     var bits = 0L
     var row = 0
     while (row < rows) {
