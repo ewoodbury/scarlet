@@ -264,7 +264,7 @@ private[scarlet] object PairKernel:
       written,
     )
 
-  private def tripleColumns(
+  private[scarlet] def tripleColumns(
       batch: ColumnBatch,
       start: Int,
       length: Int,
@@ -326,7 +326,7 @@ private[scarlet] object PairKernel:
     case null => "null"
     case other => other.asInstanceOf[AnyRef].getClass.getName
 
-  private def joinValuesPresent(
+  private[scarlet] def joinValuesPresent(
       keys: Int32Column,
       leftValues: Int32Column,
       rightValues: Int32Column,
@@ -355,5 +355,5 @@ private[scarlet] object PairKernel:
       row += 1
     }
 
-  private def int32At(batch: ColumnBatch, ordinal: Int): Int32Column =
+  private[scarlet] def int32At(batch: ColumnBatch, ordinal: Int): Int32Column =
     ColumnKernel.asInt32(ColumnKernel.columnAt(batch, ordinal), ordinal)
