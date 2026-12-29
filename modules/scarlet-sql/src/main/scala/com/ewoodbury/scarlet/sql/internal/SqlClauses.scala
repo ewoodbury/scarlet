@@ -35,6 +35,10 @@ private[sql] object SqlClauses:
    */
   def refuseTail(plain: PlainSelect): Unit =
     refuse(present(plain.getWithItemsList), "WITH in this subquery")
+    refuseRowTail(plain)
+
+  /** [[refuseTail]], for a rewrite that binds the subquery's own WITH. */
+  def refuseRowTail(plain: PlainSelect): Unit =
     refuse(plain.getQualify != null, "QUALIFY in this subquery")
     refuse(plain.getLimit != null, "LIMIT in this subquery")
     refuse(plain.getOffset != null, "OFFSET in this subquery")
