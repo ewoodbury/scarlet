@@ -185,9 +185,11 @@ private[io] object NumberCodecs:
 
   /** Parses a `Float32` after [[numberShape]] accepted the span. */
   def float(bytes: Array[Byte], from: Int, until: Int): Float =
-    directDouble(i => bytes(i) & 0xff, from, until).map(_.toFloat).getOrElse(
-      java.lang.Float.parseFloat(new String(bytes, from, until - from, StandardCharsets.UTF_8)),
-    )
+    directDouble(i => bytes(i) & 0xff, from, until)
+      .map(_.toFloat)
+      .getOrElse(
+        java.lang.Float.parseFloat(new String(bytes, from, until - from, StandardCharsets.UTF_8)),
+      )
 
   /** The char-span variants the NDJSON reader uses; the grammar is the same as the byte spans. */
   def int32(line: String, from: Int, until: Int): Int =
@@ -216,9 +218,11 @@ private[io] object NumberCodecs:
 
   /** Parses a `Float32` from a char span after [[jsonNumberShape]] accepted it. */
   def float(line: String, from: Int, until: Int): Float =
-    directDouble(line.charAt, from, until).map(_.toFloat).getOrElse(
-      java.lang.Float.parseFloat(line.substring(from, until)),
-    )
+    directDouble(line.charAt, from, until)
+      .map(_.toFloat)
+      .getOrElse(
+        java.lang.Float.parseFloat(line.substring(from, until)),
+      )
 
   /**
    * The exact value of a plain decimal span, without building a `String`: the digit run becomes
@@ -280,8 +284,8 @@ private[io] object NumberCodecs:
 
   /** `10^k` for `k <= 22`, each exactly representable as a `Double`. */
   private val powersOfTen: Array[Double] = Array(
-    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
-    1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
   )
 
   /**
