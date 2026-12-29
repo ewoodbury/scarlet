@@ -354,7 +354,9 @@ private[scarlet] object WideTryCast:
   private def whole(text: String): java.math.BigDecimal =
     val body = trimmed(text)
     if body.isEmpty then throw new IllegalArgumentException(s"$text is not a number")
-    WideNumberText.wholeOf(body).getOrElse(throw new IllegalArgumentException(s"$text is not a number"))
+    WideNumberText
+      .wholeOf(body)
+      .getOrElse(throw new IllegalArgumentException(s"$text is not a number"))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def textOf(column: Column, row: Int): String = column match

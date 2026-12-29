@@ -2,14 +2,7 @@ package com.ewoodbury.scarlet.sql.internal
 
 import java.util.Locale
 
-import net.sf.jsqlparser.expression.{
-  CastExpression,
-  DoubleValue,
-  Expression,
-  LongValue,
-  SignedExpression,
-  StringValue,
-}
+import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.statement.create.table.ColDataType
 
 import com.ewoodbury.scarlet.core.*
