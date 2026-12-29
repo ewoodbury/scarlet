@@ -44,6 +44,7 @@ private[sql] object SqlFault:
     case _: Top => "TOP"
     case _: OrderByElement => "ORDER BY"
     case _: AnalyticExpression => "a window function"
+    case _: CollateExpression => "COLLATE"
     case _: LikeExpression => "LIKE"
     case _: InExpression => "IN"
     case _: ExistsExpression => "EXISTS"
