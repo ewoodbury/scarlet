@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -51,9 +51,12 @@ class TestGroupSpill extends AnyFlatSpec with Matchers:
       val _ = Files.deleteIfExists(path)
       val _ = Files.deleteIfExists(spills)
 
-  private def answer(path: Path, sql: String): Vector[String] =
+  /** The groups, and how many rows held them. */
+  private def answer(path: Path, sql: String): (Int, Set[Row]) =
     Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(path, fields)))) match
-      case QueryResult.Rows(found) => found.collect().iterator.map(_.toString).toVector.sorted
+      case QueryResult.Rows(found) =>
+        val groups = found.collect()
+        (groups.size, groups.toSet)
       case other => fail(s"not rows: $other")
 
   private val queries = Vector(
@@ -83,7 +86,7 @@ class TestGroupSpill extends AnyFlatSpec with Matchers:
       SpillStore.withSpill(spills) { store =>
         // Half of a surrogate pair has no UTF-8 form, so these stay strings.
         val texts = Vector.tabulate(1000)(i => if i % 5 == 0 then None else Some(s"text-$i-é"))
-        Vector(texts, texts.updated(1, Some("\ud800"))).foreach { given0 =>
+        Vector(texts, None +: Some("\ud800") +: texts.drop(2)).foreach { given0 =>
           val all = DictUtf8Column.fromNullable(given0)
           val few = DictUtf8Column.of(all.texts, all.codes.take(10), all.validity, 10)
           val writer = store.openPacked(Vector(LogicalType.Utf8Dict))
