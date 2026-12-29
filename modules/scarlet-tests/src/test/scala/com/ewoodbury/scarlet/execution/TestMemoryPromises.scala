@@ -360,6 +360,17 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
     nothingHeld()
   }
 
+  "a count of a query" should "be the number of its rows" in {
+    Vector(base, spilling).foreach { conf =>
+      under(conf) {
+        ("SELECT DISTINCT one FROM t WHERE v > 5" +: mixed).foreach { sql =>
+          withClue(s"$sql: ")(query(sql).count() shouldBe query(sql).collect().size.toLong)
+          nothingHeld()
+        }
+      }
+    }
+  }
+
   "skewed keys" should "group, sort and join as they do in memory" in {
     val sqls = Vector(
       "SELECT hot, COUNT(*), SUM(v), COUNT(DISTINCT url) FROM t GROUP BY hot",
