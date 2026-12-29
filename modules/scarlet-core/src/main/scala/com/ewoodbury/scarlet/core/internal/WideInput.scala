@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.core.internal
 
-
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
@@ -28,7 +27,9 @@ private[scarlet] object WideInput:
   ): Option[WideInput] =
     WideInputCells.fromBatch(field, batch, ordinal)
 
-  /** A `BinaryInput` column from already-cleaned arrays, for the batch path in `WideInputCells`. */
+  /**
+   * A `BinaryInput` column from already-cleaned arrays, for the batch path in `WideInputCells`.
+   */
   private[scarlet] def binaryInput(
       name: String,
       values: Array[BinaryBytes],
