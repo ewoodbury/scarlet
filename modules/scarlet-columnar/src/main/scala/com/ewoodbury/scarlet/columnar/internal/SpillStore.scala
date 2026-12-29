@@ -143,7 +143,7 @@ private[scarlet] final class SpillStore private (
           catch case _: java.io.IOException => ()
           throw thrown
       SpillPublish.note(size)
-      new SpillFile(destination, forget)
+      new SpillFile(destination, tags, forget)
     }
 
   private def temporaryPaths(): (Path, Path) =
@@ -249,7 +249,11 @@ private[scarlet] final class SpillStore private (
   private[columnar] def pendingRemove(writer: SpillWriter): Unit =
     val _ = pending.updateAndGet(_.filterNot(w => w eq writer))
 
-  private[columnar] def publishFinished(destination: Path, size: Long): SpillFile =
+  private[columnar] def publishFinished(
+      destination: Path,
+      tags: Vector[Int],
+      size: Long,
+  ): SpillFile =
     synchronized {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       val records = published.get
@@ -257,7 +261,7 @@ private[scarlet] final class SpillStore private (
       checkByteCap(records, size)
       val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
       SpillPublish.note(size)
-      new SpillFile(destination, forget)
+      new SpillFile(destination, tags, forget)
     }
 
   def close(): Unit =
@@ -457,17 +461,22 @@ private[scarlet] object SpillStore:
 /** One published spill file. [[read]] and [[batches]] check checksums before they return rows. */
 private[scarlet] final class SpillFile private[columnar] (
     val location: Path,
+    tags: Vector[Int],
     release: Path => Unit,
 ):
 
-  def read(): Vector[ColumnBatch] = SpillCodec.read(location)
+  def read(): Vector[ColumnBatch] =
+    val all = batches()
+    try all.toVector
+    finally all.close()
 
   /**
    * Batches in file order, one at a time. The footer CRC is checked before this returns the first
    * batch. Each batch CRC is checked before that batch is returned. The channel closes when the
    * iterator is exhausted, when a checksum fails, and when `AutoCloseable.close` runs.
    */
-  def batches(): Iterator[ColumnBatch] & AutoCloseable = SpillCodec.batches(location)
+  def batches(): Iterator[ColumnBatch] & AutoCloseable =
+    SpillCodec.batches(location, Some(tags))
 
   def delete(): Unit = release(location)
 

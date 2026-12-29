@@ -57,7 +57,7 @@ private[scarlet] final class SpillWriter private[columnar] (
             val _ = Files.deleteIfExists(temporary)
             throw thrown
         val file =
-          try store.publishFinished(destination, size)
+          try store.publishFinished(destination, inner.tags, size)
           catch
             case thrown: Throwable =>
               val _ = Files.deleteIfExists(destination)
