@@ -28,8 +28,9 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
   private val file = directory.resolve("t.parquet")
   private val original = EngineConfig.get
 
-  // Two arrays of longs, a code and a slot for each text, and a byte for each value.
-  private val decoded = rows * (8L + 8L + 4L + 4L + 3L)
+  // Two arrays of longs, a code and a slot for each text, and a byte for each value. Each group of
+  // the file has a dictionary of 1000 strings with 23 letters.
+  private val decoded = rows * (8L + 8L + 4L + 4L + 3L) + groups * 1000L * (4L + 40L + 23L)
 
   override def beforeAll(): Unit =
     super.beforeAll()
@@ -48,7 +49,7 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
     Vector(file, directory).foreach(path => Files.deleteIfExists(path))
     super.afterAll()
 
-  /** Reads the file, and notes what the query has reserved when the last batch was taken. */
+  /** Reads the file, and notes what the query has reserved when it last asked for a batch. */
   private final class Watched extends TableSource:
     private val inner = ParquetReader.source(file, fields)
     val atEnd = new AtomicLong(-1L)
@@ -60,12 +61,10 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
       new ColumnarCursor:
         def hasNext: Boolean =
           val more = cursor.hasNext
-          if !more then
-            MemoryScope.current.foreach {
-              case memory: MemoryAccount =>
-                val _ = atEnd.updateAndGet(math.max(_, memory.usedBytes))
-              case other => fail(s"unexpected $other")
-            }
+          MemoryScope.current.foreach {
+            case memory: MemoryAccount => atEnd.set(memory.usedBytes)
+            case other => fail(s"unexpected $other")
+          }
           more
         def next(): ColumnarBatch = cursor.next()
         def close(): Unit = cursor.close()
@@ -93,9 +92,9 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
   }
 
   it should "go once they are read when nothing else reads them" in {
-    // The filter keeps a tenth of a batch of the file.
+    // The reader is ahead by the last groups of the file. The others are gone but for 900 rows.
     val used = scanned("SELECT id, url, v FROM t WHERE v % 100 = 0 LIMIT 900")
-    used should (be > 0L and be < decoded / 5)
+    used should (be > 0L and be < decoded / 2)
   }
 
   it should "be kept, and counted once, for a second scan of the same columns" in {
@@ -138,7 +137,8 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
   }
 
   "arrays that a held batch makes later" should "count for one of the threads that see them" in {
-    val entries = Texts.of(Array.tabulate(1000)(i => s"text $i")).packed
+    val letters = Array.fill(8000)('x'.toByte)
+    val entries = Texts.trusted(letters, Array.tabulate(1001)(_ * 8), 1000, ascii = true)
     val texts =
       DictUtf8Column.of(entries, Array.range(0, 1000), Validity.allValid(1000), 1000)
     val batch = new ColumnBatch(Vector(texts.logicalType), Vector(texts), 1000)

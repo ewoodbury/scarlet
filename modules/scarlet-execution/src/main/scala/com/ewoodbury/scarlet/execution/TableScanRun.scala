@@ -357,7 +357,7 @@ private[execution] object TableScanRun:
 
   /** Decoded batches for one key, completed only once the populating scan is exhausted. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class DecodeEntry:
+  private final class DecodeEntry(held: Option[MemoryAccount#Holder]):
     private val batches = new ArrayList[WideColumns]()
     private var bytes = 0L
     private var done = false
@@ -376,14 +376,22 @@ private[execution] object TableScanRun:
           abort()
           false
         else
-          val _ = batches.add(batch)
-          bytes += estimate
-          true
+          try
+            held.foreach(_.add(batch))
+            val _ = batches.add(batch)
+            bytes += estimate
+            true
+          catch
+            // The query goes on without the cache.
+            case _: MemoryLimitExceededException =>
+              abort()
+              false
       }
 
     def complete(): Unit = synchronized { done = true }
     def abort(): Unit = synchronized {
       dropped = true
+      batches.forEach(batch => held.foreach(_.drop(batch)))
       batches.clear()
     }
 
@@ -413,7 +421,7 @@ private[execution] object TableScanRun:
         }
         if entries.containsKey(key) then false
         else
-          val _ = entries.put(key, new DecodeEntry())
+          val _ = entries.put(key, new DecodeEntry(stored))
           true
       }
 
@@ -429,9 +437,7 @@ private[execution] object TableScanRun:
         Option(decodeCache.get(source)).flatMap(entries => Option(entries.get(key))) match
           case Some(entry) =>
             val estimate = batch.length.toLong * (8L * batch.fields.size + 16L)
-            val kept = entry.store(batch, estimate, QueryOptions.current.memoryLimitBytes)
-            if kept then stored.foreach(_.add(batch))
-            kept
+            entry.store(batch, estimate, QueryOptions.current.memoryLimitBytes)
           case None => false
       }
 

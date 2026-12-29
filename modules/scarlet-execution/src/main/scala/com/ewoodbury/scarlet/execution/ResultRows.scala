@@ -45,24 +45,35 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
       reserved = bytes
 
   private def cells(field: ColumnField, column: Column, rows: Int): Long =
-    val present = (0 until rows).count(column.isValid)
+    val present = ResultRows.count(rows)(column.isValid)
     val behind = column match
       case c: DictUtf8Column => strings(c.texts, present)
       case _ => 0L
     present * ResultRows.cellBytes(field.kind) + behind
 
   private def cells(column: WideColumn): Long =
-    val present = (0 until column.length).count(column.isPresent)
+    val present = ResultRows.count(column.length)(column.isPresent)
     val behind = column match
       case c: WideUtf8 => c.coded.fold(0L)(view => strings(view.texts, present))
       case _ => 0L
     present * ResultRows.cellBytes(column.field.kind) + behind
 
   /** The strings that the cells make. Each entry of a dictionary becomes one string. */
-  private def strings(found: Texts, reads: Int): Long =
-    if texts.put(found, found) eq null then found.unmade(reads) else 0L
+  private def strings(found: Texts, reads: Long): Long =
+    if texts.put(found, found) eq null then
+      found.unmade(math.min(reads, Int.MaxValue.toLong).toInt)
+    else 0L
 
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ResultRows:
+
+  private inline def count(rows: Int)(inline present: Int => Boolean): Long =
+    var found = 0L
+    var row = 0
+    while row < rows do
+      if present(row) then found += 1L
+      row += 1
+    found
 
   private val Uncounted = 64L << 10
 

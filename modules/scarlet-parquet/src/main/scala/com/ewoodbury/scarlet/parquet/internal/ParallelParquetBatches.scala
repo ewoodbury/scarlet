@@ -53,7 +53,6 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val limit = new AtomicReference[Option[Long]](None)
   private val dones = new AtomicInteger(0)
   private val exhausted = new AtomicBoolean(false)
-  private val window = 2 * workers
   private val room = new AtomicReference[Option[ScanRoom]](None)
   // The groups in [[arrived]], which are reserved until the reader of this takes them.
   private val sizes = new HashMap[Int, Long]()
@@ -236,7 +235,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       @tailrec
       def waitInside(): Boolean =
         if stopping.get() || Thread.currentThread().isInterrupted then false
-        else if group < nextExpected.get() + window then true
+        else if group < nextExpected.get() + 2 * running then true
         else
           try changed.await()
           catch

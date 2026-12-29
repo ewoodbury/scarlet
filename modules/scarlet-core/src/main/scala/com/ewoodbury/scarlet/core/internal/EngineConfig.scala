@@ -102,6 +102,9 @@ private[scarlet] final case class EngineConfig(
      * bucket over this budget is written and read back when spill is on. An int key uses the int
      * build estimate and a long key uses the long build estimate. Float, bool, and float32 columns
      * are not written.
+     *
+     * A part of a wide group or sort that was written once is not cut below about 32 KiB, so a
+     * smaller budget is exceeded by up to that much instead of making a file for every few rows.
      */
     spillBudgetBytes: Long = 64L * 1024L * 1024L,
     /**
