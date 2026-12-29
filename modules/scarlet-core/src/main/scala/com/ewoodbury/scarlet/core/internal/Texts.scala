@@ -71,9 +71,12 @@ private[scarlet] final class Texts private (
   def copyTo(code: Int, target: Array[Byte], at: Int): Unit =
     System.arraycopy(bytes, starts(code), target, at, size(code))
 
-  /** The entries one after another, and where each starts, with the end of the last one behind. */
+  /**
+   * The entries one after another, and where each starts, with the end of the last one behind. The
+   * second array has no room to spare, so nobody who appends to it can write to this one.
+   */
   def packed: (Array[Byte], Array[Int]) =
-    if gap == 0 && starts(0) == 0 then (bytes, starts)
+    if gap == 0 && starts(0) == 0 && starts.length == length + 1 then (bytes, starts)
     else
       val from = new Array[Int](length + 1)
       var code = 0
