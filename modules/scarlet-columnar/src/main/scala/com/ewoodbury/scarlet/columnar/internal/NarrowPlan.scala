@@ -10,20 +10,9 @@ import com.ewoodbury.scarlet.core.internal.{
   CompareOp,
   DecimalRules,
 }
+
+import NarrowPipeline.*
 import NarrowKernels.*
-import NarrowPipeline.{
-  AffineSink,
-  AffineSource,
-  ChunkRows,
-  RowSink,
-  Step,
-  code,
-  common,
-  computable,
-  constant,
-  numeric,
-  renamed,
-}
 
 object NarrowPlan:
 
