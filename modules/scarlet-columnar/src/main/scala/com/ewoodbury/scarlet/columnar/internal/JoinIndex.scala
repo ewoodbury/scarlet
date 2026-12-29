@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.Reservation
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.Reservation
 
 /** A build side hashed once and probed from many probe batches. */
 private[columnar] sealed trait JoinIndex

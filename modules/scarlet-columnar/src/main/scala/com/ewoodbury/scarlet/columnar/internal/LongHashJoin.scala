@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.Reservation
 import java.util.Arrays
+
+import com.ewoodbury.scarlet.core.internal.Reservation
 
 /**
  * Inner hash join of `Int64` keys and `Int64` values.

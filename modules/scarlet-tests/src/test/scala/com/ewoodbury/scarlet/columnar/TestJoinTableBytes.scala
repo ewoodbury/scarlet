@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, MemoryLimitExceededE
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestJoinTableBytes extends AnyFlatSpec with Matchers:
 
-  private val fields = Vector(ColumnField("k", ColumnKind.Int64), ColumnField("v", ColumnKind.Int64))
+  private val fields =
+    Vector(ColumnField("k", ColumnKind.Int64), ColumnField("v", ColumnKind.Int64))
 
   private final class Memory(val limit: Long) extends MemoryScope:
     var used = 0L

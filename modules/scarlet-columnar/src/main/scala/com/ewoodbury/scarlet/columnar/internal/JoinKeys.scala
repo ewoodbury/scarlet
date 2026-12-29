@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.Reservation
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.Reservation
 
 /** The long column a [[LongHashJoin]] hashes for a [[WideJoin]] key. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))

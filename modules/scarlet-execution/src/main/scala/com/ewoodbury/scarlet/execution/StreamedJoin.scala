@@ -59,23 +59,22 @@ private[execution] object StreamedJoin:
     for
       wanted <- group
       plan <- joinsOf(tree)
-    yield
-      piped(plan, query) { joined =>
-        val pipe = joined.narrow(steps)
-        val having = Executor.leadingFilters(rest.drop(1))
-        val grouped = wanted match
-          case Piece.GroupList(keys, measures) =>
-            FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, query)
-          case Piece.Group(key, measure, key2, _, textMin) =>
-            FusedScanGroup
-              .foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, having, query)
-          case _ => None
-        grouped match
-          case Some(parts) =>
-            val _ = runs.incrementAndGet()
-            (narrow + 1, parts)
-          case None => (narrow, collected(plan, pipe, query))
-      }
+    yield piped(plan, query) { joined =>
+      val pipe = joined.narrow(steps)
+      val having = Executor.leadingFilters(rest.drop(1))
+      val grouped = wanted match
+        case Piece.GroupList(keys, measures) =>
+          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, query)
+        case Piece.Group(key, measure, key2, _, textMin) =>
+          FusedScanGroup
+            .foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, having, query)
+        case _ => None
+      grouped match
+        case Some(parts) =>
+          val _ = runs.incrementAndGet()
+          (narrow + 1, parts)
+        case None => (narrow, collected(plan, pipe, query))
+    }
 
   private def planOf(tree: Tree): Option[Plan] = tree match
     case Tree.Scan(scan) =>
