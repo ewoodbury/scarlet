@@ -48,6 +48,27 @@ final class TestWordsBytes extends AnyFlatSpec with Matchers:
 
   it should "hold strings when it starts with one" in check(0)
 
+  it should "refer to long text and pack what little is left of it" in {
+    val values = Vector.tabulate(30000)(i => s"$i ${"long text " * 9}")
+    val texts = bytesOf(values)
+    def table(source: Texts, codes: Seq[Int]): Texts =
+      val words = Words.empty
+      codes.foreach(at => words.intern(source, at, source.hash(at)))
+      words.toTexts
+    val all = table(texts, values.indices)
+    all.picked shouldBe true
+    all.leaves.length shouldBe 1
+    // A table over a table refers to the first text, not to the table between.
+    val evens = table(all, values.indices.by(2))
+    evens.picked shouldBe true
+    evens.leaves.toVector shouldBe Vector(texts)
+    val few = table(evens, 0 until 2100 by 3)
+    few.picked shouldBe false
+    all.all.toVector shouldBe values
+    evens.all.toVector shouldBe values.indices.by(2).map(values)
+    few.all.toVector shouldBe (0 until 2100 by 3).map(i => values(i * 2))
+  }
+
   it should "not write to a column it adopted" in {
     val first = Words.empty
     val values = Vector.tabulate(50)(i => s"value $i")

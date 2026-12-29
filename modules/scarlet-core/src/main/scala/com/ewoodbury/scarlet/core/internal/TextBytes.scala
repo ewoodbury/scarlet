@@ -116,6 +116,37 @@ private[scarlet] object TextBytes:
           at += 4
     hash
 
+  /**
+   * [[hashOn]] and [[wellFormed]] in one pass: the hash in the low half, or -1 for bytes that are
+   * not well formed.
+   */
+  private[internal] def checkedHash(
+      begun: Int,
+      bytes: Array[Byte],
+      from: Int,
+      until: Int,
+  ): Long =
+    var hash = begun
+    var at = from
+    var good = true
+    while good && at < until do
+      val lead = bytes(at).toInt
+      if lead >= 0 then
+        val word = if at <= until - 8 then (Longs.get(bytes, at): Long) else High
+        if (word & High) == 0L then
+          hash = hash * Eighth + eight(word)
+          at += 8
+        else
+          hash = hash * 31 + lead
+          at += 1
+      else
+        val more = following(bytes, at, until, lead & 0xff)
+        good = more > 0
+        if more == 1 then hash = hash * 31 + (((lead & 0x1f) << 6) | (bytes(at + 1) & 0x3f))
+        else if good then hash = hashOn(hash, bytes, at, at + more + 1)
+        at += more + 1
+    if good then hash & 0xffffffffL else -1L
+
   /** `String.length` of the text: each character once, and one past the basic plane twice. */
   def units(bytes: Array[Byte], from: Int, until: Int): Int =
     val ascii = asciiEnd(bytes, from, until)

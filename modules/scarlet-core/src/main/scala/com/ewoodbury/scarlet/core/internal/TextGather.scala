@@ -41,12 +41,14 @@ private[scarlet] final class TextGather(rows: Int):
         hash = hash * 31 + source(at)
         at += 1
       if at == until then find(source, from, until, hash)
-      else if TextBytes.wellFormed(source, at, until) then
-        ascii = false
-        find(source, from, until, TextBytes.hashOn(hash, source, at, until))
       else
-        toStrings()
-        addString(TextBytes.string(source, from, until))
+        val all = TextBytes.checkedHash(hash, source, at, until)
+        if all >= 0L then
+          ascii = false
+          find(source, from, until, all.toInt)
+        else
+          toStrings()
+          addString(TextBytes.string(source, from, until))
 
   private def find(source: Array[Byte], from: Int, until: Int, hash: Int): Int =
     val mixed = hash * 0x9e3779b1

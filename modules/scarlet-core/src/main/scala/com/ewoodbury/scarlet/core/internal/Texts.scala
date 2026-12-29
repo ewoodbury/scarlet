@@ -10,6 +10,10 @@ import java.util.Arrays
  * Entry `i` is `bytes` from `starts(i)` until `gap` bytes before `starts(i + 1)`. Neither array
  * changes after this is made. `ascii` is true when every byte is known to be ASCII. Threads may
  * share it: two of them can make the same string twice, and either one serves.
+ *
+ * A picked dictionary holds no text. Entry `i` is an entry of another dictionary, one of `leaves`,
+ * so a table of long strings costs eight bytes for each. `refs(i)` has the leaf in its high half
+ * and the entry of the leaf in its low half. A leaf is never picked itself.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] final class Texts private (
@@ -19,12 +23,18 @@ private[scarlet] final class Texts private (
     val length: Int,
     val ascii: Boolean,
     given0: Array[String],
+    val leaves: Array[Texts],
+    val refs: Array[Long],
 ):
   @volatile private var made: Array[String] = given0
   @volatile private var complete = given0 ne null
 
   /** Whether the entries are held as bytes. */
-  def encoded: Boolean = bytes ne null
+  def encoded: Boolean = (bytes ne null) || (leaves ne null)
+
+  def picked: Boolean = leaves ne null
+
+  private inline def leaf(code: Int): Texts = leaves((refs(code) >>> 32).toInt)
 
   private inline def end(code: Int): Int = starts(code + 1) - gap
 
@@ -40,11 +50,16 @@ private[scarlet] final class Texts private (
   def apply(code: Int): String =
     val held = strings
     val known = held(code)
-    if (known ne null) || (bytes eq null) then known
+    if (known ne null) || !encoded then known
     else
-      val text = TextBytes.string(bytes, starts(code), end(code))
+      val text =
+        if picked then leaf(code).text(refs(code).toInt)
+        else TextBytes.string(bytes, starts(code), end(code))
       held(code) = text
       text
+
+  /** The string of one entry of a leaf, which keeps no copy of it. */
+  private def text(code: Int): String = TextBytes.string(bytes, starts(code), end(code))
 
   /** Every entry as a string. The same array each time, which nobody writes. */
   def all: Array[String] =
@@ -58,60 +73,60 @@ private[scarlet] final class Texts private (
     held
 
   /** The UTF-8 length of the entry. Only for [[encoded]] entries, like the next three. */
-  def size(code: Int): Int = end(code) - starts(code)
+  def size(code: Int): Int =
+    if picked then leaf(code).size(refs(code).toInt) else end(code) - starts(code)
 
-  /** About how many bytes `count` such entries take. */
-  def sizeOf(count: Int): Long =
-    if length == 0 then 0L else (starts(length) - starts(0)).toLong * count / length
+  /** The bytes this keeps from being freed. Zero for a picked dictionary. */
+  def kept: Int = if bytes eq null then 0 else bytes.length
 
   /** Whether entry `code` is the bytes of `text` from `from` until `until`. */
   def holds(code: Int, text: Array[Byte], from: Int, until: Int): Boolean =
-    Arrays.equals(bytes, starts(code), end(code), text, from, until)
+    if picked then leaf(code).holds(refs(code).toInt, text, from, until)
+    else Arrays.equals(bytes, starts(code), end(code), text, from, until)
 
   def copyTo(code: Int, target: Array[Byte], at: Int): Unit =
-    System.arraycopy(bytes, starts(code), target, at, size(code))
+    if picked then leaf(code).copyTo(refs(code).toInt, target, at)
+    else System.arraycopy(bytes, starts(code), target, at, size(code))
 
-  /**
-   * The entries one after another, and where each starts, with the end of the last one behind. The
-   * second array has no room to spare, so nobody who appends to it can write to this one.
-   */
-  def packed: (Array[Byte], Array[Int]) =
-    if gap == 0 && starts(0) == 0 && starts.length == length + 1 then (bytes, starts)
-    else
-      val from = new Array[Int](length + 1)
-      var code = 0
-      while code < length do
-        from(code + 1) = from(code) + size(code)
-        code += 1
-      val out = new Array[Byte](from(length))
-      code = 0
-      while code < length do
-        copyTo(code, out, from(code))
-        code += 1
-      (out, from)
+  /** The same entries in arrays of their own. All of them together must fit one array. */
+  def packed: Texts =
+    val from = new Array[Int](length + 1)
+    var code = 0
+    while code < length do
+      from(code + 1) = Math.addExact(from(code), size(code))
+      code += 1
+    val out = new Array[Byte](from(length))
+    code = 0
+    while code < length do
+      copyTo(code, out, from(code))
+      code += 1
+    Texts.trusted(out, from, length, ascii)
 
   /** `String.hashCode` of the entry, or zero for a null one. */
   def hash(code: Int): Int =
     if bytes ne null then TextBytes.hash(bytes, starts(code), end(code))
+    else if picked then leaf(code).hash(refs(code).toInt)
     else
       val text = made(code)
       if text eq null then 0 else text.hashCode
 
   /** `String.length` of the entry. */
   def units(code: Int): Int =
-    if bytes eq null then made(code).length
+    if picked then leaf(code).units(refs(code).toInt)
+    else if bytes eq null then made(code).length
     else if ascii then size(code)
     else TextBytes.units(bytes, starts(code), end(code))
 
   /** Whether entry `code` is the same text as entry `at` of `other`. */
   def same(code: Int, other: Texts, at: Int): Boolean =
-    if encoded && other.encoded then other.holds(at, bytes, starts(code), end(code))
+    if picked then leaf(code).same(refs(code).toInt, other, at)
+    else if encoded && other.encoded then other.holds(at, bytes, starts(code), end(code))
     else apply(code) == other(at)
 
   /** The first entry that is `text`, or -1. */
   def indexOf(text: String): Int =
     var code = 0
-    if bytes eq null then while code < length && made(code) != text do code += 1
+    if !encoded then while code < length && made(code) != text do code += 1
     else
       val wanted = text.getBytes(StandardCharsets.UTF_8)
       // Half of a surrogate pair has no UTF-8 form, so no entry can hold it.
@@ -125,7 +140,8 @@ private[scarlet] object Texts:
 
   /** Retains `strings`. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  def of(strings: Array[String]): Texts = new Texts(null, null, 0, strings.length, false, strings)
+  def of(strings: Array[String]): Texts = 
+    new Texts(null, null, 0, strings.length, false, strings, null, null)
 
   /**
    * Retains both arrays. Entry `i` is `bytes` from `starts(i)` until `starts(i + 1) - gap`. Bytes
@@ -144,10 +160,15 @@ private[scarlet] object Texts:
         ascii = false
         good = TextBytes.wellFormed(bytes, at, until)
       code += 1
-    val out = new Texts(bytes, starts, gap, count, ascii, null)
+    val out = new Texts(bytes, starts, gap, count, ascii, null, null, null)
     if good then out else of(out.all)
 
   /** [[checked]] for entries without gaps that are known to be well formed. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def trusted(bytes: Array[Byte], starts: Array[Int], count: Int, ascii: Boolean): Texts =
-    new Texts(bytes, starts, 0, count, ascii, null)
+    new Texts(bytes, starts, 0, count, ascii, null, null, null)
+
+  /** Entries of `leaves`, none of which is picked and all of which are encoded. Retains both. */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def pick(leaves: Array[Texts], refs: Array[Long], count: Int, ascii: Boolean): Texts =
+    new Texts(null, null, 0, count, ascii, null, leaves, refs)
