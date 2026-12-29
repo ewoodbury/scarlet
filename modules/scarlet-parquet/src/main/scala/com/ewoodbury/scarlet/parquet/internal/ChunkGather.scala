@@ -21,6 +21,13 @@ private[parquet] final class ChunkGather(give: (Vector[WideInput], ChunkSpan) =>
   private var first = 0
   private var last = 0
 
+  // The batch to give, where it is from, and the answer.
+  private var full = Vector.empty[WideInput]
+  private var span = ChunkSpan(0, 0, 0, 0)
+  private var again = false
+  private val giving: Apart = new Apart:
+    def run(): Unit = again = give(full, span)
+
   /** Appends rows `sel(0 until count)` of one chunk. */
   def add(chunks: Array[ReusableChunk], sel: Array[Int], count: Int, in: Int, chunk: Int): Unit =
     if columns.length != chunks.length then columns = chunks.map(c => new Gathered(c.field))
@@ -48,7 +55,10 @@ private[parquet] final class ChunkGather(give: (Vector[WideInput], ChunkSpan) =>
       val rows = filled
       filled = 0
       val batch = columns.iterator.map(_.input(rows)).toVector
-      val again = give(batch, ChunkSpan(rows, group, first, last))
+      full = batch
+      span = ChunkSpan(rows, group, first, last)
+      Apart.go(giving)
+      full = Vector.empty
       // A short batch has arrays of its own length.
       if rows == Size then columns.foreach(_.done(again))
 

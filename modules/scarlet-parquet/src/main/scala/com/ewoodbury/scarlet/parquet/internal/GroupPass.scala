@@ -5,12 +5,7 @@ import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * One pass over the chunks of a row group. Each chunk goes through `acts`, which load columns and
- * narrow the selection, until no row is left.
- *
- * An act runs for thousands of rows, so a call to it costs nothing, but the JIT must not inline
- * the acts into the loop. When it did, the loop was 100 KB of machine code that took 0.2 s to
- * compile, and each query with another shape made it start again. All acts are called from
- * [[GroupPass.go]]. More than two classes meet there, so the JIT compiles each act on its own.
+ * narrow the selection, until no row is left. Each act is compiled [[Apart]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class GroupPass private (
@@ -20,7 +15,6 @@ private[parquet] final class GroupPass private (
     leaves: Array[Int],
     val chunkRows: Int,
 ):
-  import GroupPass.*
   import ParquetChunkDecode.{ChunkSize, EveryRow}
 
   val cursors: Array[ParquetColumnCursor] =
@@ -58,7 +52,7 @@ private[parquet] final class GroupPass private (
       slot = at
       whole = every
       codesOnly = codes
-      go(Load, this)
+      Apart.go(loading)
 
   /** Moves a column's cursor to this chunk. */
   def reach(at: Int): Unit =
@@ -67,19 +61,26 @@ private[parquet] final class GroupPass private (
       cursors(at).skip(behind)
       pendingSkip(at) = 0
 
+  private val loading: Apart = new Apart:
+    def run(): Unit = decode()
+
   private def decode(): Unit =
     reach(slot)
     if whole then cursors(slot).decodeChunk(rows, chunks(slot), codesOnly)
     else cursors(slot).decodeChunkAt(rows, sel, count, chunks(slot), codesOnly)
     loaded(slot) = true
 
-  private def pass(): Unit =
+  // Columns that were not loaded skip the chunk's rows when they next are.
+  private val leaving: Apart = new Apart:
+    def run(): Unit = leave()
+
+  private def leave(): Unit =
     var at = 0
     while at < loaded.length do
       if !loaded(at) then pendingSkip(at) += rows
       at += 1
 
-  private var acts = Array.empty[Act]
+  private var acts = Array.empty[Apart]
 
   def run(): Unit =
     var from = 0
@@ -92,9 +93,9 @@ private[parquet] final class GroupPass private (
       count = rows
       var next = 0
       while next < acts.length && count > 0 do
-        go(acts(next), this)
+        Apart.go(acts(next))
         next += 1
-      go(Pass, this)
+      Apart.go(leaving)
       from += rows
     cursors.foreach(_.release())
 
@@ -102,29 +103,16 @@ private[parquet] final class GroupPass private (
 private[parquet] object GroupPass:
   import ParquetChunkDecode.*
 
-  /** What a pass does with one chunk. */
-  sealed abstract class Act:
-    def run(pass: GroupPass): Unit
-
-  /** The only place an act is called from. */
-  private def go(act: Act, pass: GroupPass): Unit = act.run(pass)
-
-  private object Load extends Act:
-    def run(pass: GroupPass): Unit = pass.decode()
-
-  /** Leaves the chunk. Columns that were not loaded skip its rows when they next are. */
-  private object Pass extends Act:
-    def run(pass: GroupPass): Unit = pass.pass()
-
   /** The filter of a join. The first one reads a column before any row is dropped. */
-  private final class ByJoin(bloom: ScanBloom, slot: Int, first: Boolean) extends Act:
+  private final class ByJoin(pass: GroupPass, bloom: ScanBloom, slot: Int, first: Boolean)
+      extends Apart:
     private val masks = new DictMaskCache
-    def run(pass: GroupPass): Unit =
+    def run(): Unit =
       pass.load(slot, first, true)
       pass.narrow(filterBloom(bloom, pass.chunks(slot), masks, pass.sel, pass.count, pass.out))
 
-  private final class ByColumn(stage: SingleColStage, slot: Int) extends Act:
-    def run(pass: GroupPass): Unit =
+  private final class ByColumn(pass: GroupPass, stage: SingleColStage, slot: Int) extends Apart:
+    def run(): Unit =
       val chunk = pass.chunks(slot)
       if !pass.loaded(slot) then
         chunk.likeRequested = chunk.likeCount > 0
@@ -132,23 +120,30 @@ private[parquet] object GroupPass:
         chunk.likeRequested = false
       pass.narrow(stage.filter(chunk, pass.sel, pass.count, pass.out))
 
-  private final class ByTree(stage: TreeStage, slotOf: Map[Int, Int]) extends Act:
-    def run(pass: GroupPass): Unit =
+  private final class ByTree(pass: GroupPass, stage: TreeStage, slotOf: Map[Int, Int])
+      extends Apart:
+    def run(): Unit =
       val load: ParquetTreeFilter.Load = leaf =>
         val slot = slotOf(leaf)
         pass.load(slot, false, true)
         pass.chunks(slot)
       pass.narrow(stage.node.filter(load, pass.sel, pass.count, pass.out))
 
-  private final class ByRow(stage: FallbackStage, slotOf: Map[Int, Int]) extends Act:
+  private final class ByRow(pass: GroupPass, stage: FallbackStage, slotOf: Map[Int, Int])
+      extends Apart:
     private val slots = stage.leavesArray.map(slotOf)
-    def run(pass: GroupPass): Unit =
+    def run(): Unit =
       slots.foreach(pass.load(_, true, false))
       pass.narrow(stage.filter(pass.chunks, slotOf, pass.sel, pass.count, pass.out))
 
   /** Compares two columns. */
-  private final class ByPair(left: Int, right: Int, compare: ScanColumnCompare) extends Act:
-    def run(pass: GroupPass): Unit =
+  private final class ByPair(
+      pass: GroupPass,
+      left: Int,
+      right: Int,
+      compare: ScanColumnCompare,
+  ) extends Apart:
+    def run(): Unit =
       pass.load(left, true, false)
       pass.load(right, true, false)
       val (l, r) = (pass.chunks(left), pass.chunks(right))
@@ -162,9 +157,14 @@ private[parquet] object GroupPass:
         pass.narrow(kept)
 
   /** The last act, which takes the rows that are left. `slots` are the columns it reads. */
-  sealed abstract class Take extends Act:
+  sealed abstract class Take:
     protected var slots = Array.emptyIntArray
-    private[GroupPass] def read(at: Array[Int]): Unit = slots = at
+    def run(pass: GroupPass): Unit
+
+    private[GroupPass] def of(pass: GroupPass, at: Array[Int]): Apart =
+      slots = at
+      new Apart:
+        def run(): Unit = Take.this.run(pass)
 
   /** Hands each chunk to `consumer`. */
   final class Handed(consumer: DecodedChunkConsumer, group: Int) extends Take:
@@ -247,14 +247,13 @@ private[parquet] object GroupPass:
         single.armPlainUtf8(chunk)
         chunk.likeOnly = !elsewhere.contains(single.leaf) &&
           stages.count(_.leaves.contains(single.leaf)) == 1
-        new ByColumn(single, slot)
-      case tree: TreeStage => new ByTree(tree, slotOf)
-      case rows: FallbackStage => new ByRow(rows, slotOf)
+        new ByColumn(pass, single, slot)
+      case tree: TreeStage => new ByTree(pass, tree, slotOf)
+      case rows: FallbackStage => new ByRow(pass, rows, slotOf)
     }
-    take.read(indices.map(slotOf).toArray)
     pass.acts = (joins.zipWithIndex.map { case ((found, leaf), at) =>
-      new ByJoin(found, slotOf(leaf), at == 0 && bloomLeaf.isDefined)
+      new ByJoin(pass, found, slotOf(leaf), at == 0 && bloomLeaf.isDefined)
     } ++ filters ++ pairs.map((left, right, compare) =>
-      new ByPair(slotOf(left), slotOf(right), compare),
-    ) :+ take).toArray
+      new ByPair(pass, slotOf(left), slotOf(right), compare),
+    ) :+ take.of(pass, indices.map(slotOf).toArray)).toArray
     pass

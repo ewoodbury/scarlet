@@ -288,6 +288,12 @@ private[execution] object FusedScanGroup:
             var pendingRows: Int = 0
             var pendingGroup: Int = -1
             private val pipeline = pipe.open()
+            // The rows of one chunk, before and after `narrowing`.
+            private var batch = ColumnSlices.empty(postFields)
+            private val narrowing: Apart = new Apart:
+              def run(): Unit = batch = pipeline.run(batch)
+            private val feeding: Apart = new Apart:
+              def run(): Unit = open.foreach(_.add(batch))
             val partials = new ArrayBuffer[ColumnBatch](8)
             var partialRows: Int = 0
             val rawBatches = new ArrayBuffer[ColumnBatch](8)
@@ -318,8 +324,9 @@ private[execution] object FusedScanGroup:
               val (count, group) = (span.rows, span.group)
               if count == 0 then false
               else
-                val batch = align(inputs, count)
-                val post = pipeline.run(batch)
+                batch = align(inputs, count)
+                Apart.go(narrowing)
+                val post = batch
                 if post.length == 0 then true
                 else
                   // A worker's next row group is far from its last. Folding them apart keeps the
@@ -346,7 +353,8 @@ private[execution] object FusedScanGroup:
             private def openTable(): Option[OpenGroup] = OpenGroup.of(postFields, keys, measures)
 
             private def feed(table: OpenGroup, batch: ColumnBatch): Unit =
-              table.add(batch)
+              this.batch = batch
+              Apart.go(feeding)
               openRows += batch.length
               if table.groups > OpenGroups then
                 closeTable()
