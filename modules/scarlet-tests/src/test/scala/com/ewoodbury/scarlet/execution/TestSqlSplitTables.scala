@@ -4,9 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.columnar.internal.WideBatch
+import com.ewoodbury.scarlet.columnar.internal.{NarrowPipeline, WideBatch}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
