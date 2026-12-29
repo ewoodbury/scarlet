@@ -179,6 +179,7 @@ private[execution] object StreamedJoin:
     val align = new ScanAlign(pipe.from, plan.parts)
     val workers = plan.parts
       .foldChunks(
+        align.names,
         math.max(query.conf.threadPoolSize, 1),
         () => new Collector(align.open(), pipe.open()),
         (worker, inputs, span) => worker.add(inputs, span),
