@@ -11,6 +11,7 @@ import com.ewoodbury.scarlet.core.MemoryLimitExceededException
 
 /** All queries of a process share one pool, and nothing is left in it when they have ended. */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+@scala.annotation.nowarn("id=E235") // A thread must report any end to the test.
 class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
 
   private val MB = 1L << 20

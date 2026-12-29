@@ -154,11 +154,7 @@ private[execution] object ColumnGroup:
           LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
             case Some(partials) =>
               val merge = partials.merge
-              exchanged(partials.batches, partials.fields, merge.keys, query) { bucket =>
-                ColumnSpill.group(bucket, partials.fields, merge.keys, merge.measures, query) {
-                  partials.finish(bucket)
-                }
-              }
+              exchanged(partials.batches, partials.fields, merge.keys, query)(partials.finish)
             case None => exchanged(batches, fields, keys, query)(fold(_, fields))
         }
       else
