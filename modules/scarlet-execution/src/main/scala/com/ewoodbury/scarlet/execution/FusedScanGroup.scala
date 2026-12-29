@@ -365,9 +365,9 @@ private[execution] object FusedScanGroup:
             var rawRows: Int = 0
             var outFields: Vector[ColumnField] = Vector.empty
             private val reserved = new SpillReservation(query.memory)
-            private val pendingHeld = new HeldBytes
-            private val rawHeld = new HeldBytes
-            private val partialHeld = new HeldBytes
+            private val pendingHeld = new HeldBytes(pipe.held)
+            private val rawHeld = new HeldBytes(pipe.held)
+            private val partialHeld = new HeldBytes(pipe.held)
 
             private var shedding = false
 

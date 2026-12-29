@@ -63,7 +63,8 @@ private[execution] object ColumnGroup:
     if partials.iterator.map(_.length).sum <= FewRows then
       val (doneFields, batch) = merged(partials)
       splitDone(partials, merge.keys, doneFields, batch, query)
-    else exchanged(partials, outFields, merge.keys, query)(merged)
+    else
+      exchanged(partials, outFields, merge.keys, query)(reserving(outFields, query)(merged))
 
   /**
    * The finished groups of `rows`, in the partitions and the order that splitting the rows first
@@ -92,11 +93,19 @@ private[execution] object ColumnGroup:
   )(
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    exchanged(batches, fields, keys, query)(fold(_, fields))
+    exchanged(batches, fields, keys, query)(reserving(fields, query)(fold(_, fields)))
+
+  /** `finish` with about what the group table of its rows takes reserved. */
+  private def reserving(fields: Vector[ColumnField], query: QueryContext)(
+      finish: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
+  )(rows: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) =
+    val estimate =
+      WideGroupSpill.retainedBytes(rows.iterator.map(_.length).sum, fields.size)
+    query.memory.withReservation(estimate)(finish(rows))
 
   /**
    * Splits `batches` on `keys` and finishes each part. The rows stay reserved while they are split
-   * and the parts while they are finished, with about what the group table of each takes.
+   * and the parts while they are finished. `finish` reserves what it adds.
    */
   private def exchanged(
       batches: Vector[ColumnBatch],
@@ -113,12 +122,7 @@ private[execution] object ColumnGroup:
       query.memory.holding(split.iterator) {
         query.mapMorsels((0 until width).toVector, par) { (_, index) =>
           val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
-          val (outFields, batch) =
-            query.memory.withReservation(
-              WideGroupSpill.retainedBytes(bucket.length, fields.size),
-            ) {
-              finish(Seq(bucket))
-            }
+          val (outFields, batch) = finish(Seq(bucket))
           Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
         }
       }
@@ -156,7 +160,9 @@ private[execution] object ColumnGroup:
           LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
             case Some(partials) =>
               val merge = partials.merge
-              exchanged(partials.batches, partials.fields, merge.keys, query)(partials.finish)
+              exchanged(partials.batches, partials.fields, merge.keys, query)(
+                reserving(partials.fields, query)(partials.finish),
+              )
             case None => exchanged(batches, fields, keys, query)(fold(_, fields))
         }
       else

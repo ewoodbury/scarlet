@@ -1,6 +1,8 @@
 package com.ewoodbury.scarlet.parquet
 
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -37,6 +39,51 @@ class TestScanThreadDeath extends AnyFlatSpec with Matchers:
             }
             error.getMessage shouldBe "planted"
           }
+        case other => fail(s"not a chunked source: $other")
+    finally
+      val _ = Files.deleteIfExists(path)
+  }
+
+  it should "not end with some of the rows when the reader is interrupted" in {
+    ExecutionModuleSupport.initialize()
+    val path = Files.createTempFile("scarlet-interrupted", ".parquet")
+    try
+      val data = Dataset.fromColumns(Vector(Column.int32("id", Array.tabulate(40000)(identity))))
+      ParquetWriter.write(data, path, rowGroupRows = 5000)
+      ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32))) match
+        case chunked: ChunkedTableSource =>
+          val entered = new CountDownLatch(1)
+          val leave = new CountDownLatch(1)
+          val inside = new AtomicInteger(0)
+          val end = new AtomicReference[Option[Throwable]](None)
+          val query = new Thread(() =>
+            try
+              val _ = chunked.foldChunks[Unit](
+                None,
+                None,
+                None,
+                None,
+                Vector.empty,
+                4,
+                () => (),
+                (_, _, _) =>
+                  val _ = inside.incrementAndGet()
+                  entered.countDown()
+                  try leave.await()
+                  finally { val _ = inside.decrementAndGet() }
+                  true,
+              )
+            catch
+              case error: Exception =>
+                inside.get() shouldBe 0
+                end.set(Some(error)),
+          )
+          query.start()
+          entered.await()
+          query.interrupt()
+          leave.countDown()
+          query.join()
+          end.get().map(_.getClass.getSimpleName) shouldBe Some("ScarletCancellationException")
         case other => fail(s"not a chunked source: $other")
     finally
       val _ = Files.deleteIfExists(path)

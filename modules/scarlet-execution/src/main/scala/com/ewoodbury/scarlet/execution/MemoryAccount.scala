@@ -145,10 +145,14 @@ private[scarlet] final class MemoryAccount(
 
   private def giveBack(): Unit = drawing.synchronized {
     pool.foreach { shared =>
+      val before = granted
       val keep = used.get() + MemoryPool.Step
-      if granted > keep then
-        shared.give(granted - keep)
+      if before > keep then
+        // A reservation that is made now either sees the lower number, and draws again, or is
+        // already in `used`, and is left its share.
         granted = keep
+        granted = math.min(before, math.max(keep, used.get() + MemoryPool.Step))
+        if before > granted then shared.give(before - granted)
     }
   }
 
@@ -163,48 +167,67 @@ private[scarlet] final class MemoryAccount(
       granted = 0L
     }
 
-  // The arrays some operator holds, with how many hold each. Guarded by itself.
+  // The batches and arrays some operator holds, with how many hold each. Guarded by itself.
   private val holds = new IdentityHashMap[AnyRef, MemoryAccount.Held]
 
   /**
    * Runs `body` with the arrays of `batches` reserved at their real size. An array that is held
-   * already, by an operator above this one or by another batch, is not reserved again.
+   * already, by an operator above this one or by another batch, is not reserved again. The arrays
+   * of a batch that is held already are not even looked at.
    */
   def holding[A](batches: Iterator[ColumnBatch])(body: => A): A =
-    val arrays = new IdentityHashMap[AnyRef, java.lang.Long]
-    batches.foreach(
-      HeldBytes.visit(_, (array, bytes) => { val _ = arrays.put(array, Long.box(bytes)) }),
-    )
-    take(arrays)
+    val held = take(batches.toVector)
     try body
-    finally drop(arrays)
+    finally
+      val _ = holds.synchronized(release(let(held)))
 
-  private def take(arrays: IdentityHashMap[AnyRef, java.lang.Long]): Unit =
+  private def take(batches: Vector[ColumnBatch]): Array[MemoryAccount.Held] =
     holds.synchronized {
       var fresh = 0L
-      arrays.forEach((array, bytes) => if !holds.containsKey(array) then fresh += bytes.longValue)
-      // This throws when the limit refuses it, before anything is written down.
-      val _ = reserve(fresh)
-      arrays.forEach { (array, bytes) =>
-        val held = holds.computeIfAbsent(array, _ => new MemoryAccount.Held(bytes.longValue))
-        held.holders += 1
-      }
+      val taken = batches.iterator.map { batch =>
+        val known = holds.get(batch)
+        val whole = if known eq null then new MemoryAccount.Held(batch, 0L) else known
+        if known eq null then
+          val _ = holds.put(batch, whole)
+          HeldBytes.visit(
+            batch,
+            (array, bytes) =>
+              val before = holds.get(array)
+              val held = if before eq null then new MemoryAccount.Held(array, bytes) else before
+              if before eq null then
+                val _ = holds.put(array, held)
+                fresh += bytes
+              held.holders += 1
+              whole.arrays = new MemoryAccount.Link(held, whole.arrays),
+          )
+        whole.holders += 1
+        whole
+      }.toArray
+      try
+        val _ = reserve(fresh)
+      catch
+        case refused: MemoryLimitExceededException =>
+          val _ = let(taken)
+          throw refused
+      taken
     }
 
-  private def drop(arrays: IdentityHashMap[AnyRef, java.lang.Long]): Unit =
-    holds.synchronized {
-      var freed = 0L
-      arrays.forEach { (array, _) =>
-        val held = holds.get(array)
-        // Nothing is left after a reset.
-        if held ne null then
-          held.holders -= 1
-          if held.holders == 0 then
-            val _ = holds.remove(array)
-            freed += held.bytes
-      }
-      val _ = release(freed)
+  /** Lets go of `batches`, and gives the bytes of the arrays that nobody holds after it. */
+  private def let(batches: Array[MemoryAccount.Held]): Long =
+    var freed = 0L
+    batches.foreach { whole =>
+      if gone(whole) then
+        var link = whole.arrays
+        while link ne null do
+          if gone(link.held) then freed += link.held.bytes
+          link = link.next
     }
+    freed
+
+  /** One holder fewer. True for the last one, but not after a [[reset]], which kept nothing. */
+  private def gone(held: MemoryAccount.Held): Boolean =
+    held.holders -= 1
+    held.holders == 0 && (holds.get(held.of) eq held) && (holds.remove(held.of) ne null)
 
   /** Sums two non-negative byte counts, clamping at Long.MaxValue instead of wrapping. */
   private def saturatingAdd(left: Long, right: Long): Long =
@@ -224,7 +247,10 @@ private[scarlet] object MemoryAccount:
 
   private val LeastSpill = 1L << 20
 
-  /** One array that is held: what it was reserved for, and by how many. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class Held(val bytes: Long):
+  /** An array that is held, with its bytes, or a batch, with the arrays it has. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+  private final class Held(val of: AnyRef, val bytes: Long):
     var holders: Int = 0
+    var arrays: Link = null
+
+  private final class Link(val held: Held, val next: Link)

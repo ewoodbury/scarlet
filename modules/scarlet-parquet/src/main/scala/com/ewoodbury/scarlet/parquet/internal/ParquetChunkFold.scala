@@ -23,6 +23,17 @@ import com.ewoodbury.scarlet.core.internal.*
 )
 private[parquet] object ParquetChunkFold:
 
+  /** Waits until `thread` ends. True when this thread was interrupted, after `stop` was called. */
+  private def joined(thread: Thread, stop: () => Unit): Boolean =
+    var interrupted = false
+    while thread.isAlive do
+      try thread.join()
+      catch
+        case _: InterruptedException =>
+          interrupted = true
+          stop()
+    interrupted
+
   def foldChunks[S](
       path: Path,
       schema: Vector[ColumnField],
@@ -137,13 +148,16 @@ private[parquet] object ParquetChunkFold:
           thread.start()
           thread
         }
-        threads.foreach { thread =>
-          try thread.join()
-          catch
-            case _: InterruptedException =>
-              stopping.set(true)
-              Thread.currentThread().interrupt()
+        // The workers write into states that the caller closes, so all of them end first.
+        val interrupted = threads.foldLeft(false) { (before, thread) =>
+          joined(thread, () => stopping.set(true)) || before
         }
+        if interrupted then
+          Thread.currentThread().interrupt()
+          val _ = failure.compareAndSet(
+            None,
+            Some(new ScarletCancellationException("the thread of the query was interrupted")),
+          )
 
       failure.get().foreach(throw _)
       (0 until workerCount).iterator

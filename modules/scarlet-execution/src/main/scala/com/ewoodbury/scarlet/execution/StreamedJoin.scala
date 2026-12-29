@@ -197,7 +197,7 @@ private[execution] object StreamedJoin:
       .foldChunks(
         align.names,
         math.max(query.conf.threadPoolSize, 1),
-        () => new Collector(align.open(), pipe.open()),
+        () => new Collector(align.open(), pipe),
         (worker, inputs, span) => worker.add(inputs, span),
       )
       .getOrElse(throw new IllegalStateException("a scan that could be streamed no longer can"))
@@ -213,14 +213,16 @@ private[execution] object StreamedJoin:
   @SuppressWarnings(
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
   )
-  private final class Collector(align: ScanAlign.Worker, pipe: ChunkPipe.Runner):
+  private final class Collector(align: ScanAlign.Worker, whole: ChunkPipe):
+    private val pipe = whole.open()
     private val done = new ArrayBuffer[(Int, ColumnBatch)]
     private val small = new ArrayBuffer[ColumnBatch]
     private var smallRows = 0
-    private val bytes = new HeldBytes
+    private val bytes = new HeldBytes(whole.held)
+    // Batches often share one dictionary, so those that are done are counted together.
+    private val doneBytes = new HeldBytes(whole.held)
     private val reserved = new Reservation(MemoryScope.current)
     private var group = -1
-    private var doneBytes = 0L
 
     /** True when no array of `inputs` is read again. */
     def add(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
@@ -235,7 +237,7 @@ private[execution] object StreamedJoin:
         val free = pipe.keep()
         small += out
         bytes.add(out)
-        reserved.set(doneBytes + bytes.total)
+        reserved.set(doneBytes.total + bytes.total)
         smallRows += out.length
         if smallRows >= FullRows then join()
         free
@@ -250,9 +252,9 @@ private[execution] object StreamedJoin:
         ))
         small.clear()
         smallRows = 0
-        done.lastOption.foreach((_, batch) => doneBytes += HeldBytes.of(Iterator(batch)))
+        done.lastOption.foreach((_, batch) => doneBytes.add(batch))
         bytes.clear()
-        reserved.set(doneBytes)
+        reserved.set(doneBytes.total)
 
     def finish(): Vector[(Int, ColumnBatch)] =
       join()

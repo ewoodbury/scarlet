@@ -108,9 +108,8 @@ private[execution] object LocalGroup:
     val par = math.max(query.conf.threadPoolSize, 1)
     Option.when(eligible && shrinks(batches, keys, rows, par)) {
       val runs = split(batches, rows, par)
-      val folded = query.memory.withReservation(estimate) {
-        query.mapMorsels(runs, par)((_, run) => fold(run, fields))
-      }
+      // The fold reserves what its table takes.
+      val folded = query.mapMorsels(runs, par)((_, run) => fold(run, fields))
       val outFields = folded.headOption
         .map(_._1)
         .getOrElse(throw new IllegalStateException("a local group has no run"))
