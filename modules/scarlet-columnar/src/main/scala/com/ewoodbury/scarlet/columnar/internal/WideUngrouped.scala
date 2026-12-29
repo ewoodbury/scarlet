@@ -85,32 +85,57 @@ private[scarlet] object WideUngrouped:
   ): Vector[Column] =
     if body.isEmpty then Vector(Int64Column.of(Array(count), Validity.allValid(1), 1))
     else
-      val sides = kinds.zip(sources).map { (kind, source) =>
-        val side = new Measures(
-          kind,
-          body.exists {
-            case Measure.Present(at) => at == source
-            case _ => false
-          },
-        )
-        side.restrict(
-          body.exists { case Measure.Sum(at) => at == source; case _ => false },
-          body.exists { case Measure.Min(at) => at == source; case _ => false },
-          body.exists { case Measure.Max(at) => at == source; case _ => false },
-        )
-        side
-      }
+      val sides = sidesOf(body, sources, kinds)
       batches.foreach { batch =>
         sides.lazyZip(sources).foreach((side, col) => side.takeZero(batch, col))
       }
-      val chosen = body.map {
-        case Measure.Sum(at) => (sources.indexOf(at), 1)
-        case Measure.Min(at) => (sources.indexOf(at), 2)
-        case Measure.Max(at) => (sources.indexOf(at), 3)
-        case Measure.Present(at) => (sources.indexOf(at), 4)
-        case Measure.Distinct(_) => throw new IllegalArgumentException("distinct in body")
-      }
-      WideGroup.laid(Vector.empty, sides, Array(0), chosen).columns.toVector
+      WideGroup.laid(Vector.empty, sides, Array(0), chosenOf(body, sources)).columns.toVector
+
+  private def sidesOf(
+      body: Vector[Measure],
+      sources: Vector[Int],
+      kinds: Vector[ColumnKind],
+  ): Vector[Measures] =
+    kinds.zip(sources).map { (kind, source) =>
+      val side = new Measures(
+        kind,
+        body.exists {
+          case Measure.Present(at) => at == source
+          case _ => false
+        },
+      )
+      side.restrict(
+        body.exists { case Measure.Sum(at) => at == source; case _ => false },
+        body.exists { case Measure.Min(at) => at == source; case _ => false },
+        body.exists { case Measure.Max(at) => at == source; case _ => false },
+      )
+      side
+    }
+
+  private def chosenOf(body: Vector[Measure], sources: Vector[Int]): Vector[(Int, Int)] =
+    body.map {
+      case Measure.Sum(at) => (sources.indexOf(at), 1)
+      case Measure.Min(at) => (sources.indexOf(at), 2)
+      case Measure.Max(at) => (sources.indexOf(at), 3)
+      case Measure.Present(at) => (sources.indexOf(at), 4)
+      case Measure.Distinct(_) => throw new IllegalArgumentException("distinct in body")
+    }
+
+  /** The accumulators [[aggregate]] fills, for a list with no distinct count. */
+  private[columnar] def open(
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+  ): Option[OpenGroup.Plan] =
+    val sources = measures.map(_.source).distinct
+    val kinds = sources.flatMap(at => fields.lift(at).map(_.kind))
+    val plain = measures.nonEmpty && kinds.size == sources.size && supported(measures, fields)
+    Option
+      .when(plain)(GroupShape.output(fields, Vector.empty, measures))
+      .flatten
+      .map(out =>
+        OpenGroup
+          .Plan(out, sources, sidesOf(measures, sources, kinds), chosenOf(measures, sources)),
+      )
 
   private def interleave(
       built: Vector[Column],

@@ -35,8 +35,14 @@ private[execution] object FusedScanGroup:
   /** Rows accumulated per worker before folding into a partial group table or coalescing. */
   private val FlushRows = 65536
 
+  /** A worker keeps one open table while it has at most this many groups. */
+  private val OpenGroups = 4096
+
   /** Rows accumulated on the first worker before sampling key shrinkage for keyed groups. */
   private val SampleRows = 16384
+
+  /** Up to this many rows, a fold per worker is worth it when keys repeat a few times. */
+  private val MergedRows = 32768
 
   /**
    * Collapse accumulated partials on a worker once this many low-cardinality partials build up.
@@ -45,6 +51,9 @@ private[execution] object FusedScanGroup:
 
   /** Maximum total partial rows on a worker to trigger an intermediate collapse. */
   private val MaxCollapseRows = 16384
+
+  /** The mean chunk an exchange reads as it is. */
+  private val WholeChunkRows = 1024
 
   /** Rows of the file in one chunk a worker is handed, before any filter. */
   private val ChunkRows = 4096
@@ -76,7 +85,48 @@ private[execution] object FusedScanGroup:
       measures: Vector[Measure],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    runFused(scan, steps, keys, _ => measures, query) { (batches, fields) =>
+    val cut = cutFor(scan, steps, keys ++ measures.map(_.source))
+    cut match
+      case Some(ScanCut(fields, moved, at)) =>
+        foldGroupList(scan, fields, moved, keys.map(at), measures.map(_.moved(at)), query)
+      case None =>
+        schemaOf(scan).flatMap(foldGroupList(scan, _, steps, keys, measures, query))
+
+  private def schemaOf(scan: PhysicalOp.Scan): Option[Vector[ColumnField]] =
+    scan.partitions match
+      case sp: TableScanStream.ScanPartitions => Some(sp.schema)
+      case _ => None
+
+  /** The scan's read columns and `steps` over them, when the output columns `used` are there. */
+  private def cutFor(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      used: Vector[Int],
+  ): Option[ScanCut] =
+    scan.partitions match
+      case sp: TableScanStream.ScanPartitions =>
+        ScanCut.of(sp.schema, sp.projection, steps).filter(cut => used.forall(cut.at(_) >= 0))
+      case _ => None
+
+  private def foldGroupList(
+      scan: PhysicalOp.Scan,
+      schema: Vector[ColumnField],
+      steps: Vector[Executor.Step],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    foldPiped(scan, ChunkPipe.of(schema).narrow(steps), keys, measures, query)
+
+  /** Groups what `pipe` makes of the scan's rows. */
+  def foldPiped(
+      scan: PhysicalOp.Scan,
+      pipe: ChunkPipe,
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    runFused(scan, pipe, keys, _ => measures, query) { (batches, fields) =>
       val ungrouped =
         if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
       ungrouped
@@ -93,16 +143,64 @@ private[execution] object FusedScanGroup:
       textMin: Option[Int],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val cut = cutFor(scan, steps, Vector(key, measure) ++ key2 ++ textMin)
+    cut match
+      case Some(ScanCut(fields, moved, at)) =>
+        foldClassicGroup(
+          scan,
+          fields,
+          moved,
+          at(key),
+          at(measure),
+          key2.map(at),
+          textMin.map(at),
+          query,
+        )
+      case None =>
+        schemaOf(scan).flatMap(
+          foldClassicGroup(scan, _, steps, key, measure, key2, textMin, query),
+        )
+
+  private def foldClassicGroup(
+      scan: PhysicalOp.Scan,
+      schema: Vector[ColumnField],
+      steps: Vector[Executor.Step],
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      textMin: Option[Int],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    foldPipedClassic(
+      scan,
+      ChunkPipe.of(schema).narrow(steps),
+      key,
+      measure,
+      key2,
+      textMin,
+      query,
+    )
+
+  /** [[foldPiped]] for the one-measure group. */
+  def foldPipedClassic(
+      scan: PhysicalOp.Scan,
+      pipe: ChunkPipe,
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      textMin: Option[Int],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     val keys = Vector(key) ++ key2.toVector
     def measuresOf(fields: Vector[ColumnField]): Vector[Measure] =
       ColumnSpill.classicMeasures(fields, measure, None, textMin)
-    runFused(scan, steps, keys, measuresOf, query) { (batches, fields) =>
+    runFused(scan, pipe, keys, measuresOf, query) { (batches, fields) =>
       WideGroup.aggregate(batches, fields, key, measure, key2, None, textMin)
     }
 
   private def runFused(
       scan: PhysicalOp.Scan,
-      steps: Vector[Executor.Step],
+      pipe: ChunkPipe,
       keys: Vector[Int],
       measuresOf: Vector[ColumnField] => Vector[Measure],
       query: QueryContext,
@@ -111,18 +209,11 @@ private[execution] object FusedScanGroup:
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     scan.partitions match
       case sp: TableScanStream.ScanPartitions if sp.canFoldChunks && !query.memory.enabled =>
-        val schema = sp.schema
-        val (postFields, _) =
-          if steps.isEmpty then (schema, ColumnSlices.empty(schema))
-          else NarrowPipeline.run(schema, ColumnSlices.empty(schema), steps, 0, 0)
+        val (schema, postFields) = (pipe.from, pipe.fields)
         val measures = measuresOf(postFields)
         if !eligible(postFields, keys, measures) then None
         else
-          val names = sp.projection.getOrElse(schema.map(_.name))
-          val byName = names.zipWithIndex.toMap
-          val schemaSlot = schema.map(f => byName.getOrElse(f.name, -1)).toArray
-          // What a column that is not read looks like, without its rows.
-          val blanks = WideBatch.encode(WideColumns(schema.map(WideInput.allNull(_, 0)))).columns
+          val aligned = new ScanAlign(schema, sp)
           // Float addition is not associative, so an ordered float sum folds its surviving
           // chunks in file order. Decode and narrow steps still run on the normal number of
           // workers; each ordered batch is tagged with its (row group, chunk) position and the
@@ -149,7 +240,7 @@ private[execution] object FusedScanGroup:
             ClusteredGroup.key(sampleBatches, keys).exists { at =>
               val whole = for
                 field <- postFields.lift(at)
-                column = schema.indexWhere(_.name == field.name)
+                column = sp.schema.indexWhere(_.name == field.name)
                 spread <- sp.footerSpread(column)
                 if spread <= ClusteredGroup.MaxSpread
                 (low, high) <- sp.footerRange(column)
@@ -174,7 +265,9 @@ private[execution] object FusedScanGroup:
                 else
                   val chosen =
                     if LocalGroup.shrinks(sampleBatches, keys, sampleRows, par) then ModeLocal
-                    else if followsFile(sampleBatches, positions) then ModeClustered
+                    else if followsFile(sampleBatches, positions) ||
+                      LocalGroup.repeatsNearby(sampleBatches, keys)
+                    then ModeClustered
                     else ModeDirect
                   mode.set(chosen)
                   chosen
@@ -183,11 +276,18 @@ private[execution] object FusedScanGroup:
           val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
 
           final class WorkerAcc:
-            var absent = new AbsentColumns(ChunkRows)
+            private val align = aligned.open()
             val pending = new ArrayBuffer[ColumnBatch](16)
+            // The first and the last chunk of the file in each pending batch.
             val pendingPositions = new ArrayBuffer[Long](16)
+            private val pendingEnds = new ArrayBuffer[Long](16)
+            // The table each batch goes into at once, while the CPU cache still holds the batch.
+            private var open = if keys.isEmpty && !ordered then openTable() else None
+            private var openRows = 0L
+            private var opened = keys.isEmpty
             var pendingRows: Int = 0
             var pendingGroup: Int = -1
+            private val pipeline = pipe.open()
             val partials = new ArrayBuffer[ColumnBatch](8)
             var partialRows: Int = 0
             val rawBatches = new ArrayBuffer[ColumnBatch](8)
@@ -213,29 +313,15 @@ private[execution] object FusedScanGroup:
                 val _ = query.memory.release(reservedBytes)
                 reservedBytes = 0L
 
-            def alignChunk(inputs: Vector[WideInput], count: Int): ColumnBatch =
-              val read = WideBatch.encode(WideColumns(inputs))
-              if sp.projection.isEmpty then read
+            /** True when no array of `inputs` is read again. */
+            def addChunk(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
+              val (count, group) = (span.rows, span.group)
+              if count == 0 then false
               else
-                if absent.capacity < count then absent = new AbsentColumns(count)
-                val aligned = Vector.tabulate(schema.length) { i =>
-                  val slot = schemaSlot(i)
-                  if slot >= 0 then read.columns(slot) else absent.column(blanks(i), count)
-                }
-                new ColumnBatch(aligned.map(_.logicalType), aligned, count)
-
-            def addChunk(
-                inputs: Vector[WideInput],
-                count: Int,
-                group: Int,
-                chunk: Int,
-            ): Unit =
-              if count > 0 then
-                val batch = alignChunk(inputs, count)
-                val post =
-                  if steps.isEmpty then batch
-                  else NarrowPipeline.run(schema, batch, steps, 0, batch.length)._2
-                if post.length > 0 then
+                val batch = align(inputs, count)
+                val post = pipeline.run(batch)
+                if post.length == 0 then true
+                else
                   // A worker's next row group is far from its last. Folding them apart keeps the
                   // key range of each partial table narrow.
                   if group != pendingGroup then
@@ -243,35 +329,81 @@ private[execution] object FusedScanGroup:
                     pendingGroup = group
                   pending += post
                   pendingRows += post.length
-                  pendingPositions += (group.toLong << 32) | (chunk.toLong & 0xffffffffL)
-                  updateReservation()
-                  if keys.isEmpty then
-                    if !ordered && pendingRows >= FlushRows then flushPending()
-                  else
-                    var currentMode = mode.get()
-                    if currentMode == ModeUndecided && pendingRows >= SampleRows then
-                      currentMode =
-                        decideMode(pending.toVector, pendingRows, pendingPositions.toVector)
-                    if (currentMode == ModeLocal || currentMode == ModeClustered) &&
-                      pendingRows >= FlushRows
-                    then flushPending()
-                    else if currentMode == ModeDirect && pendingRows >= FlushRows then
-                      coalescePending()
+                  pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)
+                  pendingEnds += (group.toLong << 32) | (span.last.toLong & 0xffffffffL)
+                  open match
+                    case Some(table) if pending.sizeIs == 1 =>
+                      // The table takes what it keeps out of the rows, so their arrays are free.
+                      clearPending()
+                      feed(table, post)
+                      pipeline.reuse()
+                      true
+                    case _ =>
+                      val free = pipeline.keep()
+                      hold()
+                      free
+
+            private def openTable(): Option[OpenGroup] = OpenGroup.of(postFields, keys, measures)
+
+            private def feed(table: OpenGroup, batch: ColumnBatch): Unit =
+              table.add(batch)
+              openRows += batch.length
+              if table.groups > OpenGroups then
+                closeTable()
+                open = None
+
+            /** Makes the open table's groups one more partial. */
+            private def closeTable(): Unit =
+              open.filter(_ => openRows > 0L).foreach { table =>
+                openRows = 0L
+                val (fields, partial) = table.result
+                addPartial(fields, partial)
+              }
+
+            /** Opens the table with the rows held for the sample. */
+            private def openHeld(): Unit =
+              opened = true
+              open = openTable()
+              if open.isDefined then
+                val held = pending.toVector
+                clearPending()
+                held.foreach(batch =>
+                  open.fold(foldHeld(Vector(batch)))(table => feed(table, batch)),
+                )
+
+            private def hold(): Unit =
+              updateReservation()
+              if keys.isEmpty then
+                if !ordered && pendingRows >= FlushRows then flushPending()
+              else
+                var currentMode = mode.get()
+                if currentMode == ModeUndecided && pendingRows >= SampleRows then
+                  currentMode = decideMode(
+                    pending.toVector,
+                    pendingRows,
+                    (pendingPositions ++ pendingEnds).toVector,
+                  )
+                if currentMode == ModeLocal && !opened then openHeld()
+                if (currentMode == ModeLocal || currentMode == ModeClustered) &&
+                  pendingRows >= FlushRows
+                then flushPending()
+                else if currentMode == ModeDirect && pendingRows >= FlushRows then
+                  coalescePending()
 
             def coalescePending(): Unit =
               if pending.nonEmpty then
-                val combined =
-                  if pending.size == 1 then pending(0)
-                  else ColumnBatches.concat(pending.toVector)
+                // The exchange copies every row once more. Joining chunks first is worth another
+                // copy only when the filters left few rows in each.
+                if pendingRows >= pending.size * WholeChunkRows then rawBatches ++= pending
+                else rawBatches += ColumnBatches.concat(pending.toVector)
+                rawRows += pendingRows
                 clearPending()
-                if combined.length > 0 then
-                  rawBatches += combined
-                  rawRows += combined.length
                 updateReservation()
 
             private def clearPending(): Unit =
               pending.clear()
               pendingPositions.clear()
+              pendingEnds.clear()
               pendingRows = 0
 
             def flushPending(): Unit =
@@ -288,6 +420,9 @@ private[execution] object FusedScanGroup:
 
             private def foldHeld(held: Vector[ColumnBatch]): Unit =
               val (fields, partial) = fold(held, postFields)
+              addPartial(fields, partial)
+
+            private def addPartial(fields: Vector[ColumnField], partial: ColumnBatch): Unit =
               if outFields.isEmpty then outFields = fields
               if partial.length > 0 then
                 partials += partial
@@ -323,6 +458,7 @@ private[execution] object FusedScanGroup:
                 mode.get() match
                   case ModeLocal =>
                     flushPending()
+                    closeTable()
                     if partials.size > 1 && (keys.isEmpty || partialRows <= MaxCollapseRows) then
                       collapsePartials()
                     (
@@ -366,10 +502,16 @@ private[execution] object FusedScanGroup:
                   val _ = trackedAccs.add(acc)
                   acc
                 },
-                (acc, inputs, count, group, chunk) => acc.addChunk(inputs, count, group, chunk),
+                (acc, inputs, span) => acc.addChunk(inputs, span),
               ).map { workerStates =>
                 val _ = fusedRuns.incrementAndGet()
-                workerStates.map(_.finish())
+                /* The rows a worker still holds are often most of a small file, so the workers
+                 * fold */
+                // their own at the same time.
+                val folds = mode.get() == ModeLocal || mode.get() == ModeClustered
+                if !ordered && folds && workerStates.iterator.map(_.pendingRows).sum >= SampleRows
+                then query.mapMorsels(workerStates, par)((_, state) => state.finish())
+                else workerStates.map(_.finish())
               }
             finally
               val it = trackedAccs.iterator()
@@ -422,10 +564,21 @@ private[execution] object FusedScanGroup:
               if allRaw.isEmpty then emptyKeyed(postFields, query, fold)
               else
                 val totalRaw = allRaw.iterator.map(_.length).sum
-                if finalMode == ModeUndecided && LocalGroup.shrinks(allRaw, keys, totalRaw, par)
+                if finalMode == ModeUndecided && totalRaw <= ColumnGroup.FewRows then
+                  val (f, done) = fold(allRaw, postFields)
+                  ColumnGroup.splitDone(allRaw, keys, f, done, query)
+                else if finalMode == ModeUndecided &&
+                  (LocalGroup.shrinks(allRaw, keys, totalRaw, par) ||
+                    totalRaw <= MergedRows && LocalGroup.repeats(allRaw, keys, totalRaw))
                 then
-                  val (f, partial) = fold(allRaw, postFields)
-                  ColumnGroup.finishPartials(Vector(partial), f, keys, measures, query)
+                  val folded =
+                    query.mapMorsels(LocalGroup.split(allRaw, totalRaw, par), par)((_, run) =>
+                      fold(run, postFields),
+                    )
+                  val f = folded.headOption
+                    .map(_._1)
+                    .getOrElse(throw new IllegalStateException("a fused scan has no run"))
+                  ColumnGroup.finishPartials(folded.map(_._2), f, keys, measures, query)
                 else
                   val _ = directExchangeRuns.incrementAndGet()
                   ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(fold)

@@ -194,9 +194,10 @@ private[execution] object RowEstimate:
         case CompareOp.Ne =>
           compare.literal match
             case _: ColumnLiteral.Bool => 1.0
-            case _ => OtherShare
+            case _ => 1.0 - EqualShare
         case CompareOp.Gt | CompareOp.Ge | CompareOp.Lt | CompareOp.Le => RangeShare
-        case CompareOp.Like | CompareOp.Unlike => OtherShare
+        case CompareOp.Like => OtherShare
+        case CompareOp.Unlike => 1.0 - OtherShare
 
   private def listed(size: Int, column: ColumnEstimate): Double =
     if column.range.isDefined then math.min(1.0, size / column.distinct)

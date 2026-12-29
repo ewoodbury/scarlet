@@ -98,7 +98,10 @@ private[scarlet] object LongHashJoin:
     private var uniqueKeys: Boolean = true
     private var intKeys: Boolean = false
     private var keyMin: Int = 0
-    // A dense int range is addressed by `key - keyMin`. Empty means the open hash table.
+    // A dense int range is addressed by `key - keyMin`, and a wider one by the rank of the key
+    // among the build keys. Empty means the open hash table.
+    private var ranked: Boolean = false
+    private var ranks: KeyRanks = KeyRanks.empty
     private var denseSlots: Array[Int] = Array.emptyIntArray
     private var denseOffsets: Array[Int] = Array.emptyIntArray
     private var packedSlots: Array[Long] = Array.emptyLongArray
@@ -107,7 +110,8 @@ private[scarlet] object LongHashJoin:
 
     /**
      * TPC-H join keys are a tight int range. A direct slot then replaces the open-address probe. A
-     * key outside int, or a range wider than four times the build, keeps the hash table.
+     * range wider than four times the build has a slot only for each key it holds. A key outside
+     * int, or a range too wide to mark, keeps the hash table.
      */
     private def scanKeys(): Unit =
       var row = 0
@@ -128,11 +132,14 @@ private[scarlet] object LongHashJoin:
       intKeys = fits
       if (fits && any) then
         val span = hi.toLong - lo.toLong + 1L
-        val limit = math.max(rows.toLong, 1L) * 16L
-        if (span <= limit && span <= 8388608L) then
-          keyMin = lo
-          denseSlots = new Array[Int](span.toInt)
-          Arrays.fill(denseSlots, -1)
+        val limit = math.max(rows.toLong, 1024L) * 4L
+        if (span <= limit) then denseSlots = new Array[Int](span.toInt)
+        else if (KeyRanks.fits(span, rows)) then
+          ranks = KeyRanks(buildKeys, buildAllPresent, lo.toLong, span)
+          ranked = true
+          denseSlots = new Array[Int](ranks.size)
+        keyMin = lo
+        Arrays.fill(denseSlots, -1)
       if (!fits) then
         slotKey = new Array[Long](slotCapacity)
         head = new Array[Int](slotCapacity)
@@ -141,6 +148,13 @@ private[scarlet] object LongHashJoin:
 
     scanKeys()
     Arrays.fill(next, -1)
+
+    /** The place of `key` in a dense table, or `-1` when it has none. */
+    private def place(key: Int): Int =
+      if ranked then ranks.of(key.toLong)
+      else
+        val index = key - keyMin
+        if index >= 0 && index < denseSlots.length then index else -1
 
     def insert(): Unit =
       if (intKeys) then
@@ -152,11 +166,10 @@ private[scarlet] object LongHashJoin:
 
     private def insertDense(): Unit =
       val slots = denseSlots
-      val base = keyMin
       var row = 0
       while (row < rows) do
         if (buildAllPresent || Validity.isSet(keyWords, row)) then
-          val index = buildKeyValues(row).toInt - base
+          val index = place(buildKeyValues(row).toInt)
           if (slots(index) != -1) then uniqueKeys = false
           slots(index) = row
         row += 1
@@ -169,7 +182,6 @@ private[scarlet] object LongHashJoin:
     private def buildDenseChains(): Unit =
       val span = denseSlots.length
       val offsets = new Array[Int](span + 1)
-      val base = keyMin
       val values = buildKeyValues
       val slots = denseSlots
       val chain = next
@@ -178,11 +190,11 @@ private[scarlet] object LongHashJoin:
       var row = 0
       if allPresent then
         while (row < rows) do
-          offsets(values(row).toInt - base + 1) += 1
+          offsets(place(values(row).toInt) + 1) += 1
           row += 1
       else
         while (row < rows) do
-          if Validity.isSet(words, row) then offsets(values(row).toInt - base + 1) += 1
+          if Validity.isSet(words, row) then offsets(place(values(row).toInt) + 1) += 1
           row += 1
       var key = 0
       while (key < span) do
@@ -192,7 +204,7 @@ private[scarlet] object LongHashJoin:
       row = rows - 1
       if allPresent then
         while (row >= 0) do
-          val index = values(row).toInt - base
+          val index = place(values(row).toInt)
           val at = slots(index)
           chain(at) = row
           slots(index) = at + 1
@@ -200,7 +212,7 @@ private[scarlet] object LongHashJoin:
       else
         while (row >= 0) do
           if Validity.isSet(words, row) then
-            val index = values(row).toInt - base
+            val index = place(values(row).toInt)
             val at = slots(index)
             chain(at) = row
             slots(index) = at + 1
@@ -310,8 +322,6 @@ private[scarlet] object LongHashJoin:
       val probeRows = probeKeys.length
       val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
       val slots = denseSlots
-      val base = keyMin
-      val span = slots.length
       var row = 0
       var haveLast = false
       var lastKey = 0
@@ -324,8 +334,8 @@ private[scarlet] object LongHashJoin:
             val buildHead =
               if (haveLast && key == lastKey) then lastHead
               else
-                val index = key - base
-                val found = if (index >= 0 && index < span) then slots(index) else -1
+                val index = place(key)
+                val found = if (index >= 0) then slots(index) else -1
                 haveLast = true
                 lastKey = key
                 lastHead = found
@@ -396,8 +406,6 @@ private[scarlet] object LongHashJoin:
       val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
       val offsets = denseOffsets
       val rowsByKey = next
-      val base = keyMin
-      val span = offsets.length - 1
       var row = 0
       var haveLast = false
       var lastKey = 0
@@ -411,9 +419,9 @@ private[scarlet] object LongHashJoin:
             val start =
               if (haveLast && key == lastKey) then lastStart
               else
-                val index = key - base
-                val foundStart = if (index >= 0 && index < span) then offsets(index) else 0
-                lastEnd = if (index >= 0 && index < span) then offsets(index + 1) else 0
+                val index = place(key)
+                val foundStart = if (index >= 0) then offsets(index) else 0
+                lastEnd = if (index >= 0) then offsets(index + 1) else 0
                 haveLast = true
                 lastKey = key
                 lastStart = foundStart
@@ -587,16 +595,14 @@ private[scarlet] object LongHashJoin:
       val slots = denseSlots
       val offsets = denseOffsets
       val rowsByKey = next
-      val base = keyMin
-      val span = slots.length
       var row = 0
       while (row < probeRows) do
         if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
           val keyLong = probeKeyValues(row)
           if (keyLong == keyLong.toInt.toLong) then
             val key = keyLong.toInt
-            val index = key - base
-            if (index >= 0 && index < span) then
+            val index = place(key)
+            if (index >= 0) then
               val start = if uniqueKeys then slots(index) else offsets(index)
               val count =
                 if uniqueKeys then (if start == -1 then 0 else 1)

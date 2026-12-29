@@ -75,9 +75,9 @@ private[parquet] object ParquetBufferWrites:
         addFloat(where, buffer, values(index))
       case (ParquetFormat.TypeBoolean, Dictionary.Bools(values)) =>
         addBool(where, buffer, values(index))
-      case (ParquetFormat.TypeByteArray, Dictionary.Strings(values)) =>
+      case (ParquetFormat.TypeByteArray, Dictionary.Strings(entries)) =>
         buffer match
-          case typed: Utf8Buffer => typed.addFromDictionary(values, index)
+          case typed: Utf8Buffer => typed.addFromDictionary(entries.all, index)
           case _ =>
             throw new IllegalArgumentException(
               s"$where: the dictionary kind does not match the leaf's physical type",

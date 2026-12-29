@@ -409,6 +409,9 @@ private[scarlet] object DirectScatter:
     private val head = columns(0).dictionary
     private val shared =
       columns.forall(column => ColumnBatches.sameDictionary(column.dictionary, head))
+    // The most strings a part can hold, when no two batches share any.
+    private val entries =
+      columns.iterator.map(_.dictionary.length.toLong).sum.min(Int.MaxValue.toLong).toInt
     private val outputs = layout.totals.map(new Array[Int](_))
     private val present = new Present(layout, columns)
     def pieces: Int = layout.batches
@@ -427,7 +430,7 @@ private[scarlet] object DirectScatter:
       val codes = outputs(part)
       val bits = validity.words
       val longest = columns.iterator.map(_.dictionary.length).max
-      val words = DictUtf8Column.Words.withExpected(math.min(codes.length, longest))
+      val words = DictUtf8Column.Words.withExpected(math.min(codes.length, entries))
       val remap = new Array[Int](longest)
       var mapped = columns(0).dictionary
       var b = 0

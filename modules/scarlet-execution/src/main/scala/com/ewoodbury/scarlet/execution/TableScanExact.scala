@@ -211,12 +211,12 @@ private[execution] object TableScanExact:
 
   /** Kinds and literals every scan path answers with yes or no, null being no. */
   private def decided(kind: ColumnKind, literal: ColumnLiteral): Boolean = (kind, literal) match
-    case (ColumnKind.Int32, _: ColumnLiteral.Int32) => true
-    case (ColumnKind.Int64, _: ColumnLiteral.Int64) => true
-    case (ColumnKind.Date, _: ColumnLiteral.Date) => true
-    case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp) => true
-    case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimal) => true
-    case (ColumnKind.Utf8, _: ColumnLiteral.Utf8) => true
+    case (ColumnKind.Int32, _: (ColumnLiteral.Int32 | ColumnLiteral.Int32s)) => true
+    case (ColumnKind.Int64, _: (ColumnLiteral.Int64 | ColumnLiteral.Int64s)) => true
+    case (ColumnKind.Date, _: (ColumnLiteral.Date | ColumnLiteral.Dates)) => true
+    case (ColumnKind.Timestamp, _: (ColumnLiteral.Timestamp | ColumnLiteral.Timestamps)) => true
+    case (ColumnKind.Decimal(_, _), _: (ColumnLiteral.Decimal | ColumnLiteral.Decimals)) => true
+    case (ColumnKind.Utf8, _: (ColumnLiteral.Utf8 | ColumnLiteral.Utf8s)) => true
     case _ => false
 
   /** The source and column that `ordinal` of `rel` copies, when nothing between changes it. */
