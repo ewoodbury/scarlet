@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * One statement against DuckDB on every path: the rewrites on and off, over columns and over rows.
- * Row order counts only when the statement ends in an ORDER BY.
+ * Row order counts only when the statement ends in an ORDER BY, not one in an OVER.
  */
 trait SqlDuckAnswers extends SqlQueryCheck:
 
@@ -21,7 +21,7 @@ trait SqlDuckAnswers extends SqlQueryCheck:
 
   private def shown(sql: String, found: List[Vector[Cell]]): List[String] =
     val lines = found.map(_.map(show).mkString("|"))
-    if sql.contains("order by") then lines else lines.sorted
+    if sql.lastIndexOf("order by") > sql.lastIndexOf(")") then lines else lines.sorted
 
   /** DuckDB widens some results, and its dates are read as days, so values compare as text. */
   private def show(cell: Cell): String = cell match

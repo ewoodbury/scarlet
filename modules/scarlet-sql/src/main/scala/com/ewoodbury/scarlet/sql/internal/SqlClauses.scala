@@ -50,6 +50,12 @@ private[sql] object SqlClauses:
     refuse(plain.getHaving != null, "HAVING in this subquery")
     refuseTail(plain)
 
+  /** One arm of a recursive WITH. The parser puts a last LIMIT on the arm, not on the union. */
+  def refuseArmTail(plain: PlainSelect): Unit =
+    refuse(plain.getLimit != null, "LIMIT in a recursive WITH")
+    refuse(plain.getOffset != null, "OFFSET in a recursive WITH")
+    refuse(plain.getFetch != null, "FETCH in a recursive WITH")
+
   /** The steps of a recursive WITH run one at a time, so nothing reads a clause after the last. */
   def refuseSetTail(set: SetOperationList): Unit =
     refuse(present(set.getOrderByElements), "ORDER BY in a recursive WITH")
@@ -138,10 +144,19 @@ private[sql] object SqlClauses:
 
   private val orderFree: Set[String] = Set("count", "sum", "min", "max", "avg")
 
+  private def lower(name: String): String =
+    Option(name).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+
+  /** `N'a'` is `'a'`, and so is `E'a'` until it holds an escape. */
+  private def prefixed(value: StringValue): Boolean =
+    Option(value.getPrefix).map(lower) match
+      case None | Some("n") => false
+      case Some("e") => value.getValue.contains("\\")
+      case _ => true
+
   private def function(node: Function): Unit =
-    val name = Option(node.getName).getOrElse("").toLowerCase(java.util.Locale.ROOT)
     refuse(
-      present(node.getOrderByElements) && !orderFree.contains(name),
+      present(node.getOrderByElements) && !orderFree.contains(lower(node.getName)),
       "ORDER BY in this function",
     )
     refuse(node.getLimit != null, "LIMIT in a function")
@@ -173,6 +188,12 @@ private[sql] object SqlClauses:
       plainSelect(plain)
       Option(plain.getWindowDefinitions).foreach(_.asScala.foreach(expressions.window))
       super.visit(plain, context)
+
+    override def visit[S](item: WithItem[?], context: S): java.lang.StringBuilder =
+      item.getParenthesedStatement match
+        case _: ParenthesedSelect => ()
+        case _ => refuse(true, "a WITH that is not a select")
+      super.visit(item, context)
 
     override def visit[S](set: SetOperationList, context: S): java.lang.StringBuilder =
       select(set)
@@ -221,11 +242,14 @@ private[sql] object SqlClauses:
       super.visit(node, context)
 
     override def visit[S](value: StringValue, context: S): java.lang.StringBuilder =
-      refuse(value.getPrefix != null, "a string prefix")
+      refuse(prefixed(value), "a string prefix")
       super.visit(value, context)
 
     override def visit[S](node: AnalyticExpression, context: S): java.lang.StringBuilder =
-      refuse(present(node.getFuncOrderBy), "ORDER BY in a window function")
+      refuse(
+        present(node.getFuncOrderBy) && !orderFree.contains(lower(node.getName)),
+        "ORDER BY in a window function",
+      )
       refuse(node.getOnOverflowTruncate != null, "ON OVERFLOW")
       Option(node.getWindowDefinition).foreach(window)
       super.visit(node, context)

@@ -401,7 +401,9 @@ private[sql] object SqlConvert:
       case ((current, spec), item) =>
         val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
         val name = outputName(item, next, ordinal)
-        (next, spec :+ (ordinal, name))
+        val (ready, at) =
+          if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
+        (ready, spec :+ (at, name))
     }
     (built, uniqueNames(spec))
 
@@ -725,6 +727,11 @@ private[sql] object SqlConvert:
     items.zip(spec).collectFirst {
       case (item, (ordinal, _)) if sameExpression(expressionOf(item), expr, frame) => ordinal
     }
+
+  /** The same column again, as a case, because a project may list a column only once. */
+  private def copied(frame: Frame, ordinal: Int): (Frame, Int) =
+    val (flagged, absent) = frame.bind(ColumnExpr.IsNull(ordinal))
+    flagged.bind(ColumnExpr.Case(absent, None, Some(ordinal)))
 
   private def outputName(item: SelectItem[?], frame: Frame, ordinal: Int): String =
     val alias = item.getAlias

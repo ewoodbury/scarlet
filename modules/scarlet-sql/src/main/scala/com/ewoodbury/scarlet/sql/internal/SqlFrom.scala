@@ -13,7 +13,7 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
  * Left-deep equi-joins in the written order, plus exists.
@@ -268,7 +268,7 @@ private[sql] object SqlFrom:
     val copied = outer && chain.reads.rightKey(rightName, rightField.name, join)
     val joined =
       if copied then
-        leftFrame.rows.leftJoinColumns(withKeyCopy(rightRows, rightKey), leftKey, rightKey)
+        leftFrame.rows.leftJoinColumns(withKeyCopy(rightRows, rightKey), leftKey, rightFields.size)
       else if outer then leftFrame.rows.leftJoinColumns(rightRows, leftKey, rightKey)
       else leftFrame.rows.joinColumns(rightRows, leftKey, rightKey)
     val width = leftFields.size
@@ -299,16 +299,20 @@ private[sql] object SqlFrom:
     )
 
   /**
-   * The right rows with the key twice. The join drops the first, under a name no query can write,
-   * and the second stays where the key was. It is null on an unmatched row, like the columns
-   * beside it.
+   * The right rows with a copy of the key where the key was, and the key itself last, under a name
+   * no query can write. The join drops that one, and the copy is null on an unmatched row like the
+   * columns beside it. The copy is a case, because a project may list a column only once.
    */
   private def withKeyCopy(rows: Dataset[Row], key: Int): Dataset[Row] =
-    val spec = SqlConvert.fieldsOf(rows).zipWithIndex.flatMap { (field, ordinal) =>
-      if ordinal == key then Vector((ordinal, s"${field.name}#key"), (ordinal, field.name))
-      else Vector((ordinal, field.name))
+    val fields = SqlConvert.fieldsOf(rows)
+    val name = fields.lift(key).map(_.name).getOrElse("")
+    val absent = rows.compute(ColumnExpr.IsNull(key), s"$name#null")
+    val copied =
+      absent.compute(ColumnExpr.Case(fields.size, None, Some(key)), s"$name#copy")
+    val spec = fields.zipWithIndex.map { (field, ordinal) =>
+      (if ordinal == key then fields.size + 1 else ordinal, field.name)
     }
-    SqlRel.project(rows, spec)
+    SqlRel.project(copied, spec :+ (key, s"$name#key"))
 
   /** `opened` plus the already-joined name check, with the right fields. */
   private def openedChecked(
@@ -882,7 +886,9 @@ private[sql] object SqlFrom:
     val known = frame.scopes.map(_._1) ++ frame.names
     qualifier(column).foreach { table =>
       if known.nonEmpty && !known.exists(_.equalsIgnoreCase(table)) then
-        throw ScarletFailure.user(s"table $table is not in the query")
+        throw ScarletFailure.user(
+          s"column $table.${column.getColumnName} is not in the tables of the query",
+        )
     }
 
   /** The non-empty qualifier written on `column`, when it has one. */

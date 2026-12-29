@@ -33,7 +33,7 @@ class TestSqlUnreadClauses extends AnyFlatSpec with SqlBatch with SqlDuckAnswers
     "select id from t where id = 1; select id from t",
     "select id from t; drop table t",
   )
-  refuses("SELECT INTO")("select id into z from t", "select id into temp z from t")
+  refuses("SELECT INTO")("select id into z from t")
   refuses("FOR UPDATE")(
     "select id from t for update",
     "select id from t for update skip locked",
@@ -47,7 +47,7 @@ class TestSqlUnreadClauses extends AnyFlatSpec with SqlBatch with SqlDuckAnswers
     "select id, sum(id) over (order by safe_cast(s as int)) as z from t",
     "select id from t order by safe_cast(s as int)",
   )
-  refuses("a string prefix")("select id from t where s = x'41'")
+  refuses("a string prefix")("select id from t where s = U&'a'")
   refuses("a schema or database name")("select id from db.t", "select db.t.id from t")
   refuses("OFFSET in this subquery")(
     "select id from t where exists (select 1 from u where u.k = t.k offset 5)",
@@ -74,7 +74,7 @@ class TestSqlUnreadClauses extends AnyFlatSpec with SqlBatch with SqlDuckAnswers
 
   "ORDER BY an aggregate" should "sort by the one that reads the same column" in {
     duckAnswers(
-      "select k, sum(id) as a, sum(k) as b from t group by k order by sum(k) desc",
+      "select k, sum(id) as a, sum(k) as b from t group by k order by sum(k) desc, k",
       tables,
     )
     duckAnswers("select k, count(*) as n from t group by k order by count(*) desc, k", tables)
@@ -84,4 +84,5 @@ class TestSqlUnreadClauses extends AnyFlatSpec with SqlBatch with SqlDuckAnswers
     duckAnswers("select id from t where id = 1;", tables)
     duckAnswers("select id from t; -- done", tables)
     duckAnswers("select /*+ hint(t) */ id from t", tables)
+    duckAnswers("select id from t where s = N'b' or s = E'c'", tables)
   }

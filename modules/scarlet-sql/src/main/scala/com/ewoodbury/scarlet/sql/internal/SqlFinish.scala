@@ -131,6 +131,7 @@ private[sql] object SqlFinish:
           case Some(source) => tail.place(source)
           case None if SqlFrom.isQualified(column) => None
           case None =>
+            requireOneItem(tail, column)
             aliasOrdinal(column, tail.spec)
               .orElse(inputOrdinal(tail, column))
               .orElse(columnOrdinal(column, fields))
@@ -159,11 +160,29 @@ private[sql] object SqlFinish:
     val items = SqlConvert.itemsOf(tail.plain)
     SqlConvert
       .selectOrdinal(function, items, tail.spec, tail.origin.frame)
-      .orElse(textOrdinal(function, items, tail.spec)) match
+      .orElse(textOrdinal(function, items, tail.spec))
+      .orElse(hiddenOrdinal(tail, function, fieldsOf(rows, element))) match
       case Some(ordinal) => (rows, ordinal)
       case None if tail.distinct && !aggregate(function) =>
         computedOrdinal(tail, element, function, rows)
       case None => SqlConvert.unsupported(element)
+
+  /**
+   * An aggregate that only HAVING reads is a column of the group, under the aggregate's name. The
+   * name says which one it is only when nothing else in the statement uses it.
+   */
+  private def hiddenOrdinal(
+      tail: Tail,
+      function: Function,
+      fields: Vector[ColumnField],
+  ): Option[Int] =
+    val key = String.valueOf(function).toLowerCase(Locale.ROOT)
+    val call = s"${function.getName}(".toLowerCase(Locale.ROOT)
+    val having = String.valueOf(tail.plain.getHaving).toLowerCase(Locale.ROOT)
+    val others = SqlConvert.itemsOf(tail.plain).map(String.valueOf).mkString(" ")
+    val alone = having.contains(key) && !having.replace(key, "").contains(call) &&
+      !others.toLowerCase(Locale.ROOT).contains(call)
+    if alone && aggregate(function) then SqlOrder.namedOrdinal(fields, function.getName) else None
 
   private def textOrdinal(
       function: Function,
@@ -195,7 +214,10 @@ private[sql] object SqlFinish:
           SqlFrom.requireTable(tail.origin.frame, column)
           SqlFrom.qualified(tail.origin.frame, column).foreach { source =>
             if tail.place(source) != columnOrdinal(column, fields) then
-              SqlConvert.unsupported(element)
+              throw ScarletFailure.unsupported(
+                s"ORDER BY an expression on $column, which the select list drops or renames, " +
+                  "is not supported",
+              )
           }
         }
         named
@@ -212,6 +234,20 @@ private[sql] object SqlFinish:
     val name = column.getColumnName
     if name == null then None
     else spec.collectFirst { case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal }
+
+  /** Two select items that are different columns of one name are a tie, as in the select list. */
+  private def requireOneItem(tail: Tail, column: Column): Unit =
+    val name = column.getColumnName
+    val same = SqlConvert.itemsOf(tail.plain).flatMap { item =>
+      SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
+        case listed: Column if item.getAlias == null && name != null =>
+          if name.equalsIgnoreCase(listed.getColumnName) then
+            SqlFrom.owned(tail.origin.frame, listed)
+          else None
+        case _ => None
+    }
+    if same.distinct.sizeIs > 1 then
+      throw ScarletFailure.user(s"column $name is on both sides of the join")
 
   /** An unqualified name both sides of a join have is refused, as it is in the select list. */
   private def inputOrdinal(tail: Tail, column: Column): Option[Int] =
