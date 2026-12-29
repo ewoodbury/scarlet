@@ -265,7 +265,7 @@ private[execution] object FusedScanGroup:
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     scan.partitions match
-      case sp: TableScanStream.ScanPartitions if sp.canFoldChunks && !query.memory.enabled =>
+      case sp: TableScanStream.ScanPartitions if sp.canFoldChunks =>
         val (schema, postFields) = (pipe.from, pipe.fields)
         val measures = measuresOf(postFields)
         if !eligible(postFields, keys, measures) then None
@@ -330,6 +330,13 @@ private[execution] object FusedScanGroup:
                   chosen
               }
 
+          // What the workers cannot keep in memory when spilling is on.
+          lazy val partialFields = fold(Seq(ColumnSlices.empty(postFields)), postFields)._1
+          def foldRaw(batch: ColumnBatch): ColumnBatch = fold(Seq(batch), postFields)._2
+          val spill =
+            new GroupSpill(keys.size, mergePartialBatches(_, partialFields, merge), query)
+          val spills = query.memory.enabled && keys.nonEmpty
+
           val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
 
           final class WorkerAcc:
@@ -355,9 +362,43 @@ private[execution] object FusedScanGroup:
             private val rawHeld = new HeldBytes
             private val partialHeld = new HeldBytes
 
+            private var shedding = false
+
             private def updateReservation(): Unit =
-              val want = pendingHeld.total + rawHeld.total + partialHeld.total +
-                open.fold(0L)(_.bytes)
+              if !shedding then
+                val delta = held - reservedBytes
+                if delta > 0L && spills && mode.get() != ModeUndecided then
+                  if query.memory.tryReserve(delta) then reservedBytes += delta
+                  else
+                    if held > query.memory.leastSpill then shed()
+                    reserveHeld()
+                else reserveHeld()
+
+            private def held: Long =
+              pendingHeld.total + rawHeld.total + partialHeld.total + open.fold(0L)(_.bytes)
+
+            /** Writes all rows and groups this worker holds to disk. */
+            private def shed(): Unit =
+              shedding = true
+              if mode.get() == ModeDirect then
+                coalescePending()
+                spill.addRaw(rawBatches, keys)(foldRaw)
+                rawBatches.clear()
+                rawHeld.clear()
+                rawRows = 0
+              else
+                flushPending()
+                if open.isDefined then
+                  closeTable()
+                  open = openTable()
+                spill.add(partials)
+                partials.clear()
+                partialHeld.clear()
+                partialRows = 0
+              shedding = false
+
+            private def reserveHeld(): Unit =
+              val want = held
               val delta = want - reservedBytes
               if delta > 0L then
                 val _ = query.memory.reserve(delta)
@@ -587,7 +628,14 @@ private[execution] object FusedScanGroup:
 
           workerResult.map { finished =>
             val finalMode = mode.get()
-            if ordered then
+            if spill.used then
+              if finalMode == ModeDirect then
+                finished.foreach(own => spill.addRaw(own._3, keys)(foldRaw))
+              else finished.foreach(own => spill.add(own._2))
+              // The end of the query closes it when something fails before this.
+              try spread(spill.finish(), partialFields, query)
+              finally spill.close()
+            else if ordered then
               // Decode ran in parallel, but the fold replays the tagged batches in file
               // order, exactly as the old one-worker fold did.
               val pieces = finished.flatMap(_._4).sortBy(_._1).map(_._2).filter(_.length > 0)
@@ -652,6 +700,19 @@ private[execution] object FusedScanGroup:
                   ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(fold)
           }
       case _ => None
+
+  /** Finished groups in the usual number of partitions. */
+  private def spread(
+      groups: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = math.max(query.conf.defaultPartitions, 1)
+    Vector.tabulate(width) { at =>
+      val own = groups.indices.collect { case i if i % width == at => groups(i) }
+      val slices = if own.isEmpty then Vector(ColumnSlices.empty(fields)) else own.toVector
+      Partition(slices.map(WideColumnExchange.ColumnSlice(fields, _)))
+    }
 
   private def emptyKeyed(
       postFields: Vector[ColumnField],

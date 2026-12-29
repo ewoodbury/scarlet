@@ -21,6 +21,7 @@ private[scarlet] final class SpillWriter private[columnar] (
 ) extends AutoCloseable:
 
   private var batches = 0
+  private var counted = 0L
   private var rows = 0
   private var finished = false
   private var aborted = false
@@ -28,6 +29,10 @@ private[scarlet] final class SpillWriter private[columnar] (
   def write(batch: ColumnBatch): Unit =
     require(!finished && !aborted, "spill writer is closed")
     inner.write(batch)
+    val size = channel.position()
+    val fresh = size - counted
+    counted = size
+    store.wrote(fresh)
     batches += 1
     rows += batch.length
 
@@ -45,6 +50,7 @@ private[scarlet] final class SpillWriter private[columnar] (
         inner.finish()
         channel.close()
         val size = Files.size(temporary)
+        uncount()
         try
           Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
           SpillStore.syncDirectory(store.directory)
@@ -73,8 +79,13 @@ private[scarlet] final class SpillWriter private[columnar] (
   def close(): Unit =
     if !finished && !aborted then abort()
 
+  private def uncount(): Unit =
+    store.wrote(-counted)
+    counted = 0L
+
   private def abortQuietly(): Unit =
     aborted = true
+    uncount()
     try channel.close()
     catch case NonFatal(_) => ()
     val _ = Files.deleteIfExists(temporary)

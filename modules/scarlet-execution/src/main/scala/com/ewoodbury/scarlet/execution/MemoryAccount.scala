@@ -48,6 +48,28 @@ private[scarlet] final class MemoryAccount(
   def shouldSpill(estimate: Long): Boolean =
     enabled && saturatingAdd(usedBytes, math.max(estimate, 0L)) > budgetBytes
 
+  /**
+   * Reserves `bytes` that their owner can write to disk instead. False when they do not fit the
+   * budget, or would take the last quarter of the query's limit or of the pool, which is left for
+   * what cannot be written out.
+   */
+  def tryReserve(bytes: Long): Boolean =
+    val next = saturatingAdd(usedBytes, bytes)
+    val tight = next > budgetBytes || limitOf().exists(limit => next > limit - limit / 4L) ||
+      drawing.synchronized(pool.exists { shared =>
+        val capacity = shared.capacity
+        next > granted && shared.usedBytes + (next - granted) > capacity - capacity / 4L
+      })
+    !tight && {
+      try
+        val _ = reserve(bytes)
+        true
+      catch case _: MemoryLimitExceededException => false
+    }
+
+  /** Less than this is not worth a file. */
+  def leastSpill: Long = math.min(MemoryAccount.LeastSpill, budgetBytes / 16L)
+
   def reserve(bytes: Long): Long =
     val add = math.max(bytes, 0L)
     val next = reserveLoop(used.get(), add)
@@ -178,6 +200,8 @@ private[scarlet] object MemoryAccount:
 
   /** What a query may keep of the pool beyond what it uses. */
   private val Slack = 4L * MemoryPool.Step
+
+  private val LeastSpill = 1L << 20
 
   /** One array that is held: what it was reserved for, and by how many. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

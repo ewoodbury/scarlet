@@ -200,12 +200,18 @@ private[scarlet] final class SpillStore private (
    * [[SpillWriter.finish]]. An unused writer should be aborted so the temp file is removed.
    */
   // Cleanup must close the channel and delete the temp file even on OOM before rethrowing.
-  @nowarn("id=E235")
   def openWriter(schema: IndexedSeq[LogicalType]): SpillWriter =
-    schema.foreach { logicalType =>
-      val _ = SpillLayout.tag(logicalType)
-    }
-    val tags = schema.map(SpillLayout.tag).toVector
+    openTagged(schema.map(SpillLayout.tag).toVector)
+
+  /** [[openWriter]] for a file that keeps text as the bytes it is held in. */
+  def openPacked(schema: IndexedSeq[LogicalType]): SpillWriter =
+    openTagged(schema.map {
+      case LogicalType.Utf8Dict => SpillLayout.PackedTextTag
+      case other => SpillLayout.tag(other)
+    }.toVector)
+
+  @nowarn("id=E235")
+  private def openTagged(tags: Vector[Int]): SpillWriter =
     synchronized {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
@@ -230,6 +236,14 @@ private[scarlet] final class SpillStore private (
     }
 
   private val pending = new AtomicReference(Vector.empty[SpillWriter])
+
+  // Bytes in files that are still being written.
+  private val unpublished = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  /** Counts bytes that an open writer wrote, and refuses them past the cap. */
+  private[columnar] def wrote(bytes: Long): Unit =
+    val open = unpublished.addAndGet(bytes)
+    if bytes > 0L then checkByteCap(published.get, open)
 
   private def pendingAdd(writer: SpillWriter): Unit =
     val _ = pending.updateAndGet(_ :+ writer)
@@ -470,6 +484,9 @@ private[scarlet] final class SpillFile private[columnar] (
 
   def delete(): Unit = release(location)
 
+  /** Bytes on disk. */
+  def size: Long = Files.size(location)
+
 /** Accepts one batch of a spill file that is still being written. */
 private[columnar] trait SpillBatchWriter:
 
@@ -529,6 +546,12 @@ private[columnar] object SpillLayout:
    */
   val UuidTag: Int = 13
 
+  /**
+   * Text as it is held: a form, then for form 0 the dictionary of [[Utf8Tag]], else the entry
+   * count, where each entry starts, and all UTF-8 bytes. Form 2 means that every byte is ASCII.
+   */
+  val PackedTextTag: Int = 14
+
   /** Offset, length, row count, and the CRC32 of that batch. */
   val FooterEntryBytes: Int = 24
 
@@ -574,6 +597,7 @@ private[columnar] object SpillLayout:
         case Int32Tag => LogicalType.Int32
         case Int64Tag | Int64AbsentTag => LogicalType.Int64
         case Utf8Tag => LogicalType.Utf8Dict
+        case PackedTextTag if version >= BinaryVersion => LogicalType.Utf8Dict
         case Float64Tag if version >= FloatVersion => LogicalType.Float64
         case Float32Tag if version >= FloatVersion => LogicalType.Float32
         case BoolTag if version >= FloatVersion => LogicalType.Bool

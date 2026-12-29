@@ -8,6 +8,8 @@ import java.util.zip.CRC32
 
 import scala.annotation.nowarn
 
+import com.ewoodbury.scarlet.core.internal.Texts
+
 private[columnar] object SpillCodec:
 
   private final case class BatchSpan(offset: Long, length: Long, rows: Int, crc: Int)
@@ -87,6 +89,10 @@ private[columnar] object SpillCodec:
           )
         writeValidity(channel, crc, int64.validity, int64.length) +
           writeLongs(channel, crc, int64.values, int64.length)
+      case text: DictUtf8Column if tag == SpillLayout.PackedTextTag =>
+        writeValidity(channel, crc, text.validity, text.length) +
+          writeTexts(channel, crc, text) +
+          writeInts(channel, crc, text.codes, text.length)
       case text: DictUtf8Column =>
         val utf8 = text.fitted(text.length)
         writeValidity(channel, crc, utf8.validity, utf8.length) +
@@ -121,6 +127,19 @@ private[columnar] object SpillCodec:
         writeValidity(channel, crc, uuid.validity, uuid.length) +
           writeLongs(channel, crc, uuid.msbs, uuid.length) +
           writeLongs(channel, crc, uuid.lssbs, uuid.length)
+
+  private def writeTexts(channel: FileChannel, crc: CRC32, column: DictUtf8Column): Long =
+    val texts = column.texts
+    if !texts.encoded then
+      writeFully(channel, crc, intBytes(0), checksum = true) +
+        writeDictionary(channel, crc, texts.all)
+    else
+      val packed = texts.packed
+      val (bytes, starts) = packed.stored
+      writeFully(channel, crc, intBytes(if packed.ascii then 2 else 1), checksum = true) +
+        writeFully(channel, crc, intBytes(packed.length), checksum = true) +
+        writeInts(channel, crc, starts, packed.length + 1) +
+        writeBytes(channel, crc, bytes, starts(packed.length))
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
@@ -507,6 +526,9 @@ private[columnar] object SpillCodec:
       case SpillLayout.Utf8Tag =>
         val dictionary = readDictionary(cursor)
         DictUtf8Column.of(dictionary, readInts(cursor, rows), validity, rows)
+      case SpillLayout.PackedTextTag =>
+        val texts = readTexts(cursor)
+        DictUtf8Column.of(texts, readInts(cursor, rows), validity, rows)
       case SpillLayout.Float64Tag =>
         Float64Column.of(readDoubles(cursor, rows), validity, rows)
       case SpillLayout.Float32Tag =>
@@ -533,6 +555,16 @@ private[columnar] object SpillCodec:
             throw new IllegalArgumentException(s"spill column tag $tag decoded to $other")
       case other =>
         throw new IllegalArgumentException(s"unknown spill column tag $other")
+
+  private def readTexts(cursor: Cursor): Texts =
+    val form = cursor.getInt
+    if form == 0 then Texts.of(readDictionary(cursor))
+    else
+      require(form == 1 || form == 2, s"unknown spilled text form $form")
+      val count = cursor.getInt
+      require(count >= 0, s"dictionary count must be >= 0, got $count")
+      val starts = readOffsets(cursor, count)
+      Texts.trusted(cursor.getBytes(starts(count)), starts, count, ascii = form == 2)
 
   private def readDictionary(cursor: Cursor): Array[String] =
     val count = cursor.getInt
@@ -564,9 +596,7 @@ private[columnar] object SpillCodec:
     Validity.fromWords(words, rows)
 
   private def readInts(cursor: Cursor, rows: Int): Array[Int] =
-    val values = new Array[Int](rows)
-    (0 until rows).foreach(row => values(row) = cursor.getInt)
-    values
+    cursor.getInts(rows)
 
   // The offset validation walks the array by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -584,9 +614,7 @@ private[columnar] object SpillCodec:
     offsets
 
   private def readLongs(cursor: Cursor, rows: Int): Array[Long] =
-    val values = new Array[Long](rows)
-    (0 until rows).foreach(row => values(row) = cursor.getLong)
-    values
+    cursor.getLongs(rows)
 
   private def readDoubles(cursor: Cursor, rows: Int): Array[Double] =
     val values = new Array[Double](rows)
@@ -613,6 +641,20 @@ private[columnar] object SpillCodec:
     def getLong: Long =
       require(buffer.remaining >= 8, "truncated spill file")
       buffer.getLong
+
+    def getInts(count: Int): Array[Int] =
+      require(buffer.remaining.toLong >= count * 4L, "truncated spill file")
+      val out = new Array[Int](count)
+      buffer.asIntBuffer.get(out)
+      val _ = buffer.position(buffer.position() + count * 4)
+      out
+
+    def getLongs(count: Int): Array[Long] =
+      require(buffer.remaining.toLong >= count * 8L, "truncated spill file")
+      val out = new Array[Long](count)
+      buffer.asLongBuffer.get(out)
+      val _ = buffer.position(buffer.position() + count * 8)
+      out
 
     def getDouble: Double =
       require(buffer.remaining >= 8, "truncated spill file")

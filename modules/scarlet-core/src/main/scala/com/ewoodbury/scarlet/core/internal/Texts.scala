@@ -88,6 +88,9 @@ private[scarlet] final class Texts private (
     if picked then leaf(code).copyTo(refs(code).toInt, target, at)
     else System.arraycopy(bytes, starts(code), target, at, size(code))
 
+  /** The bytes and where each entry starts in them, of entries that are [[packed]]. */
+  def stored: (Array[Byte], Array[Int]) = (bytes, starts)
+
   /** The same entries in arrays of their own. All of them together must fit one array. */
   def packed: Texts =
     val from = new Array[Int](length + 1)
