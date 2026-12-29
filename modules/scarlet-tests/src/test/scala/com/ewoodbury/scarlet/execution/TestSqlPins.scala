@@ -247,24 +247,18 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     ) shouldBe 1L
   }
 
-  "a month from the second" should "stay out" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny where id < date '1995-09-02' + interval '1' month",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("a month interval needs the first of the month")
+  "a month from the second" should "keep the day, as DuckDB does" in {
+    counted(
+      "select count(*) from tiny where id < date '1995-09-02' + interval '1' month",
+      Map("tiny" -> tiny()),
+    ) shouldBe 4L
   }
 
-  "a subtracted month" should "stay out" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny where id >= date '1995-07-01' - interval '1' month",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("that interval is not supported")
+  "a subtracted month" should "step back, as DuckDB does" in {
+    counted(
+      "select count(*) from tiny where id >= date '1995-07-01' - interval '1' month",
+      Map("tiny" -> tiny()),
+    ) shouldBe 0L
   }
 
   "a column plus a month" should "stay out" in {
