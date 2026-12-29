@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import java.io.IOException
-import java.nio.channels.FileChannel
+import java.nio.channels.{ClosedChannelException, FileChannel}
 import java.nio.charset.StandardCharsets
 import java.nio.file.attribute.{FileAttribute, PosixFilePermission, PosixFilePermissions}
 import java.nio.file.{FileSystems, Files, Path, StandardCopyOption, StandardOpenOption}
@@ -12,8 +12,8 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess}
+import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -47,9 +47,8 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOpt
  * `posix` attribute view the directory and the files keep the platform defaults.
  *
  * [[sweep]] removes every `*.tmp` file and every spill file whose pid fails `pidIsAlive`, or
- * belongs to a process that started after the file was written. The
- * constructor runs that sweep before the first write, so opening a store drops temp files and
- * files left by a dead process.
+ * belongs to a process that started after the file was written. The constructor runs that sweep
+ * before the first write, so opening a store drops temp files and files left by a dead process.
  *
  * [[SpillStore.withSpill]] and [[close]] delete the files this store published. Both run on
  * success, on failure, and when the body is cancelled.
@@ -350,7 +349,10 @@ private[scarlet] object SpillStore:
   private[columnar] def naming[A](directory: Path)(body: => A): A =
     try body
     catch
-      case failed: IOException if !failed.isInstanceOf[SpillFailure] =>
+      case failed: (SpillFailure | ClosedChannelException) =>
+        // Said already, or the thread was interrupted.
+        throw failed
+      case failed: IOException =>
         throw new SpillFailure(s"cannot write spill files in $directory: $failed", failed)
 
   /** Opens `temporary` `CREATE_NEW` for writing; `rw-------` at creation on POSIX. */

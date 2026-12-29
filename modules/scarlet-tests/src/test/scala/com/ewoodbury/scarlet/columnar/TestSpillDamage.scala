@@ -10,7 +10,9 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 
-/** A spill file that changed on disk gives an error or the rows that were written, never others. */
+/**
+ * A spill file that changed on disk gives an error or the rows that were written, never others.
+ */
 class TestSpillDamage extends AnyFlatSpec with Matchers:
 
   private val rows = 70
@@ -35,7 +37,9 @@ class TestSpillDamage extends AnyFlatSpec with Matchers:
   private def cells(batches: Vector[ColumnBatch]): Vector[String] =
     batches.flatMap { batch =>
       batch.schema.map(kind => SpillLayout.tag(kind).toString) ++ batch.columns.flatMap { column =>
-        Vector.tabulate(batch.length)(row => if column.isValid(row) then cell(column, row) else "-")
+        Vector.tabulate(batch.length)(row =>
+          if column.isValid(row) then cell(column, row) else "-",
+        )
       }
     }
 

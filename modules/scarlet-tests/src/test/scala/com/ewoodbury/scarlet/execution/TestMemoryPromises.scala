@@ -20,8 +20,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -294,8 +294,7 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
     try
       under(spilling.copy(spillDirectory = missing.toString))(answer(ids)) shouldBe wanted(ids)
       SpillStore.listForTest(missing) shouldBe empty
-    finally
-      Vector(missing, directory.resolve("not")).foreach(path => Files.deleteIfExists(path))
+    finally Vector(missing, directory.resolve("not")).foreach(path => Files.deleteIfExists(path))
   }
 
   "the caps on files" should "stop the query and name the cap" in {
