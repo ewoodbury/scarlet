@@ -266,11 +266,18 @@ private[scarlet] final class SpillStore private (
 
   def close(): Unit =
     SpillJobs.unregister(this)
-    val leftover = pending.getAndSet(Vector.empty[SpillWriter])
-    leftover.foreach(_.abort())
-    val records = synchronized {
-      if (closed.getAndSet(true)) then Vector.empty[SpillStore.Stored]
-      else published.getAndSet(Vector.empty[SpillStore.Stored])
+    // From here on no writer opens and no file is published, so nothing is missed.
+    val (writers, records) = synchronized {
+      closed.set(true)
+      (
+        pending.getAndSet(Vector.empty[SpillWriter]),
+        published.getAndSet(Vector.empty[SpillStore.Stored]),
+      )
+    }
+    // One file that cannot be deleted must not keep the others.
+    writers.foreach { writer =>
+      try writer.abort()
+      catch case NonFatal(_) => ()
     }
     records.foreach { record =>
       try
