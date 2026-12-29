@@ -539,8 +539,7 @@ private[parquet] final class ParquetColumnCursor(
     if out.likeApply then
       val pass = out.likeKeep(cur.bytes, ready, cur.position, len, likeHits)
       out.likeMask(at) = pass
-      if pass && !out.likeOnly then
-        arr(at) = texts(cur.bytes, cur.position, len)
+      if pass && !out.likeOnly then arr(at) = texts(cur.bytes, cur.position, len)
       else arr(at) = ""
     else arr(at) = texts(cur.bytes, cur.position, len)
     cur.advance(len)
