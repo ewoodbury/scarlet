@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.MemoryLimitExceededException
+
 /**
  * What one owner has reserved for rows that it can write to disk. All owners of a query together
  * stay within the spill budget, whatever else the query holds: finished groups, for one, take
@@ -16,6 +18,18 @@ private[execution] final class SpillReservation(memory: MemoryAccount) extends A
       if bytes < held then memory.releaseSpillable(held - bytes)
       held = bytes
       true
+
+  /**
+   * [[fits]], but an owner with less than is worth a file goes on past the spill budget. It writes
+   * that little too when the query or the pool has no room for it.
+   */
+  def fitsOrLittle(bytes: Long): Boolean =
+    fits(bytes) || bytes <= memory.leastSpill && {
+      try
+        set(bytes)
+        true
+      catch case _: MemoryLimitExceededException => false
+    }
 
   /** Reserves `bytes` in all, past the spill budget too. Throws when a limit refuses them. */
   def set(bytes: Long): Unit =

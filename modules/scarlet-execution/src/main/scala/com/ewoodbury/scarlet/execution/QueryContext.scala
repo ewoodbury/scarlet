@@ -403,7 +403,7 @@ private[scarlet] object QueryContext:
       case None => body
 
   /** Runs each action; later exceptions are suppressed on the first failure. */
-  private def firstFailure(actions: (() => Unit)*): Option[Exception] =
+  private[execution] def firstFailure(actions: (() => Unit)*): Option[Exception] =
     actions.foldLeft(Option.empty[Exception]) { (seen, action) =>
       try
         action()
