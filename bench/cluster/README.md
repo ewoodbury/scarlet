@@ -33,6 +33,13 @@ workflow run. Named queries narrow it the same way as the other parts:
 `PROFILE_QUERY=Q1,Q3` or `bench-submit <base> <head> tpch-sf10 Q1,Q3 target`.
 A `target` run needs a query list.
 
+`click-10m` is ClickBench at 10 million rows alone, off by default, using the
+`hits10m.parquet` file on the read-only data mount. Select it with
+`PROFILE_PART=click-10m` or `bench-submit <base> <head> click-10m [query]
+[mode]`. `run.sh` fails, naming the path, when the file is absent, and the
+profile fails when the file does not hold exactly 10,000,000 rows; it never
+falls back to the 1M file. The run reports the file's real row count.
+
 SF10 data must already be present, as uncompressed Parquet under
 `$PROFILE_DIR/tpch-sf-10.0/` (the read-only data mount). `run.sh` checks for
 each of the eight tables before building and fails, naming the missing path,
@@ -133,7 +140,7 @@ frees up.
 From the dev pod:
 
 ```sh
-bench-submit <base-sha> <head-sha> [all|tpch|click|tpch-sf10] [query] [full|check|target]
+bench-submit <base-sha> <head-sha> [all|tpch|click|tpch-sf10|click-10m] [query] [full|check|target]
 bench-submit status
 bench-submit logs <job> all
 ```
