@@ -1,9 +1,9 @@
 package com.ewoodbury.scarlet.io
 
-import scala.annotation.nowarn
-
 import java.io.{BufferedWriter, OutputStream}
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
+
+import scala.annotation.nowarn
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.Row
