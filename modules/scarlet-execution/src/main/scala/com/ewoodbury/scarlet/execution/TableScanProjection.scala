@@ -158,6 +158,8 @@ private[execution] object TableScanProjection:
   private def windowColumns(fn: WindowFn): Set[Int] =
     val column = fn match
       case WindowFn.Sum(source) => Some(source)
+      case WindowFn.Min(source) => Some(source)
+      case WindowFn.Max(source) => Some(source)
       case WindowFn.Count(source) => Some(source)
       case WindowFn.Avg(source) => Some(source)
       case WindowFn.Lag(source, _, _, _) => Some(source)

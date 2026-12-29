@@ -19,18 +19,18 @@ import com.ewoodbury.scarlet.core.internal.*
  * `ntile(n)` splits each partition into `n` buckets as evenly as possible, numbered 1-based, and
  * needs a literal positive `n`. `rank` and `dense_rank` need an `ORDER BY`. `percent_rank` and
  * `cume_dist` append one Float64 column, need no `ORDER BY`, and use the rank peer logic. `sum`,
- * `count`, and `avg` use the whole partition when there is no ORDER BY, otherwise RANGE unbounded
- * preceding to the current row, with peers included. An explicit ROWS frame may name unbounded,
- * current row, or a literal N preceding or following. `lag` and `lead` take an optional literal
- * offset, default 1, and an optional literal default. `first_value` and `last_value` honor the
- * frame. `nth_value` takes a literal positive `n` and honors the frame, null when the frame has
- * fewer than `n` rows. `IGNORE NULLS` on lag, lead, first_value, last_value, and nth_value skips
- * null source rows; the default is RESPECT NULLS. A named window expands `OVER w` from `WINDOW w
- * AS (...)`. A RANGE literal offset is a value distance on a single numeric ORDER BY key, peers
- * included. A multi-key or non-numeric RANGE offset, a frame on a ranking function or on lag or
- * lead, a non-literal offset, a window that refers to another named window or adds clauses to a
- * name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another function, or any other function names the
- * node.
+ * `count`, `avg`, `min`, and `max` use the whole partition when there is no ORDER BY, otherwise
+ * RANGE unbounded preceding to the current row, with peers included. An explicit ROWS frame may
+ * name unbounded, current row, or a literal N preceding or following. `lag` and `lead` take an
+ * optional literal offset, default 1, and an optional literal default. `first_value` and
+ * `last_value` honor the frame. `nth_value` takes a literal positive `n` and honors the frame,
+ * null when the frame has fewer than `n` rows. `IGNORE NULLS` on lag, lead, first_value,
+ * last_value, and nth_value skips null source rows; the default is RESPECT NULLS. A named window
+ * expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value distance on a
+ * single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE offset, a frame on
+ * a ranking function or on lag or lead, a non-literal offset, a window that refers to another
+ * named window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another
+ * function, or any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -104,6 +104,8 @@ private[sql] object SqlWindow:
     else if name.equalsIgnoreCase("count") then countOf(analytic, frame)
     else if name.equalsIgnoreCase("sum") then aggregateOf(analytic, frame, sum = true)
     else if name.equalsIgnoreCase("avg") then aggregateOf(analytic, frame, sum = false)
+    else if name.equalsIgnoreCase("min") then extremumOf(analytic, frame, minimum = true)
+    else if name.equalsIgnoreCase("max") then extremumOf(analytic, frame, minimum = false)
     else if name.equalsIgnoreCase("lag") then shiftOf(analytic, frame, lag = true)
     else if name.equalsIgnoreCase("lead") then shiftOf(analytic, frame, lag = false)
     else if name.equalsIgnoreCase("first_value") then edgeOf(analytic, frame, first = true)
@@ -146,6 +148,18 @@ private[sql] object SqlWindow:
       SqlConvert.unsupported(analytic)
     val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
     val fn = if sum then WindowFn.Sum(ordinal) else WindowFn.Avg(ordinal)
+    val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
+    (next, fn)
+
+  private def extremumOf(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+      minimum: Boolean,
+  ): (SqlConvert.Frame, WindowFn) =
+    if analytic.isAllColumns || analytic.getExpression == null then
+      SqlConvert.unsupported(analytic)
+    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val fn = if minimum then WindowFn.Min(ordinal) else WindowFn.Max(ordinal)
     val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
 

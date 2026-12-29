@@ -317,17 +317,33 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
     }
   }
 
-  "a decimal min or max window" should "name the refusal" in {
+  "a decimal min or max window" should "preserve the decimal kind" in {
     fixtures.foreach { f =>
-      refused(
-        "select id, min(v) over (partition by grp) from d",
-        "a window function",
-        f.tables,
+      checked(
+        f,
+        "select id, min(v) over (partition by grp) as mn, max(v) over (partition by grp) as mx " +
+          "from d order by id",
+        List(
+          Vector(Cell.Int32(1), f.src(f.v3), f.src(f.v1)),
+          Vector(Cell.Int32(2), f.src(f.v3), f.src(f.v1)),
+          Vector(Cell.Int32(3), f.src(f.v3), f.src(f.v1)),
+          Vector(Cell.Int32(4), f.src(f.v4), f.src(f.v4)),
+          Vector(Cell.Int32(5), Cell.Null, Cell.Null),
+          Vector(Cell.Int32(6), f.src(f.v4), f.src(f.v4)),
+        ),
       )
-      refused(
-        "select id, max(v) over (partition by grp) from d",
-        "a window function",
-        f.tables,
+      checked(
+        f,
+        "select id, min(v) over (order by id rows between 1 preceding and current row) as mn " +
+          "from d order by id",
+        List(
+          Vector(Cell.Int32(1), f.src(f.v1)),
+          Vector(Cell.Int32(2), f.src(f.v1)),
+          Vector(Cell.Int32(3), f.src(f.v3)),
+          Vector(Cell.Int32(4), f.src(f.v3)),
+          Vector(Cell.Int32(5), f.src(f.v4)),
+          Vector(Cell.Int32(6), Cell.Null),
+        ),
       )
     }
   }
