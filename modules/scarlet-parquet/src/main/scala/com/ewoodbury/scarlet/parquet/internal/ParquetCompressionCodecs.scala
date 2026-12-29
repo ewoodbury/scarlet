@@ -5,9 +5,9 @@ import io.airlift.compress.zstd.{ZstdCompressor, ZstdDecompressor}
 import io.airlift.compress.{Compressor, Decompressor}
 
 /**
- * Pure-Java page codecs for Parquet Snappy and Zstd chunks. Only the page payload after the Thrift
- * page header is compressed or decompressed. Unsupported codecs are refused by name with the
- * row-group and column context; malformed compressed payloads and uncompressed payloads whose
+ * Pure-Java page codecs for Parquet Snappy, GZIP, and Zstd chunks. Only the page payload after the
+ * Thrift page header is compressed or decompressed. Unsupported codecs are refused by name with
+ * the row-group and column context; malformed compressed payloads and uncompressed payloads whose
  * length differs from the header's uncompressed size are refused with that same context.
  */
 private[parquet] object ParquetCompressionCodecs:
@@ -17,13 +17,13 @@ private[parquet] object ParquetCompressionCodecs:
 
   def supported(codec: Int): Boolean =
     codec == ParquetFormat.Uncompressed || codec == ParquetFormat.Snappy ||
-      codec == ParquetFormat.Zstd
+      codec == ParquetFormat.Gzip || codec == ParquetFormat.Zstd
 
   def requireSupported(codec: Int, where: String): Unit =
     if !supported(codec) then
       throw new IllegalArgumentException(
         s"$where: compression codec ${ParquetFormat.codecName(codec)} ($codec) is not supported; " +
-          "this reader reads UNCOMPRESSED, SNAPPY, and ZSTD Parquet",
+          "this reader reads UNCOMPRESSED, SNAPPY, GZIP, and ZSTD Parquet",
       )
 
   def requirePageSize(size: Int, label: String, where: String): Unit =
@@ -71,6 +71,8 @@ private[parquet] object ParquetCompressionCodecs:
           block.open(input, size, out, at, uncompressedSize)
           block.fill(at + uncompressedSize)
         }
+      case ParquetFormat.Gzip =>
+        GzipPage.decompress(input, size, out, at, uncompressedSize, where)
       case ParquetFormat.Zstd =>
         unpack(new ZstdDecompressor, input, size, out, at, uncompressedSize, where)
       case other =>
