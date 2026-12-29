@@ -33,6 +33,11 @@ class TestScanRoom extends AnyFlatSpec with Matchers:
     room(Some(new Memory(64 * MB, 0L))).workers shouldBe 1
   }
 
+  it should "start all workers when something else holds the memory and their pages are few" in {
+    room(Some(new Memory(4000 * MB, 1000 * MB))).workers shouldBe 8
+    room(Some(new Memory(4000 * MB, 100 * MB))).workers should (be > 1 and be < 8)
+  }
+
   it should "let workers go while little is left, but keep one" in {
     val memory = new Memory(64 * MB, 64 * MB)
     val scan = room(Some(memory))
