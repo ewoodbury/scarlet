@@ -160,7 +160,7 @@ private[execution] object StreamedJoin:
     joinsOf(tree, query).map(plan => collected(plan, pipeOf(plan, buildsOf(plan, query)), query))
 
   private def joinsOf(tree: Tree, query: QueryContext): Option[Plan] =
-    if query.memory.enabled || query.conf.spillEnabled then None
+    if !sys.props.contains("scarlet.streamed") || query.memory.enabled || query.conf.spillEnabled then None
     else planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))
 
   /** The rows `pipe` gives, a partition for each row group that has any, in the file's order. */
