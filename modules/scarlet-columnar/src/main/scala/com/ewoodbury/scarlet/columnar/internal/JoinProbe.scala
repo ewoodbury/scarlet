@@ -61,13 +61,16 @@ private[scarlet] object JoinProbe:
       rightOut: Vector[Int],
   ): JoinProbe =
     val kind = WideJoin.keyKind(leftFields, rightFields, leftKey, rightKey)
-    val build = WideJoin.concat(right, rightFields, Vector.empty, -1)
+    // The other columns are not read, so they are not copied.
+    val read = (rightKey +: (second.map(_._2).toVector ++ rightOut)).distinct
+    val build =
+      WideJoin.concat(right.map(pick(_, read)), read.flatMap(rightFields.lift), Vector.empty, -1)
     new JoinProbe(
-      JoinIndex.of(build, rightKey, kind, second),
+      JoinIndex.of(build, 0, kind, second.map((left, at) => (left, read.indexOf(at)))),
       build,
-      pick(build, rightOut),
+      pick(build, rightOut.map(read.indexOf(_))),
       kind,
       leftKey,
-      rightKey,
+      0,
       leftOut,
     )

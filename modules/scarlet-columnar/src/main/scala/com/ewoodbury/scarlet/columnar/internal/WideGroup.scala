@@ -182,7 +182,7 @@ private[scarlet] object WideGroup:
       side
     }
 
-  /** Keeps only the aggregates `picks` names for side `index`: slots 1 sum, 2 min, 3 max. */
+  /** Keeps only what `picks` names for side `index`: slots 1 sum, 2 min, 3 max, 4 present. */
   private def applyWants(
       side: Measures,
       index: Int,
@@ -191,6 +191,7 @@ private[scarlet] object WideGroup:
     if (picks.nonEmpty) then
       val has = (at: Int) => picks.exists((sideIndex, slot) => sideIndex == index && slot == at)
       side.restrict(has(1), has(2), has(3))
+      if (!has(4)) then side.skipPresent()
 
   private def keysFor(
       kinds: Vector[ColumnKind],
