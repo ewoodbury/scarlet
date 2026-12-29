@@ -47,7 +47,7 @@ class TestSqlUnreadClauses extends AnyFlatSpec with SqlBatch with SqlDuckAnswers
     "select id, sum(id) over (order by safe_cast(s as int)) as z from t",
     "select id from t order by safe_cast(s as int)",
   )
-  refuses("a string prefix")("select id from t where s = U&'a'")
+  refuses("a string prefix")("select id from t where s = b'01'")
   refuses("a schema or database name")("select id from db.t", "select db.t.id from t")
   refuses("OFFSET in this subquery")(
     "select id from t where exists (select 1 from u where u.k = t.k offset 5)",

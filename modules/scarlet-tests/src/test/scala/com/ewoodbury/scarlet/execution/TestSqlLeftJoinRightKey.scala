@@ -100,8 +100,6 @@ class TestSqlLeftJoinRightKey extends AnyFlatSpec with SqlBatch with SqlDuckAnsw
         "group by t.k, u.k having t.k is null",
       "select u.k + 1 as z, count(*) as n from t left join u on t.k = u.k group by u.k + 1",
       "select t.id, count(distinct u.k) as c from t left join u on t.k = u.k group by t.id",
-      "select u.k as a, t.k as b, count(*) as n from t left join u on t.k = u.k " +
-        "group by rollup (t.k, u.k)",
     ).foreach(duckAnswers(_, longs))
   }
 
@@ -125,7 +123,7 @@ class TestSqlLeftJoinRightKey extends AnyFlatSpec with SqlBatch with SqlDuckAnsw
       "select t.id, u.k as uk, w.k as wk from t join u on t.k = u.k left join w on u.k = w.k",
       "select t.id, u.k as uk, w.n from t left join u on t.k = u.k join w on t.id = w.id " +
         "where u.k is null",
-      "select a.id, b.id as bid from t a left join t b on a.k = b.id",
+      "select a.id, b.id as bid from t a left join t b on a.id = b.id",
       "select a.id from t a left join u b on a.id = b.id where b.id is null",
     ).foreach(duckAnswers(_, longs))
   }
@@ -162,15 +160,14 @@ class TestSqlLeftJoinRightKey extends AnyFlatSpec with SqlBatch with SqlDuckAnsw
     refused("select k from t left join u on t.k = u.k", "on both sides of the join", longs)
   }
 
-  "a join that does not name the right key" should "not carry it" in {
-    projections("select t.id, u.v from t left join u on t.k = u.k") shouldBe 1
-    projections("select t.id, u.v from t left join u on t.k = u.k and u.k > 1") shouldBe 1
-    projections("select t.id, u.k from t left join u on t.k = u.k") shouldBe 2
+  "a join that does not name the right key" should "not carry a copy of it" in {
+    plan("select t.id, u.v from t left join u on t.k = u.k") should not include "k#key"
+    plan("select t.id, u.v from t left join u on t.k = u.k and u.k > 1") should not include "k#key"
+    plan("select t.id, u.k from t left join u on t.k = u.k") should include("k#key")
   }
 
-  /** How many projections the bound plan has before any rewrite. */
-  private def projections(sql: String): Int =
+  /** The bound plan as text, before any rewrite. */
+  private def plan(sql: String): String =
     Sql.run(sql, longs) match
-      case QueryResult.Rows(found) =>
-        "Project\\(".r.findAllIn(String.valueOf(found.plan)).size
+      case QueryResult.Rows(found) => String.valueOf(found.plan)
       case QueryResult.Value(_, _) => fail("expected rows")

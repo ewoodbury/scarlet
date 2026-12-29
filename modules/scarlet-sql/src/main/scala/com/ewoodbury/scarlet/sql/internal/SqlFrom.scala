@@ -339,6 +339,17 @@ private[sql] object SqlFrom:
       item: FromItem,
       tables: Map[String, Dataset[Row]],
   ): (String, Dataset[Row], Boolean) = item match
+    case lateral: LateralSubSelect =>
+      // The body binds on its own here, so a column of an outer table is unknown to it.
+      try
+        val (name, rows) = SqlDerived.open(lateral, tables)
+        (name, rows, false)
+      catch
+        case failed: ScarletUserFailure =>
+          throw ScarletFailure.unsupported(
+            s"JOIN is not supported with this LATERAL subquery: ${failed.getMessage}",
+            failed,
+          )
     case derived: ParenthesedSelect =>
       val (name, rows) = SqlDerived.open(derived, tables)
       (name, rows, false)

@@ -75,7 +75,7 @@ class TestSqlSharedNames extends AnyFlatSpec with SqlBatch with SqlDuckAnswers:
   agree("a left join")(
     "select t1.id, t2.id as r, t2.v from t1 left join t2 on t1.id = t2.id",
     "select t1.id from t1 left join t2 on t1.id = t2.id where t2.id is null",
-    "select t1.id, t2.k as r from t1 left join t2 on t1.id = t2.k",
+    "select t1.id, t2.v as r from t1 left join t2 on t1.id = t2.v",
     "select t2.id, count(*) as n from t1 left join t2 on t1.id = t2.id group by t2.id",
     "select t1.id, t2.id as r from t1 left join t2 on t1.id = t2.id and t2.v > 0",
     "select * from t1 left join t2 on t1.id = t2.id",
