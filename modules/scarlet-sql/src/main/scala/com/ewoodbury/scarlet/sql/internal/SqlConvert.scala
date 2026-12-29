@@ -428,6 +428,9 @@ private[sql] object SqlConvert:
       arguments(function) match
         case List(only) => Aggregate.Of(name.toLowerCase(Locale.ROOT), only)
         case _ => unsupported(function)
+    else if Set("stddev", "stddev_samp", "stddev_pop", "variance", "var_samp", "var_pop")
+          .contains(name.toLowerCase(Locale.ROOT)) then
+      throw ScarletFailure.unsupported(s"${name.toLowerCase(Locale.ROOT)} is not supported")
     else unsupported(function)
 
   private[sql] enum Aggregate:
