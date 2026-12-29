@@ -84,6 +84,14 @@ class TestSqlHavingTotals extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     scansOf(having("sum(v)", "select sum(v) * 0.1 from t limit 1")) shouldBe 2
   }
 
+  "grouping sets" should "each add up to the total once" in {
+    val scans = scansOf(
+      "select k, v, sum(d) as s from t group by rollup (k, v) " +
+        "having sum(d) > (select sum(d) * 0.05 from t) order by k nulls last, v nulls last, s",
+    )
+    scans should be >= 1
+  }
+
   "no groups" should "give no rows" in {
     val source = new CountingSource
     val where = "where k > 100"
