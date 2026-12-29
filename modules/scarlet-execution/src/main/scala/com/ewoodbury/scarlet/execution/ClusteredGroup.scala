@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, KeyRanges}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, KeyRanges, NarrowPipeline}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -57,25 +57,36 @@ private[execution] object ClusteredGroup:
 
   /**
    * Finishes partial tables whose leading columns are the group keys. None when too many keys are
-   * shared, so the caller merges through its exchange.
+   * shared, so the caller merges through its exchange. Groups that `having` drops may be left out,
+   * and then they are never copied.
    */
   def finish(
       partials: Vector[ColumnBatch],
       fields: Vector[ColumnField],
       keyCount: Int,
       measures: Vector[Measure],
+      having: Vector[NarrowPipeline.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     key(partials, (0 until keyCount).toVector).flatMap { at =>
       val shared = KeyRanges.shared(partials.flatMap(_.columns.lift(at).flatMap(KeyRanges.of)))
       val par = math.max(query.conf.threadPoolSize, 1)
-      val split = query.mapMorsels(partials, par)((_, part) => KeyRanges.split(part, at, shared))
-      val common = split.map(_._2).filter(_.length > 0)
+      val common = query
+        .mapMorsels(partials, par)((_, part) => KeyRanges.common(part, at, shared))
+        .filter(_.length > 0)
       val rows = partials.iterator.map(_.length.toLong).sum
       val commonRows = common.iterator.map(_.length.toLong).sum
       Option.when(commonRows * SharedShare <= rows) {
         val merge = LocalGroup.mergeOf(keyCount, measures)
-        val whole = split.map(_._1).filter(_.length > 0)
+        val whole = query
+          .mapMorsels(partials, par) { (_, part) =>
+            // The sums of a shared key are not whole yet, so its rows go whatever the filter says.
+            val passed =
+              if having.isEmpty then part
+              else NarrowPipeline.run(fields, part, having, 0, part.length)._2
+            KeyRanges.alone(passed, at, shared)
+          }
+          .filter(_.length > 0)
         val merged =
           if common.isEmpty then Vector.empty[ColumnBatch]
           else Vector(LocalGroup.Partials(common, fields, merge).finish(common)._2)
