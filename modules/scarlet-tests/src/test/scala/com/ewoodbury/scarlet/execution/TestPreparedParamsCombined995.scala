@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql, SqlParam}
 
 /**
- * Prepared and parameterized SQL combined with the rest of the language against the DuckDB
- * oracle: the same prepared statement run repeatedly with different values, parameters inside a
- * join condition, a CTE, a derived table, an `IN` subquery and set-operation arms, typed `NULL`
+ * Prepared and parameterized SQL combined with the rest of the language against the DuckDB oracle:
+ * the same prepared statement run repeatedly with different values, parameters inside a join
+ * condition, a CTE, a derived table, an `IN` subquery and set-operation arms, typed `NULL`
  * parameters, numbered parameters, and a failed execution followed by a successful one. Each
  * parameterized query runs optimize on and off, on the row path, and through [[Sql.prepare]]; its
  * literal equivalent runs through DuckDB. `NULL`s, an empty input, and duplicates are included.
@@ -85,7 +85,13 @@ final class TestPreparedParamsCombined995 extends AnyFlatSpec with SqlBatch with
 
   "one prepared statement" should "run repeatedly with different values" in {
     val prepared = Sql.prepare("select k from t where k = ? order by k")
-    for (value, expected) <- Vector((2, ks(2)), (4, ks(4)), (99, List.empty[Vector[Cell]]), (2, ks(2))) do
+    for (value, expected) <- Vector(
+        (2, ks(2)),
+        (4, ks(4)),
+        (99, List.empty[Vector[Cell]]),
+        (2, ks(2)),
+      )
+    do
       (prepared.run(tables, Seq(SqlParam.Int(value.toLong)), QueryOptions.default) match
         case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
         case QueryResult.Value(Some(_), _) => fail("expected rows")
@@ -192,8 +198,12 @@ final class TestPreparedParamsCombined995 extends AnyFlatSpec with SqlBatch with
   }
 
   "an aggregate with a parameter" should "return the scalar" in {
-    Sql.run("select sum(v) from t where k > ?", tables, Seq(SqlParam.Int(5)), QueryOptions.default)
-      match
+    Sql.run(
+      "select sum(v) from t where k > ?",
+      tables,
+      Seq(SqlParam.Int(5)),
+      QueryOptions.default,
+    ) match
       case QueryResult.Value(Some(70), _) => ()
       case other => fail(s"expected sum 70, found $other")
     DuckConformance.query("select sum(v) from t where k > 5", tables) shouldBe

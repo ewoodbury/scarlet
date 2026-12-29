@@ -720,7 +720,10 @@ private[execution] object FusedScanGroup:
       else measures.forall(m => LocalGroup.mergeable(fields, m))
     keysOk && measuresOk
 
-  private[execution] def ungroupedMergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
+  private[execution] def ungroupedMergeable(
+      fields: Vector[ColumnField],
+      measure: Measure,
+  ): Boolean =
     LocalGroup.mergeable(fields, measure) || {
       val kind = fields.lift(measure.source).map(_.kind)
       val floating = kind.exists {

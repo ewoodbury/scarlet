@@ -10,11 +10,11 @@ import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 /**
  * Assignment 855: the row-path typed distinct set is bounded by `memoryLimitBytes`.
  * `DistinctStages.attach` only builds the stage graph at plan time and retains nothing, so the
- * check lives where the distinct set is actually retained: `StageExecutor.executeDistinctOperation`
- * reserves `rows * 64L` through the query memory account before deduping each shuffle partition.
- * With columnar execution off, a bool distinct takes that row path. A 1-byte limit refuses
- * non-empty input, a generous limit and no limit keep the same distinct elements, and an empty
- * dataset estimates zero and succeeds under a 1-byte limit.
+ * check lives where the distinct set is actually retained:
+ * `StageExecutor.executeDistinctOperation` reserves `rows * 64L` through the query memory account
+ * before deduping each shuffle partition. With columnar execution off, a bool distinct takes that
+ * row path. A 1-byte limit refuses non-empty input, a generous limit and no limit keep the same
+ * distinct elements, and an empty dataset estimates zero and succeeds under a 1-byte limit.
  */
 class TestDistinctStagesMemoryLimit855
     extends AnyFlatSpec
@@ -51,6 +51,7 @@ class TestDistinctStagesMemoryLimit855
 
   "an empty row-path distinct" should "succeed under a 1-byte limit" in {
     rowPath {
-      DatasetPlans.ofBools(Array.empty[Boolean], 2).distinct().collect(tiny) shouldBe Vector.empty[Boolean]
+      DatasetPlans.ofBools(Array.empty[Boolean], 2).distinct().collect(tiny) shouldBe Vector
+        .empty[Boolean]
     }
   }

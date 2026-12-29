@@ -34,8 +34,7 @@ private[execution] final class SpilledGroup private (
   private val spill = new GroupSpill(
     keys.size,
     merged,
-    groups =>
-      if having.isEmpty then groups else NarrowPipeline.run(outFields, groups, having)._2,
+    groups => if having.isEmpty then groups else NarrowPipeline.run(outFields, groups, having)._2,
     query,
   )
 

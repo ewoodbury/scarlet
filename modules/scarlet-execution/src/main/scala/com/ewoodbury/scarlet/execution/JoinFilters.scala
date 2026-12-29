@@ -6,7 +6,9 @@ import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.execution.Executor.Tree
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
-/** Which side of a join is read first, and what its keys keep the scans of the other from reading. */
+/**
+ * Which side of a join is read first, and what its keys keep the scans of the other from reading.
+ */
 private[execution] object JoinFilters:
 
   /**

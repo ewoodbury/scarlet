@@ -327,7 +327,8 @@ object EngineParityBench:
       () =>
         Sql.run(sql, tables) match
           case QueryResult.Value(Some(result), _) => result
-          case QueryResult.Value(None, _) => throw new IllegalStateException(s"expected a value: $sql")
+          case QueryResult.Value(None, _) =>
+            throw new IllegalStateException(s"expected a value: $sql")
           case QueryResult.Rows(_) => throw new IllegalStateException(s"expected a value: $sql"),
       plan,
     )

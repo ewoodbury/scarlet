@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.execution.Executor.Tree
  * An inner or left join whose sides are files, split on the key. Each pair of files is joined on
  * its own: the right one is hashed and the left one read past it.
  *
- * A right file that does not fit is split once more, with its left file, on other bits of the hash.
- * That does not help when most of its rows have one key. Then as many right rows as fit are hashed
- * at a time, and the left file is read once for each such block.
+ * A right file that does not fit is split once more, with its left file, on other bits of the
+ * hash. That does not help when most of its rows have one key. Then as many right rows as fit are
+ * hashed at a time, and the left file is read once for each such block.
  */
 @SuppressWarnings(
   Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -337,5 +337,4 @@ private[execution] object PairJoin:
 
   /** What it takes to hold so many bytes in so many right rows, copy them, and hash them. */
   def need(kind: Option[ColumnKind], paired: Boolean): (Long, Int) => Long =
-    (bytes, rows) =>
-      2L * bytes + kind.fold(0L)(JoinProbe.indexBytes(_, paired, rows))
+    (bytes, rows) => 2L * bytes + kind.fold(0L)(JoinProbe.indexBytes(_, paired, rows))

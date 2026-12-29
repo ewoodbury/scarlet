@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, WideColumns, WideInput}
@@ -118,8 +118,7 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
 
   private def answer(sql: String, conf: EngineConfig): Map[Vector[Cell], Int] =
     EngineConfig.set(conf)
-    dataset(sql).collect().toVector.map(_.cells).groupBy(identity).view.mapValues(_.size)
-      .toMap
+    dataset(sql).collect().toVector.map(_.cells).groupBy(identity).view.mapValues(_.size).toMap
 
   private def spilling(budget: Long): EngineConfig =
     base.copy(spillEnabled = true, spillBudgetBytes = budget)
@@ -190,17 +189,28 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
     same("select l_id, r_day from l left join r on l_dec = r_dec", Small)
     same("select l_id, r_name from l left join r on l_hot = r_k", Tiny)
     same("select f_name, r_long from f left join r on f_k = r_hot", Tiny)
-    same("select l_k, count(r_name) as n, sum(r_size) as s from l left join r on l_k = r_k group by l_k", Small, Tiny)
+    same(
+      "select l_k, count(r_name) as n, sum(r_size) as s from l left join r on l_k = r_k group by l_k",
+      Small,
+      Tiny,
+    )
   }
 
   "a group" should "take the joined rows as they come" in {
-    same("select count(*) as n, sum(l_dec) as s, max(r_size) as m from l join r on l_k = r_k", Small)
+    same(
+      "select count(*) as n, sum(l_dec) as s, max(r_size) as m from l join r on l_k = r_k",
+      Small,
+    )
     same(
       "select r_name, count(*) as n, sum(l_dec) as s, min(l_long) as m from l join r on l_k = r_k group by r_name",
       Small,
       Tiny,
     )
-    same("select l_word, sum(r_size) as s from l join r on l_long = r_long group by l_word", Small, Tiny)
+    same(
+      "select l_word, sum(r_size) as s from l join r on l_long = r_long group by l_word",
+      Small,
+      Tiny,
+    )
     // A decimal and a date as keys, and a maximum of a date.
     same(
       "select l_dec, r_day, count(*) as n, max(l_day) as d from l join r on l_k = r_k group by l_dec, r_day",
@@ -211,7 +221,10 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
       "select r_day, sum(l_id) as s from l join r on l_k = r_k group by r_day having sum(l_id) > 700000",
       Small,
     )
-    same("select r_day, count(distinct l_word) as n from l join r on l_k = r_k group by r_day", Small)
+    same(
+      "select r_day, count(distinct l_word) as n from l join r on l_k = r_k group by r_day",
+      Small,
+    )
     same("select min(l_real) as a, max(l_real) as b from l join r on l_k = r_k", Small)
   }
 
@@ -244,7 +257,10 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
       Tiny,
     )
     same("select l_id from l where l_k in (select r_three from r where r_size > 90)", Tiny)
-    same("select l_id from l where l_id < 50000 and not exists (select 1 from r where r_k = l_k)", Tiny)
+    same(
+      "select l_id from l where l_id < 50000 and not exists (select 1 from r where r_k = l_k)",
+      Tiny,
+    )
   }
 
   "order and limit" should "cut the rows of a spilled join" in {
@@ -356,8 +372,11 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
       val conf = spilling(Tiny).copy(spillMaxBytes = 100000L)
       inQuery(sql, QueryOptions.default, conf) { (query, run) =>
         val error = intercept[Exception](run())
-        Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null)
-          .map(_.getMessage).mkString should include("maxBytes")
+        Iterator
+          .iterate[Throwable](error)(_.getCause)
+          .takeWhile(_ != null)
+          .map(_.getMessage)
+          .mkString should include("maxBytes")
         query.memory.usedBytes shouldBe 0L
         SpillStore.listForTest(spills) shouldBe empty
       }
