@@ -19,9 +19,9 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * groups. An empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output
  * order is not a contract.
  *
- * Groups have dense ids in first-seen order. Key arrays and measure accumulators are indexed by
- * group id and are append-only; only the probing `table` moves on growth, reinserted in old table
- * order so the emitted slot order is unchanged.
+ * Groups have dense ids in first-seen order. Key arrays, hashes and measure accumulators are
+ * indexed by group id and are append-only; only the probing `table` (group id + 1, 0 empty) moves
+ * on growth, reinserted in old table order so the emitted slot order is unchanged.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideGroupText:
@@ -87,9 +87,7 @@ private[scarlet] object WideGroupText:
     private var nullTextSlot = -1
     private var cap = 16
     private var groupCap = 16
-    // The hash of a group above its id plus one, or 0. A probe of another group, and growing the
-    // table, then read nothing else.
-    private var table = new Array[Long](cap)
+    private var table = new Array[Int](cap)
     private var nums = Array.tabulate(width)(k =>
       if binary(k) then Array.emptyLongArray else new Array[Long](groupCap),
     )
@@ -101,6 +99,7 @@ private[scarlet] object WideGroupText:
     )
     // Every key list keeps its null group, so a null component is a distinct key value.
     private var presents = Array.fill(width)(new Array[Boolean](groupCap))
+    private var hashes = new Array[Int](groupCap)
     private var size = 0
     // The dictionary of the last single string key, and the group of each code seen in it.
     private var slotDictionary = Texts.empty
@@ -245,10 +244,11 @@ private[scarlet] object WideGroupText:
       else
         if (size + 1) * 10 > cap * 7 then growTable()
         var index = 0
-        while table(index) != 0L do index = (index + 1) & (cap - 1)
+        while table(index) != 0 do index = (index + 1) & (cap - 1)
         val gid = size
         ensureGroupCapacity()
-        table(index) = entryOf(gid, 0)
+        table(index) = gid + 1
+        hashes(gid) = 0
         presents(0)(gid) = false
         nums(0)(gid) = 0L
         size += 1
@@ -288,12 +288,10 @@ private[scarlet] object WideGroupText:
     ): Unit =
       // Rows of one group often come one after another.
       var last = -1
-      var lastHash = 0
       rowSlots.feed(batch, ordinals) { row =>
         val hash = rowHash(row)
-        if last < 0 || lastHash != hash || !sameMixed(last, read, row) then
+        if last < 0 || hashes(last) != hash || !sameMixed(last, read, row) then
           last = slotOfMixed(read, row, hash)
-          lastHash = hash
         last
       }
 
@@ -340,8 +338,8 @@ private[scarlet] object WideGroupText:
       var cursor = 0
       var index = 0
       while index < cap do
-        if table(index) != 0L then
-          slots(cursor) = groupOf(table(index))
+        if table(index) != 0 then
+          slots(cursor) = table(index) - 1
           cursor += 1
         index += 1
       val keys = kinds.zipWithIndex.map { (kind, k) =>
@@ -377,31 +375,34 @@ private[scarlet] object WideGroupText:
     private def slotOfId(id: Int, hash: Int): Int =
       if (size + 1) * 10 > cap * 7 then growTable()
       var index = hash & (cap - 1)
-      var entry = table(index)
-      while entry != 0L && !(hashIn(entry) == hash && nums(0)(groupOf(entry)) == id.toLong) do
-        index = (index + 1) & (cap - 1)
-        entry = table(index)
-      if entry == 0L then
+      while table(index) != 0 && !(hashes(table(index) - 1) == hash && nums(0)(
+          table(index) - 1,
+        ) == id.toLong)
+      do index = (index + 1) & (cap - 1)
+      if table(index) == 0 then
         val gid = size
         ensureGroupCapacity()
-        table(index) = entryOf(gid, hash)
+        table(index) = gid + 1
+        hashes(gid) = hash
         presents(0)(gid) = true
         nums(0)(gid) = id.toLong
         size += 1
-        gid
-      else groupOf(entry)
+      table(index) - 1
 
     private def slotOfMixed(read: BatchKeys, row: Int, hash: Int): Int =
       if (size + 1) * 10 > cap * 7 then growTable()
       var index = hash & (cap - 1)
-      var entry = table(index)
-      while entry != 0L && !(hashIn(entry) == hash && sameMixed(groupOf(entry), read, row)) do
-        index = (index + 1) & (cap - 1)
-        entry = table(index)
-      if entry == 0L then
+      while table(index) != 0 && !(hashes(table(index) - 1) == hash && sameMixed(
+          table(index) - 1,
+          read,
+          row,
+        ))
+      do index = (index + 1) & (cap - 1)
+      if table(index) == 0 then
         val gid = size
         ensureGroupCapacity()
-        table(index) = entryOf(gid, hash)
+        table(index) = gid + 1
+        hashes(gid) = hash
         var k = 0
         while k < width do
           if text(k) then
@@ -425,8 +426,7 @@ private[scarlet] object WideGroupText:
             else nums(k)(gid) = read.values(k)(row)
           k += 1
         size += 1
-        gid
-      else groupOf(entry)
+      table(index) - 1
 
     private def sameMixed(gid: Int, read: BatchKeys, row: Int): Boolean =
       var equal = true
@@ -452,21 +452,22 @@ private[scarlet] object WideGroupText:
       equal
 
     /**
-     * Doubles the probing table and reinserts each group id with the hash beside it, visiting the
-     * old table in slot order so the emitted order is unchanged. Key arrays and measures stay
+     * Doubles the probing table and reinserts each group id from its stored hash, visiting the old
+     * table in slot order so the emitted order is unchanged. Key arrays, hashes and measures stay
      * indexed by group id and do not move.
      */
     private def growTable(): Unit =
       val oldCap = cap
       val oldTable = table
       cap *= 2
-      table = new Array[Long](cap)
+      table = new Array[Int](cap)
       var index = 0
       while index < oldCap do
         val entry = oldTable(index)
-        if entry != 0L then
-          var at = hashIn(entry) & (cap - 1)
-          while table(at) != 0L do at = (at + 1) & (cap - 1)
+        if entry != 0 then
+          val gid = entry - 1
+          var at = hashes(gid) & (cap - 1)
+          while table(at) != 0 do at = (at + 1) & (cap - 1)
           table(at) = entry
         index += 1
 
@@ -480,14 +481,9 @@ private[scarlet] object WideGroupText:
         bins = bins.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
         presents =
           presents.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
+        hashes = Arrays.copyOf(hashes, next)
         groupCap = next
         sides.foreach(_.resizeTo(next))
-
-  private def entryOf(gid: Int, hash: Int): Long = (hash.toLong << 32) | (gid + 1).toLong
-
-  private def groupOf(entry: Long): Int = entry.toInt - 1
-
-  private def hashIn(entry: Long): Int = (entry >>> 32).toInt
 
   private def mixUuid(msb: Long, lsb: Long): Int =
     ColumnHash.mixLong(msb) ^ Integer.rotateLeft(ColumnHash.mixLong(lsb), 13)
