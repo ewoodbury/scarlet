@@ -56,12 +56,15 @@ private[scarlet] object WideGroupPair:
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
+    Measures.share(sides)
     private var index = new Array[Long](32)
     private var groups = 16
-    private var keys0 = new Array[Long](groups)
-    private var keys1 = new Array[Long](groups)
+    // Both keys of a group side by side, so that comparing them reads one place.
+    private var keys = new Array[Long](groups * 2)
     // Bit 0 is a present first key and bit 1 a present second key.
     private var flags = new Array[Byte](groups)
+    // Whether some group has a null key. Until then no flag has to be read.
+    private var nulls = false
     private var size = 0
 
     def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, ordinals: Vector[Int]): Unit =
@@ -83,11 +86,7 @@ private[scarlet] object WideGroupPair:
           if (size - before) * 8L >= (until - from) * 7L && size + (until - from) > groups then
             reserve(math.min(size + left, Int.MaxValue.toLong >>> 3).toInt)
           from = until
-        val found = slots
-        val tally = new SlotTally(found, batch.length, sides.headOption.fold(0)(_.capacity))
-        sides
-          .lazyZip(ordinals)
-          .foreach((side, ordinal) => side.takeFound(batch, ordinal, found, tally))
+        Measures.takeFound(sides, ordinals, batch, slots)
       }
 
     private def find(
@@ -122,15 +121,20 @@ private[scarlet] object WideGroupPair:
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val none = Array.empty[String]
-      def column(kind: ColumnKind, values: Array[Long], bit: Int): Column =
-        val present = new Array[Boolean](size)
+      def column(kind: ColumnKind, at: Int): Column =
+        val values = new Array[Long](size)
+        val present = if nulls then new Array[Boolean](size) else Array.emptyBooleanArray
         var row = 0
         while row < size do
-          present(row) = (flags(row) & bit) != 0
+          values(row) = keys(row * 2 + at)
           row += 1
-        keyColumn(kind, Arrays.copyOf(values, size), none, size, present = present)
+        row = 0
+        while row < present.length do
+          present(row) = (flags(row) & (1 << at)) != 0
+          row += 1
+        keyColumn(kind, values, none, size, present = present)
       WideGroup.laidPrefix(
-        Vector(column(leftKind, keys0, 1), column(rightKind, keys1, 2)),
+        Vector(column(leftKind, 0), column(rightKind, 1)),
         sides,
         size,
         picks,
@@ -151,23 +155,24 @@ private[scarlet] object WideGroupPair:
         val group = size
         if group == groups then reserve(group + 1)
         size += 1
-        keys0(group) = left
-        keys1(group) = right
+        keys(group * 2) = left
+        keys(group * 2 + 1) = right
         flags(group) = present.toByte
+        if present != 3 then nulls = true
         // `reserve` can move the index, and the group is not in it yet.
         if index.length - 1 != mask then at = freeSlot(hash)
         index(at) = (hash & TagBits) | size.toLong
         group
 
     private def same(group: Int, left: Long, right: Long, present: Int): Boolean =
-      keys0(group) == left && keys1(group) == right && flags(group) == present
+      keys(group * 2) == left && keys(group * 2 + 1) == right &&
+        (if nulls then flags(group) == present else present == 3)
 
     /** Room for `wanted` groups, at least doubling, in an index that stays under half full. */
     private def reserve(wanted: Int): Unit =
       if wanted > groups then
         groups = math.max(wanted, Math.multiplyExact(groups, 2))
-        keys0 = Arrays.copyOf(keys0, groups)
-        keys1 = Arrays.copyOf(keys1, groups)
+        keys = Arrays.copyOf(keys, Math.multiplyExact(groups, 2))
         flags = Arrays.copyOf(flags, groups)
         index = new Array[Long](slotsFor(groups))
         refill()
@@ -176,7 +181,7 @@ private[scarlet] object WideGroupPair:
     private def refill(): Unit =
       var group = 0
       while group < size do
-        val hash = mix(keys0(group), keys1(group))
+        val hash = mix(keys(group * 2), keys(group * 2 + 1))
         index(freeSlot(hash)) = (hash & TagBits) | (group + 1).toLong
         group += 1
 
@@ -269,6 +274,14 @@ private[scarlet] object WideGroupPair:
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val column = longColumn(batch, ordinal)
         readLongs(column.values, column.validity.words, values, present)
+      case ColumnKind.Decimal(_, _) =>
+        val column = WideGroup.columnAt(batch, ordinal) match
+          case found: DecimalColumn => found
+          case other =>
+            throw new IllegalStateException(
+              s"column $ordinal is ${other.logicalType}, expected Decimal",
+            )
+        readLongs(column.values, column.validity.words, values, present)
       case ColumnKind.Binary =>
         val column = WideGroup.columnAt(batch, ordinal) match
           case found: BinaryColumn => found
@@ -352,6 +365,8 @@ private[scarlet] object WideGroupPair:
         TimestampColumn.of(values, validity, rows)
       case ColumnKind.Time =>
         TimeColumn.of(values, validity, rows)
+      case ColumnKind.Decimal(precision, scale) =>
+        DecimalColumn.of(precision, scale, values, validity, rows)
       case ColumnKind.Binary =>
         val offsets = new Array[Int](rows + 1)
         var total = 0
