@@ -320,6 +320,7 @@ private[scarlet] object QueryContext:
     "id=E235",
   ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
+    val nested = MemoryScope.current.isDefined
     val recordEnd = ScarletJfr.queryEndEnabled
     val started = if recordEnd then System.nanoTime() else 0L
     if ScarletJfr.queryStartEnabled then ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
@@ -332,7 +333,9 @@ private[scarlet] object QueryContext:
               withMetrics(query) {
                 checkToken(query)
                 val value =
-                  try body(query)
+                  try
+                    query.memory.attach(MemoryPool.shared, nested, () => checkToken(query))
+                    body(query)
                   catch
                     case failed: Throwable =>
                       try query.release()

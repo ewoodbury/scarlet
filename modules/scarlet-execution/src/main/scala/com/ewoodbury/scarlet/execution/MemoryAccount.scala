@@ -54,25 +54,72 @@ private[scarlet] final class MemoryAccount(
     val _ = high.updateAndGet(water => if next > water then next else water)
     next
 
-  // A reservation refused by the limit leaves `used` and `highWater` exactly as they were: the
-  // limit check runs before the compare-and-set, and the exception still names the would-be total.
+  // A reservation that a limit refuses leaves `used` and `highWater` exactly as they were: the
+  // checks run before the compare-and-set, and the exception still names the would-be total.
   @tailrec
   private def reserveLoop(current: Long, add: Long): Long =
     val next = saturatingAdd(current, add)
     limitOf() match
       case Some(limit) if next > limit => throw new MemoryLimitExceededException(limit, next)
       case _ =>
-        if used.compareAndSet(current, next) then next
+        if next > granted then draw(next)
+        if used.compareAndSet(current, next) then
+          // Another thread may have given back what was drawn just now.
+          if next > granted then redraw(add)
+          next
         else reserveLoop(used.get(), add)
 
   def release(bytes: Long): Long =
     val sub = math.max(bytes, 0L)
-    used.updateAndGet(current => if current > sub then current - sub else 0L)
+    val left = used.updateAndGet(current => if current > sub then current - sub else 0L)
+    if granted - left > MemoryAccount.Slack then giveBack()
+    left
+
+  // What the query holds of `pool`: at least `used`, while it runs. Written under `drawing`.
+  @volatile private var granted = 0L
+  private var pool = Option.empty[MemoryPool]
+  private val drawing = new Object
+
+  /**
+   * Takes what the query reserves from `shared` until [[reset]]. It waits for room to start, unless
+   * it runs `inside` another query. `check` throws when the query was cancelled meanwhile.
+   */
+  def attach(shared: MemoryPool, inside: Boolean, check: () => Unit): Unit =
+    if inside then shared.join() else shared.enter(check)
+    drawing.synchronized { pool = Some(shared) }
+
+  private def redraw(added: Long): Unit =
+    try draw(used.get())
+    catch
+      case refused: MemoryLimitExceededException =>
+        val _ = release(added)
+        throw refused
+
+  private def draw(next: Long): Unit = drawing.synchronized {
+    pool.foreach { shared =>
+      if next > granted then
+        granted += shared.take(next - granted, MemoryPool.Step, granted)
+    }
+  }
+
+  private def giveBack(): Unit = drawing.synchronized {
+    pool.foreach { shared =>
+      val keep = used.get() + MemoryPool.Step
+      if granted > keep then
+        shared.give(granted - keep)
+        granted = keep
+    }
+  }
 
   def reset(): Unit =
     holds.synchronized(holds.clear())
     used.set(0L)
     high.set(0L)
+    drawing.synchronized {
+      pool.foreach(_.leave(granted))
+      pool = None
+      granted = 0L
+    }
 
   // The arrays some operator holds, with how many hold each. Guarded by itself.
   private val holds = new IdentityHashMap[AnyRef, MemoryAccount.Held]
@@ -129,6 +176,9 @@ private[scarlet] final class MemoryAccount(
       val _ = release(bytes)
 
 private[scarlet] object MemoryAccount:
+
+  /** What a query may keep of the pool beyond what it uses. */
+  private val Slack = 4L * MemoryPool.Step
 
   /** One array that is held: what it was reserved for, and by how many. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
