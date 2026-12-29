@@ -107,6 +107,30 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
     check(extremes, Seq(Some(1L), Some(2L), Some(3L), None, Some(5L)), longKey = true)
   }
 
+  it should "match the reference when every key has the same low bits, as in a hash partition" in {
+    Vector(2L, 3L, 8L, 24L, 1024L).foreach { step =>
+      Vector(0L, 5L, -70001L).foreach { first =>
+        val (keys, values) = data(6000, first + step * random.nextInt(4096 / step.toInt + 2))
+        withClue(s"step $step from $first: ") {
+          check(keys, values, longKey = false)
+          check(keys, values, longKey = true)
+          val present = keys.map(key => key.orElse(Some(first)))
+          check(present, values, longKey = false)
+        }
+      }
+    }
+  }
+
+  it should "take a key with other low bits after it is sized for keys that share them" in {
+    val column = Int32Column.of(Array.tabulate(400)(_ * 8 - 800), Validity.allValid(400), 400)
+    val table = new WideGroup.Keys(true, ColumnKind.Int64)
+    table.keyColumn(column, 0, 400)
+    val keys = Seq.tabulate(400)(_ * 8L - 800L) ++ Seq(-799L, 3L, 8L, 100000L, -800L, 3L)
+    keys.foreach(key => table.add(key, true, key * 2L, true))
+    rows(table.emit()) shouldBe
+      expected(keys.map(Some(_)), keys.map(key => Some(key * 2L)))
+  }
+
   it should "keep a null-key group alongside a single key, and emit one row when every key is null" in {
     check(
       Seq(None, None, Some(3L), Some(3L)),

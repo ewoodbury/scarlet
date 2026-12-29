@@ -471,6 +471,8 @@ private[scarlet] object WideGroup:
     private var size = 0
     private var dense = false
     private var base = 0L
+    // Low bits that all dense keys share, as the keys of one hash partition do. They take no slots.
+    private var shared = 0
     private var lastKey = 0L
     private var lastSlot = -1
     private var grows = 0
@@ -960,18 +962,22 @@ private[scarlet] object WideGroup:
       // A sampled span can miss an extreme the stride skipped, and one out-of-window key then
       // flips the whole table to probing. When the sample looks dense, rescan exactly once:
       // a sequential min/max pass is far cheaper than probing every later row.
-      val (exactLow, exactHigh) =
+      val exact =
         if (
             low <= high && high - low >= 0L &&
             high - low < math.min(rows.toLong + 64L, 1L << 21)
           )
-        then exactSpan(spans)
-        else (low, high)
+        then KeySpan.of(spans, low)
+        else KeySpan(low, high, 0L)
+      val (exactLow, exactHigh) = (exact.low, exact.high)
       val span = exactHigh - exactLow
       val denseFit = exactLow <= exactHigh && span >= 0L &&
         span < math.min(rows.toLong + 64L, 1L << 21)
       val next =
-        if denseFit then math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
+        if denseFit then
+          shared = exact.sharedBits
+          val slots = span >>> shared
+          math.max(16, Integer.highestOneBit((slots + slots / 4L + 16L).toInt) << 1)
         else if sampled > 0 && rows > 0 then
           val estimate = math.ceil(sample.count.toDouble * rows.toDouble / sampled.toDouble)
           val need = math.min(1L << 22, math.max(16L, (estimate * 10.0 / 7.0).toLong))
@@ -986,81 +992,22 @@ private[scarlet] object WideGroup:
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
         nullSlot = -1
-        base = if denseFit then exactLow - (cap - span) / 2L else 0L
+        base = if denseFit then exactLow - ((cap - (span >>> shared)) / 2L << shared) else 0L
         dense = denseFit
-
-    /** Exact min/max over every valid key in `spans`; only called when the sample looks dense. */
-    private def exactSpan(spans: Seq[(Column, Int, Int)]): (Long, Long) =
-      var low = Long.MaxValue
-      var high = Long.MinValue
-      val iterator = spans.iterator
-      while iterator.hasNext do
-        val (column, from, until) = iterator.next()
-        // Resolve the typed values once per span; the row loop stays monomorphic.
-        val words = column.validity.words
-        val all = Validity.livePresent(column.validity, until)
-        val bounds = column match
-          case c: Int32Column => spanInts(c.values, words, all, from, until, low, high)
-          case c: Int64Column => spanLongs(c.values, words, all, from, until, low, high)
-          case c: DateColumn => spanInts(c.values, words, all, from, until, low, high)
-          case c: TimestampColumn => spanLongs(c.values, words, all, from, until, low, high)
-          case c: TimeColumn => spanLongs(c.values, words, all, from, until, low, high)
-          case other => throw new IllegalStateException(s"key ${other.logicalType}")
-        low = bounds._1
-        high = bounds._2
-      (low, high)
-
-    private def spanInts(
-        values: Array[Int],
-        words: Array[Long],
-        all: Boolean,
-        from: Int,
-        until: Int,
-        low: Long,
-        high: Long,
-    ): (Long, Long) =
-      var lo = low
-      var hi = high
-      var row = from
-      while row < until do
-        if all || Validity.isSet(words, row) then
-          val value = values(row).toLong
-          if (value < lo) then lo = value
-          if (value > hi) then hi = value
-        row += 1
-      (lo, hi)
-
-    private def spanLongs(
-        values: Array[Long],
-        words: Array[Long],
-        all: Boolean,
-        from: Int,
-        until: Int,
-        low: Long,
-        high: Long,
-    ): (Long, Long) =
-      var lo = low
-      var hi = high
-      var row = from
-      while row < until do
-        if all || Validity.isSet(words, row) then
-          val value = values(row)
-          if (value < lo) then lo = value
-          if (value > hi) then hi = value
-        row += 1
-      (lo, hi)
 
     private def slotOf(key: Long): Int =
       if (lastSlot >= 0 && key == lastKey) then lastSlot
       else
         val found =
-          if (dense && (key - base < 0L || key - base >= cap)) then
+          // A key with other low bits is out of range too.
+          val offset = java.lang.Long.rotateRight(key - base, shared)
+          if (dense && (offset < 0L || offset >= cap)) then
             dense = false
             grow()
             if (size >= limit) then grow()
             place(key)
           else if (dense) then
-            val at = (key - base).toInt
+            val at = offset.toInt
             if (!used(at)) then
               used(at) = true
               keys(at) = key
