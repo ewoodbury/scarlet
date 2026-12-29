@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import net.sf.jsqlparser.expression.Function
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.{AllColumns, LateralSubSelect, PlainSelect}
 
@@ -68,6 +69,10 @@ private[sql] object SqlLateral:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (Dataset[Row], Int, String, Boolean) =
+    if Option(plain.getGroupBy).isDefined || SqlConvert.itemsOf(plain).exists { item =>
+        SqlConvert.unwrap(SqlConvert.expressionOf(item)).isInstanceOf[Function]
+      }
+    then throw ScarletFailure.unsupported("an aggregate in a LATERAL body is not supported")
     val chosen = SqlConvert.itemsOf(plain).flatMap { item =>
       SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
         case _: AllColumns => SqlConvert.schema(frame).indices.toList
