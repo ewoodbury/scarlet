@@ -119,7 +119,7 @@ private[execution] object ColumnSliceInputs:
             case dict: DictUtf8Column =>
               Some((row, out, at) =>
                 out(at + row) =
-                  if dict.validity.isValid(row) then dict.dictionary(dict.codes(row)) else "",
+                  if dict.validity.isValid(row) then dict.texts(dict.codes(row)) else "",
               )
             case _ => None
         }((values, present) => WideInput.ownedNullableStrings(field.name, values, present))

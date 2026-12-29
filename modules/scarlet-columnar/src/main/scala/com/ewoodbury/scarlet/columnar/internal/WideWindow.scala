@@ -739,7 +739,7 @@ private[scarlet] object WideWindow:
         while row < length do
           val from = picked(row)
           if from >= 0 then
-            if texts.isValid(from) then values(row) = texts.dictionary(texts.codes(from))
+            if texts.isValid(from) then values(row) = texts.texts(texts.codes(from))
           else fallback.foreach { value => values(row) = value }
           row += 1
         // Null slots are absent, as in BatchCodec.
@@ -1007,8 +1007,8 @@ private[scarlet] object WideWindow:
           java.lang.Double.compare(reals.values(left), reals.values(right))
         case texts: DictUtf8Column =>
           TextRule.compare(
-            texts.dictionary(texts.codes(left)),
-            texts.dictionary(texts.codes(right)),
+            texts.texts(texts.codes(left)),
+            texts.texts(texts.codes(right)),
           )
         case decimals: DecimalColumn =>
           DecimalRules.compare(

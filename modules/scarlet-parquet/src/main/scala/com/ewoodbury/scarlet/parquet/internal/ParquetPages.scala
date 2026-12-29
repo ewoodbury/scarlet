@@ -26,7 +26,7 @@ private[parquet] enum Dictionary:
 
   /** The hashes of a string dictionary, shared by every chunk that reads it. */
   lazy val textHashes: DictHashes = this match
-    case Strings(entries) => new DictHashes(entries.all)
+    case Strings(entries) => new DictHashes(entries.texts)
     case other => throw new IllegalArgumentException(s"$other holds no strings")
 
   def size: Int = this match

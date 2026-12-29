@@ -311,10 +311,12 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
     val column = int32(batch)
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
-    Seq.tabulate(rows) { row =>
-      require(column.isValid(row), s"null Int32 at row $row")
-      column.values(row)
-    }
+    ArraySeq.unsafeWrapArray(
+      Array.tabulate[Int](rows) { row =>
+        require(column.isValid(row), s"null Int32 at row $row")
+        column.values(row)
+      },
+    )
 
   /**
    * Reads one `Int32` column and keeps a clear bit as a null `Int`. A fully present column still
@@ -370,10 +372,12 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
     val column = int64(batch)
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
-    Seq.tabulate(rows) { row =>
-      require(column.isValid(row), s"null Int64 at row $row")
-      column.values(row)
-    }
+    ArraySeq.unsafeWrapArray(
+      Array.tabulate[Long](rows) { row =>
+        require(column.isValid(row), s"null Int64 at row $row")
+        column.values(row)
+      },
+    )
 
   def decodeFloat64s(batch: ColumnBatch): Seq[Double] = decodeFloat64s(batch, batch.length)
 
@@ -381,10 +385,12 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
     val column = float64(batch)
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
-    Seq.tabulate(rows) { row =>
-      require(column.isValid(row), s"null Float64 at row $row")
-      column.values(row)
-    }
+    ArraySeq.unsafeWrapArray(
+      Array.tabulate[Double](rows) { row =>
+        require(column.isValid(row), s"null Float64 at row $row")
+        column.values(row)
+      },
+    )
 
   /**
    * Reads one `Float64` column and keeps a clear bit as a null `Double`. A fully present column
@@ -418,10 +424,12 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
     val column = bool(batch)
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
-    Seq.tabulate(rows) { row =>
-      require(column.isValid(row), s"null Bool at row $row")
-      column.values(row) != 0
-    }
+    ArraySeq.unsafeWrapArray(
+      Array.tabulate[Boolean](rows) { row =>
+        require(column.isValid(row), s"null Bool at row $row")
+        column.values(row) != 0
+      },
+    )
 
   /** An empty cell as a `Dataset[String]` element. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
@@ -441,7 +449,7 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
     Seq.tabulate(rows) { row =>
-      if (column.isValid(row)) then column.dictionary(column.codes(row))
+      if (column.isValid(row)) then column.texts(column.codes(row))
       else stringElement(None)
     }
 
@@ -642,7 +650,7 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
       val sums = ColumnHash.int64At(batch, 2)
       ColumnMetrics.decoded(live)
       Seq.tabulate(live) { row =>
-        (keys.dictionary(keys.codes(row)), counts.values(row).toInt, sums.values(row))
+        (keys.texts(keys.codes(row)), counts.values(row).toInt, sums.values(row))
       }
 
   /**
@@ -837,7 +845,7 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
         ColumnMetrics.decoded(rows)
         Seq.tabulate(rows) { row =>
           erasedStringJoin(
-            keys.dictionary(keys.codes(row)),
+            keys.texts(keys.codes(row)),
             intRef(left, row),
             intRef(right, row),
           )

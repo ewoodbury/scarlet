@@ -239,14 +239,10 @@ private[parquet] object GroupPass:
       leaves.toArray,
       math.min(chunkRows, Int.MaxValue.toLong).toInt,
     )
-    val elsewhere = joins.map(_._2) ++ pairs.flatMap((l, r, _) => Vector(l, r)) ++ indices
     val filters = stages.map {
       case single: SingleColStage =>
         val slot = slotOf(single.leaf)
-        val chunk = pass.chunks(slot)
-        single.armPlainUtf8(chunk)
-        chunk.likeOnly = !elsewhere.contains(single.leaf) &&
-          stages.count(_.leaves.contains(single.leaf)) == 1
+        single.armPlainUtf8(pass.chunks(slot))
         new ByColumn(single, slot)
       case tree: TreeStage => new ByTree(tree, slotOf)
       case rows: FallbackStage => new ByRow(rows, slotOf)

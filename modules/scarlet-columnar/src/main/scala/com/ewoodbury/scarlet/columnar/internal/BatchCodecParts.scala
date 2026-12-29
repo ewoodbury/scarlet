@@ -280,7 +280,7 @@ private[columnar] trait BatchCodecParts:
 
   /** A clear bit is a null key. A set bit is the dictionary string, even when the code is `0`. */
   protected def stringKey(column: DictUtf8Column, row: Int): String =
-    if (column.isValid(row)) then column.dictionary(column.codes(row))
+    if (column.isValid(row)) then column.texts(column.codes(row))
     else BatchCodec.stringElement(None)
 
   protected def longPair(batch: ColumnBatch): (Int64Column, Int64Column) =

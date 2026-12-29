@@ -733,7 +733,7 @@ private[scarlet] object NarrowPipeline:
 
     private def dictMask(column: DictUtf8Column, values: Iterable[String]): Array[Boolean] =
       tied = true
-      val mask = new Array[Boolean](column.dictionary.length)
+      val mask = new Array[Boolean](column.texts.length)
       values.iterator.foreach { value =>
         val code = column.codeOf(value)
         if code >= 0 then mask(code) = true
