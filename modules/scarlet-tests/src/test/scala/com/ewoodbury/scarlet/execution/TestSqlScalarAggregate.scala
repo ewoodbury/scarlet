@@ -21,17 +21,11 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a lone sum" should "add an int column" in {
-    value(
-      "select sum(n) from t",
-      table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5))),
-    ) shouldBe Some(15L)
+    value("select sum(n) from t", table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5)))) shouldBe Some(15L)
   }
 
   it should "add a long column" in {
-    value(
-      "select sum(n) from t",
-      table(2)(WideInput.longs("n", Array(10L, -3L, 7L))),
-    ) shouldBe Some(14L)
+    value("select sum(n) from t", table(2)(WideInput.longs("n", Array(10L, -3L, 7L)))) shouldBe Some(14L)
   }
 
   it should "add a long expression" in {
@@ -65,10 +59,7 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   it should "be null for an empty input" in {
-    value(
-      "select sum(n) from t",
-      table(1)(WideInput.ints("n", Array.emptyIntArray)),
-    ) shouldBe Option.empty[Long]
+    value("select sum(n) from t", table(1)(WideInput.ints("n", Array.emptyIntArray))) shouldBe Option.empty[Long]
   }
 
   it should "refuse long overflow" in {
@@ -194,11 +185,7 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
     columnar shouldBe rows
     columnar
 
-  private def once(
-      sql: String,
-      input: Map[String, Dataset[Row]],
-      columnar: Boolean,
-  ): Option[Long] =
+  private def once(sql: String, input: Map[String, Dataset[Row]], columnar: Boolean): Option[Long] =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, input) match
       case QueryResult.Value(result, _) => result

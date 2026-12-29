@@ -20,15 +20,7 @@ private[scarlet] final class DictHashes(dictionary: Texts):
   @volatile private var single = false
 
   /** Whether every entry is known to be a different string. Never reads the dictionary. */
-  def knownDistinct: Boolean = single || (slots ne null)
-
-  /**
-   * The table that [[distinct]] made: a code plus one in each slot, zero in an empty one. Its size
-   * and the slot of a hash are those of `Words`. Empty when there is none. It must not be written.
-   */
-  def index: Array[Int] =
-    val found = slots
-    if found eq null then Array.emptyIntArray else found
+  def knownDistinct: Boolean = single
 
   def values: Array[Int] =
     val found = made
@@ -85,8 +77,7 @@ private[scarlet] final class DictHashes(dictionary: Texts):
 
   // A string hash keeps short, similar strings close together.
   private def home(hash: Int, mask: Int): Int =
-    val mixed = hash * 0x9e3779b1
-    (mixed ^ (mixed >>> 16)) & mask
+    (hash * 0x9e3779b1) >>> Integer.numberOfLeadingZeros(mask)
 
   /** The slot that holds the text of entry `code`, or the empty one where it would go. */
   private def slotOf(table: Array[Int], hashes: Array[Int], code: Int): Int =

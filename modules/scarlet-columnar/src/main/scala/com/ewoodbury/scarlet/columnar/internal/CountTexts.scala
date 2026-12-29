@@ -24,11 +24,11 @@ private[columnar] object CountTexts:
 
   /**
    * An array for the id plus one of each code of `column`, with zero for a code not looked up yet.
-   * An empty `words` can take a dictionary as its first ids as it is.
+   * A dictionary no longer than its batch becomes the first ids of an empty `words` as it is.
    */
-  def freshIds(column: DictUtf8Column, words: DictUtf8Column.Words): Array[Int] =
+  def freshIds(column: DictUtf8Column, words: DictUtf8Column.Words, rows: Int): Array[Int] =
     val ids = new Array[Int](column.texts.length)
-    if words.adopt(column) then
+    if ids.length <= rows && words.adopt(column) then
       var code = 0
       while code < ids.length do
         ids(code) = code + 1
@@ -45,7 +45,7 @@ private[columnar] object CountTexts:
     def absorb(column: DictUtf8Column, rows: Int): Unit =
       if !(dictionary eq column.texts) then
         dictionary = column.texts
-        ids = freshIds(column, words)
+        ids = freshIds(column, words, rows)
       val bits = column.validity.words
       val present = Validity.livePresent(bits, rows)
       resolve(column, bits, rows)

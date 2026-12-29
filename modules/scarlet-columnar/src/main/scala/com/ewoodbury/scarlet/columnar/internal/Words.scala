@@ -21,8 +21,6 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
   private var hashes = new Array[Int](initialEntries)
   // True after [[adopt]], until a string has to be looked up.
   private var unindexed = false
-  // The index of the adopted dictionary, when it was made before. Other tables share it.
-  private var adopted = Array.emptyIntArray
 
   // Exactly one of `strings` and `refs` is not null.
   private var strings: Array[String] = new Array[String](initialEntries)
@@ -38,20 +36,17 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
 
   /**
    * Takes the dictionary of `column` as the first entries of an empty table: the id of each code
-   * is the code. False when the table has entries, the dictionary may repeat a string, or it is
-   * much longer than the column. Most rows of a scan use most of the dictionary in the end. The
+   * is the code. False when the table has entries, or the dictionary may repeat a string. The
    * arrays are shared and never written, because a new entry finds them full.
    */
   def adopt(column: DictUtf8Column): Boolean =
     val store = column.hashStore
     val texts = column.texts
-    val tooLong = texts.length / Words.EntriesPerRow > column.length
-    if size > 0 || !store.knownDistinct || texts.length == 0 || tooLong then false
+    if size > 0 || !store.knownDistinct || texts.length == 0 then false
     else
       hashes = store.values
       size = texts.length
       unindexed = true
-      adopted = store.index
       if texts.encoded then
         strings = null
         ascii = texts.ascii
@@ -73,11 +68,8 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     unindexed = false
     val space = Integer.highestOneBit(math.max(size, 8)) * 4
     mask = space - 1
-    if adopted.length == space then slots = adopted.clone()
-    else
-      slots = new Array[Int](space)
-      place()
-    adopted = Array.emptyIntArray
+    slots = new Array[Int](space)
+    place()
 
   /** The `hashCode` of the string `code` stands for. */
   def hashOf(code: Int): Int = hashes(code)
@@ -212,9 +204,6 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     DictUtf8Column.hashed(texts, store, codes, validity, length)
 
 private[columnar] object Words:
-  /** Entries for each row of a batch at most, for a table to take over a whole dictionary. */
-  private inline val EntriesPerRow = 16
-
   /** The most bytes that are packed into one array. */
   private inline val MostBytes = 1L << 30
 

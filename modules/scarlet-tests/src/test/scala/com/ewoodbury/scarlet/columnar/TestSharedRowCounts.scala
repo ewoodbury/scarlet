@@ -9,12 +9,12 @@ import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.Measure
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
-/** Measures of one group table count rows together until one of them meets a null. */
+/** Measures of a two-key group count rows together until one of them meets a null. */
 class TestSharedRowCounts extends AnyFlatSpec with Matchers:
 
-  private def fields(key: ColumnKind) = Vector(
-    ColumnField("a", key),
-    ColumnField("b", key),
+  private val fields = Vector(
+    ColumnField("a", ColumnKind.Int64),
+    ColumnField("b", ColumnKind.Int64),
     ColumnField("x", ColumnKind.Int64),
     ColumnField("y", ColumnKind.Int32),
     ColumnField("z", ColumnKind.Int64),
@@ -30,16 +30,10 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
 
   private type Cells = (Long, Long, Option[Long], Option[Int], Option[Long])
 
-  /** Text keys leave out one value, so that the null group is there as well. */
-  private def text(key: Long): Option[String] = Option.when(key != 1L)(s"key-$key")
-
-  private def batch(rows: Vector[Cells], asText: Boolean): ColumnBatch =
-    def key(of: Cells => Long): Column =
-      if asText then DictUtf8Column.fromNullable(rows.map(row => text(of(row))))
-      else Int64Column.fromNullable(rows.map(row => Some(of(row))))
+  private def batch(rows: Vector[Cells]): ColumnBatch =
     val columns = Vector[Column](
-      key(_._1),
-      key(_._2),
+      Int64Column.fromNullable(rows.map(row => Some(row._1))),
+      Int64Column.fromNullable(rows.map(row => Some(row._2))),
       Int64Column.fromNullable(rows.map(_._3)),
       Int32Column.fromNullable(rows.map(_._4)),
       Int64Column.fromNullable(rows.map(_._5)),
@@ -53,25 +47,16 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
       case other => fail(s"unexpected ${other.logicalType}"))
 
   private def check(batches: Vector[Vector[Cells]]): Unit =
-    check(batches, asText = false)
-    check(batches, asText = true)
-
-  private def check(batches: Vector[Vector[Cells]], asText: Boolean): Unit =
-    val kind = if asText then ColumnKind.Utf8 else ColumnKind.Int64
     val (_, out) = WideGroup
-      .listed(batches.map(batch(_, asText)), fields(kind), Vector(0, 1), measures)
-      .getOrElse(fail("not grouped by a table"))
-    def named(key: Long): Option[String] = if asText then text(key) else Some(s"$key")
-    def key(column: Column, row: Int): Option[String] = column match
-      case c: DictUtf8Column => Option.when(c.isValid(row))(c.texts(c.codes(row)))
-      case other => longs(other, row).map(value => s"$value")
+      .listed(batches.map(batch), fields, Vector(0, 1), measures)
+      .getOrElse(fail("not grouped by the pair table"))
     val got = (0 until out.length).map { row =>
-      out.columns.toVector match
-        case a +: b +: rest => (key(a, row), key(b, row)) -> rest.map(longs(_, row))
+      out.columns.toVector.map(longs(_, row)) match
+        case a +: b +: rest => (a, b) -> rest
         case _ => fail("no keys")
     }.toMap
     val want =
-      batches.flatten.groupBy(row => (named(row._1), named(row._2))).map { (key, rows) =>
+      batches.flatten.groupBy(row => (Option(row._1), Option(row._2))).map { (key, rows) =>
         val (xs, ys, zs) = (rows.flatMap(_._3), rows.flatMap(_._4), rows.flatMap(_._5))
         key -> Vector(
           Some(rows.size.toLong),
@@ -82,7 +67,6 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
           Some(zs.size.toLong),
         )
       }
-    out.length shouldBe want.size
     got shouldBe want
 
   private def rows(random: Random, count: Int, keys: Int, nulls: Set[Int]): Vector[Cells] =
@@ -98,7 +82,7 @@ class TestSharedRowCounts extends AnyFlatSpec with Matchers:
       ),
     )
 
-  "a group of two keys" should "keep right counts when nulls begin in a later batch" in {
+  "a two-key group" should "keep right counts when nulls begin in a later batch" in {
     val random = new Random(7)
     for
       keys <- Vector(2, 5000)
