@@ -201,7 +201,7 @@ private[sql] object SqlDate:
         if text == null then Found.Absent else looseText(text)
       case cast: CastExpression if cast.isDate =>
         textOf(cast) match
-          case Some(text) => dayText(text)
+          case Some(text) => parsed(text, DateRule.parseDateText(text), "date", Found.Day.apply)
           case None => Found.Absent
       case cast: CastExpression if cast.isTimeStamp =>
         textOf(cast) match
