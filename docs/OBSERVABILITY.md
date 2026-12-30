@@ -26,7 +26,7 @@ There are no console prints anywhere in the main sources: no `println`, no `Syst
 
 ### Logger names
 
-Set levels per name with your `System.Logger` backend. The twelve names used in the main sources:
+Set levels per name with your `System.Logger` backend. The eleven names used in the main sources:
 
 | Logger name | Source |
 | --- | --- |
@@ -39,7 +39,6 @@ Set levels per name with your `System.Logger` backend. The twelve names used in 
 | `com.ewoodbury.scarlet.execution.ShuffleHandler` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/ShuffleHandler.scala:12` |
 | `com.ewoodbury.scarlet.execution.JoinExecutor` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/JoinExecutor.scala:17` |
 | `com.ewoodbury.scarlet.execution.Task` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/Task.scala:18` |
-| `com.ewoodbury.scarlet.execution.WideGroupSpill` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WideGroupSpill.scala:29` |
 | `com.ewoodbury.scarlet.runtime.TaskExecutionWrapper` | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/TaskExecutionWrapper.scala:17` |
 | `com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler` | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/local/LocalTaskScheduler.scala:46` |
 
@@ -68,7 +67,6 @@ counting sink
 | `lowering refused node=<node> kind=<kind> lowering=<lowering>` | WARNING | `traceLowering` is on and a lowering returns `None`; one line per plan that stays empty; the fallback form is `lowering refused node=<node> kind=none lowering=PhysicalPlanner` | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/LoweringTrace.scala:37`, `:96-103` |
 | `Stage <id> has no input partitions` | WARNING | A stage was scheduled with no input partitions | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/StageExecutor.scala:75` |
 | `Warning: Stage ID sequence has gaps. Missing IDs: <ids>` | WARNING | Stage graph validation finds a gap in the stage id sequence | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/StageGraphValidation.scala:186-190` |
-| `group spill splitCount capped at <cap> files (wanted <wanted>)` | WARNING | A wide group spill wanted more split files than the cap allows | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WideGroupSpill.scala:431` |
 | `Task <taskId> failed on attempt <attempt>` | WARNING | A task attempt failed; the throwable travels with the line | no | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/TaskExecutionWrapper.scala:53` |
 | `Task <taskId> failed permanently after <attempt> attempts` | ERROR | The retry policy will not retry again; the original exception is rethrown | no | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/TaskExecutionWrapper.scala:63` |
 
@@ -152,13 +150,13 @@ the end of the action, before the job releases
 | `publishedBatches` | `Long` | The number of column batches the query published; a row-only run publishes none (`:18-19`) |
 | `columnarPath` | `Boolean` | The path the planner chose for the plan the action ran: `true` when the columnar lowering accepted it, `false` when the plan runs on rows. The same decision `explain` reports, not a trace of kernels that ran after a mid-execution fallback (`:20-22`) |
 
-Two public actions return metrics, both on `DistCollection` and both returning
+Two public actions return metrics, both on `Dataset` and both returning
 `Measured(result, metrics)` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/Measured.scala:8`):
 
 - `collectMeasured(): Measured[Iterable[A]]`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:86`)
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:108`)
 - `countMeasured(): Measured[Long]`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:93`)
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:115`)
 
 There is no public metrics listener: metrics arrive only as the return value of those two actions,
 pulled per action. Assignment 119 adds a listener later; it is not merged, so this document

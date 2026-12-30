@@ -98,6 +98,16 @@ private[scarlet] object Expr:
     case Call(_, args) => args.exists(opaque)
     case Opaque(_, _, _, _) => true
 
+  /** True when some node of `expr` calls a registered user function. */
+  def userFunction(expr: Expr): Boolean = expr match
+    case Col(_) => false
+    case Call(op, args) =>
+      (op match
+        case _: ColumnExpr.UserCall => true
+        case _ => false
+      ) || args.exists(userFunction)
+    case Opaque(_, inputs, _, _) => inputs.exists(userFunction)
+
   /** The literal of a literal node. */
   def literal(expr: Expr): Option[ColumnLiteral] = expr match
     case Call(ColumnExpr.Lit(value), _) => Some(value)

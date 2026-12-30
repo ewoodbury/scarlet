@@ -260,8 +260,8 @@ private[scarlet] object HashAggregate:
     else
       val table = new GroupTable(ColumnHash.tableSize(keys.length), SumOnly)
       if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
-        scanSumLongDense(table, keys, values)
-      else scanSumLongSparse(table, keys, values)
+        HashAggregateScans.scanSumLongDense(table, keys, values)
+      else HashAggregateScans.scanSumLongSparse(table, keys, values)
       table.compact()
 
   /**
@@ -380,11 +380,15 @@ private[scarlet] object HashAggregate:
 
   private val SumOnly = Int32Aggs(sum = true, count = false, min = false, max = false)
 
-  /** Smallest power of two `GroupTable` accepts. The worker table grows from here. */
+  /**
+   * Smallest power of two `GroupTable` accepts. The worker table grows from
+   * here.
+   */
   private[columnar] val SumTableStart: Int = 16
 
   private final class SumWorker:
-    val table: GroupTable = new GroupTable(SumTableStart, SumOnly)
+    val table: GroupTable =
+      new GroupTable(SumTableStart, SumOnly)
     val slot: PairSlot = new PairSlot
     val dense: DenseSum.Accumulator = new DenseSum.Accumulator
 
@@ -432,8 +436,8 @@ private[scarlet] object HashAggregate:
     require(keys.length == values.length, "key and value columns differ in length")
     if (keys.length != 0) then
       if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
-        scanSumLongDense(table, keys, values, remember = true)
-      else scanSumLongSparse(table, keys, values)
+        HashAggregateScans.scanSumLongDense(table, keys, values, remember = true)
+      else HashAggregateScans.scanSumLongSparse(table, keys, values)
 
   /**
    * Drops this thread's reused sum table and its direct-index accumulator. [[GroupedSumKernel]]
@@ -534,9 +538,10 @@ private[scarlet] object HashAggregate:
       else
         val table = new GroupTable(capacity, aggs)
         if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
-          if (filtered) then scanMeasureDenseFiltered(table, keys, values, keep, map)
-          else scanMeasureDense(table, keys, values)
-        else scanMeasureSparse(table, keys, values, filtered, keep, map)
+          if (filtered) then
+            HashAggregateScans.scanMeasureDenseFiltered(table, keys, values, keep, map)
+          else HashAggregateScans.scanMeasureDense(table, keys, values)
+        else HashAggregateScans.scanMeasureSparse(table, keys, values, filtered, keep, map)
         table.compact()
 
   private def scanSumDense(
@@ -680,82 +685,6 @@ private[scarlet] object HashAggregate:
       case present: Int => present
       case _ =>
         throw new ColumnarFallback("pair map did not stay (Int, Int)")
-
-  private def scanSumLongDense(
-      table: GroupTable,
-      keys: Int32Column,
-      values: Int64Column,
-      remember: Boolean = false,
-  ): Unit =
-    table.addPresentSums(keys.values, values.values, keys.length, remember)
-
-  private def scanSumLongSparse(table: GroupTable, keys: Int32Column, values: Int64Column): Unit =
-    val keyValues = keys.values
-    val keyWords = keys.validity.words
-    val valueValues = values.values
-    val valueWords = values.validity.words
-    val rows = keys.length
-    var row = 0
-    while (row < rows) {
-      if (Validity.isSet(keyWords, row)) then
-        val slot = table.ensure(keyValues(row))
-        if (Validity.isSet(valueWords, row)) then table.accumulate(slot, valueValues(row))
-      row += 1
-    }
-
-  private def scanMeasureDense(table: GroupTable, keys: Int32Column, values: Int32Column): Unit =
-    val keyValues = keys.values
-    val valueValues = values.values
-    val rows = keys.length
-    var row = 0
-    while (row < rows) {
-      table.observe(table.ensure(keyValues(row)), valueValues(row))
-      row += 1
-    }
-
-  private def scanMeasureDenseFiltered(
-      table: GroupTable,
-      keys: Int32Column,
-      values: Int32Column,
-      keep: ColumnKernel.Int32Predicate,
-      map: ColumnKernel.Int32Map,
-  ): Unit =
-    val keyValues = keys.values
-    val valueValues = values.values
-    val rows = keys.length
-    var row = 0
-    while (row < rows) {
-      val value = valueValues(row)
-      if (keep(value)) then table.observe(table.ensure(keyValues(row)), map(value))
-      row += 1
-    }
-
-  private def scanMeasureSparse(
-      table: GroupTable,
-      keys: Int32Column,
-      values: Int32Column,
-      filtered: Boolean,
-      keep: ColumnKernel.Int32Predicate,
-      map: ColumnKernel.Int32Map,
-  ): Unit =
-    val keyValues = keys.values
-    val keyWords = keys.validity.words
-    val valueValues = values.values
-    val valueWords = values.validity.words
-    val rows = keys.length
-    var row = 0
-    while (row < rows) {
-      if (Validity.isSet(keyWords, row)) then
-        val valuePresent = Validity.isSet(valueWords, row)
-        if (filtered) then
-          if (valuePresent) then
-            val value = valueValues(row)
-            if (keep(value)) then table.observe(table.ensure(keyValues(row)), map(value))
-        else
-          val slot = table.ensure(keyValues(row))
-          if (valuePresent) then table.observe(slot, valueValues(row))
-      row += 1
-    }
 
   private def empty(types: Vector[LogicalType]): ColumnBatch =
     val columns = types.map { logicalType =>

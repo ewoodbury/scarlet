@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * The bytes that all queries of a process may hold together. Each running query takes what its
@@ -98,11 +99,10 @@ private[scarlet] object MemoryPool:
       Patience,
     )
 
-  private val Share = """(\d{1,3})\s*%""".r
-  private val Size = """(\d{1,18})\s*([kKmMgG]?)[bB]?""".r
-
   /** The bytes that `text` asks for, of a heap of `heap` bytes. */
   def limitOf(text: String, heap: Long): Long =
+    val Share = """(\d{1,3})\s*%""".r
+    val Size = """(\d{1,18})\s*([kKmMgG]?)[bB]?""".r
     val bytes = text.trim match
       case Share(percent) => BigInt(heap) * BigInt(percent) / 100
       case Size(count, unit) =>
