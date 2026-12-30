@@ -18,6 +18,13 @@ class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
       Vector.empty[String]
   }
 
+  "parquet seeds" should "match DuckDB on two fixed Parquet cases" in {
+    val bad =
+      Vector(27L, 106L).map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
+    bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
+      Vector.empty[String]
+  }
+
   "comparison" should "fail on kind mismatch, name mismatch, empty-result name mismatch, and swapped columns" in {
     val (kindStatus, _) = CorrectnessSearch.compareForTest(
       Vector("c"),
