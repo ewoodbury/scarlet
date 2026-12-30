@@ -375,6 +375,7 @@ private[scarlet] object IntLongHashOuter:
         filled,
       )
 
+  // Output build lives in [[IntLongPublish]]; these forward so the call sites keep their names.
   private def publish(
       keys: Array[Int],
       leftValues: Array[Long],
@@ -387,27 +388,18 @@ private[scarlet] object IntLongHashOuter:
       capacity: Int,
       rows: Int,
   ): ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
-      Vector(
-        Int32Column.of(keys, Validity.fromWords(keyWords, capacity), rows),
-        valueColumn(leftValues, leftWords, leftAbs, capacity, rows),
-        valueColumn(rightValues, rightWords, rightAbs, capacity, rows),
-      ),
+    IntLongPublish.publish(
+      keys,
+      leftValues,
+      rightValues,
+      keyWords,
+      leftWords,
+      rightWords,
+      leftAbs,
+      rightAbs,
+      capacity,
       rows,
     )
-
-  private def valueColumn(
-      values: Array[Long],
-      words: Array[Long],
-      absence: Array[Long],
-      capacity: Int,
-      rows: Int,
-  ): Int64Column =
-    val validity = Validity.fromWords(words, capacity)
-    if (Validity.anySet(absence, rows)) then
-      Int64Column.withAbsence(values, validity, Validity.fromWords(absence, capacity), rows)
-    else Int64Column.of(values, validity, rows)
 
   private def empty: ColumnBatch =
     new ColumnBatch(
