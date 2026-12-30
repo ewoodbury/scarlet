@@ -203,15 +203,15 @@ object CorrectnessSearch:
     val meta = results.getMetaData
     val width = meta.getColumnCount
     val names = Vector.tabulate(width)(ordinal => meta.getColumnLabel(ordinal + 1))
-    val rows = Vector.newBuilder[Vector[Cell]]
+    var rows = List.empty[Vector[Cell]]
     while results.next() do
-      val cells = Vector.newBuilder[Cell]
-      var ordinal = 1
-      while ordinal <= width do
-        val _ = cells += cellOf(results, meta, ordinal)
-        ordinal += 1
-      val _ = rows += cells.result()
-    Answer(names, rows.result())
+      var cells = List.empty[Cell]
+      var ordinal = width
+      while ordinal >= 1 do
+        cells = cellOf(results, meta, ordinal) :: cells
+        ordinal -= 1
+      rows = cells.toVector :: rows
+    Answer(names, rows.reverse.toVector)
 
   private def cellOf(results: ResultSet, meta: ResultSetMetaData, ordinal: Int): Cell =
     val raw = results.getObject(ordinal)
