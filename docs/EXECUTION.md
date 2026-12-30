@@ -12,7 +12,7 @@ path.
 ## Three backplanes
 
 ```text
-DistCollection action or Sql.run
+Dataset action or Sql.run
         |
         v
 DefaultExecutionService
@@ -41,13 +41,13 @@ DefaultExecutionService
 ```
 
 SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) and
-`SqlConvert` builds wide `DistCollection` methods. The module depends on
+`SqlConvert` builds wide `Dataset` methods. The module depends on
 `scarlet-api` and `scarlet-columnar`. A statement outside the closed set throws, and the message names the node.
 `SqlBind` always rebuilds the wide plan from `Rel`. `optimize` is on by default. `Optimize.simplify` pushes a filter under a project when the output column is one input column, under a join to the side that owns the column (a right-side filter stays above a left join), under a group when the predicate is a key, and under a compute when the predicate is not the new column. It drops an inner project column the outer project does not read, and unread join columns except the keys. A compute whose inputs are literals folds to a literal column, and a filter that is always true is dropped. `Optimize` does not reorder joins. `ColumnLower` does, through `JoinCost`: an unhinted inner join whose both sides have a known row count puts the smaller side on the right and projects back to the original output, and a build side within the broadcast budget (`broadcastJoinThreshold` by row count, or `broadcastBuildBudgetBytes` for a streamed scan) is broadcast; a left join is not reordered. There is no further cost model. An ungrouped count, sum, min, or max is computed on the simplified plan, and that same plan is attached.
 
 ## Typed path
 
-A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
+A typed `Dataset` builds specialized `Plan` nodes (filters, maps, pair joins,
 `reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` calls `Executor.act` with a
 typed action (collect, count, sum, take, grouped sum). `Executor.act` lowers through
 `PhysicalPlanner.accepted` / `lower`, which produces a `PhysicalOp` tree — the decision rows live
@@ -130,8 +130,7 @@ that operator: a row filter, limit, or sort stays on rows, a compute, join, or g
 column scan from the child partitions and lowers through `ColumnLower` to `Executor.partitions`
 (the same kernels as the hit path), and a shape it still cannot accept is refused. There is no
 second wide plan node. When spill is on and a group bucket or a sort estimate is over budget,
-`ColumnSpill` decodes that input to numbered rows, calls `WideGroupSpill.fold` or
-`WideOrderSpill.sort`, and encodes the result back to a column batch. A plan that still cannot
+`GroupSpill`, `RowGroupSpill` or `SortSpill` takes the column batches through files. A plan that still cannot
 lower is refused: `StageBuilder` no longer compiles wide operators onto the stage DAG. A join
 whose output names are not unique still returns rows with the original schema after `Executor`
 decodes the batches. The `Wide*Rows` helpers live under test sources only; they are test-only
@@ -164,11 +163,6 @@ bounds the fold working set. A `Float64` sum folded under spill may differ from
 a single in-memory pass in the last bits of the mantissa, because partial sums
 are combined. Stores are job-tagged and released by P1.4 cleanup. A type the
 kernels do not accept is refused up front; it does not crash inside `WideGroup`.
-
-`WideGroupSpill` and `WideOrderSpill` still operate on numbered rows; `ColumnSpill`
-decodes a column batch, calls those helpers, and encodes the result back. The
-in-memory fold and sort helpers live in `WideGroupFold` and `WideOrderSupport` so
-spill does not depend on a stage DAG.
 
 ## StageBuilder
 
@@ -219,7 +213,7 @@ required close). A `MorselScheduler` pool worker drops its `HashAggregate` sum h
 `HashCount` tables when its task returns, but a `LongHashReduce` table of at most 65536 slots
 (`retainSlots`) stays on that worker thread for the next reduce with the same operator; a larger
 table is dropped. The retention is bounded per worker thread and is not evicted on idle — the
-thread outlives the call. `ScarletConf` and `ScarletRuntime` are process-global.
+thread outlives the call. `EngineConfig` and `ScarletRuntime` are process-global.
 `LocalShuffleService` and `LocalBroadcastService` tag writes with the active `JobScope` id
 and drop that job's data when the public action finishes, including when it fails. Untagged
 writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries only
@@ -254,9 +248,9 @@ An explicit context is honored for:
 - `columnarBatchSize` and `threadPoolSize` on `PhysicalPlanner.batchSize` and
   `parallelism` during that same `lower` / `try*` scope, including `layoutOf`
 
-A compatibility default remains so DistCollection, `Sql.run`, and the public
-`ExecutionService` methods do not take a context. That default reads `ScarletConf` live: a
-mid-action `ScarletConf.set` is still visible. Runtime components (scheduler, shuffle,
+A compatibility default remains so Dataset, `Sql.run`, and the public
+`ExecutionService` methods do not take a context. That default reads `EngineConfig` live: a
+mid-action `EngineConfig.set` is still visible. Runtime components (scheduler, shuffle,
 partitioner, broadcast) are resolved once when the context is created; a later
 `ScarletRuntime.set` or thread-local override is not visible to that action.
 
@@ -284,7 +278,7 @@ names are not unique keeps that schema on the miss fallback.
 Those same `lower` / `try*` scopes now also take broadcast build budgets, `JoinCost`'s
 `broadcastJoinThreshold`, `LoweringTrace`'s `traceLowering` flag, and the sort spill /
 rank-split helpers in `SelectedSort` and `RunSort` from the active query conf.
-`batchSize`, `parallelism`, and `shuffleWidth` still fall back to `ScarletConf.get` only
+`batchSize`, `parallelism`, and `shuffleWidth` still fall back to `EngineConfig.get` only
 when called outside a `lower` / `try*` scope (tests and benches).
 
 An explicit `QueryContext.of` holds its own metrics sink. Notes taken under that job,
