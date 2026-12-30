@@ -358,9 +358,10 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     scalarValue("select count(d) as c from events", tables) shouldBe 4L
   }
 
-  it should "refuse a temporal min, max, or sum" in {
-    refused("select min(d) as mn from events", "min of Date is not supported", tables)
-    refused("select max(ts) as mx from events", "max of Timestamp is not supported", tables)
+  it should "agree on a temporal min or max and refuse a temporal sum" in {
+    samePaths("select min(d) as mn from events", tables)._1 shouldBe List(Vector(Cell.Date(-2)))
+    samePaths("select max(ts) as mx from events", tables)._1 shouldBe
+      List(Vector(Cell.Timestamp(1_500_000L)))
     refused("select sum(d) as s from events", "sum of Date is not supported", tables)
   }
 
