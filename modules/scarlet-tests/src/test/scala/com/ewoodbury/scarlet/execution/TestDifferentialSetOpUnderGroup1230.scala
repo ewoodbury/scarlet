@@ -57,6 +57,40 @@ final class TestDifferentialSetOpUnderGroup1230
   private def tables(n: Int, withNulls: Boolean): Map[String, Dataset[Row]] =
     Map("a" -> make(n, withNulls, 0), "b" -> make(n, withNulls, 3))
 
+  // The 140,000-row fixtures are built once and reused: every duckPaths call used to
+  // rebuild both tables from per-cell Vectors. Columns are filled from arrays directly.
+  private lazy val largeNoNulls: Map[String, Dataset[Row]] =
+    Map("a" -> makeFast(140000, false, 0), "b" -> makeFast(140000, false, 3))
+
+  private lazy val largeWithNulls: Map[String, Dataset[Row]] =
+    Map("a" -> makeFast(140000, true, 0), "b" -> makeFast(140000, true, 3))
+
+  private def makeFast(n: Int, withNulls: Boolean, offset: Int): Dataset[Row] =
+    val kValues = new Array[Int](n)
+    val kPresent = new Array[Boolean](n)
+    val vValues = new Array[Int](n)
+    val vPresent = new Array[Boolean](n)
+    val dvValues = new Array[Double](n)
+    val dvPresent = new Array[Boolean](n)
+    for (i <- 0 until n) do
+      val kNull = withNulls && i % 17 == 0
+      val vNull = withNulls && i % 11 == 0
+      val dvNull = withNulls && i % 13 == 0
+      kValues(i) = (i + offset) % 7
+      kPresent(i) = !kNull
+      vValues(i) = (i * 10 + offset) % 1000
+      vPresent(i) = !vNull
+      dvValues(i) = (i % 9 + offset % 3) + 0.5
+      dvPresent(i) = !dvNull
+    DatasetPlans.ofColumns(
+      Vector(
+        WideInput.nullableInts("k", kValues, kPresent),
+        WideInput.nullableInts("v", vValues, vPresent),
+        WideInput.nullableDoubles("dv", dvValues, dvPresent),
+      ),
+      2,
+    )
+
   private def duck(sql: String, n: Int, withNulls: Boolean): Unit =
     val _ = duckPaths(sql, tables(n, withNulls))
 
@@ -66,9 +100,11 @@ final class TestDifferentialSetOpUnderGroup1230
   private def each(sql: String): Unit =
     for (n, withNulls) <- small do duck(sql, n, withNulls)
 
+  // Large cases keep the DuckDB comparison and both optimize modes; the row-path re-run is
+  // dropped here (it stays on the small cases) since it re-executes the same 280,000 rows.
   private def eachLarge(sql: String): Unit =
-    duck(sql, 140000, false)
-    duck(sql, 140000, true)
+    val _ = duckPaths(sql, largeNoNulls, rowPath = false)
+    val _ = duckPaths(sql, largeWithNulls, rowPath = false)
 
   "union all under group by" should "match DuckDB" in {
     each(
