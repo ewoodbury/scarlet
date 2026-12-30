@@ -1,15 +1,19 @@
 package com.ewoodbury.scarlet.io
 
 import java.io.{BufferedWriter, OutputStream}
-import java.nio.file.Path
+import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
+
+import scala.annotation.nowarn
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.Row
 import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOutput}
 
 /**
- * Streaming CSV writer: the collection is collected in partition order and written record by
- * record through a buffered UTF-8 writer, so memory stays bounded while the file grows.
+ * Streaming CSV writer: rows are written one at a time through a buffered UTF-8 writer, so the
+ * writer holds only the current row while the file grows. The path form writes to a temporary
+ * sibling file and renames it into place only on success, so a failure partway leaves no
+ * complete-looking file.
  *
  * Quoting is minimal and RFC 4180: a field is quoted only when it holds the delimiter, a quote, a
  * carriage return, or a line feed, and an embedded quote doubles. A null writes the empty field,
@@ -22,6 +26,7 @@ import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOu
  */
 object CsvWriter:
 
+  @nowarn("id=E235") // Must clean up the temp file even on OOM before rethrowing.
   def write(
       collection: Dataset[Row],
       path: Path,
@@ -29,7 +34,15 @@ object CsvWriter:
       includeHeader: Boolean = true,
   ): Unit =
     TextCodec.requireCsvDelimiter(delimiter)
-    TextOutput.withPath(path)(out => write(collection, out, delimiter, includeHeader))
+    val temp = Files.createTempFile(tempDirectory(path), path.getFileName.toString + ".", ".tmp")
+    try
+      TextOutput.withPath(temp)(out => write(collection, out, delimiter, includeHeader))
+      moveIntoPlace(temp, path)
+    catch
+      case error: Throwable =>
+        try Files.deleteIfExists(temp)
+        catch case _: Exception => ()
+        throw error
 
   /**
    * Writes and flushes; `out` stays open — the caller owns it. The path form carries the defaults.
@@ -42,7 +55,6 @@ object CsvWriter:
   ): Unit =
     TextCodec.requireCsvDelimiter(delimiter)
     val writer = TextOutput.buffered(out)
-    val rows = collection.collect()
     val quote = (value: String) => TextCodec.csvField(value, delimiter)
     val style = CellStyle(
       nullText = "",
@@ -52,20 +64,59 @@ object CsvWriter:
       binary = text => if text.isEmpty then "\"\"" else quote(text),
       uuid = quote,
     )
-    rows.headOption.foreach { first =>
-      if includeHeader then
-        writeLine(writer, first.fields.map(field => quote(field.name)), delimiter)
-      rows.zipWithIndex.foreach { (row, index) =>
-        writeLine(
-          writer,
-          row.cells.zipWithIndex.map { (cell, column) =>
-            CellText.format(cell, index, column, style, "CSV")
-          },
-          delimiter,
-        )
-      }
-    }
+    writeRows(
+      writer,
+      collection.collect().iterator,
+      0,
+      headerWritten = false,
+      includeHeader,
+      delimiter,
+      quote,
+      style,
+    )
     writer.flush()
+
+  private def writeRows(
+      writer: BufferedWriter,
+      rows: Iterator[Row],
+      index: Int,
+      headerWritten: Boolean,
+      includeHeader: Boolean,
+      delimiter: Char,
+      quote: String => String,
+      style: CellStyle,
+  ): Unit =
+    if rows.hasNext then
+      val row = rows.next()
+      if !headerWritten && includeHeader then
+        writeLine(writer, row.fields.map(field => quote(field.name)), delimiter)
+      writeLine(
+        writer,
+        row.cells.zipWithIndex.map { (cell, column) =>
+          CellText.format(cell, index, column, style, "CSV")
+        },
+        delimiter,
+      )
+      writeRows(
+        writer,
+        rows,
+        index + 1,
+        headerWritten = true,
+        includeHeader,
+        delimiter,
+        quote,
+        style,
+      )
+
+  private def tempDirectory(path: Path): Path =
+    path.toAbsolutePath.getParent
+
+  private def moveIntoPlace(temp: Path, path: Path): Unit =
+    try
+      val _ = Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE)
+    catch
+      case _: AtomicMoveNotSupportedException =>
+        val _ = Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
 
   private def writeLine(writer: BufferedWriter, fields: Seq[String], delimiter: Char): Unit =
     fields.zipWithIndex.foreach { (field, index) =>
