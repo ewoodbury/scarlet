@@ -358,4 +358,8 @@ object CorrectnessGen:
       at += 1
     filled
 
-  private def q(name: String): String = "\"" + name + "\""
+  /**
+   * Every generated name is a lowercase identifier. Quotes would be part of the name Scarlet looks
+   * up, so `from "t"` does not find the registered table `t`.
+   */
+  private def q(name: String): String = name
