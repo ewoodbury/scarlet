@@ -62,9 +62,17 @@ final class TestRefusedSqlShapes1149 extends AnyFlatSpec with SqlBatch with SqlQ
     refused("select u.id from t", "is not in the tables of the query", tables)
   }
 
-  "a second statement or a trailing double semicolon" should "be refused by name" in {
-    refused("select id from t;;", "more than one statement", tables)
+  "a second statement" should "be refused by name" in {
     refused("select id from t;; select id from t", "more than one statement", tables)
+    refused("select id from t; drop table t", "more than one statement", tables)
+    refused("select id from t;; junk", "more than one statement", tables)
+  }
+
+  "repeated trailing semicolons" should "match DuckDB" in {
+    agree("select id from t;;")
+    agree("select id from t; ;")
+    agree("select id from t;;;")
+    agree("select id from t limit 2;;")
   }
 
   "FINAL after a table" should "be refused by name" in {
