@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.javaapi.sql
 import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
 import java.util.concurrent.ConcurrentHashMap
 
-import com.ewoodbury.scarlet.core.internal.UserFunction
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, UserFunction}
 
 /**
  * One Java scalar function to register with a SQL engine.
@@ -83,7 +83,8 @@ object SqlFunction:
           Raw(
             None,
             Some(
-              s"method $method on ${owner.getName} is overloaded; pass a MethodType",
+              s"method $method on ${owner.getName} is overloaded; pass a MethodType with " +
+                "SqlFunction.of(lookup, owner, method, methodType) to pick one",
             ),
             acceptNulls = false,
             deterministic = true,
@@ -157,5 +158,5 @@ object SqlFunction:
 
   private def requireNonNull[A](value: A, label: String): A =
     Option(value).getOrElse(
-      throw new IllegalArgumentException(s"SQL function $label must not be null"),
+      throw ScarletFailure.user(s"SQL function $label must not be null"),
     )
