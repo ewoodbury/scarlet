@@ -281,6 +281,13 @@ private[sql] object SqlIn:
 
   private def one(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
     val item = SqlConvert.unwrap(expr)
+    kind match
+      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+        constantValue(item) match
+          case Some(ConstantValue.IntConst(_)) | Some(ConstantValue.DoubleConst(_)) =>
+            throw ScarletFailure.user(s"a number is not ${kindPhrase(kind)}")
+          case _ => ()
+      case _ => ()
     item match
       case _: NullValue => None
       case number: LongValue if refusedNumber(kind) => SqlConvert.unsupported(number)
@@ -293,7 +300,7 @@ private[sql] object SqlIn:
         throw ScarletFailure.user(s"${text.getValue} is not ${kindPhrase(kind)}")
       case bool: BooleanValue if kind == ColumnKind.Bool => Some(ColumnLiteral.Bool(bool.getValue))
       case _ =>
-        constant(item, kind) match
+        constant(item, kind).flatMap(rescaled(_, kind)) match
           case Some(value) if value.kind == kind => Some(value)
           case _ =>
             SqlExpr.typedLiteral(item, kind).flatMap(rescaled(_, kind)) match
