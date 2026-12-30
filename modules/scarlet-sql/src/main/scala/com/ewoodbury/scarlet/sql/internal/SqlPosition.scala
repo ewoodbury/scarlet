@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import java.util.Locale
+
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.*
@@ -142,32 +144,29 @@ private[sql] object SqlPosition:
           nameChainStep(chained, part, names, first, at - 1, Some(caseOrdinal))
         case None => (frame, rest)
 
-  /** Date-part function names, as `EXTRACT` accepts them, with the kinds each accepts. */
-  private val dateParts: Vector[(Vector[String], Int => ColumnExpr, PartClass)] = Vector(
-    (Vector("year"), ColumnExpr.Year.apply, PartClass.Normal),
-    (Vector("month"), ColumnExpr.Month.apply, PartClass.Normal),
-    (Vector("day", "dayofmonth"), ColumnExpr.Day.apply, PartClass.Normal),
-    (Vector("hour"), ColumnExpr.Hour.apply, PartClass.Clock),
-    (Vector("second"), ColumnExpr.Second.apply, PartClass.Clock),
-    (Vector("minute"), ColumnExpr.Minute.apply, PartClass.Minute),
-    (Vector("dayofweek"), ColumnExpr.Dow.apply, PartClass.Normal),
-    (Vector("dayofyear"), ColumnExpr.Doy.apply, PartClass.Normal),
-    (Vector("quarter"), ColumnExpr.Quarter.apply, PartClass.Normal),
-    (Vector("week", "weekofyear"), ColumnExpr.Week.apply, PartClass.Normal),
-    (Vector("isodow"), ColumnExpr.Isodow.apply, PartClass.Normal),
-    (Vector("isoyear"), ColumnExpr.Isoyear.apply, PartClass.Normal),
-  )
-
   private enum PartClass:
     case Normal, Clock, Minute
 
+  /** The part that a function name asks for, as `EXTRACT` accepts it, with the kinds it takes. */
   private def datePartOf(
       name: String,
   ): Option[(Int => ColumnExpr, PartClass)] =
-    dateParts.collectFirst {
-      case (names, builder, partClass) if names.exists(SqlString.named(name, _)) =>
-        (builder, partClass)
-    }
+    if name == null then None
+    else
+      name.toLowerCase(Locale.ROOT) match
+        case "year" => Some((ColumnExpr.Year.apply, PartClass.Normal))
+        case "month" => Some((ColumnExpr.Month.apply, PartClass.Normal))
+        case "day" | "dayofmonth" => Some((ColumnExpr.Day.apply, PartClass.Normal))
+        case "hour" => Some((ColumnExpr.Hour.apply, PartClass.Clock))
+        case "second" => Some((ColumnExpr.Second.apply, PartClass.Clock))
+        case "minute" => Some((ColumnExpr.Minute.apply, PartClass.Minute))
+        case "dayofweek" => Some((ColumnExpr.Dow.apply, PartClass.Normal))
+        case "dayofyear" => Some((ColumnExpr.Doy.apply, PartClass.Normal))
+        case "quarter" => Some((ColumnExpr.Quarter.apply, PartClass.Normal))
+        case "week" | "weekofyear" => Some((ColumnExpr.Week.apply, PartClass.Normal))
+        case "isodow" => Some((ColumnExpr.Isodow.apply, PartClass.Normal))
+        case "isoyear" => Some((ColumnExpr.Isoyear.apply, PartClass.Normal))
+        case _ => None
 
   private def bindDatePart(
       function: Function,
@@ -178,7 +177,7 @@ private[sql] object SqlPosition:
     val (placed, ordinal) = oneArgOf(function, frame)
     bindPartAt(function, placed, ordinal, builder, partClass)
 
-  /** `date_part('part', x)`: the part is a literal string naming one of the `dateParts` rows. */
+  /** `date_part('part', x)`: the part is a literal string that [[datePartOf]] knows. */
   private def bindDatePartFunction(
       function: Function,
       frame: SqlConvert.Frame,
@@ -193,13 +192,10 @@ private[sql] object SqlPosition:
               case text if text != null && text.equalsIgnoreCase("dow") => "dayofweek"
               case text if text != null && text.equalsIgnoreCase("doy") => "dayofyear"
               case text => text
-            dateParts.collectFirst {
-              case (names, builder, partClass)
-                  if names.exists(n => n.equalsIgnoreCase(partName)) =>
+            datePartOf(partName) match
+              case Some((builder, partClass)) =>
                 val (placed, ordinal) = SqlExpr.side(source, frame)
                 bindPartAt(function, placed, ordinal, builder, partClass)
-            } match
-              case Some(bound) => bound
               case None => SqlConvert.unsupported(function)
           case other => SqlConvert.unsupported(other)
       case _ => SqlConvert.unsupported(function)

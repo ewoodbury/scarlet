@@ -1,15 +1,15 @@
 # Set operations
 
-`distinct`, `union`, `intersect`, and `except` on `DistCollection`. Checked on
+`distinct`, `union`, `intersect`, and `except` on `Dataset`. Checked on
 `origin/main` (`2dd0c113`). The method row is in
-[DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Null keys in joins and groups are in
+[DATASET-API.md](DATASET-API.md). Null keys in joins and groups are in
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md). The SQL surface is the "Set operations" section
 of [SQL-REFERENCE.md](SQL-REFERENCE.md).
 
 ## distinct
 
 `distinct()` returns one copy of each element. A value that appears in two partitions is
-kept once. The call is lazy (`DistCollection.scala:254-259`). The plan is `Rel.Distinct`
+kept once. The call is lazy (`Dataset.scala:163`). The plan is `Rel.Distinct`
 (`TypedDistinct.scala:20-27`). A wide column child keeps its rel (`:35-40`). A child that
 is not a wide column tree stores `Rel.ElemScan` and the child plan as its one source.
 There is no second plan node (`TypedDistinct.scala:3-10`).
@@ -28,11 +28,11 @@ Wide distinct does not spill (`ColumnDistinct.scala:9`).
 ## union, intersect, and except
 
 `union(other)` returns the elements of both collections and keeps duplicates
-(`DistCollection.scala:261-266`). It is bag union, the same node SQL uses for `UNION ALL`.
+(`Dataset.scala:170`). It is bag union, the same node SQL uses for `UNION ALL`.
 `intersect(other, all = false)` returns left rows that also appear in `other`. Distinct
 keeps the first left copy; `all` keeps one left copy per matching right copy
-(`:268-274`). `except(other, all = false)` returns left rows that do not appear in
-`other`. Distinct keeps the first such copy; `all` subtracts multiplicities (`:276-282`).
+(`:178`). `except(other, all = false)` returns left rows that do not appear in
+`other`. Distinct keeps the first such copy; `all` subtracts multiplicities (`:186`).
 A right-only row never appears. All three are lazy.
 
 The plan is `Rel.Union`, `Rel.Intersect`, or `Rel.Except` (`Rel.scala:62-65`,
@@ -62,7 +62,7 @@ left encounter order, `HashSet` for distinct and a count map for `all`
 ## Nulls and decimals
 
 A null cell compares equal to a null cell in the same column, on both the wide kernel
-and the typed path (`WideUnique.scala:351-352`, `DistCollection.scala:270-278`). A null
+and the typed path (`WideUnique.scala:351-352`, `Dataset.scala:178-186`). A null
 and a present value do not match. The stored zero in a null slot is not the value.
 
 Wide equality is per column, then the whole row (`WideUnique.scala:296-310`). Present
@@ -107,24 +107,21 @@ compiled and run on Homebrew JDK 17 against the built modules of this commit. A 
 run printed the same lines.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.WideInput
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 
 object SetOperationsExample:
   def main(args: Array[String]): Unit =
-    val left = DistCollection.ofColumns(
+    val left = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 2, 3)),
-        WideInput.nullableInts("note", Array(0, 10, 10, 0), Array(false, true, true, false)),
+        Column.int32("id", Array(1, 2, 2, 3)),
+        Column.nullableInt32("note", Array(0, 10, 10, 0), Array(false, true, true, false)),
       ),
-      1,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(2, 3, 3)),
-        WideInput.nullableInts("note", Array(10, 0, 4), Array(true, false, true)),
+        Column.int32("id", Array(2, 3, 3)),
+        Column.nullableInt32("note", Array(10, 0, 4), Array(true, false, true)),
       ),
-      1,
     )
     show("distinct", left.distinct())
     show("union", left.union(right))
@@ -133,8 +130,8 @@ object SetOperationsExample:
     show("except", left.except(right))
     show("except all", left.except(right, all = true))
 
-    val nums = DistCollection(Seq(1, 2, 2, 3), 1)
-    val other = DistCollection(Seq(2, 3, 3), 1)
+    val nums = Dataset.from(Seq(1, 2, 2, 3))
+    val other = Dataset.from(Seq(2, 3, 3))
     println("typed distinct " + nums.distinct().collect().mkString(","))
     println("typed union " + nums.union(other).collect().mkString(","))
     println("typed intersect " + nums.intersect(other).collect().mkString(","))
@@ -142,7 +139,7 @@ object SetOperationsExample:
     println("typed except " + nums.except(other).collect().mkString(","))
     println("typed except all " + nums.except(other, all = true).collect().mkString(","))
 
-  private def show(label: String, rows: DistCollection[com.ewoodbury.scarlet.core.WideRow]): Unit =
+  private def show(label: String, rows: Dataset[com.ewoodbury.scarlet.core.Row]): Unit =
     println(label)
     rows.collect().foreach(row => println(row.cells.mkString(",")))
 ```

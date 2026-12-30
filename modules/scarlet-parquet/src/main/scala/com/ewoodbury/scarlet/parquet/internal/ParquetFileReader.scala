@@ -166,7 +166,10 @@ private[parquet] final class ParquetFileReader(
 
   /** The statistics bound of an integer-like column; other kinds and short byte runs give none. */
   private def boundOf(leaf: LeafSchema, bytes: Array[Byte]): Option[Long] =
-    ParquetMeta.statLong(leaf.physical, bytes)
+    ParquetMeta.statLong(leaf.physical, bytes).map { value =>
+      // Bounds are in the leaf's unit; Timestamp statistics compare against micros.
+      if leaf.kind == ColumnKind.Timestamp && leaf.timestampMillis then value * 1000L else value
+    }
 
   private var cachedPagesGroup: Int = -1
   private var cachedPages = Option.empty[ParquetPageEval.IndexedPages]

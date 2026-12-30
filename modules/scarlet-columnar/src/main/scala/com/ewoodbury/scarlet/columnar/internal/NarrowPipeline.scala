@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{
   ColumnCompare,
   ColumnExpr,
@@ -366,6 +367,7 @@ private[scarlet] object NarrowPipeline:
       case ColumnExpr.IsNull(input) => kinds.lift(input).exists(_ != Other)
       case ColumnExpr.IsTrue(input) => at(input) == B
       case ColumnExpr.Half(input, _) => at(input) == L
+      case ColumnExpr.UserCall(_, _, _) => false
       case _ => false
 
   /** A scalar literal as (kind, bits). A double keeps its raw bits. */

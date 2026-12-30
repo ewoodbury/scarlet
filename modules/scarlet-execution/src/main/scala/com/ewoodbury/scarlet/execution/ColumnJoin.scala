@@ -153,6 +153,7 @@ private[execution] object ColumnJoin:
     /* `memoryLimitBytes` limit fails with MemoryLimitExceededException instead of unbounded
      * growth. */
     query.memory.withReservation(buildEstimate(rightBatches, rightFields.lift(rightKey))) {
+      val buckets = bucketsOf(leftBatches, rightBatches, query)
       if broadcast then
         if outer then
           WideJoin.broadcastLeftBatches(
@@ -162,7 +163,7 @@ private[execution] object ColumnJoin:
             rightFields,
             leftKey,
             rightKey,
-            buckets(query),
+            buckets,
           )
         else
           WideJoin.broadcastBatches(
@@ -172,7 +173,7 @@ private[execution] object ColumnJoin:
             rightFields,
             leftKey,
             rightKey,
-            buckets(query),
+            buckets,
             second,
           )
       else if outer then
@@ -185,7 +186,7 @@ private[execution] object ColumnJoin:
           rightKey,
           math.max(query.conf.defaultPartitions, 1),
           query.conf,
-          buckets(query),
+          buckets,
         )
       else
         WideJoin.hash(
@@ -197,7 +198,7 @@ private[execution] object ColumnJoin:
           rightKey,
           math.max(query.conf.defaultPartitions, 1),
           query.conf,
-          buckets(query),
+          buckets,
           second,
         )
     }
@@ -298,8 +299,20 @@ private[execution] object ColumnJoin:
       new ColumnBatch(types, columns, batch.length),
     )
 
-  private def buckets(query: QueryContext): WideJoin.BucketEval =
+  /** A join of so few rows, and so few possible matches, ends before other threads could help. */
+  private val FewRows = 4096L
+  private val FewMatches = 1L << 20
+
+  private def bucketsOf(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      query: QueryContext,
+  ): WideJoin.BucketEval =
+    val leftRows = left.iterator.map(_.length.toLong).sum
+    val rightRows = right.iterator.map(_.length.toLong).sum
+    val few = leftRows + rightRows <= FewRows && leftRows * rightRows <= FewMatches
+    val workers = if few then 1 else math.max(query.conf.threadPoolSize, 1)
     (ids, worker) =>
-      query.mapMorsels(ids, math.max(query.conf.threadPoolSize, 1)) { (_, id) =>
+      query.mapMorsels(ids, workers) { (_, id) =>
         worker(id)
       }

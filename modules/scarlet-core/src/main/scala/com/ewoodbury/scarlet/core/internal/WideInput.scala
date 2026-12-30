@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.core.internal
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * One named input column. The copying builders copy the arrays; the `owned*` builders take the
