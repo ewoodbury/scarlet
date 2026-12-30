@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.io.{ByteArrayOutputStream, RandomAccessFile}
 
-import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 
 /**
  * The Parquet metadata this module decodes: the footer's file metadata (schema leaves, row groups,
@@ -102,14 +102,14 @@ private[parquet] object ParquetMeta:
    */
   def readFooter(file: RandomAccessFile): FileMeta =
     val length = file.length()
-    if length < 12 then throw new IllegalArgumentException("the file is too short to be Parquet")
+    if length < 12 then throw ScarletFailure.user("the file is too short to be Parquet")
     val end = math.min(length, EndBytes.toLong).toInt
     file.seek(length - end)
     val tail = readFully(file, end)
     requireMagic(tail.takeRight(4), "the file does not end with the Parquet magic")
     val footerLength = Cursor(tail, end - 8).littleEndian(4).toInt
     if footerLength <= 0 || footerLength > length - 12 then
-      throw new IllegalArgumentException(s"the Parquet footer length $footerLength is implausible")
+      throw ScarletFailure.user(s"the Parquet footer length $footerLength is implausible")
     val head =
       if end == length then tail.take(4)
       else
@@ -130,11 +130,11 @@ private[parquet] object ParquetMeta:
   private def readFully(file: RandomAccessFile, count: Int): Array[Byte] =
     val bytes = new Array[Byte](count)
     val read = file.read(bytes)
-    if read != count then throw new IllegalArgumentException("the Parquet file ends unexpectedly")
+    if read != count then throw ScarletFailure.user("the Parquet file ends unexpectedly")
     bytes
 
   private def requireMagic(bytes: Array[Byte], reason: String): Unit =
-    if !bytes.sameElements(Magic) then throw new IllegalArgumentException(reason)
+    if !bytes.sameElements(Magic) then throw ScarletFailure.user(reason)
 
   /** Parses one FileMetaData struct from its compact-protocol bytes. */
   def parse(bytes: Array[Byte]): FileMeta =
@@ -180,7 +180,7 @@ private[parquet] object ParquetMeta:
   private def leavesOf(elements: Vector[SchemaEle]): Vector[LeafSchema] =
     elements.zipWithIndex.foreach { (element, index) =>
       if index > 0 && element.numChildren > 0 then
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"nested schema group '${element.name}' is not supported; this reader reads flat schemas",
         )
     }
@@ -192,7 +192,7 @@ private[parquet] object ParquetMeta:
             case 12 => "UINT_16"
             case 13 => "UINT_32"
             case _ => "UINT_64"
-          throw new IllegalArgumentException(
+          throw ScarletFailure.unsupported(
             s"column '${element.name}' is an unsigned integer ($name), which this reader does not map; " +
               "unsigned values above the signed range cannot be represented",
           )
@@ -441,7 +441,7 @@ private[parquet] object ParquetMeta:
       inline element: ThriftReader => A,
   ): Vector[A] =
     val (size, kind) = reader.listHeader()
-    require(kind == Thrift.StructType, reason)
+    if kind != Thrift.StructType then throw ScarletFailure.user(s"requirement failed: $reason")
     Vector.fill(size)(nested(reader)(element))
 
   /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
@@ -480,7 +480,7 @@ private[parquet] object ParquetMeta:
         case other => reader.skip(other & 0x0f)
     }
     if pageType == ParquetFormat.DataPageV2 && numRows < 0 then
-      throw new IllegalArgumentException("a v2 data page header has no data_page_header_v2")
+      throw ScarletFailure.user("a v2 data page header has no data_page_header_v2")
     PageHeaderInfo(
       pageType,
       compressedSize,
@@ -527,13 +527,13 @@ private[parquet] object ParquetMeta:
             case Thrift.BooleanTrue => isCompressed = true
             case Thrift.BooleanFalse => isCompressed = false
             case other =>
-              throw new IllegalArgumentException(
+              throw ScarletFailure.user(
                 s"a v2 data page header's is_compressed is not a boolean (kind $other)",
               )
         case other => reader.skip(other & 0x0f)
     }
     if numValues < 0 || numNulls < 0 || numRows < 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         "a v2 data page header is missing num_values, num_nulls, or num_rows",
       )
     DataPageHeaderV2(
@@ -623,10 +623,10 @@ private[parquet] object ParquetMeta:
         case _ => reader.skip(header & 0x0f)
     }
     if mins.length != nullPages.length || maxs.length != nullPages.length then
-      throw new IllegalArgumentException("the column index pages disagree on their length")
+      throw ScarletFailure.user("the column index pages disagree on their length")
     nullCounts.foreach { counts =>
       if counts.length != nullPages.length then
-        throw new IllegalArgumentException("the column index null counts disagree on their length")
+        throw ScarletFailure.user("the column index null counts disagree on their length")
     }
     nullPages.zip(mins.zip(maxs)).zipWithIndex.map { case ((nullPage, (min, max)), index) =>
       PageStats(nullPage, min, max, nullCounts.flatMap(_.lift(index)))
@@ -648,7 +648,7 @@ private[parquet] object ParquetMeta:
       inline read: => A,
   ): Vector[A] =
     val (size, kind) = reader.listHeader()
-    require(kindOk(kind), reason)
+    if !kindOk(kind) then throw ScarletFailure.user(s"requirement failed: $reason")
     (0 until size).map { _ => read }.toVector
 
   private def readBoolList(reader: ThriftReader): Vector[Boolean] =
