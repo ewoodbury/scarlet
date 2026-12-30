@@ -93,31 +93,148 @@ private[sql] object SqlTextCall:
       val lower = name.toLowerCase(Locale.ROOT)
       lower match
         case "left" =>
-          Some(Call(lower, Vector(text, anyCount), Vector(0, 1), Result.Text, rawName = true, two(ColumnExpr.Left.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, anyCount),
+              Vector(0, 1),
+              Result.Text,
+              rawName = true,
+              two(ColumnExpr.Left.apply),
+            ),
+          )
         case "right" =>
-          Some(Call(lower, Vector(text, anyCount), Vector(0, 1), Result.Text, rawName = true, two(ColumnExpr.Right.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, anyCount),
+              Vector(0, 1),
+              Result.Text,
+              rawName = true,
+              two(ColumnExpr.Right.apply),
+            ),
+          )
         case "repeat" =>
-          Some(Call(lower, Vector(text, anyCount), Vector(0, 1), Result.Text, rawName = false, two(ColumnExpr.Repeat.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, anyCount),
+              Vector(0, 1),
+              Result.Text,
+              rawName = false,
+              two(ColumnExpr.Repeat.apply),
+            ),
+          )
         case "contains" =>
-          Some(Call(lower, Vector(text, text), Vector(1, 0), Result.Bool, rawName = false, two(ColumnExpr.Contains.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, text),
+              Vector(1, 0),
+              Result.Bool,
+              rawName = false,
+              two(ColumnExpr.Contains.apply),
+            ),
+          )
         case "starts_with" | "prefix" =>
-          Some(Call(lower, Vector(text, text), Vector(1, 0), Result.Bool, rawName = true, two(ColumnExpr.StartsWith.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, text),
+              Vector(1, 0),
+              Result.Bool,
+              rawName = true,
+              two(ColumnExpr.StartsWith.apply),
+            ),
+          )
         case "ends_with" | "suffix" =>
-          Some(Call(lower, Vector(text, text), Vector(1, 0), Result.Bool, rawName = true, two(ColumnExpr.EndsWith.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, text),
+              Vector(1, 0),
+              Result.Bool,
+              rawName = true,
+              two(ColumnExpr.EndsWith.apply),
+            ),
+          )
         case "lpad" =>
-          Some(Call(lower, Vector(text, intCount, text), Vector(2, 0, 1), Result.Text, rawName = true, three(ColumnExpr.Lpad.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, intCount, text),
+              Vector(2, 0, 1),
+              Result.Text,
+              rawName = true,
+              three(ColumnExpr.Lpad.apply),
+            ),
+          )
         case "rpad" =>
-          Some(Call(lower, Vector(text, intCount, text), Vector(2, 0, 1), Result.Text, rawName = true, three(ColumnExpr.Rpad.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, intCount, text),
+              Vector(2, 0, 1),
+              Result.Text,
+              rawName = true,
+              three(ColumnExpr.Rpad.apply),
+            ),
+          )
         case "replace" =>
-          Some(Call(lower, Vector(text, text, text), Vector(2, 1, 0), Result.Text, rawName = false, three(ColumnExpr.Replace.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, text, text),
+              Vector(2, 1, 0),
+              Result.Text,
+              rawName = false,
+              three(ColumnExpr.Replace.apply),
+            ),
+          )
         case "translate" =>
-          Some(Call(lower, Vector(text, text, text), Vector(2, 1, 0), Result.Text, rawName = false, three(ColumnExpr.Translate.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, text, text),
+              Vector(2, 1, 0),
+              Result.Text,
+              rawName = false,
+              three(ColumnExpr.Translate.apply),
+            ),
+          )
         case "split_part" =>
-          Some(Call(lower, Vector(text, text, anyCount), Vector(0, 1, 2), Result.Text, rawName = false, three(ColumnExpr.SplitPart.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text, text, anyCount),
+              Vector(0, 1, 2),
+              Result.Text,
+              rawName = false,
+              three(ColumnExpr.SplitPart.apply),
+            ),
+          )
         case "ascii" =>
-          Some(Call(lower, Vector(text), Vector(0), Result.Int32, rawName = false, one(ColumnExpr.Ascii.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(text),
+              Vector(0),
+              Result.Int32,
+              rawName = false,
+              one(ColumnExpr.Ascii.apply),
+            ),
+          )
         case "chr" =>
-          Some(Call(lower, Vector(codePoint), Vector(0), Result.Text, rawName = false, one(ColumnExpr.Chr.apply)))
+          Some(
+            Call(
+              lower,
+              Vector(codePoint),
+              Vector(0),
+              Result.Text,
+              rawName = false,
+              one(ColumnExpr.Chr.apply),
+            ),
+          )
         case _ => None
 
   def mentioned(function: Function): Boolean =

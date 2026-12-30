@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.columnar.internal.SpillPublish
  * the row path, and spill writes.
  *
  * Every emit method checks that a recorder exists and that the event type is enabled before it
- * constructs an event, so a process with no recording has no event allocation on these paths. Event
- * classes stay internal to `scarlet`; their names and fields are the JFR surface.
+ * constructs an event, so a process with no recording has no event allocation on these paths.
+ * Event classes stay internal to `scarlet`; their names and fields are the JFR surface.
  *
  * Asking for an event type registers it by reflection, which loads about 150 classes. A process
  * that never records does not pay for that in its first query: [[Types]] is first touched after a

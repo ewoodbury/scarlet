@@ -30,9 +30,16 @@ import com.ewoodbury.scarlet.sql.{PreparedQuery, QueryResult, Sql, SqlParam}
  * `first_ms` runs from the entry of `main` to the last row of the first query, so it includes
  * opening the engine and making the table. `jvm_ms` adds the start of the JVM. `classes` is what
  * the JVM has loaded after the first query, with about 30 classes of the counter itself.
+ *
+ * With the arguments `names FILE` it writes the classes of a first query to `FILE` instead, in the
+ * order the cases load them. That is the list the SQL module loads ahead.
  */
 @SuppressWarnings(
-  Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.MutableDataStructures",
+    "org.wartremover.warts.DefaultArguments",
+  ),
 )
 object Latency:
 
@@ -67,6 +74,7 @@ object Latency:
       child(start, args(1), args(2), args(3))
       // The pool of the engine keeps threads.
       System.exit(0)
+    else if args.length == 2 && args(0) == "names" then names(Paths.get(args(1)))
     else parent()
 
   private def child(start: Long, engine: String, what: String, file: String): Unit =
@@ -243,6 +251,28 @@ object Latency:
     finally
       val _ = Files.deleteIfExists(file)
 
+  private def names(target: Path): Unit =
+    val file = Files.createTempFile("scarlet-latency", ".parquet")
+    val log = Files.createTempFile("scarlet-latency", ".log")
+    try
+      ParquetWriter.write(table(), file)
+      val found = Cases.flatMap { what =>
+        // The list must not feed itself, or a class that no query needs would stay in it.
+        val flags = Vector("-Dscarlet.preload=false", s"-Xlog:class+load:file=$log:none")
+        val _ = start("scarlet", what, file, flags)
+        Files.readAllLines(log).asScala.toVector.flatMap(_.split(" ").headOption)
+      }
+      val own = Vector("com.ewoodbury.scarlet.", "net.sf.jsqlparser.", "scala.")
+      val kept = found.distinct.filter { name =>
+        // A hidden class of a lambda has a slash and cannot be loaded by name.
+        own.exists(name.startsWith) && !name.contains("/") && !name.contains(".Latency")
+      }
+      val _ = Files.write(target, kept.asJava)
+      println(s"${kept.size} classes in $target")
+    finally
+      val _ = Files.deleteIfExists(file)
+      val _ = Files.deleteIfExists(log)
+
   private def chosen(name: String, all: Vector[String]): Vector[String] =
     sys.env.get(name).fold(all) { text =>
       val wanted = text.split(",").map(_.trim).toVector
@@ -252,12 +282,21 @@ object Latency:
         case None => wanted
     }
 
-  private def start(engine: String, what: String, file: Path): Vector[Double] =
+  private def start(
+      engine: String,
+      what: String,
+      file: Path,
+      more: Vector[String] = Vector.empty[String],
+  ): Vector[Double] =
     val flags = sys.env.getOrElse("LATENCY_JVM", "").split(" ").filter(_.nonEmpty).toVector
     val command =
       Vector(Paths.get(System.getProperty("java.home"), "bin", "java").toString, "-Xmx1g") ++
-        flags ++
-        Vector("-cp", System.getProperty("java.class.path"), "com.ewoodbury.scarlet.execution.Latency") ++
+        flags ++ more ++
+        Vector(
+          "-cp",
+          classPath,
+          "com.ewoodbury.scarlet.execution.Latency",
+        ) ++
         Vector("child", engine, what, file.toAbsolutePath.toString)
     val process = new ProcessBuilder(command.asJava).redirectErrorStream(true).start()
     val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
@@ -267,6 +306,17 @@ object Latency:
       .collectFirst { case line if line.startsWith("LATENCY ") => line.split(" ").toVector }
       .map(_.drop(1).map(_.toDouble))
       .getOrElse(throw new IllegalStateException(s"$engine $what failed:\n$output"))
+
+  /** Inside sbt the property names only sbt, and the class loaders know the jars. */
+  private def classPath: String =
+    val loaders =
+      Iterator.iterate(Option(getClass.getClassLoader))(_.flatMap(l => Option(l.getParent)))
+    val jars = loaders.takeWhile(_.isDefined).flatten.collect {
+      case loader: java.net.URLClassLoader => loader.getURLs.toVector
+    }
+    val found = jars.flatten.map(url => Paths.get(url.toURI).toString).toVector.distinct
+    if found.isEmpty then System.getProperty("java.class.path")
+    else found.mkString(java.io.File.pathSeparator)
 
   private def millis(nanos: Long): Double = nanos.toDouble / 1e6
 

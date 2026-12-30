@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
 import com.ewoodbury.scarlet.core.{Row, TableSource}
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * Represents the logical plan for computing a Dataset. This is a DAG where nodes are operations.

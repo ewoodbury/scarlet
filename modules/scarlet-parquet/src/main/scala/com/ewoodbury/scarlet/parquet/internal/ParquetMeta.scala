@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.io.{ByteArrayOutputStream, RandomAccessFile}
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * The Parquet metadata this module decodes: the footer's file metadata (schema leaves, row groups,
  * column chunks, statistics) and one page header. Compact-protocol field ids follow the format's
@@ -139,7 +141,7 @@ private[parquet] object ParquetMeta:
     FileMeta(numRows, leaves, groups, alignOrders(orders, leaves.length))
 
   /** Runs `body` as a nested struct, restoring this struct's delta state afterwards. */
-  private def nested[A](reader: ThriftReader)(body: ThriftReader => A): A =
+  private inline def nested[A](reader: ThriftReader)(inline body: ThriftReader => A): A =
     val saved = reader.lastFieldId
     reader.beginStruct()
     val result = body(reader)
@@ -305,13 +307,10 @@ private[parquet] object ParquetMeta:
         case 7 => columnLength = Some(reader.zigZagInt())
         case _ => reader.skip(header & 0x0f)
     }
-    val pageIndex =
-      for
-        columnsAt <- columnOffset
-        columnsBytes <- columnLength
-        offsetsAt <- offsetOffset
-        offsetsBytes <- offsetLength
-      yield PageIndexLocation(columnsAt, columnsBytes, offsetsAt, offsetsBytes)
+    val pageIndex = (columnOffset, columnLength, offsetOffset, offsetLength) match
+      case (Some(columnsAt), Some(columnsBytes), Some(offsetsAt), Some(offsetsBytes)) =>
+        Some(PageIndexLocation(columnsAt, columnsBytes, offsetsAt, offsetsBytes))
+      case _ => None
     meta.copy(pageIndex = pageIndex)
 
   private def parseColumnMetaData(reader: ThriftReader): ColumnChunkMeta =
@@ -410,12 +409,12 @@ private[parquet] object ParquetMeta:
     defined
 
   /** A compact list of structs. `reason` is the refusal when the element type is not a struct. */
-  private def structList[A](reader: ThriftReader, reason: String)(
-      element: ThriftReader => A,
+  private inline def structList[A](reader: ThriftReader, reason: String)(
+      inline element: ThriftReader => A,
   ): Vector[A] =
     val (size, kind) = reader.listHeader()
     require(kind == Thrift.StructType, reason)
-    (0 until size).map { _ => nested(reader)(element) }.toVector
+    Vector.fill(size)(nested(reader)(element))
 
   /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
   def parsePageHeader(reader: ThriftReader): PageHeaderInfo =

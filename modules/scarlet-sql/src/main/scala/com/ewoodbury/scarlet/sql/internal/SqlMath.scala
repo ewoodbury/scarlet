@@ -21,8 +21,7 @@ private[sql] object SqlMath:
     name != null && (name.toLowerCase(Locale.ROOT) match
       case "sqrt" | "ln" | "log10" | "log2" | "cbrt" | "exp" | "power" | "pow" | "log" | "pi" =>
         true
-      case _ => false
-    )
+      case _ => false)
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
