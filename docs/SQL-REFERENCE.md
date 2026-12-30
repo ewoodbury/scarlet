@@ -20,18 +20,18 @@ converter does not read, such as `SELECT INTO` or `FOR UPDATE`, is refused by na
 
 ## Entry points
 
-The six materialized-table entry points live in `Sql.scala`
-(`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala`); the same file also has
-`TableSource` and mixed `SqlTable` overloads (`Sql.scala:105-205`):
+The entry points live in `Sql.scala`
+(`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala`) and in
+`PreparedQuery.scala` for a parsed statement:
 
 | Entry | What it does | Source |
 | --- | --- | --- |
-| `Sql.run(statement, tables)` | Converts one statement; binds the plan (`Sql.scala:33-36`) | `Sql.scala:33` |
-| `Sql.run(statement, tables, options)` | Same, with binding and any scalar aggregate computed under per-query `QueryOptions`; the returned rows retain them (`Sql.scala:59-71`) | `Sql.scala:59` |
-| `Sql.run(engine, statement, tables)` | Same, under the engine's conf and runtime (`Sql.scala:43-48`) | `Sql.scala:43` |
-| `Sql.run(engine, statement, tables, options)` | Engine plus options; the row result retains the options too (`Sql.scala:77-83`) | `Sql.scala:77` |
-| `Sql.explain(statement, tables)` | The stable plan description; runs no action (`Sql.scala:92-95`) | `Sql.scala:92` |
-| `Sql.explain(engine, statement, tables)` | Same, planned under the engine's conf (`Sql.scala:98-103`) | `Sql.scala:98` |
+| `Sql.prepare(statement)` | Parses once; later `PreparedQuery.run` calls bind parameters without parsing again (`Sql.scala:47`) | `Sql.scala:47` |
+| `Sql.run(statement, tables)` | Converts one statement; binds the plan (`Sql.scala:51-54`) | `Sql.scala:51` |
+| `Sql.run(statement, tables, params, options)` | Same, with binding and any scalar aggregate computed under per-query `QueryOptions`; the returned rows retain them (`Sql.scala:65-85`) | `Sql.scala:65` |
+| `Sql.explain(statement, tables)` | The stable plan description; runs no action (`Sql.scala:87-94`) | `Sql.scala:87` |
+| `Sql.explain(statement, tables, params)` | Same, with `?` bound the same way `run` binds them (`Sql.scala:96-102`) | `Sql.scala:96` |
+| `PreparedQuery.run(tables, params, options)` | A prepared statement's `run` (`PreparedQuery.scala:45-52`) | `PreparedQuery.scala:45` |
 
 ## Parameters
 
@@ -52,38 +52,38 @@ Java hosts pass a `java.util.List` to `com.ewoodbury.scarlet.javaapi.sql.Sql.run
 `java.math.BigDecimal`.
 
 Every entry first requires a non-empty statement: `if statement.isEmpty then throw
-ScarletFailure.user("requirement failed: sql must not be empty")` (`Sql.scala:34-35`, `:64-65`,
-`:93-94`; the `TableSource` and `SqlTable` overloads delegate to these).
+ScarletFailure.user("requirement failed: sql must not be empty")` (`Sql.scala:51-53`, `:70-72`,
+`:87-89`).
 
-The result is `SqlResult` (`Sql.scala:21-23`):
+The result is `QueryResult` (`Sql.scala:15-16`):
 
-- `SqlResult.Value(result: Long, plan: Plan[WideRow])` — a scalar aggregate. The long is computed
-  while the statement converts, so a scalar statement runs its fold at `Sql.run` time, not at a
-  later action (`SqlConvert.scala:234-265`). The attached plan is the plan of the rows the
-  aggregate read (`Sql.scala:20-23`).
-- `SqlResult.Rows(rows: DistCollection[WideRow])` — the converted row collection; later actions run
+- `QueryResult.Value(result: Option[Long], rows: Dataset[Row])` — a scalar aggregate. The value
+  is computed while the statement converts, so a scalar statement runs its fold at `Sql.run`
+  time, not at a later action (`SqlConvert.scala:234-265`). `None` is SQL NULL. The attached
+  rows are the rows the aggregate read.
+- `QueryResult.Rows(rows: Dataset[Row])` — the converted row collection; later actions run
   whenever the caller runs them.
 
 Both shapes pass through `SqlBind` (`SqlBind.scala:29-38`), which re-attaches the relational plan
 and, when `ScarletConf.optimize` is on, simplifies it (`SqlBind.scala:20-27`).
 
-The engine overloads (added by assignment 118, #994) bind under the engine's conf and runtime
-without touching the process globals (`Sql.scala:38-42`): the overload calls
-`engine.scoped(...)` (`Sql.scala:48`, `:83`, `:103`). A `Rows` result from an engine overload runs
-its later action through the static facade unless the caller runs it under `engine.scoped` or an
-engine action such as `engine.collect(rows)` (`Sql.scala:40-41`).
+`Sql` has no engine overload. A host runs a statement under an engine by wrapping the call in
+`engine.scoped(...)` (`ScarletEngine.scala:99-104`), which binds the engine's conf and runtime
+without touching the process globals. A `Rows` result from such a run is a plain collection; its
+later action runs through the static facade unless the caller runs it under `engine.scoped` or an
+engine action such as `engine.collect(rows)`.
 
-The options overload binds under `QueryOptions.using(options)` (`Sql.scala:66`;
-`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:71`): a scalar
-aggregate it computes sees the memory limit, spill caps, timeout, and cancellation token
-(`Sql.scala:52-53`). The returned row result retains the options: its later no-options actions —
+The options overload binds under `QueryOptions.using(options)` (`Sql.scala:80`;
+`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:113`): a scalar
+aggregate it computes sees the memory limit, spill caps, timeout, and cancellation token.
+The returned row result retains the options: its later no-options actions —
 `collect()`, `count()`, `collectMeasured()`, `countMeasured()`, and the other actions on that
 collection — run under the same options unless the action carries its own, which override
-(`Sql.scala:53-55`; the actions consult the attachment in
-`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:17-21`).
+(`Sql.scala:80-85`; the actions consult the attachment in
+`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/internal/DatasetActions.scala:22-25`).
 Retention follows the plan instance: a later transformation returns a new collection over a new
 plan and does not retain, and `explain` runs nothing, so options never change it
-(`Sql.scala:56-57`). The engine-plus-options overload retains them the same way (`Sql.scala:74-75`).
+(`Sql.scala:60-63`).
 `QueryOptions` fields are `memoryLimitBytes`,
 `spillMaxFiles`, `spillMaxBytes`, `timeout`, and `cancellation`
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:29-45`).
@@ -154,7 +154,7 @@ window definitions, group, then finish with order, project, limit (`SqlConvert.s
   (`SqlConvert.scala:633-636`, `:735-746`). A bare `*` projects the frame's schema as-is
   (`SqlConvert.scala:138`, `:196-207`).
 - **Aggregates without a group.** A lone `count(*)`, `count(col)`, or `count(DISTINCT col)` of an
-  int, long, string, date, or timestamp column computes one `Long` and returns `SqlResult.Value`
+  int, long, string, date, or timestamp column computes one `Long` and returns `QueryResult.Value`
   (`SqlConvert.scala:234-265`). A lone `sum`, `min`, or `max` of an int or long column also
   computes one `Long` (`SqlConvert.scala:267-291`); a float, string, or temporal source is refused
   there (`sum of <kind> is not supported`, `min of <kind> is not supported`). A lone `avg`, and a
@@ -503,7 +503,7 @@ the statement body, and a derived table's alias is its name (`SqlWith.scala:18-3
 ## explain
 
 `Sql.explain` returns the stable, readable description of what the statement will run — the plan
-and the path the planner chooses for it — and executes nothing (`Sql.scala:85-91`). It converts with
+and the path the planner chooses for it — and executes nothing (`Sql.scala:87-94`). It converts with
 the scalar branches deferred to the rows they would fold, so a statement whose result is a scalar
 describes the plan of the rows its aggregate reads; the fold is an action on those rows, not a plan
 node (`SqlConvert.scala:88-104`, `SqlConvert.scala:142-143`, `:168-169`). A `Value` that still
@@ -520,7 +520,7 @@ The named refusals the converter raises deliberately:
 
 | Message | Raised when | Source |
 | --- | --- | --- |
-| `requirement failed: sql must not be empty` | an empty statement | `Sql.scala:34-35`, `:64-65`, `:93-94` |
+| `requirement failed: sql must not be empty` | an empty statement | `Sql.scala:51-53`, `:70-72`, `:87-89` |
 | `Function is not supported` | `substring(s FOR n)` without `FROM`, at parse time | `SqlSubstring.scala:40-42` |
 | `more than one statement is not supported` | text after the first semicolon | `SqlParse.scala` |
 | `<clause> is not supported` | a clause the parser accepts and the converter does not read | `SqlClauses.scala` |
@@ -584,57 +584,61 @@ suites. Each compiles against the built modules (Scala 3.10.1, Homebrew JDK 17).
 ### Rows, a group, and a scalar
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{WideInput, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.Row
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 object SqlReferenceRows:
   def main(args: Array[String]): Unit =
-    val orders: DistCollection[WideRow] = DistCollection.ofColumns(
+    val orders: Dataset[Row] = Dataset.fromColumns(
       Vector(
-        WideInput.ints("customer", Array(1, 1, 2, 2, 3)),
-        WideInput.longs("amount", Array(40L, 15L, 20L, 80L, 5L)),
+        Column.int32("customer", Array(1, 1, 2, 2, 3)),
+        Column.int64("amount", Array(40L, 15L, 20L, 80L, 5L)),
       ),
-      numPartitions = 2,
     )
     Sql.run(
       "select customer, sum(amount) as total from orders group by customer order by customer",
       Map("orders" -> orders),
     ) match
-      case SqlResult.Rows(rows) => rows.collect().foreach(row => println(row.cells))
-      case SqlResult.Value(total, _) => println(total)
-    // A lone count(*) is a scalar: it computes at run time and returns a Long.
+      case QueryResult.Rows(rows) => rows.collect().foreach(row => println(row.cells))
+      case QueryResult.Value(total, _) => println(total)
+    // A lone count(*) is a scalar: it computes at run time and returns an Option[Long].
     Sql.run("select count(*) from orders", Map("orders" -> orders)) match
-      case SqlResult.Value(n, _) => println(n) // 5
-      case SqlResult.Rows(_) => ()
+      case QueryResult.Value(n, _) => println(n) // Some(5)
+      case QueryResult.Rows(_) => ()
 ```
 
 ### An engine overload and explain
 
 ```scala
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
-import com.ewoodbury.scarlet.core.{ScarletConf, WideInput, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.{ScarletConf, Row}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 object SqlReferenceEngine:
   def main(args: Array[String]): Unit =
     val engine = ScarletEngine(ScarletConf(threadPoolSize = 2))
-    val events: DistCollection[WideRow] = DistCollection.ofColumns(
+    val events: Dataset[Row] = Dataset.fromColumns(
       Vector(
-        WideInput.ints("kind", Array(1, 2, 1, 3)),
-        WideInput.strings("name", Array("a", "b", "c", "d")),
+        Column.int32("kind", Array(1, 2, 1, 3)),
+        Column.utf8("name", Array("a", "b", "c", "d")),
       ),
-      numPartitions = 1,
     )
     // explain runs no action; it describes the plan the planner chooses.
+    // There is no engine overload: run under engine.scoped so the plan is
+    // planned under the engine's conf.
     println(
-      Sql.explain(engine, "select kind, count(*) from events group by kind", Map("events" -> events)),
+      engine.scoped(
+        Sql.explain("select kind, count(*) from events group by kind", Map("events" -> events)),
+      ),
     )
-    // The engine overload binds under the engine; the row result's later action
+    // The run itself is wrapped in engine.scoped; the row result's later action
     // runs as an engine action, so it stays under the engine's runtime.
-    Sql.run(engine, "select kind from events where kind <> 2", Map("events" -> events)) match
-      case SqlResult.Rows(rows) => engine.collect(rows).foreach(row => println(row.cells))
-      case SqlResult.Value(total, _) => println(total)
+    engine.scoped(
+      Sql.run("select kind from events where kind <> 2", Map("events" -> events)),
+    ) match
+      case QueryResult.Rows(rows) => engine.collect(rows).foreach(row => println(row.cells))
+      case QueryResult.Value(total, _) => println(total)
 ```
 
 ### Per-query options, a case, and nulls
@@ -642,19 +646,18 @@ object SqlReferenceEngine:
 ```scala
 import scala.concurrent.duration.DurationInt
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{QueryOptions, WideInput, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{QueryOptions, Row}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 object SqlReferenceOptions:
   def main(args: Array[String]): Unit =
-    val sales: DistCollection[WideRow] = DistCollection.ofColumns(
+    val sales: Dataset[Row] = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.decimals("amount", 10, 2, Array(1050L, 2000L, 750L)),
-        WideInput.nullableStrings("note", Array("x", "", "z"), Array(true, false, true)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.decimal("amount", 10, 2, Array(1050L, 2000L, 750L)),
+        Column.nullableUtf8("note", Array("x", "", "z"), Array(true, false, true)),
       ),
-      numPartitions = 1,
     )
     val options = QueryOptions(timeout = Some(30.seconds))
     // The binding and any scalar aggregate compute under the options; the returned
@@ -662,8 +665,56 @@ object SqlReferenceOptions:
     Sql.run(
       "select id, amount from sales where note is null or amount > 0",
       Map("sales" -> sales),
+      Seq.empty,
       options,
     ) match
-      case SqlResult.Rows(rows) => println(rows.count())
-      case SqlResult.Value(total, _) => println(total)
+      case QueryResult.Rows(rows) => println(rows.count())
+      case QueryResult.Value(total, _) => println(total)
 ```
+
+## Java user functions (assignment 1206)
+
+Java hosts can register `static` application methods and call them from SQL. The set is immutable,
+belongs to one `com.ewoodbury.scarlet.javaapi.sql.Engine`, and is supplied when the engine is
+created; there is no global registry.
+
+```java
+import java.lang.invoke.MethodHandles;
+import com.ewoodbury.scarlet.javaapi.sql.Engine;
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunction;
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions;
+
+SqlFunction risk = SqlFunction.of(MethodHandles.lookup(), Fraud.class, "risk");
+SqlFunctions functions = SqlFunctions.builder()
+    .add("risk", risk)
+    .build();
+try (Engine engine = Engine.create(functions)) {
+    QueryResult scores = engine.sql(
+        "select customer, risk(amount, country) as score from payments where risk(amount, country) > 0.9",
+        tables);
+}
+```
+
+`SqlFunction.of(lookup, owner, "method")` resolves an unoverloaded static method;
+`of(lookup, owner, "method", MethodType)` selects one overload; `of(MethodHandle)` accepts any
+bound handle, including an instance method bound to an object or a Scala object method. Names are
+case-insensitive and cannot collide with a built-in SQL name. Supported parameter and result types
+are `int`, `long`, `float`, `double`, `boolean`, `String`, `LocalDate`, `Instant`, `LocalTime`,
+`BigDecimal`, `UUID`, and `byte[]`; arity is zero through eight. A `BigDecimal` result requires
+`decimalResult(precision, scale)`.
+
+Options are immutable value methods on `SqlFunction`: `acceptNulls()` passes a Java null to
+object-typed parameters instead of skipping the call (it is refused when every parameter is
+primitive), and `notDeterministic()` prevents the planner from moving, merging, folding, or
+repeating the call. A primitive null argument always yields SQL null without calling the method.
+Argument conversions are checked when the statement is bound: the exact kind, `int` to `long`, and
+`int` to `double` are accepted; other mismatches name both types. An object result may be null.
+A thrown exception is wrapped with the function name and keeps the original as its cause; an
+`Error` is not swallowed.
+
+`CASE` uses selection-aware masks: a function in a `THEN` or `ELSE` arm runs only on rows that
+choose that arm, and conditions are evaluated only after earlier arms fail. In `WHERE` with `AND`,
+cheap built-in conjuncts run before a conjunct containing a user function, in either written order.
+`COALESCE` and `NULLIF` refuse user functions in this version. Text and binary results are ordinary
+columns and count against the query memory limit. `explain` lists every user function name in the
+plan. Two engines with different functions of the same name are independent.
