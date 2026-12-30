@@ -36,7 +36,7 @@ private[execution] object DuckConformance:
     val _ = Class.forName("org.duckdb.DuckDBDriver")
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
-      tables.foreach { (name, rows) =>
+      referenced(sql, tables).foreach { (name, rows) =>
         load(connection, name, rows, dates)
       }
       val statement = connection.createStatement()
@@ -46,6 +46,21 @@ private[execution] object DuckConformance:
         finally results.close()
       finally statement.close()
     finally connection.close()
+
+  /**
+   * The tables the SQL names. Suites share one table map across queries, and some maps hold a
+   * table of more than 131,072 rows that most of the queries never read. Loading every table
+   * into DuckDB for each query made those suites spend minutes in row-by-row inserts. A name
+   * that appears only as a column or inside a string literal is loaded too, which costs time
+   * but cannot change the answer. If no table name appears, every table is loaded as before.
+   */
+  private def referenced(
+      sql: String,
+      tables: Map[String, Dataset[Row]],
+  ): Map[String, Dataset[Row]] =
+    val words = sql.toLowerCase(java.util.Locale.ROOT).split("[^a-z0-9_]").toSet
+    val used = tables.filter((name, _) => words.contains(name.toLowerCase(java.util.Locale.ROOT)))
+    if used.isEmpty then tables else used
 
   private def load(
       connection: Connection,
@@ -205,10 +220,15 @@ private[execution] object DuckConformance:
       throw new IllegalArgumentException(s"unsupported duckdb time ${other.getClass}")
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
-    val scaled = value.stripTrailingZeros()
-    val scale = math.max(0, scaled.scale())
+    val stripped = value.stripTrailingZeros()
+    // A trailing zero leaves a negative scale (70.00 becomes 7E+1); keep the value and scale 0.
+    val (scale, unscaledValue) =
+      if stripped.scale() < 0 then
+        val factor = java.math.BigInteger.TEN.pow(-stripped.scale())
+        (0, stripped.unscaledValue().multiply(factor))
+      else (stripped.scale(), stripped.unscaledValue())
     val unscaled =
-      try scaled.unscaledValue().longValueExact()
+      try unscaledValue.longValueExact()
       catch
         case _: ArithmeticException =>
           throw new IllegalArgumentException(s"duckdb decimal $value needs more than 18 digits")

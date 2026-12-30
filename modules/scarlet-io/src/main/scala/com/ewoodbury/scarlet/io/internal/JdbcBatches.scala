@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io.internal
 
-import java.sql.ResultSet
+import java.sql.{ResultSet, SQLException}
 
 import scala.util.control.NonFatal
 
@@ -25,6 +25,7 @@ private[io] final class JdbcBatches(
   private val limited: Boolean = limit.isDefined
   private val readerArray: Array[ResultSet => Unit] = readers.toArray
   private var remaining: Long = limit.getOrElse(Long.MaxValue)
+  private var pulled = 0L
   private var endOfStream = false
   private var resultSetClosed = false
 
@@ -46,10 +47,18 @@ private[io] final class JdbcBatches(
             readerArray(index)(resultSet)
             index += 1
           rows += 1
+          pulled += 1L
           if limited then remaining -= 1L
         else endOfStream = true
       if remaining <= 0L then endOfStream = true
     catch
+      case error: SQLException =>
+        try close()
+        catch case NonFatal(closing) => error.addSuppressed(closing)
+        throw new SQLException(
+          s"JDBC read failed while pulling row ${pulled + 1}: ${error.getMessage}",
+          error,
+        )
       case NonFatal(error) =>
         try close()
         catch case NonFatal(closing) => error.addSuppressed(closing)

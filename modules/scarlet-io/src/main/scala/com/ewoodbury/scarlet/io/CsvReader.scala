@@ -6,7 +6,7 @@ import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.internal.BatchCursor
+import com.ewoodbury.scarlet.core.internal.{BatchCursor, ScarletFailure}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row, TableSource}
 import com.ewoodbury.scarlet.io.internal.*
 
@@ -102,7 +102,10 @@ object CsvReader:
   ): Dataset[Row] =
     val prepared =
       try
-        require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
+        if numPartitions < 1 then
+          throw ScarletFailure.user(
+            s"requirement failed: numPartitions $numPartitions must be positive",
+          )
         Prepared.of(schema, projection, delimiter)
       catch case error => Closeables.closeAfterFailure(in, error)
     val scanner =
@@ -158,7 +161,8 @@ object CsvReader:
   ): CsvBatches =
     val prepared =
       try
-        require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
+        if chunkRows < 1 then
+          throw ScarletFailure.user(s"requirement failed: chunkRows $chunkRows must be positive")
         Prepared.of(schema, projection, delimiter)
       catch case error => Closeables.closeAfterFailure(in, error)
     val scanner =
@@ -188,7 +192,8 @@ object CsvReader:
   ): Vector[ColumnField] =
     try
       TextCodec.requireCsvDelimiter(delimiter)
-      require(sampleRows >= 1, s"sampleRows $sampleRows must be positive")
+      if sampleRows < 1 then
+        throw ScarletFailure.user(s"requirement failed: sampleRows $sampleRows must be positive")
     catch case error => Closeables.closeAfterFailure(in, error)
     val scanner = new CsvScanner(in, Array.empty, delimiter.toInt, DefaultBufferBytes)
     inferWith(scanner, sampleRows)
@@ -197,13 +202,13 @@ object CsvReader:
     try
       val names = scanner.readRecordStrings() match
         case Some(header) if header.nonEmpty => header
-        case Some(_) => throw new IllegalArgumentException("the header record is empty")
+        case Some(_) => throw ScarletFailure.user("the header record is empty")
         case None =>
-          throw new IllegalArgumentException("the file has no header record to infer from")
-      require(
-        names.distinct.size == names.size,
-        "the header record has duplicate column names",
-      )
+          throw ScarletFailure.user("the file has no header record to infer from")
+      if names.distinct.size != names.size then
+        throw ScarletFailure.user(
+          "requirement failed: the header record has duplicate column names",
+        )
       val samples = Iterator
         .continually(scanner.readRecordStrings())
         .takeWhile(_.isDefined)
@@ -212,7 +217,7 @@ object CsvReader:
         .toVector
       samples.foreach { fields =>
         if fields.size != names.size then
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"a data record has ${fields.size} fields, the header has ${names.size}",
           )
       }
@@ -247,12 +252,12 @@ object CsvReader:
       case None => ()
       case Some(names) =>
         if names.size != schema.size then
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"line 1: header has ${names.size} fields, the schema has ${schema.size}",
           )
         names.zip(schema).zipWithIndex.foreach { case ((name, field), index) =>
           if name != field.name then
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"line 1: header name ${index + 1} is '$name', the schema expects '${field.name}'",
             )
         }

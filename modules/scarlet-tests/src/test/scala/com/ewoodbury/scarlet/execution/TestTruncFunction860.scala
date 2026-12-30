@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `TRUNC(x)` and `TRUNC(x, d)`, truncating toward zero. Every query runs through
@@ -13,10 +12,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * same table, including nulls. Ints keep their kind, floats keep theirs, and a decimal keeps its
  * precision, with its scale cut to the places asked for.
  */
-final class TestTruncFunction860 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestTruncFunction860 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(

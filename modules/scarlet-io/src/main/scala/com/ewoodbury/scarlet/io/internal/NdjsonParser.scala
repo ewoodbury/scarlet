@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
 import com.ewoodbury.scarlet.core.ColumnField
-import com.ewoodbury.scarlet.core.internal.UuidRule
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, UuidRule}
 
 /**
  * One NDJSON line's worth of parsing. A line must be exactly one JSON object; each key is looked
@@ -190,7 +190,7 @@ private[io] final class NdjsonParser(
     try thunk
     catch
       case error: IllegalArgumentException =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"line $lineNo, column '$key': ${preview(line.substring(start, stop), quoted = false)}: ${error.getMessage}",
           error,
         )
@@ -207,7 +207,7 @@ private[io] final class NdjsonParser(
     try thunk
     catch
       case error: IllegalArgumentException =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"line $lineNo, column '$key': ${preview(text, quoted = true)}: ${error.getMessage}",
           error,
         )
@@ -326,4 +326,4 @@ private[io] final class NdjsonParser(
     else c.toString
 
   private def fail(message: String): Nothing =
-    throw new IllegalArgumentException(s"line $lineNo: $message")
+    throw ScarletFailure.user(s"line $lineNo: $message")
