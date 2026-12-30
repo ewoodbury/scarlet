@@ -26,7 +26,7 @@ There are no console prints anywhere in the main sources: no `println`, no `Syst
 
 ### Logger names
 
-Set levels per name with your `System.Logger` backend. The twelve names used in the main sources:
+Set levels per name with your `System.Logger` backend. The eleven names used in the main sources:
 
 | Logger name | Source |
 | --- | --- |
@@ -39,7 +39,6 @@ Set levels per name with your `System.Logger` backend. The twelve names used in 
 | `com.ewoodbury.scarlet.execution.ShuffleHandler` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/ShuffleHandler.scala:12` |
 | `com.ewoodbury.scarlet.execution.JoinExecutor` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/JoinExecutor.scala:17` |
 | `com.ewoodbury.scarlet.execution.Task` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/Task.scala:18` |
-| `com.ewoodbury.scarlet.execution.WideGroupSpill` | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WideGroupSpill.scala:29` |
 | `com.ewoodbury.scarlet.runtime.TaskExecutionWrapper` | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/TaskExecutionWrapper.scala:17` |
 | `com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler` | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/local/LocalTaskScheduler.scala:46` |
 
@@ -68,7 +67,6 @@ counting sink
 | `lowering refused node=<node> kind=<kind> lowering=<lowering>` | WARNING | `traceLowering` is on and a lowering returns `None`; one line per plan that stays empty; the fallback form is `lowering refused node=<node> kind=none lowering=PhysicalPlanner` | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/LoweringTrace.scala:37`, `:96-103` |
 | `Stage <id> has no input partitions` | WARNING | A stage was scheduled with no input partitions | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/StageExecutor.scala:75` |
 | `Warning: Stage ID sequence has gaps. Missing IDs: <ids>` | WARNING | Stage graph validation finds a gap in the stage id sequence | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/StageGraphValidation.scala:186-190` |
-| `group spill splitCount capped at <cap> files (wanted <wanted>)` | WARNING | A wide group spill wanted more split files than the cap allows | no | `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WideGroupSpill.scala:431` |
 | `Task <taskId> failed on attempt <attempt>` | WARNING | A task attempt failed; the throwable travels with the line | no | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/TaskExecutionWrapper.scala:53` |
 | `Task <taskId> failed permanently after <attempt> attempts` | ERROR | The retry policy will not retry again; the original exception is rethrown | no | `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/TaskExecutionWrapper.scala:63` |
 

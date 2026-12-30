@@ -25,10 +25,8 @@ private[execution] object ColumnGroup:
     val keys = Vector(key) ++ key2.toVector
     def measuresOf(fields: Vector[ColumnField]) =
       ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
-    run(parts, keys, measuresOf, query) { (batches, fields) =>
-      ColumnSpill.group(batches, fields, keys, measuresOf(fields), query) {
-        WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
-      }
+    run(parts, keys, measuresOf, query) { (batches, fields, _) =>
+      WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
     }
 
   def list(
@@ -37,14 +35,12 @@ private[execution] object ColumnGroup:
       measures: Vector[Measure],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(parts, keys, _ => measures, query) { (batches, fields) =>
-      ColumnSpill.group(batches, fields, keys, measures, query) {
-        val ungrouped =
-          if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
-        ungrouped
-          .orElse(WideGroup.listed(batches, fields, keys, measures))
-          .getOrElse(WideGroupList.aggregate(batches, fields, keys, measures))
-      }
+    run(parts, keys, _ => measures, query) { (batches, fields, wanted) =>
+      val ungrouped =
+        if keys.isEmpty then WideUngrouped.aggregate(batches, fields, wanted) else None
+      ungrouped
+        .orElse(WideGroup.listed(batches, fields, keys, wanted))
+        .getOrElse(WideGroupList.aggregate(batches, fields, keys, wanted))
     }
 
   /** So few rows are grouped faster by one worker than split among several. */
@@ -133,7 +129,7 @@ private[execution] object ColumnGroup:
       measures: Vector[ColumnField] => Vector[Measure],
       query: QueryContext,
   )(
-      fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
+      kernel: (Seq[ColumnBatch], Vector[ColumnField], Vector[Measure]) => RowGroupSpill.Groups,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val slices = parts.iterator.flatMap(WideColumnExchange.slicesOf).toVector
     val fields = slices.headOption
@@ -143,6 +139,8 @@ private[execution] object ColumnGroup:
         throw new IllegalStateException("wide group child has no schema"),
       )
     val batches = slices.map(_.batch)
+    def fold(rows: Seq[ColumnBatch], fields: Vector[ColumnField]): RowGroupSpill.Groups =
+      ColumnSpill.group(rows, fields, keys, measures(fields), query)(kernel(_, fields, _))
     if keys.isEmpty then
       val (outFields, batch) = fold(batches, fields)
       Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
@@ -153,7 +151,10 @@ private[execution] object ColumnGroup:
         val (outFields, groups) = fold(batches, fields)
         splitDone(batches, keys, outFields, groups, query)
       else if rows > 0L && spills(batches, fields, keys, measures(fields), query) then
-        spilled(batches, fields, keys, measures(fields), query)(fold(_, fields))
+        // The rows are in files then. What is left to group of them at once is little.
+        spilled(batches, fields, keys, measures(fields), query)(
+          reserving(fields, query)(kernel(_, fields, measures(fields))),
+        )
       else if rows > 0L then
         ClusteredGroup.rows(batches, keys, query)(fold(_, fields)).getOrElse {
           LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match

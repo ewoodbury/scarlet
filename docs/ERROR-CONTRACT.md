@@ -108,7 +108,7 @@ observes them.
 
 Raised by the wide group spill when a single hot key's group cannot be split and the measures are
 not mergable, with the message `spill cannot split hot key`
-(`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WideGroupSpill.scala:243`).
+(`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/RowGroupSpill.scala`).
 It is permanent: no retry changes the key distribution.
 
 ### `ClosedKernelRefusal` — observe as `RuntimeException`

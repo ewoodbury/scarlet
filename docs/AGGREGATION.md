@@ -9,7 +9,7 @@ document adds no API. Citations without a module prefix are relative to
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/` (`WideGroup.scala`,
 `WideGroupList.scala`), or
 `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/`
-(`ColumnLower.scala`, `ColumnGroup.scala`, `ColumnSpill.scala`, `WideGroupSpill.scala`,
+(`ColumnLower.scala`, `ColumnGroup.scala`, `ColumnSpill.scala`, `RowGroupSpill.scala`,
 `DefaultExecutionService.scala`, `WideExtremum.scala`, `WideDistinctCount.scala`), as named.
 The programmatic method catalog is [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md); keyed pair
 operations are [KEYED-OPERATIONS.md](KEYED-OPERATIONS.md); SQL `GROUP BY` and `HAVING` are
@@ -124,17 +124,14 @@ cross-partition key order or on a sorted order.
 Spill is opt-in and off by default: `spillEnabled` defaults to `false` and `spillBudgetBytes`
 defaults to 64 MiB (`ScarletConf.scala:73`, `:106`). `ColumnSpill.group` estimates retained bytes
 from rows and width; with spill off or an estimate at or under the query's budget it runs the
-in-memory fold under a memory reservation and writes nothing (`ColumnSpill.scala:22-31`). Over
-budget it decodes the bucket to numbered rows and calls `WideGroupSpill.fold`
-(`ColumnSpill.scala:32-42`). `WideGroupSpill` then splits a keyed bucket per morsel through
-`HashExchange` into spill files, folds pieces, and re-splits an over-budget piece up to depth 8;
-a single hot key is stream-folded when its measures are mergeable, otherwise refused with
-`SpillHotKeyException` (`WideGroupSpill.scala:8-17`, `:44-55`, `:195-243`). A global group is
-written as one multi-batch file and its partial rows are merged; `Distinct` partials cannot be
-merged across pieces (`WideGroupSpill.scala:15-17`, `:44-55`, `:434-485`). Stores are opened with
-`SpillStore.withSpill` and job-tagged (`WideGroupSpill.scala:16-17`, `:67-70`); the spill output is
-encoded after sorting by the numbered first-seen index (`ColumnSpill.scala:103-113`;
-`WideGroupSpill.scala:452-461`).
+in-memory fold under a memory reservation and writes nothing. Over budget, `RowGroupSpill` splits
+the rows of a keyed bucket on a hash of the keys into spill files, folds each file, and splits a
+file that is still over budget again on other bits of the hash. A single hot key whose measures
+cannot be merged is refused with `SpillHotKeyException`. Without keys, each distinct count goes
+through files on its own, and the other measures are folded a slice of the rows at a time. Most
+keyed groups do not get here: when every measure merges, `GroupSpill` writes partial groups.
+Stores are opened with `SpillStore.withSpill` and job-tagged. The groups of a spilled bucket come
+in no order. See [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
 ## Example
 

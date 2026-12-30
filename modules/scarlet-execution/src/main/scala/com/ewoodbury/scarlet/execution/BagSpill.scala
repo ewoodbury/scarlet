@@ -15,6 +15,15 @@ private[execution] object BagSpill:
   def distinct(rows: Vector[ColumnBatch], width: Int, query: QueryContext): Vector[ColumnBatch] =
     merged(Vector(rows.iterator), width, identity, query)(identity)
 
+  /** Gives `seen` each row once, in many batches from several threads. */
+  def eachDistinct(rows: Vector[ColumnBatch], width: Int, query: QueryContext)(
+      seen: ColumnBatch => Unit,
+  ): Unit =
+    def taken(bag: ColumnBatch): ColumnBatch =
+      seen(bag)
+      ColumnBatches.copyRange(bag, 0, 0)
+    val _ = merged(Vector(rows.iterator), width, taken, query)(identity)
+
   /** The rows of both sides, each as often as `copies` says for how often the sides have it. */
   def counted(
       left: Vector[ColumnBatch],
@@ -48,7 +57,8 @@ private[execution] object BagSpill:
     val workers = math.max(query.conf.threadPoolSize, 1)
     try
       sides.foreach { side =>
-        val slices = side.flatMap(ColumnBatches.slice(_, SpillParts.SliceRows)).filter(_.length > 0)
+        val slices =
+          side.flatMap(ColumnBatches.slice(_, SpillParts.SliceRows)).filter(_.length > 0)
         together(slices).grouped(workers).foreach { some =>
           val _ = query.mapMorsels(some.toVector, workers) { (_, slices) =>
             // Rows that repeat close to each other are written once.
@@ -67,7 +77,10 @@ private[execution] object BagSpill:
       Option.when(from.hasNext) {
         var rows = 0
         val some = Vector.newBuilder[ColumnBatch]
-        while from.headOption.exists(next => rows == 0 || rows + next.length <= SpillParts.SliceRows) do
+        while from.headOption.exists(next =>
+            rows == 0 || rows + next.length <= SpillParts.SliceRows,
+          )
+        do
           val next = from.next()
           some += next
           rows += next.length

@@ -68,6 +68,7 @@ query's memory limit and the process pool count too.
 | Operator | What happens when it does not fit |
 | --- | --- |
 | group, `DISTINCT`, `UNION`, `count(distinct x)` with one distinct | rows are split into 32 files on a hash of the keys; a part that still does not fit is split again on other bits, up to 6 times |
+| group with several distinct counts or with sums of doubles | the same split, and each file is grouped on its own; one key with more rows than the budget is refused with "spill cannot split hot key" |
 | `INTERSECT`, `EXCEPT`, with and without `ALL` | the same split on all columns, with a count for each side |
 | `ORDER BY` | sorted runs are written and merged |
 | inner and left join, `IN`, `EXISTS`, `NOT EXISTS` | both sides are split on the join key and joined file by file |
@@ -88,9 +89,6 @@ which call needs it.
 These operators start from inputs that are in memory (a scan below a group, a `DISTINCT` or a
 join is read in pieces), and what they return is in memory. A set operation or a window of a
 table larger than memory still fails.
-
-Wide group/sort spill follows the same budget and delete-on-exit rules; see
-`WideGroupSpill` and `WideOrderSpill` for the gather and re-split details.
 
 ## The spill directory
 
