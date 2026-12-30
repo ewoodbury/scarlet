@@ -175,7 +175,7 @@ private[sql] object SqlFinish:
           case None if SqlFrom.isQualified(column) => None
           case None =>
             requireOneItem(tail, column)
-            aliasOrdinal(column, tail.spec)
+            aliasOrdinal(column, tail)
               .orElse(inputOrdinal(tail, column))
               .orElse(columnOrdinal(column, fields))
         (rows, found.getOrElse(SqlConvert.unsupported(element)))
@@ -282,10 +282,22 @@ private[sql] object SqlFinish:
 
   private def sortable(kind: ColumnKind): Boolean = SqlConvert.sortableKind(kind)
 
-  private def aliasOrdinal(column: Column, spec: Vector[(Int, String)]): Option[Int] =
+  private def aliasOrdinal(column: Column, tail: Tail): Option[Int] =
     val name = column.getColumnName
     if name == null then None
-    else spec.collectFirst { case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal }
+    else
+      val explicit = SqlConvert.itemsOf(tail.plain).zipWithIndex.collectFirst {
+        case (item, index)
+            if Option(item.getAlias).exists(alias => name.equalsIgnoreCase(alias.getName)) =>
+          index
+      }
+      explicit
+        .flatMap(index => tail.spec.lift(index).map(_._1))
+        .orElse(
+          tail.spec.collectFirst {
+            case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal
+          },
+        )
 
   /** Two select items that are different columns of one name are a tie, as in the select list. */
   private def requireOneItem(tail: Tail, column: Column): Unit =
