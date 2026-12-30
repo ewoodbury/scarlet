@@ -79,7 +79,7 @@ class TestSplitGroups extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         "select k, count(*) as c from t group by k order by k nulls last",
         "select count(v) as c, k as x from t group by k order by x desc nulls last limit 4",
         "select k, s, sum(v) as c from t group by k, s order by s nulls last, k nulls last",
-        "select k, s, sum(v) + 1 as c from t group by k, s order by k nulls last, s nulls last",
+        "select k, s, sum(v) as c from t group by k, s order by k desc nulls last, s desc nulls last",
         "select k, sum(v) as c from t group by k having sum(v) > 9 order by k nulls last",
         "select k, count(*) as c from t group by k order by c, k nulls last",
         "select s, max(v) as c from t where k > 0 group by s order by s nulls last",
