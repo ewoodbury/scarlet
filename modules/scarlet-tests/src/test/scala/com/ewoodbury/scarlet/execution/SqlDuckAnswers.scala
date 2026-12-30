@@ -29,6 +29,7 @@ trait SqlDuckAnswers extends SqlQueryCheck:
     case Cell.Int64(value) => plain(BigDecimal(value))
     case Cell.Float64(value) => plain(BigDecimal(value))
     case Cell.Decimal(_, scale, unscaled) => plain(BigDecimal(unscaled, scale))
+    case Cell.WideDecimal(_, scale, unscaled) => plain(BigDecimal(BigInt(unscaled), scale))
     case Cell.Date(days) => plain(BigDecimal(days))
     case other => String.valueOf(other)
 

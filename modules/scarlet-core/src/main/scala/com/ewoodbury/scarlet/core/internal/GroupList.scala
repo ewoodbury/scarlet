@@ -64,6 +64,9 @@ private[scarlet] object GroupList:
         case cell @ Cell.Decimal(_, scale, value) =>
           display(at) = cell
           identity(at) = DecimalRules.keyCell(value, scale)
+        case cell @ Cell.WideDecimal(_, scale, value) =>
+          display(at) = cell
+          identity(at) = Decimal38.keyCell(value, scale)
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
             Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _)) =>
           display(at) = cell
@@ -131,7 +134,9 @@ private[scarlet] object GroupList:
     case Cell.Int64(value) => acc.addLong(index, value)
     case Cell.Float64(value) => acc.addDouble(index, value)
     case Cell.Float32(value) => acc.addDouble(index, value.toDouble)
-    case Cell.Decimal(_, _, value) => acc.addDecimal(index, value)
+    case Cell.Decimal(_, _, value) => acc.addDecimal(index, value >> 63, value)
+    case Cell.WideDecimal(_, _, value) =>
+      acc.addDecimal(index, Decimal38.highOf(value), value.longValue)
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def addMin(acc: Acc, index: Int, cell: Cell): Unit = cell match
@@ -141,7 +146,9 @@ private[scarlet] object GroupList:
     case Cell.Float64(value) => acc.minDouble(index, value)
     case Cell.Float32(value) => acc.minFloat(index, value)
     case Cell.Utf8(value) => acc.minText(index, value)
-    case Cell.Decimal(_, _, value) => acc.minLong(index, value)
+    case Cell.Decimal(_, _, value) => acc.minDecimal(index, value >> 63, value)
+    case Cell.WideDecimal(_, _, value) =>
+      acc.minDecimal(index, Decimal38.highOf(value), value.longValue)
     case Cell.Date(value) => acc.minInt(index, value)
     case Cell.Timestamp(value) => acc.minLong(index, value)
     case Cell.Time(value) => acc.minLong(index, value)
@@ -154,7 +161,9 @@ private[scarlet] object GroupList:
     case Cell.Float64(value) => acc.maxDouble(index, value)
     case Cell.Float32(value) => acc.maxFloat(index, value)
     case Cell.Utf8(value) => acc.maxText(index, value)
-    case Cell.Decimal(_, _, value) => acc.maxLong(index, value)
+    case Cell.Decimal(_, _, value) => acc.maxDecimal(index, value >> 63, value)
+    case Cell.WideDecimal(_, _, value) =>
+      acc.maxDecimal(index, Decimal38.highOf(value), value.longValue)
     case Cell.Date(value) => acc.maxInt(index, value)
     case Cell.Timestamp(value) => acc.maxLong(index, value)
     case Cell.Time(value) => acc.maxLong(index, value)
@@ -173,6 +182,8 @@ private[scarlet] object GroupList:
       acc.noteDistinct(index, cell)
     case Cell.Decimal(_, scale, value) =>
       acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
+    case Cell.WideDecimal(_, scale, value) =>
+      acc.noteDistinct(index, Decimal38.keyCell(value, scale))
     case _ =>
       val kind = fieldKind(fields, measure)
       throw new IllegalArgumentException(s"distinct of $kind is not supported")
@@ -186,8 +197,8 @@ private[scarlet] object GroupList:
   ): Unit = cell match
     case Cell.Null => ()
     case Cell.Int32(_) | Cell.Int64(_) | Cell.Float64(_) | Cell.Float32(_) | Cell.Utf8(_) |
-        Cell.Decimal(_, _, _) | Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) |
-        Cell.Uuid(_, _) =>
+        Cell.Decimal(_, _, _) | Cell.WideDecimal(_, _, _) | Cell.Date(_) | Cell.Timestamp(_) |
+        Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _) =>
       acc.addPresent(index)
     case _ =>
       val kind = fieldKind(fields, measure)
@@ -234,7 +245,9 @@ private[scarlet] object GroupList:
     private val seen = Array.fill(width)(false)
     private val longSum = Array.fill(width)(0L)
     private val doubleSum = Array.fill(width)(0.0)
-    private val decimalSum = Array.fill(width)(0L)
+    // A decimal sum, least or greatest value: 128 bits in two longs.
+    private val decimalHigh = Array.fill(width)(0L)
+    private val decimalLow = Array.fill(width)(0L)
     private val intMin = Array.fill(width)(0)
     private val intMax = Array.fill(width)(0)
     private val longMin = Array.fill(width)(0L)
@@ -258,15 +271,27 @@ private[scarlet] object GroupList:
         doubleSum(index) = value
       else doubleSum(index) += value
 
-    def addDecimal(index: Int, value: Long): Unit =
-      val total =
-        if !seen(index) then value
-        else
-          try Math.addExact(decimalSum(index), value)
-          catch case _: ArithmeticException => refuseDecimal()
-      if !DecimalRules.fits(total, DecimalRules.MaxPrecision) then refuseDecimal()
+    def addDecimal(index: Int, high: Long, low: Long): Unit =
+      val total = Decimal38.addHigh(decimalHigh(index), decimalLow(index), high, low)
       seen(index) = true
-      decimalSum(index) = total
+      decimalHigh(index) = total
+      decimalLow(index) += low
+
+    def minDecimal(index: Int, high: Long, low: Long): Unit =
+      keep(
+        index,
+        Decimal38.compare(high, low, decimalHigh(index), decimalLow(index)) < 0,
+      )(writeDecimal(index, high, low))
+
+    def maxDecimal(index: Int, high: Long, low: Long): Unit =
+      keep(
+        index,
+        Decimal38.compare(high, low, decimalHigh(index), decimalLow(index)) > 0,
+      )(writeDecimal(index, high, low))
+
+    private def writeDecimal(index: Int, high: Long, low: Long): Unit =
+      decimalHigh(index) = high
+      decimalLow(index) = low
 
     def minInt(index: Int, value: Int): Unit =
       keep(index, value < intMin(index))(intMin(index) = value)
@@ -322,13 +347,11 @@ private[scarlet] object GroupList:
           case ColumnKind.Int32 | ColumnKind.Int64 => Cell.Int64(longSum(index))
           case ColumnKind.Float64 | ColumnKind.Float32 => Cell.Float64(doubleSum(index))
           case ColumnKind.Decimal(_, scale) =>
-            Cell.Decimal(DecimalRules.MaxPrecision, scale, decimalSum(index))
+            decimalCell(index, Decimal38.MaxPrecision, scale)
           case other => throw new IllegalArgumentException(s"sum of $other is not supported")
 
-    private def refuseDecimal(): Nothing =
-      throw new IllegalArgumentException(
-        s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-      )
+    private def decimalCell(index: Int, precision: Int, scale: Int): Cell =
+      Decimal38.cell(precision, scale, decimalHigh(index), decimalLow(index))
 
     def min(index: Int, kind: ColumnKind): Cell =
       if !seen(index) then Cell.Null
@@ -347,7 +370,7 @@ private[scarlet] object GroupList:
         Cell.Float32(if least then floatMin(index) else floatMax(index))
       case ColumnKind.Utf8 => Cell.Utf8(if least then textMin(index) else textMax(index))
       case ColumnKind.Decimal(precision, scale) =>
-        Cell.Decimal(precision, scale, if least then longMin(index) else longMax(index))
+        decimalCell(index, precision, scale)
       case ColumnKind.Date => Cell.Date(if least then intMin(index) else intMax(index))
       case ColumnKind.Timestamp =>
         Cell.Timestamp(if least then longMin(index) else longMax(index))

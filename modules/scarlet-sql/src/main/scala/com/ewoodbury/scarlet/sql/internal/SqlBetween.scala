@@ -220,7 +220,9 @@ private[sql] object SqlBetween:
     def numeric(kind: ColumnKind): Boolean = kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | _: ColumnKind.Decimal => true
       case _ => false
-    if !kinds.forall(numeric) || kinds.distinct.size == 1 then (frame, left, low, high)
+    // A compare reads a decimal of more than 18 digits beside any decimal or int.
+    if !kinds.forall(numeric) || kinds.distinct.size == 1 || SqlDecimal.common(kinds).isDefined
+    then (frame, left, low, high)
     else if kinds.exists(isDecimal) then
       val scale = kinds.foldLeft(0) {
         case (best, ColumnKind.Decimal(_, found)) => math.max(best, found)

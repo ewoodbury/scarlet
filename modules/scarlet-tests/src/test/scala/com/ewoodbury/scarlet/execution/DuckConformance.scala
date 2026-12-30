@@ -5,7 +5,7 @@ import java.sql.{Connection, DriverManager, ResultSet}
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, WideFields}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, WideFields}
 
 /**
  * Loads wide tables into an in-memory DuckDB and runs the same SQL. Integer columns named in
@@ -106,6 +106,8 @@ private[execution] object DuckConformance:
       case Cell.Utf8(value) => statement.setString(index, value)
       case Cell.Decimal(_, scale, unscaled) =>
         statement.setBigDecimal(index, java.math.BigDecimal.valueOf(unscaled, scale))
+      case Cell.WideDecimal(_, scale, unscaled) =>
+        statement.setBigDecimal(index, new java.math.BigDecimal(unscaled, scale))
       case Cell.Date(days) =>
         statement.setObject(index, java.time.LocalDate.ofEpochDay(days.toLong))
       case Cell.Timestamp(micros) =>
@@ -205,15 +207,14 @@ private[execution] object DuckConformance:
       throw new IllegalArgumentException(s"unsupported duckdb time ${other.getClass}")
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
-    val scaled = value.stripTrailingZeros()
-    val scale = math.max(0, scaled.scale())
-    val unscaled =
-      try scaled.unscaledValue().longValueExact()
-      catch
-        case _: ArithmeticException =>
-          throw new IllegalArgumentException(s"duckdb decimal $value needs more than 18 digits")
-    val precision = math.max(scale + 1, unscaled.abs.toString.length)
-    Cell.Decimal(math.min(DecimalRules.MaxPrecision, precision), scale, unscaled)
+    val stripped = value.stripTrailingZeros()
+    val scaled = if stripped.scale < 0 then stripped.setScale(0) else stripped
+    val scale = scaled.scale()
+    val digits = math.max(scale + 1, scaled.precision)
+    val limit =
+      if digits > DecimalRules.MaxPrecision then Decimal38.MaxPrecision
+      else DecimalRules.MaxPrecision
+    Decimal38.cell(math.min(limit, digits), scale, scaled.unscaledValue)
 
   private def quote(name: String): String =
     "\"" + name.replace("\"", "\"\"") + "\""

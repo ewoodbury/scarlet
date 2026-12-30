@@ -33,7 +33,7 @@ private[scarlet] object WideInputChecks:
       present: Array[Boolean],
       precision: Int,
   ): Boolean =
-    val limit = DecimalRules.pow10(precision)
+    val limit = DecimalRules.pow10(math.min(precision, DecimalRules.MaxPrecision))
     val low = -limit
     @tailrec
     def loop(index: Int): Boolean =
@@ -55,7 +55,7 @@ private[scarlet] object WideInputChecks:
     loop(0)
 
   private[scarlet] def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
-    val limit = DecimalRules.pow10(precision)
+    val limit = DecimalRules.pow10(math.min(precision, DecimalRules.MaxPrecision))
     val low = -limit
     @tailrec
     def loop(index: Int): Boolean =
@@ -74,6 +74,28 @@ private[scarlet] object WideInputChecks:
         val value = values(index)
         (if value >= 0L then value < limit else value > low) && loop(index + 1)
     loop(0)
+
+  /**
+   * True when every present value has at most 18 digits. Refuses one that needs more than
+   * `precision`, and zeroes the absent slots so the low array alone can hold the column.
+   */
+  private[scarlet] def narrowDecimals(
+      highs: Array[Long],
+      lows: Array[Long],
+      present: Array[Boolean],
+      precision: Int,
+  ): Boolean =
+    @tailrec
+    def loop(index: Int, narrow: Boolean): Boolean =
+      if index >= present.length then narrow
+      else if !present(index) then
+        highs(index) = 0L
+        lows(index) = 0L
+        loop(index + 1, narrow)
+      else
+        if !Decimal38.fits(highs(index), lows(index), precision) then Decimal38.refuse(precision)
+        loop(index + 1, narrow && Decimal38.narrow(highs(index), lows(index)))
+    loop(0, narrow = true)
 
   private[scarlet] def requireDecimalsFit(
       values: Array[Long],

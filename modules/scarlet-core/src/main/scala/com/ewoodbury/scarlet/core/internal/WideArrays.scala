@@ -38,6 +38,9 @@ private[scarlet] object WideArrays:
       case c: WideDate => put(c.values, c.values.length, 4, c.present, out)
       case c: WideTimestamp => put(c.values, c.values.length, 8, c.present, out)
       case c: WideTime => put(c.values, c.values.length, 8, c.present, out)
+      case c: WideInt128 =>
+        out.held(c.highs, HeapArrays.bytes(c.highs.length, 8))
+        put(c.lows, c.lows.length, 8, c.present, out)
       case c: WideUuid =>
         out.held(c.msbs, HeapArrays.bytes(c.msbs.length, 8))
         put(c.lssbs, c.lssbs.length, 8, c.present, out)

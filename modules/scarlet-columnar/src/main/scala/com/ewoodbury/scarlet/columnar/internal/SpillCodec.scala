@@ -8,7 +8,7 @@ import java.util.zip.CRC32
 
 import scala.annotation.nowarn
 
-import com.ewoodbury.scarlet.core.internal.Texts
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, Texts}
 
 private[columnar] object SpillCodec:
 
@@ -119,7 +119,7 @@ private[columnar] object SpillCodec:
           writeBytes(channel, crc, bools.values, bools.length)
       case decimal: DecimalColumn =>
         writeValidity(channel, crc, decimal.validity, decimal.length) +
-          writeLongs(channel, crc, decimal.values, decimal.length)
+          writeDecimals(channel, crc, decimal)
       case date: DateColumn =>
         writeValidity(channel, crc, date.validity, date.length) +
           writeInts(channel, crc, date.values, date.length)
@@ -137,6 +137,15 @@ private[columnar] object SpillCodec:
         writeValidity(channel, crc, uuid.validity, uuid.length) +
           writeLongs(channel, crc, uuid.msbs, uuid.length) +
           writeLongs(channel, crc, uuid.lssbs, uuid.length)
+
+  /** One long per row. A kind of more than 18 digits first says whether the high halves follow. */
+  private def writeDecimals(channel: FileChannel, crc: CRC32, decimal: DecimalColumn): Long =
+    val form =
+      if decimal.precision <= DecimalRules.MaxPrecision then 0L
+      else writeFully(channel, crc, intBytes(if decimal.isWide then 1 else 0), checksum = true)
+    val high =
+      if decimal.isWide then writeLongs(channel, crc, decimal.highs, decimal.length) else 0L
+    form + high + writeLongs(channel, crc, decimal.lows, decimal.length)
 
   private def writeTexts(channel: FileChannel, crc: CRC32, texts: Texts): Long =
     if !texts.encoded then
@@ -557,11 +566,24 @@ private[columnar] object SpillCodec:
       case tag if (tag & 0xff) == SpillLayout.DecimalTag =>
         SpillLayout.logicalType(tag, SpillLayout.Version) match
           case LogicalType.Decimal(precision, scale) =>
-            DecimalColumn.of(precision, scale, readLongs(cursor, rows), validity, rows)
+            readDecimals(cursor, precision, scale, validity, rows)
           case other =>
             throw new IllegalArgumentException(s"spill column tag $tag decoded to $other")
       case other =>
         throw new IllegalArgumentException(s"unknown spill column tag $other")
+
+  private def readDecimals(
+      cursor: Cursor,
+      precision: Int,
+      scale: Int,
+      validity: Validity,
+      rows: Int,
+  ): Column =
+    if precision <= DecimalRules.MaxPrecision || cursor.getInt == 0 then
+      DecimalColumn.of(precision, scale, readLongs(cursor, rows), validity, rows)
+    else
+      val highs = readLongs(cursor, rows)
+      Decimal128.column(precision, scale, highs, readLongs(cursor, rows), validity, rows)
 
   private def readTexts(cursor: Cursor): Texts =
     val form = cursor.getInt

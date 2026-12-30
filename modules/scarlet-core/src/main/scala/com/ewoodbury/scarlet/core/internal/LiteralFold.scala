@@ -36,6 +36,8 @@ private[scarlet] object LiteralFold:
     case ColumnLiteral.Bool(value) => Some(Cell.Bool(value))
     case ColumnLiteral.Decimal(precision, scale, value) =>
       Some(Cell.Decimal(precision, scale, value))
+    case ColumnLiteral.WideDecimal(precision, scale, value) =>
+      Some(Cell.WideDecimal(precision, scale, value))
     case ColumnLiteral.Utf8(value) => Some(Cell.Utf8(value))
     case ColumnLiteral.Date(value) => Some(Cell.Date(value))
     case ColumnLiteral.Timestamp(value) => Some(Cell.Timestamp(value))
@@ -56,6 +58,12 @@ private[scarlet] object LiteralFold:
           ColumnLiteral.Decimal(rightPrecision, rightScale, rightValue),
         ) =>
       leftPrecision == rightPrecision && leftScale == rightScale && leftValue == rightValue
+    case (
+          ColumnLiteral.WideDecimal(leftPrecision, leftScale, leftValue),
+          ColumnLiteral.WideDecimal(rightPrecision, rightScale, rightValue),
+        ) =>
+      leftPrecision == rightPrecision && leftScale == rightScale &&
+      leftValue.compareTo(rightValue) == 0
     case (ColumnLiteral.Date(a), ColumnLiteral.Date(b)) => a == b
     case (ColumnLiteral.Timestamp(a), ColumnLiteral.Timestamp(b)) => a == b
     case (ColumnLiteral.Time(a), ColumnLiteral.Time(b)) => a == b

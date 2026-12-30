@@ -188,6 +188,27 @@ private[scarlet] object WideInput:
       fullyPresent = allSet(bits),
     )
 
+  /**
+   * A decimal result column of 128-bit values. Takes the arrays without a copy. A present value
+   * past `precision` refuses. A column whose present values all have at most 18 digits is stored
+   * as one array.
+   */
+  private[scarlet] def ownedWideDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      highs: Array[Long],
+      lows: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, lows.length, present.length)
+    requireLength(name, highs.length, present.length)
+    DecimalRules.check(precision, scale)
+    if WideInputChecks.narrowDecimals(highs, lows, present, precision) then
+      trustedNullableDecimals(name, precision, scale, lows, present)
+    else
+      new WideDecimalInput(name, precision, scale, highs, lows, present, allSet(present))
+
   def floats(name: String, values: Array[Float]): WideInput =
     nullableFloats(name, values, allPresent(values.length))
 
@@ -813,6 +834,25 @@ private[scarlet] object WideInput:
       new WideInt64(
         ColumnField(name, ColumnKind.Decimal(precision, scale)),
         values,
+        present,
+        fullyPresent,
+      )
+
+  private final class WideDecimalInput(
+      val name: String,
+      precision: Int,
+      scale: Int,
+      highs: Array[Long],
+      lows: Array[Long],
+      present: Array[Boolean],
+      val fullyPresent: Boolean,
+  ) extends WideInput:
+    def length: Int = lows.length
+    private[scarlet] def toColumn: WideColumn =
+      new WideInt128(
+        ColumnField(name, ColumnKind.Decimal(precision, scale)),
+        highs,
+        lows,
         present,
         fullyPresent,
       )

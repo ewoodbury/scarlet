@@ -547,6 +547,10 @@ private[scarlet] object WideOrder:
       case LogicalType.Float64 =>
         val (values, present) = doublesOf(batches, ordinal, total)
         SortKey.Real(values, present, descending)
+      case LogicalType.Decimal(_, _)
+          if Decimal128.anyWide(batches.map(columnAt(_, ordinal))) =>
+        val (highs, lows, present) = Decimal128.sortWords(batches.map(columnAt(_, ordinal)), total)
+        SortKey.Uuid(highs, lows, present, descending)
       case LogicalType.Decimal(_, _) =>
         val (values, scale, present) = decimalsOf(batches, ordinal, total)
         SortKey.Decimal(values, scale, present, descending)
@@ -1066,6 +1070,17 @@ private[scarlet] object WideOrder:
               case _ => disagree()
         }
         TimeColumn.of(values, validity, count)
+      case first: DecimalColumn if Decimal128.anyWide(batches.map(columnAt(_, ordinal))) =>
+        val (highs, lows) = (new Array[Long](count), new Array[Long](count))
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: DecimalColumn =>
+                highs(slot) = source.highAt(local)
+                lows(slot) = source.lows(local)
+              case _ => disagree()
+        }
+        Decimal128.column(first.precision, first.scale, highs, lows, validity, count)
       case first: DecimalColumn =>
         val values = new Array[Long](count)
         val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>

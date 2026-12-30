@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Hash-partitions batches on an `Int32`, `Int64`, decimal, dictionary string, binary, or uuid key.
@@ -312,10 +311,8 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean,
   ): (Array[Int], Array[Int]) =
     val keys = ColumnHash.decimalAt(batch, keyOrdinal)
-    val keyValues = keys.values
-    val keyScale = keys.scale
     destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
-      Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), parts),
+      Math.floorMod(Decimal128.hash(keys, row), parts),
     )
 
   private def destUtf8(
@@ -571,10 +568,8 @@ private[scarlet] object HashExchange:
     val keys = ColumnHash.decimalAt(batch, keyOrdinal)
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val keyValues = keys.values
-      val keyScale = keys.scale
       assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), numPartitions)
+        Math.floorMod(Decimal128.hash(keys, row), numPartitions)
       }
 
   /**
@@ -918,9 +913,14 @@ private[scarlet] object HashExchange:
       dest: Array[Int],
       counts: Array[Int],
   ): Vector[Column] =
-    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
-      DecimalColumn.trusted(c.precision, c.scale, _, _, _),
-    )
+    if c.isWide then
+      scatterIndexed(dest, counts)((indices, count) =>
+        DecimalColumn.gather(c, indices, count, count),
+      )
+    else
+      scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
+        DecimalColumn.trusted(c.precision, c.scale, _, _, _),
+      )
 
   /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */
   private inline def scatterValues[A: ClassTag](

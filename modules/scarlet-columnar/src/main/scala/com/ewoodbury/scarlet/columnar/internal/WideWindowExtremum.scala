@@ -20,6 +20,7 @@ private[scarlet] object WideWindowExtremum:
         DoubleWriter(reals.values, reals.validity, length, minimum, Float64Column.of)
       case floats: Float32Column =>
         FloatWriter(floats.values, floats.validity, length, minimum, Float32Column.of)
+      case decimals: DecimalColumn if decimals.isWide => DecimalExtremum(decimals, length, minimum)
       case decimals: DecimalColumn =>
         LongWriter(
           decimals.values,
@@ -123,6 +124,27 @@ private[scarlet] object WideWindowExtremum:
     protected var best: Byte = 0.toByte
     def add(row: Int): Unit =
       if validity.isValid(row) then consider(values(row))
+
+  /** Over a column with values of more than 18 digits. Keeps the row of the best value. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+  private final class DecimalExtremum(source: DecimalColumn, length: Int, minimum: Boolean)
+      extends WideWindowWriters.Writer:
+    private val best = Array.fill(length)(-1)
+    private var at = -1
+    def reset(): Unit = at = -1
+    def add(row: Int): Unit =
+      if source.isValid(row) then
+        if at < 0 then at = row
+        else
+          val order = Decimal128Expr.orderAt(source, row, source, at)
+          if (if minimum then order < 0 else order > 0) then at = row
+    def write(row: Int): Unit = best(row) = at
+    def column: Option[Column] =
+      Some(
+        Decimal128.build(source.precision, source.scale, length) { row =>
+          if best(row) < 0 then null else source.bigAt(best(row))
+        },
+      )
 
   private final class Utf8ExtremumWriter(source: DictUtf8Column, minimum: Boolean)
       extends PrimitiveWriter[Int](

@@ -65,6 +65,7 @@ trait DuckTables extends BeforeAndAfterAll with Matchers:
     case Cell.Float64(v) => s"$v"
     case Cell.Utf8(v) => v
     case Cell.Decimal(_, scale, v) => java.math.BigDecimal.valueOf(v, scale).toPlainString
+    case Cell.WideDecimal(_, scale, v) => new java.math.BigDecimal(v, scale).toPlainString
     case other => fail(s"unexpected $other")
 
   protected def check(sql: String): Unit =

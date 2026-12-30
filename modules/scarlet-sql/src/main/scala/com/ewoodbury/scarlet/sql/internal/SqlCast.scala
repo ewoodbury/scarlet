@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  *
  * Numeric conversions that the kernel already runs and that agree with DuckDB: int and long among
  * themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
- * decimal to double. A string casts to int, long, real, double, or `decimal(p, s)`: spaces, a
+ * decimal to double; a decimal of more than 18 digits, as a sum is, to a shorter one. A string casts to int, long, real, double, or `decimal(p, s)`: spaces, a
  * sign, a fraction, and an exponent follow DuckDB, and a fraction rounds half away from zero.
  * Invalid text and a value that does not fit fail. Float and double cast to `decimal(p, s)` the
  * same way. Float or decimal to an integer is refused, because the kernel drops the fraction
@@ -394,7 +394,7 @@ private[sql] object SqlCast:
     try
       val precision = precisionText.toInt
       val scale = scaleText.toInt
-      DecimalRules.check(precision, scale)
+      DecimalRules.checkInput(precision, scale)
       Some(ColumnKind.Decimal(precision, scale))
     catch case _: IllegalArgumentException | _: NumberFormatException => None
 
@@ -406,6 +406,8 @@ private[sql] object SqlCast:
       true
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => true
+    case (ColumnKind.Decimal(from, _), ColumnKind.Decimal(_, _)) =>
+      from > DecimalRules.MaxPrecision
     case (ColumnKind.Decimal(_, _), ColumnKind.Utf8) => true
     case (
           ColumnKind.Utf8,

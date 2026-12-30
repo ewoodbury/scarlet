@@ -429,7 +429,7 @@ private[scarlet] object WideWindow:
         case floats: Float32Column =>
           Some(java.math.BigDecimal.valueOf(floats.values(row).toDouble))
         case decimals: DecimalColumn =>
-          Some(java.math.BigDecimal.valueOf(decimals.values(row), decimals.scale))
+          Some(new java.math.BigDecimal(decimals.bigAt(row), decimals.scale))
         case _ =>
           throw new IllegalArgumentException(
             "RANGE of a literal offset needs a numeric ORDER BY key",
@@ -744,6 +744,8 @@ private[scarlet] object WideWindow:
           row += 1
         // Null slots are absent, as in BatchCodec.
         DictUtf8Column.fromIterable(values)
+      case decimals: DecimalColumn if Decimal128Expr.long(decimals) =>
+        Decimal128.shift(decimals, picked, default)
       case decimals: DecimalColumn =>
         val fallback = decimalDefault(default, decimals.precision, decimals.scale)
         val values = new Array[Long](length)
@@ -951,6 +953,8 @@ private[scarlet] object WideWindow:
             texts.texts(texts.codes(left)),
             texts.texts(texts.codes(right)),
           )
+        case decimals: DecimalColumn if decimals.isWide =>
+          Decimal128Expr.orderAt(decimals, left, decimals, right)
         case decimals: DecimalColumn =>
           DecimalRules.compare(
             decimals.values(left),

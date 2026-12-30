@@ -27,7 +27,8 @@ import com.ewoodbury.scarlet.core.internal.{
  * order reaches. Values and nulls follow [[WideExpr]]: a null input gives a null, `WHERE` keeps
  * only true, and a null slot of an output column stores 0. Survivors are copied out once, at the
  * end of the run. Decimal add, subtract, and multiply are exact, by [[NarrowDecimal]]. A text,
- * decimal divide, float, cast, case, or list step runs alone through [[WideExpr]] or
+ * decimal divide, float, cast, case, or list step, or one on a decimal kind of more than 18
+ * digits, runs alone through [[WideExpr]] or
  * [[WideBatch]], and the next run starts after it.
  */
 @SuppressWarnings(
@@ -320,7 +321,8 @@ private[scarlet] object NarrowPipeline:
     case ColumnKind.Float64 => D
     case ColumnKind.Bool => B
     case ColumnKind.Float32 => F
-    case ColumnKind.Decimal(_, _) => M
+    case ColumnKind.Decimal(precision, _) =>
+      if precision > DecimalRules.MaxPrecision then W else M
     case ColumnKind.Utf8 => U
     case ColumnKind.Date => A
     case ColumnKind.Timestamp => S
@@ -374,7 +376,8 @@ private[scarlet] object NarrowPipeline:
     case ColumnLiteral.Int64(value) => Some((L, value))
     case ColumnLiteral.Float64(value) => Some((D, java.lang.Double.doubleToRawLongBits(value)))
     case ColumnLiteral.Bool(value) => Some((B, if value then 1L else 0L))
-    case ColumnLiteral.Decimal(_, _, value) => Some((M, value))
+    case ColumnLiteral.Decimal(precision, _, value) if precision <= DecimalRules.MaxPrecision =>
+      Some((M, value))
     case _ => None
 
   /** A value register: a batch column, a chunk scratch column, a constant, or a widened copy. */
@@ -1113,7 +1116,7 @@ private[scarlet] object NarrowPipeline:
       case c: Float64Column => s.doubles(r) = c.values
       case c: BoolColumn => s.bytes(r) = c.values
       case c: Float32Column => s.floats(r) = c.values
-      case c: DecimalColumn => s.longs(r) = c.values
+      case c: DecimalColumn => if !c.isWide then s.longs(r) = c.values
       case c: DictUtf8Column => s.ints(r) = c.codes
       case c: DateColumn => s.ints(r) = c.values
       case c: TimestampColumn => s.longs(r) = c.values

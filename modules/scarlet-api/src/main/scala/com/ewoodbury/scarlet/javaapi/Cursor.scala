@@ -127,10 +127,18 @@ final class ColumnView private[javaapi] (batch: ColumnarBatch, ordinal: Int):
     requireKind("Time")
     batch.times(ordinal)
 
-  /** Unscaled decimal values. Throws when the column is not a decimal. */
+  /**
+   * Unscaled decimal values. Throws when the column is not a decimal, or when a result such as a
+   * sum has a value of more than 18 digits: [[decimals]] reads that column.
+   */
   def decimalUnscaled(): Array[Long] =
     requireKind("Decimal")
     batch.longs(ordinal)
+
+  /** Decimal values of any precision, with null for an absent value. Throws on another kind. */
+  def decimals(): Array[java.math.BigDecimal] =
+    requireKind("Decimal")
+    batch.decimals(ordinal)
 
   /**
    * A copy of each binary value. Throws when the column is not binary. The caller may modify the

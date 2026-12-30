@@ -230,25 +230,12 @@ private[execution] object WideGroupRows:
                 throw new IllegalArgumentException(s"measure $other does not aggregate"))
           })
         case ColumnKind.Decimal(_, scale) =>
-          val total = cells.foldLeft(0L) { (acc, cell) =>
-            val value = cell match
-              case Cell.Decimal(_, _, stored) => stored
-              case other =>
-                throw new IllegalArgumentException(s"measure $other does not aggregate")
-            val sum =
-              try Math.addExact(acc, value)
-              catch
-                case _: ArithmeticException =>
-                  throw new IllegalArgumentException(
-                    s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-                  )
-            if !DecimalRules.fits(sum, DecimalRules.MaxPrecision) then
-              throw new IllegalArgumentException(
-                s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-              )
-            sum
+          val total = cells.foldLeft(java.math.BigInteger.ZERO) { (acc, cell) =>
+            Decimal38.decimalOf(cell) match
+              case Some(stored) => acc.add(stored.unscaledValue)
+              case None => throw new IllegalArgumentException(s"measure $cell does not aggregate")
           }
-          Cell.Decimal(DecimalRules.MaxPrecision, scale, total)
+          Decimal38.cell(Decimal38.MaxPrecision, scale, total)
         case other => throw new IllegalArgumentException(s"sum of $other is not supported")
 
   private def listExtreme(cells: Vector[Cell], kind: ColumnKind, least: Boolean): Cell =

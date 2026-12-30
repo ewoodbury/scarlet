@@ -175,37 +175,39 @@ private[sql] object SqlUnion:
 
   private def commonKind(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =
     if left == right then Some(left)
-    else
-      (left, right) match
-        case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
-          Some(ColumnKind.Int64)
-        case (int, decimal) if intDigits(int).isDefined =>
-          decimal match
-            case ColumnKind.Decimal(precision, scale) =>
-              Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-            case _ => None
-        case (decimal, int) if intDigits(int).isDefined =>
-          decimal match
-            case ColumnKind.Decimal(precision, scale) =>
-              Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-            case _ => None
-        case (
-              ColumnKind.Decimal(leftPrecision, leftScale),
-              ColumnKind.Decimal(rightPrecision, rightScale),
-            ) =>
-          val scale = math.max(leftScale, rightScale)
-          // One spare digit: rescaling by `10^gap` raises precision by `gap + 1`, so the
-          // common precision must leave room for it.
-          Some(
-            ColumnKind.Decimal(
-              math.min(
-                DecimalRules.MaxPrecision,
-                math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1,
-              ),
-              scale,
+    else SqlDecimal.common(Seq(left, right)).orElse(commonShort(left, right))
+
+  private def commonShort(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =
+    (left, right) match
+      case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
+        Some(ColumnKind.Int64)
+      case (int, decimal) if intDigits(int).isDefined =>
+        decimal match
+          case ColumnKind.Decimal(precision, scale) =>
+            Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+          case _ => None
+      case (decimal, int) if intDigits(int).isDefined =>
+        decimal match
+          case ColumnKind.Decimal(precision, scale) =>
+            Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+          case _ => None
+      case (
+            ColumnKind.Decimal(leftPrecision, leftScale),
+            ColumnKind.Decimal(rightPrecision, rightScale),
+          ) =>
+        val scale = math.max(leftScale, rightScale)
+        // One spare digit: rescaling by `10^gap` raises precision by `gap + 1`, so the
+        // common precision must leave room for it.
+        Some(
+          ColumnKind.Decimal(
+            math.min(
+              DecimalRules.MaxPrecision,
+              math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1,
             ),
-          )
-        case _ => None
+            scale,
+          ),
+        )
+      case _ => None
 
   /** Integer digits an int kind occupies, when it is an int kind. */
   private def intDigits(kind: ColumnKind): Option[Int] = kind match
@@ -251,6 +253,9 @@ private[sql] object SqlUnion:
         frame.bind(ColumnExpr.Cast(ordinal, target))
       case ColumnKind.Decimal(precision, scale) =>
         target match
+          case ColumnKind.Decimal(targetPrecision, _)
+              if targetPrecision > DecimalRules.MaxPrecision =>
+            frame.bind(ColumnExpr.Cast(ordinal, target))
           case ColumnKind.Decimal(targetPrecision, targetScale) =>
             widenDecimal(frame, ordinal, scale, targetPrecision, targetScale)
           case _ => throw ScarletFailure.user("union column kinds disagree")

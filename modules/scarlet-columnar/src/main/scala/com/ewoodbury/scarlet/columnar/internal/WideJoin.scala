@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, Texts}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Texts}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -798,6 +798,7 @@ private[scarlet] object WideJoin:
         batches.exists(batch =>
           batch.columns.exists {
             case _: BinaryColumn | _: UuidColumn => true
+            case decimal: DecimalColumn => decimal.isWide
             case _ => false
           },
         )
@@ -824,7 +825,7 @@ private[scarlet] object WideJoin:
       case ColumnKind.Decimal(_, _) =>
         val key = ColumnHash.decimalAt(batch, keyOrdinal)
         fillBuckets(rows, key.validity.words, width, mask, of, counts, false, carryNulls)(row =>
-          DecimalRules.hash(key.values(row), key.scale),
+          Decimal128.hash(key, row),
         )
       case ColumnKind.Binary =>
         val key = WideJoinMatches.binaryAt(batch, keyOrdinal)

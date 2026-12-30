@@ -532,19 +532,10 @@ private[execution] object WideGroupSpill:
     case (other, Cell.Null) => other
     case (Cell.Int64(a), Cell.Int64(b)) => Cell.Int64(Math.addExact(a, b))
     case (Cell.Float64(a), Cell.Float64(b)) => Cell.Float64(a + b)
-    case (Cell.Decimal(p, s, a), Cell.Decimal(_, _, b)) =>
-      val total =
-        try Math.addExact(a, b)
-        catch case _: ArithmeticException => refuseDecimal()
-      if !DecimalRules.fits(total, DecimalRules.MaxPrecision) then refuseDecimal()
-      Cell.Decimal(p, s, total)
+    case (_: (Cell.Decimal | Cell.WideDecimal), _: (Cell.Decimal | Cell.WideDecimal)) =>
+      Decimal38.addCells(left, right)
     case other =>
       throw new IllegalStateException(s"cannot add $other")
-
-  private def refuseDecimal(): Nothing =
-    throw new IllegalArgumentException(
-      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-    )
 
   private def least(left: Cell, right: Cell): Cell = (left, right) match
     case (Cell.Null, other) => other
@@ -557,8 +548,8 @@ private[execution] object WideGroupSpill:
       Cell.Float32(if java.lang.Float.compare(a, b) <= 0 then a else b)
     case (Cell.Utf8(a), Cell.Utf8(b)) =>
       if TextRule.compare(a, b) <= 0 then left else right
-    case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
-      if DecimalRules.compare(a, s1, b, s2) <= 0 then left else right
+    case (_: (Cell.Decimal | Cell.WideDecimal), _: (Cell.Decimal | Cell.WideDecimal)) =>
+      if Decimal38.compareCells(left, right) <= 0 then left else right
     case other =>
       throw new IllegalStateException(s"cannot take min of $other")
 
@@ -573,8 +564,8 @@ private[execution] object WideGroupSpill:
       Cell.Float32(if java.lang.Float.compare(a, b) >= 0 then a else b)
     case (Cell.Utf8(a), Cell.Utf8(b)) =>
       if TextRule.compare(a, b) >= 0 then left else right
-    case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
-      if DecimalRules.compare(a, s1, b, s2) >= 0 then left else right
+    case (_: (Cell.Decimal | Cell.WideDecimal), _: (Cell.Decimal | Cell.WideDecimal)) =>
+      if Decimal38.compareCells(left, right) >= 0 then left else right
     case other =>
       throw new IllegalStateException(s"cannot take max of $other")
 

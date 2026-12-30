@@ -31,6 +31,8 @@ private[io] object CellText:
       case Cell.Utf8(value) => style.text(value)
       case Cell.Decimal(_, scale, value) =>
         style.plain(NumberCodecs.decimalString(scale, value))
+      case Cell.WideDecimal(_, scale, value) =>
+        style.plain(new java.math.BigDecimal(value, scale).toPlainString)
       case Cell.Date(days) =>
         style.temporal(temporalText("Date", row, column, formatName)(TemporalCodec.dayText(days)))
       case Cell.Timestamp(micros) =>

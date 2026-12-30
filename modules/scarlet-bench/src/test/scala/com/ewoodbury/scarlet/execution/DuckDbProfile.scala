@@ -711,6 +711,8 @@ object DuckDbProfile:
     case Cell.Bool(value) => value.toString
     case Cell.Utf8(value) => value
     case Cell.Decimal(_, scale, value) => BigDecimal(value, scale).bigDecimal.toPlainString
+    case Cell.WideDecimal(_, scale, value) =>
+      new java.math.BigDecimal(value, scale).toPlainString
     case Cell.Date(days) => LocalDate.ofEpochDay(days.toLong).toString
     case Cell.Timestamp(micros) => micros.toString
     case Cell.Time(micros) => micros.toString

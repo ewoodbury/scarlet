@@ -35,6 +35,9 @@ private[columnar] object NarrowKernels:
   private[columnar] val N = 11
   private[columnar] val Q = 12
 
+  /** A decimal kind of more than 18 digits. Only its nulls are read here, never its values. */
+  private[columnar] val W = 13
+
   /** One chunk's working set. Arrays are indexed by register. */
   private[columnar] final class State(count: Int, val rows: Int):
     val ints = new Array[Array[Int]](count)
