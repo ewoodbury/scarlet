@@ -8,18 +8,18 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1044: two- and three-key `LEFT`, `RIGHT` and `FULL OUTER` joins with NULLs in
- * some key columns, residual predicates in ON, filters in WHERE on the null-extended side,
- * and GROUP BY over the result, compared against DuckDB through
- * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
- * NULL inner keys, an empty inner input and duplicate inner rows are included.
+ * Assignment 1044: two- and three-key `LEFT`, `RIGHT` and `FULL OUTER` joins with NULLs in some
+ * key columns, residual predicates in ON, filters in WHERE on the null-extended side, and GROUP BY
+ * over the result, compared against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and
+ * off, the row path, and the DuckDB oracle). NULL inner keys, an empty inner input and duplicate
+ * inner rows are included.
  *
- * Single-key LEFT joins agree on every path, including a residual inequality in ON, a
- * `WHERE` filter on the null-extended side and GROUP BY. Everything else is refused by name
- * and pinned with `refused`: multi-key ON conditions, residual equality / `is null`
- * predicates in ON, RIGHT and FULL OUTER joins, and projecting the join key itself. Their
- * DuckDB answers are recorded in the assignment's Results; the admitting file `SqlFrom` is
- * reserved until `fix/lead-launch-answers` is merged.
+ * Single-key LEFT joins agree on every path, including a residual inequality in ON, a `WHERE`
+ * filter on the null-extended side, GROUP BY and projecting the join key itself. Everything else
+ * is refused by name and pinned with `refused`: multi-key ON conditions, residual equality /
+ * `is null` predicates in ON, and RIGHT and FULL OUTER joins. Their DuckDB answers are recorded in
+ * the assignment's Results; the admitting file `SqlFrom` is reserved until
+ * `fix/lead-launch-answers` is merged.
  */
 final class TestMultiKeyOuterJoins1044 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -245,12 +245,19 @@ final class TestMultiKeyOuterJoins1044 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "projecting the join key" should "be refused by name" in {
-    // DuckDB returns (1, 1), (1, 1), (2, 2), (3, null), (4, 4), (5, 5), (6, null),
-    // (7, 7), (8, 8).
-    refused(
+  "projecting the join key" should "match DuckDB" in {
+    agree(
       "select s.id, t.k from s left join t on t.k = s.id order by s.id, t.k",
-      "column k is not in the table",
-      tables,
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), Cell.Int32(4)),
+        Vector(Cell.Int32(5), Cell.Int32(5)),
+        Vector(Cell.Int32(6), Cell.Null),
+        Vector(Cell.Int32(7), Cell.Int32(7)),
+        Vector(Cell.Int32(8), Cell.Int32(8)),
+      ),
     )
   }

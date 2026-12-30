@@ -9,18 +9,17 @@ import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1031: `COALESCE`, `NULLIF`, `IFNULL` and searched `CASE` inside `SUM`, `MIN`,
- * `MAX`, `AVG` and `COUNT`, with HAVING and ORDER BY, over grouped and joined inputs with
- * NULL-heavy columns, compared against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize
- * on and off, the row path, and the DuckDB oracle). Duplicate group keys, an empty input and a
- * NULL beside zero values are included.
+ * Assignment 1031: `COALESCE`, `NULLIF`, `IFNULL` and searched `CASE` inside `SUM`, `MIN`, `MAX`,
+ * `AVG` and `COUNT`, with HAVING and ORDER BY, over grouped and joined inputs with NULL-heavy
+ * columns, compared against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and off, the
+ * row path, and the DuckDB oracle). Duplicate group keys, an empty input and a NULL beside zero
+ * values are included.
  *
- * Three shapes are refused by name instead of answered, and are pinned with `refused` rather
- * than dropped: a function inside an aggregate in HAVING (the binder admits only plain
- * aggregate arguments there), `ORDER BY` on an `avg` aggregate, and HAVING on a select alias.
- * Their DuckDB answers are recorded in the assignment's Results for the lead; the files that
- * would admit them (`SqlGroup`, `SqlOrder`, `SqlFinish`) are reserved until
- * `fix/lead-launch-answers` is merged.
+ * Two shapes are refused by name instead of answered, and are pinned with `refused` rather than
+ * dropped: a function inside an aggregate in HAVING (the binder admits only plain aggregate
+ * arguments there) and HAVING on a select alias. Their DuckDB answers are recorded in the
+ * assignment's Results for the lead; the files that would admit them (`SqlGroup`, `SqlFinish`) are
+ * reserved until `fix/lead-launch-answers` is merged.
  */
 final class TestNullFunctionsInAggregates1031 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -68,8 +67,10 @@ final class TestNullFunctionsInAggregates1031 extends AnyFlatSpec with SqlBatch 
   private def agree(sql: String, expected: List[Vector[Cell]]): Unit =
     val _ = agreePaths(sql, expected, tables)
 
-  /** Ungrouped `sum`/`count` return [[QueryResult.Value]] (a `Long`), not rows, so compare
-    * the columnar and row paths against the DuckDB oracle directly. */
+  /**
+   * Ungrouped `sum`/`count` return [[QueryResult.Value]] (a `Long`), not rows, so compare the
+   * columnar and row paths against the DuckDB oracle directly.
+   */
   private def longScalar(sql: String, expected: Long): Unit =
     def run(columnar: Boolean): Option[Long] =
       EngineConfig.set(EngineConfig.get.copy(optimize = true, columnarExecution = columnar))
@@ -218,13 +219,13 @@ final class TestNullFunctionsInAggregates1031 extends AnyFlatSpec with SqlBatch 
     )
   }
 
-  "order by an avg aggregate" should "be refused by name" in {
-    // DuckDB returns (us, 22.5), (eu, 13.75). ORDER BY on an avg aggregate is refused;
-    // SqlOrder/SqlFinish are reserved.
-    refused(
+  "order by an avg aggregate" should "match DuckDB" in {
+    agree(
       "select region, avg(coalesce(amt, 0)) as a from s group by region order by avg(coalesce(amt, 0)) desc",
-      "ORDER BY is not supported",
-      tables,
+      List(
+        Vector(Cell.Utf8("us"), Cell.Float64(22.5)),
+        Vector(Cell.Utf8("eu"), Cell.Float64(13.75)),
+      ),
     )
   }
 

@@ -156,12 +156,8 @@ final class TestParquetDuckdbWideProjection1072
     agree("select c0, c77, c150, c198 from t order by c0")
   }
 
-  "aliased duplicate columns" should "be refused by name" in {
-    // DuckDB returns each row's c0 twice.
-    refused(
-      "select c0 as first, c0 as second from t order by c0",
-      "project ordinals must be unique",
-    )
+  "aliased duplicate columns" should "project each row's c0 twice" in {
+    agree("select c0 as first, c0 as second from t order by c0")
   }
 
   "a filter on an unselected column" should "restrict the narrow projection" in {
