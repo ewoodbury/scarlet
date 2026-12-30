@@ -1,0 +1,172 @@
+package com.ewoodbury.scarlet.execution
+
+import java.lang.invoke.MethodHandles
+import java.sql.Connection
+import java.util.function.DoubleBinaryOperator
+
+import org.duckdb.DuckDBFunctions
+
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.javaapi.Columns
+import com.ewoodbury.scarlet.javaapi.Table
+import com.ewoodbury.scarlet.javaapi.parquet.Parquet
+import com.ewoodbury.scarlet.javaapi.sql.{Engine, SqlFunction, SqlFunctions}
+
+/** Timing of one Java function column against the same expression in SQL (assignment 1206). */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+object UserFunctionBench:
+
+  private val functions: Class[?] =
+    Class.forName("com.ewoodbury.scarlet.execution.UserFunctionBench")
+
+  def cheap(price: Double, discount: Double): Double =
+    price * (1.0 - discount)
+
+  def other1(x: Double): Double = x + 1.0
+  def other2(x: Double): Double = x - 1.0
+  def other3(x: Double): Double = x * 1.01
+  def other4(x: Double): Double = x * 0.99
+  def other5(x: Double): Double = x + 2.0
+  def other6(x: Double): Double = x - 2.0
+  def other7(x: Double): Double = x * 1.02
+  def other8(x: Double): Double = x * 0.98
+  def other9(x: Double): Double = x + 3.0
+  def other10(x: Double): Double = x - 3.0
+  def textScore(s: String): Double = s.length() * 0.5
+
+  private val lineitemColumns: Columns =
+    Columns.builder()
+      .int64("l_orderkey")
+      .int64("l_partkey")
+      .int64("l_suppkey")
+      .int32("l_linenumber")
+      .decimal("l_quantity", 15, 2)
+      .decimal("l_extendedprice", 15, 2)
+      .decimal("l_discount", 15, 2)
+      .decimal("l_tax", 15, 2)
+      .utf8("l_returnflag")
+      .utf8("l_linestatus")
+      .date("l_shipdate")
+      .date("l_commitdate")
+      .date("l_receiptdate")
+      .utf8("l_shipinstruct")
+      .utf8("l_shipmode")
+      .utf8("l_comment")
+      .build()
+
+  def wanted(settings: DuckDbProfile.Settings): Boolean =
+    settings.query.split(',').iterator.map(_.trim).exists(_ == "UF1")
+
+  def run(settings: DuckDbProfile.Settings, connection: Connection): Unit =
+    val path = settings.dir.resolve("tpch-sf-" + settings.scale.toString).resolve("lineitem.parquet")
+    val loadStarted = System.nanoTime()
+    val loaded = Parquet.read(path, lineitemColumns)
+    val loadMs = (System.nanoTime() - loadStarted).toDouble / 1e6
+    println(s"UFBENCH load_ms=${f(loadMs)} rows=${loaded.columnCount()}")
+    val tables = new java.util.HashMap[String, Table]()
+    tables.put("lineitem", loaded)
+    val builder: SqlFunctions.Builder = SqlFunctions.builder()
+    builder.add("cheap", function("cheap"))
+    for index <- 1 to 10 do builder.add(s"other$index", function(s"other$index"))
+    builder.add("textScore", function("textScore"))
+    val functions = builder.build()
+    val conf = EngineConfig.get.copy(
+      threadPoolSize = settings.threads,
+      defaultPartitions = settings.threads,
+      columnarBatchSize = 8192,
+      columnarExecution = true,
+      spillEnabled = false,
+    )
+    val engine = Engine.createWithConfig(conf, functions)
+    try
+      def measure(label: String, sql: String): Unit =
+        val timing = time(settings.warmup, settings.rounds) {
+          count(engine.sql(sql, tables))
+        }
+        println(s"UFBENCH $label ms=${f(timing)} rounds=${settings.rounds}")
+      val price = "cast(l_extendedprice as double)"
+      val discount = "cast(l_discount as double)"
+      measure("builtin_cheap", s"select $price * (1.0 - $discount) from lineitem")
+      measure(
+        "function_cheap",
+        s"select cheap($price, $discount) from lineitem",
+      )
+      val others = (1 to 10).map(index => s"other$index($price) as o$index").mkString(", ")
+      val othersBuiltin = (1 to 10)
+        .map(index => s"$price + $index.0 as o$index")
+        .mkString(", ")
+      measure("builtin_ten_then_cheap", s"select $othersBuiltin, $price * (1.0 - $discount) from lineitem")
+      measure(
+        "function_ten_then_cheap",
+        s"select $others, cheap($price, $discount) from lineitem",
+      )
+      measure("builtin_text", "select cast(length(l_shipmode) as double) * 0.5 from lineitem")
+      measure("function_text", "select textScore(l_shipmode) from lineitem")
+    finally engine.close()
+    measureDuckDb(settings, connection, path)
+    println(s"UFBENCH done")
+
+  private def function(name: String): SqlFunction =
+    SqlFunction.of(MethodHandles.lookup(), functions, name)
+
+  private def count(result: com.ewoodbury.scarlet.javaapi.sql.QueryResult): Long =
+    val cursor = result.openCursor()
+    try
+      var total = 0L
+      while cursor.hasNext() do total += cursor.next().rowCount().toLong
+      total
+    finally cursor.close()
+
+  private def time(warmup: Int, rounds: Int)(action: => Long): Double =
+    (0 until warmup).foreach(_ => action)
+    val samples = Vector.fill(rounds) {
+      val started = System.nanoTime()
+      val _ = action
+      (System.nanoTime() - started).toDouble / 1e6
+    }.sorted
+    samples.lift(samples.length / 2).getOrElse(0.0)
+
+  private def f(value: Double): String = java.lang.String.format("%.3f", Double.box(value))
+
+  private def measureDuckDb(
+      settings: DuckDbProfile.Settings,
+      connection: Connection,
+      path: java.nio.file.Path,
+  ): Unit =
+    try
+      val quoted = path.toAbsolutePath.toString.replace("'", "''")
+      val statement = connection.createStatement()
+      try
+        val _ = statement.execute(s"CREATE OR REPLACE VIEW lineitem_uf AS SELECT * FROM read_parquet('$quoted')")
+      finally statement.close()
+      val _ = DuckDBFunctions
+        .scalarFunction()
+        .withName("cheap_java")
+        .withParameters(classOf[java.lang.Double], classOf[java.lang.Double])
+        .withReturnType(classOf[java.lang.Double])
+        .withDoubleFunction(new DoubleBinaryOperator:
+          override def applyAsDouble(price: Double, discount: Double): Double =
+            cheap(price, discount),
+        )
+        .register(connection)
+      val price = "cast(l_extendedprice as double)"
+      val discount = "cast(l_discount as double)"
+      val query = s"select cheap_java($price, $discount) from lineitem_uf"
+      val timing = time(settings.warmup, settings.rounds) {
+        val stmt = connection.createStatement()
+        try
+          val rs = stmt.executeQuery(query)
+          try
+            var total = 0L
+            while rs.next() do total += 1L
+            total
+          finally rs.close()
+        finally stmt.close()
+      }
+      println(s"UFBENCH duckdb_java_function ms=${f(timing)}")
+    catch
+      case failed: Throwable =>
+        println(
+          s"UFBENCH duckdb_java_function unsupported ${failed.getClass.getSimpleName}: " +
+            Option(failed.getMessage).getOrElse(""),
+        )
