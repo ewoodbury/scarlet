@@ -119,6 +119,40 @@ final class TestIntegerOverflow_724 extends AnyFlatSpec with SqlBatch with SqlQu
     bothRefuse("SELECT CAST(9223372036854775807 AS INT) AS r", Map.empty)
   }
 
+  private val countLast = 199999
+
+  private def largeInput(name: String, values: Int => (Int, Long)): Map[String, Dataset[Row]] =
+    val count = 200000
+    Map(
+      name -> DatasetPlans.ofColumns(
+        Vector(
+          input("id", ColumnKind.Int32, Vector.tabulate(count)(row => Cell.Int32(row))),
+          input("i", ColumnKind.Int32, Vector.tabulate(count)(row => Cell.Int32(values(row)._1))),
+          input("j", ColumnKind.Int64, Vector.tabulate(count)(row => Cell.Int64(values(row)._2))),
+        ),
+        2,
+      ),
+    )
+
+  "arithmetic over a table larger than 131,072 rows" should "agree with DuckDB" in {
+    val big = largeInput("big", row => (row % 1000, (row % 1000).toLong))
+    duckPaths("SELECT id, i + 1, j * 2 FROM big ORDER BY id", big)
+    duckPaths("SELECT i, sum(j * 2) FROM big GROUP BY i ORDER BY i", big)
+  }
+
+  it should "not raise for an overflowing row filtered out" in {
+    val big = largeInput("big", row => (if row == countLast then 2147483647 else row % 1000, 5L))
+    duckPaths("SELECT id, i + 1 FROM big WHERE id < 199999 ORDER BY id", big)
+  }
+
+  it should "be refused by Scarlet and error in DuckDB" in {
+    val big = largeInput("big", row => (if row == countLast then 2147483647 else row % 1000, 5L))
+    bothRefuse("SELECT id, i + 1 FROM big ORDER BY id", big)
+    val bigLong =
+      largeInput("bigLong", row => (1, if row == countLast then 9223372036854775807L else 5L))
+    bothRefuse("SELECT id, j * 2 FROM bigLong ORDER BY id", bigLong)
+  }
+
   private def bothRefuse(sql: String, input: Map[String, Dataset[Row]]): Unit =
     val scarletThrew =
       try
