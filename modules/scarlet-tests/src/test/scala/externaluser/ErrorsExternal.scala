@@ -19,6 +19,11 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * [[java.util.concurrent.CancellationException]], and a query timeout is a
  * [[java.util.concurrent.TimeoutException]]. A plain timeout that Scarlet did not fire stays
  * retryable.
+ *
+ * `NonRetryable` and `ElemKind` are `private[scarlet]` (assignment 1244): this package cannot name
+ * either type, and the failures above are classified through the public `ScarletException`
+ * categories only. That this file compiles from `externaluser` is the check — naming a hidden type
+ * here fails compilation.
  */
 class ErrorsExternal extends AnyFunSuite with Matchers:
 
@@ -30,13 +35,26 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
       ),
     )
 
+  test("failure categories are classified through the public ScarletException types") {
+    val thrown = intercept[IllegalArgumentException] {
+      Sql.run("", Map.empty[String, Dataset[Row]])
+    }
+    thrown shouldBe a[ScarletException]
+    thrown shouldBe a[ScarletUserException]
+    thrown.getClass.getInterfaces.map(_.getName) should contain(
+      "com.ewoodbury.scarlet.core.ScarletUserException",
+    )
+    // No NonRetryable or ElemKind name appears in this file: from `externaluser` neither type
+    // can be named, and the public categories above are the only classification available.
+  }
+
   test("an empty statement is a user error and an IllegalArgumentException") {
     val thrown = intercept[IllegalArgumentException] {
       Sql.run("", Map.empty[String, Dataset[Row]])
     }
     thrown shouldBe a[ScarletUserException]
     thrown shouldBe a[ScarletUserFailure]
-    thrown shouldBe a[NonRetryable]
+    thrown shouldBe a[ScarletException]
     thrown.getMessage shouldBe "requirement failed: sql must not be empty"
     an[IllegalArgumentException] should be thrownBy
       Sql.run("", Map.empty[String, Dataset[Row]])
@@ -57,7 +75,7 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
     }
     thrown shouldBe a[ScarletUnsupportedException]
     thrown shouldBe a[ScarletUnsupportedFailure]
-    thrown shouldBe a[NonRetryable]
+    thrown shouldBe a[ScarletException]
     thrown.getMessage shouldBe "DELETE is not supported"
   }
 
@@ -91,7 +109,7 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
     }
     thrown shouldBe a[ScarletResourceException]
     thrown shouldBe a[IllegalArgumentException]
-    thrown shouldBe a[NonRetryable]
+    thrown shouldBe a[ScarletException]
     thrown.limitBytes shouldBe 1L
   }
 

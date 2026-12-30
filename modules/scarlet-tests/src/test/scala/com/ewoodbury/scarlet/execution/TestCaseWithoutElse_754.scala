@@ -4,18 +4,16 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * Differential tests for `CASE` without `ELSE` against DuckDB through [[SqlQueryCheck.duckPaths]]:
  * optimize on and off, the row path, and DuckDB on the same tables. A non-matching row yields
  * NULL, typed by the common kind of the THEN arms.
  */
-final class TestCaseWithoutElse_754 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestCaseWithoutElse_754 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val g: Map[String, Dataset[Row]] =
     Map(

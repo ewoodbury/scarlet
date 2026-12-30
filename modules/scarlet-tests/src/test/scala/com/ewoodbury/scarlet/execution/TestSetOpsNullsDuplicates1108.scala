@@ -11,8 +11,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1108: `UNION`, `INTERSECT`, `EXCEPT` and their `ALL` forms over rows with `NULL`s,
  * exact duplicates and empty inputs, widening INTEGER/BIGINT/DOUBLE arms against each other.
  * Single-column nulls were pinned in 914 and int/long/decimal widening in 880; this suite takes
- * the double widening, two-column widening, and expression-arm forms. Every query runs through
- * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
+ * the double widening, two-column widening, and expression-arm forms. Int and long arms beside a
+ * double go through [[SqlQueryCheck.duckPaths]]. The rest go through [[SqlQueryCheck.agreePaths]]
+ * (optimize on and off, the row path, and the DuckDB oracle).
  */
 final class TestSetOpsNullsDuplicates1108 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -69,72 +70,63 @@ final class TestSetOpsNullsDuplicates1108 extends AnyFlatSpec with SqlBatch with
     2,
   )
 
-  private val tables: Map[String, Dataset[Row]] = Map("i" -> i, "l" -> l, "d" -> d, "p" -> p, "q" -> q)
+  private val tables: Map[String, Dataset[Row]] =
+    Map("i" -> i, "l" -> l, "d" -> d, "p" -> p, "q" -> q)
 
-  // SqlUnion.align widens int/long and decimal families, but never to Float64: every int/double
-  // or long/double arm pair below is refused "union column kinds disagree". DuckDB answers are
-  // recorded in each pin.
+  // SqlUnion.align widens an int or long beside a double to Float64. Each pin asks DuckDB.
 
-  "a union of int and double" should "stay refused: DuckDB returns 1.0, 1.5, 2.0, 3.0, 3.5, null" in {
-    refused(
+  "a union of int and double" should "match DuckDB: 1.0, 1.5, 2.0, 3.0, 3.5, null" in {
+    val _ = duckPaths(
       "select id from i union select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "a union all of int and double" should "stay refused: DuckDB returns 10 rows" in {
-    refused(
+  "a union all of int and double" should "match DuckDB: 10 rows" in {
+    val _ = duckPaths(
       "select id from i union all select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "an intersect of int and double" should "stay refused: DuckDB returns 2.0, null" in {
-    refused(
+  "an intersect of int and double" should "match DuckDB: 2.0, null" in {
+    val _ = duckPaths(
       "select id from i intersect select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "an intersect all of int and double" should "stay refused: DuckDB returns 2.0, 2.0, null" in {
-    refused(
+  "an intersect all of int and double" should "match DuckDB: 2.0, 2.0, null" in {
+    val _ = duckPaths(
       "select id from i intersect all select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "an except of int and double" should "stay refused: DuckDB returns 1.0, 3.0" in {
-    refused(
+  "an except of int and double" should "match DuckDB: 1.0, 3.0" in {
+    val _ = duckPaths(
       "select id from i except select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "an except all of int and double" should "stay refused: DuckDB returns 1.0, 3.0" in {
-    refused(
+  "an except all of int and double" should "match DuckDB: 1.0, 3.0" in {
+    val _ = duckPaths(
       "select id from i except all select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "a union of long and double" should "stay refused: DuckDB returns 1.0, 1.5, 2.0, 3.5, 4.0, null" in {
-    refused(
+  "a union of long and double" should "match DuckDB: 1.0, 1.5, 2.0, 3.5, 4.0, null" in {
+    val _ = duckPaths(
       "select id from l union select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "a union all of long and double" should "stay refused: DuckDB returns 9 rows" in {
-    refused(
+  "a union all of long and double" should "match DuckDB: 9 rows" in {
+    val _ = duckPaths(
       "select id from l union all select id from d order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
@@ -231,18 +223,16 @@ final class TestSetOpsNullsDuplicates1108 extends AnyFlatSpec with SqlBatch with
     )
   }
 
-  "a union with an empty double arm" should "stay refused: DuckDB returns 1.5, 2.0, 3.5, null" in {
-    refused(
+  "a union with an empty double arm" should "match DuckDB: 1.5, 2.0, 3.5, null" in {
+    val _ = duckPaths(
       "select id from d union select id from i where id > 100 order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
 
-  "a union all with an empty double arm" should "stay refused: DuckDB returns the 5 double rows" in {
-    refused(
+  "a union all with an empty double arm" should "match DuckDB: the 5 double rows" in {
+    val _ = duckPaths(
       "select id from d union all select id from i where id > 100 order by 1 asc nulls last",
-      "union column kinds disagree",
       tables,
     )
   }
