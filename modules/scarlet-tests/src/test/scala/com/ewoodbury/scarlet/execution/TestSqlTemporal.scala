@@ -64,7 +64,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
       WideInput.nullableStrings(
         "bad",
-        Array("2020-01-02T05:06:07", "", "", ""),
+        Array("not-a-date", "", "", ""),
         Array(true, false, false, false),
       ),
     ),
@@ -477,14 +477,19 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       "bad is not a date",
       tables,
     )
-    refused(
+    samePaths(
       "select k, cast('2020-01-02T05:06:07' as date) as d from legacy order by k",
-      "2020-01-02T05:06:07 is not a date",
       tables,
-    )
+    )._1 shouldBe
+      List(
+        // A literal CAST to DATE folds through SqlDate, which yields the legacy Int32 day.
+        Vector(Cell.Int32(1), Cell.Int32(18263)),
+        Vector(Cell.Int32(2), Cell.Int32(18263)),
+        Vector(Cell.Int32(3), Cell.Int32(18263)),
+      )
     refusedAtCollect(
       "select k, cast(bad as date) as d from castTable order by k",
-      "2020-01-02T05:06:07 is not a DATE",
+      "not-a-date is not a DATE",
       tables,
     )
   }

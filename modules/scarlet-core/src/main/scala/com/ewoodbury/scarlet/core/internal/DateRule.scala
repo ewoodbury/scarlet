@@ -26,6 +26,16 @@ private[scarlet] object DateRule:
     }
 
   /**
+   * The date part of a SQL string cast to DATE: surrounding ASCII spaces are trimmed, then either
+   * a `YYYY-MM-DD` date or a valid `YYYY-MM-DD[T ]HH:MM:SS` timestamp with an optional
+   * one-to-six-digit fraction. None for any other shape, including an invalid calendar date or
+   * clock. [[parseDay]] itself stays strict for the I/O readers.
+   */
+  def parseDateText(text: String): Option[Int] =
+    val trimmed = text.dropWhile(_ == ' ').reverse.dropWhile(_ == ' ').reverse
+    parseDay(trimmed).orElse(parseMicros(trimmed).map(floorDay))
+
+  /**
    * Seconds since 1970-01-01T00:00:00.
    *
    * A `YYYY-MM-DD` date is midnight. A timestamp is `YYYY-MM-DD HH:MM:SS` or
