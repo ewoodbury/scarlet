@@ -8,10 +8,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
- * `DATE_DIFF` at boundaries (month end, leap day, year end, before 1970), across joins,
- * reversed and equal dates, inside `CASE`, in `WHERE`/`HAVING`, combined with `LAST_DAY` and
- * `MAKE_DATE`, and with nulls, verified with [[SqlQueryCheck.agreePaths]] against DuckDB.
- * The result counts part boundaries crossed, not elapsed whole units.
+ * `DATE_DIFF` at boundaries (month end, leap day, year end, before 1970), across joins, reversed
+ * and equal dates, inside `CASE`, in `WHERE`/`HAVING`, combined with `LAST_DAY` and `MAKE_DATE`,
+ * and with nulls, verified with [[SqlQueryCheck.agreePaths]] against DuckDB. The result counts
+ * part boundaries crossed, not elapsed whole units.
  */
 import DifferentialFixtures.{day, input}
 
@@ -80,7 +80,38 @@ final class TestDateDiffBoundaries1019 extends AnyFlatSpec with SqlBatch with Sq
     1,
   )
 
-  private val tables: Map[String, Dataset[Row]] = Map("a" -> a, "b" -> b, "empty" -> empty, "t" -> t)
+  private val tables: Map[String, Dataset[Row]] =
+    Map("a" -> a, "b" -> b, "empty" -> empty, "t" -> t)
+
+  private val m: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(
+      input("tid", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2))),
+      input(
+        "d",
+        ColumnKind.Date,
+        Vector(Cell.Date(day("2024-01-02")), Cell.Date(day("2024-12-31"))),
+      ),
+      input(
+        "ts",
+        ColumnKind.Timestamp,
+        Vector(
+          Cell.Timestamp(day("2024-01-02").toLong * 86400000000L),
+          Cell.Timestamp(day("2024-01-01").toLong * 86400000000L),
+        ),
+      ),
+      input(
+        "ts2",
+        ColumnKind.Timestamp,
+        Vector(
+          Cell.Timestamp(day("2024-02-01").toLong * 86400000000L),
+          Cell.Timestamp(day("2025-01-01").toLong * 86400000000L),
+        ),
+      ),
+    ),
+    1,
+  )
+
+  private val tablesM: Map[String, Dataset[Row]] = tables + ("m" -> m)
 
   private def i64(value: Long): Cell = Cell.Int64(value)
 
@@ -259,8 +290,47 @@ final class TestDateDiffBoundaries1019 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "DATE_DIFF on TIMESTAMPs" should "stay refused by name" in {
-    refused("select tid, date_diff('day', ts, ts) as d from t", "date_diff of", tables)
+  "DATE_DIFF on TIMESTAMPs" should "cast each side to its day" in {
+    agreePaths(
+      "select tid, date_diff('day', ts, ts) as d from t order by tid",
+      List(Vector(Cell.Int32(1), i64(0L)), Vector(Cell.Int32(2), i64(0L))),
+      tables,
+    )
+    agreePaths(
+      "select tid, datediff('month', ts, ts) as d from t order by tid",
+      List(Vector(Cell.Int32(1), i64(0L)), Vector(Cell.Int32(2), i64(0L))),
+      tables,
+    )
+    agreePaths(
+      "select tid, datediff('year', ts, ts) as d from t order by tid",
+      List(Vector(Cell.Int32(1), i64(0L)), Vector(Cell.Int32(2), i64(0L))),
+      tables,
+    )
+    agreePaths(
+      "select tid, date_diff('day', d, ts) as d from m order by tid",
+      List(Vector(Cell.Int32(1), i64(0L)), Vector(Cell.Int32(2), i64(-365L))),
+      tablesM,
+    )
+    agreePaths(
+      "select tid, date_diff('day', ts, d) as d from m order by tid",
+      List(Vector(Cell.Int32(1), i64(0L)), Vector(Cell.Int32(2), i64(365L))),
+      tablesM,
+    )
+    agreePaths(
+      "select tid, date_diff('month', d, ts2) as d from m order by tid",
+      List(Vector(Cell.Int32(1), i64(1L)), Vector(Cell.Int32(2), i64(1L))),
+      tablesM,
+    )
+    agreePaths(
+      "select tid, date_diff('year', d, ts2) as d from m order by tid",
+      List(Vector(Cell.Int32(1), i64(0L)), Vector(Cell.Int32(2), i64(1L))),
+      tablesM,
+    )
+    agreePaths(
+      "select tid, date_diff('day', ts, ts2) as d from m order by tid",
+      List(Vector(Cell.Int32(1), i64(30L)), Vector(Cell.Int32(2), i64(366L))),
+      tablesM,
+    )
   }
 
 end TestDateDiffBoundaries1019
