@@ -74,11 +74,14 @@ private[execution] object ColumnGroup:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val width = math.max(query.conf.defaultPartitions, 1)
     val lead = Vector.range(0, keys.size)
-    val split = splitByKeys(Vector(groups), fields, lead, width, 1, Some((rows, keys)))
-    Vector.tabulate(width) { at =>
-      val part = split.lift(at).getOrElse(ColumnSlices.empty(fields))
-      Partition(Seq(WideColumnExchange.ColumnSlice(fields, part)))
-    }
+    def parts(): Vector[Partition[WideColumnExchange.ColumnSlice]] =
+      val split = splitByKeys(Vector(groups), fields, lead, width, 1, Some((rows, keys)))
+      Vector.tabulate(width) { at =>
+        val part = split.lift(at).getOrElse(ColumnSlices.empty(fields))
+        Partition(Seq(WideColumnExchange.ColumnSlice(fields, part)))
+      }
+    val whole = WideColumnExchange.ColumnSlice(fields, groups)
+    new SplitGroups(whole, keys.size, width, () => parts())
 
   private[execution] def exchangeDirect(
       batches: Vector[ColumnBatch],

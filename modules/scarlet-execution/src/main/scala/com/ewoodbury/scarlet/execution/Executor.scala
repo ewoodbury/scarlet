@@ -660,13 +660,14 @@ private[execution] object Executor:
         }
       case _ => Vector.empty[Step]
 
-  /** Runs `pieces` over `parts`, one stage each. */
+  /** Runs `pieces` over `done`, one stage each. */
   @tailrec
   private def runPieces(
-      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      done: Seq[Partition[WideColumnExchange.ColumnSlice]],
       pieces: Vector[Piece],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val parts = SplitGroups.forPieces(done, pieces)
     val width = parts.iterator.flatMap(WideColumnExchange.slicesOf).nextOption().map(_.fields.size)
     width.flatMap(TopFirst.move(pieces, _)).getOrElse(pieces) match
       case piece +: after => runPieces(runPiece(parts, piece, query), after, query)
