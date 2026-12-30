@@ -423,8 +423,9 @@ private[sql] object SqlFrom:
       val next = SqlPred.predicate(part, current)
       val after = SqlConvert.fieldsOf(next.rows)
       if after.size == before.size then next
-      else if after.size > before.size && after.take(before.size) == before then
-        next.copy(rows = SqlRel.project(next.rows, SqlConvert.identitySpec(before)))
+      else if SqlUserCall.contains(part) && after.size > before.size &&
+        after.take(before.size) == before
+      then next.copy(rows = SqlRel.project(next.rows, SqlConvert.identitySpec(before)))
       else SqlConvert.unsupported(part)
     }
 

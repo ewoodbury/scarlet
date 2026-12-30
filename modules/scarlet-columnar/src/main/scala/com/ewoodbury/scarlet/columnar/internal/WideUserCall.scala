@@ -20,6 +20,7 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, UserFunction, UserType
  */
 private[scarlet] object WideUserCall:
 
+  @scala.annotation.nowarn("id=E235")
   @SuppressWarnings(Array("org.wartremover.warts.SeqApply"))
   def column(
       batch: ColumnBatch,
@@ -256,6 +257,7 @@ private[scarlet] object WideUserCall:
     val remainder = Math.floorMod(micros, 1000000L)
     Instant.ofEpochSecond(seconds, remainder * 1000L)
 
+  @scala.annotation.nowarn("id=E235")
   private def invoke(function: UserFunction, values: Vector[AnyRef]): AnyRef =
     try function.handle.invokeWithArguments(values.asJava)
     catch
