@@ -262,6 +262,13 @@ try (Engine engine = Engine.create(functions)) {
 }
 ```
 
+The same `SqlFunction` values are available to tables without SQL through
+`com.ewoodbury.scarlet.sql.TableFunctions.withColumn(table, name, function, columns...)` and
+`TableFunctions.filter(table, function, columns...)`, or in Scala through the
+`withFunctionColumn` and `filterFunction` extensions in `com.ewoodbury.scarlet.sql`. The returned
+table is lazy, keeps the input columns, and runs the function in the same per-function column loop
+as SQL.
+
 `SqlFunction.of(handle)` accepts a bound instance method or Scala object method. Methods are called
 from several query threads at once. A null argument gives null without a call for primitives, and
 for objects unless `acceptNulls()` is set. Options are returned as new values: `acceptNulls()`,

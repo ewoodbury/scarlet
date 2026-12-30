@@ -57,6 +57,22 @@ Sql.run("SELECT id, name FROM t WHERE id > 1", Map("t" -> numbers)) match
 The supported statement set is closed; a statement outside it throws, and the message names the
 node.
 
+## Function columns
+
+`SqlFunction` values can compute wide-table columns without SQL. Build one from a static or bound
+method (`com.ewoodbury.scarlet.javaapi.sql.SqlFunction`), then use the extensions in
+`com.ewoodbury.scarlet.sql` on a `Dataset[Row]`/`Table`:
+
+```scala
+import com.ewoodbury.scarlet.sql.*
+val scored = payments.withFunctionColumn("score", risk, "amount", "country")
+val kept = scored.filterFunction(positive, "score")
+```
+
+The function runs in the engine's vectorized column loop, called from several query threads at
+once. Supported types, null handling, conversions, and error rules match SQL user functions in
+[SQL-REFERENCE.md](SQL-REFERENCE.md).
+
 ## Columnar results
 
 For batch-shaped consumption, `collectColumns` returns `Vector[ColumnarBatch]` and

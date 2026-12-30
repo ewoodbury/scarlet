@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.javaapi.sql
 
 import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
 
+import com.ewoodbury.scarlet.core.internal.UserFunction
+
 /**
  * One Java scalar function to register with a SQL engine.
  *
@@ -89,6 +91,10 @@ object SqlFunction:
       methodType: MethodType,
   ): SqlFunction =
     new SqlFunction(resolveStatic(lookup, owner, method, methodType))
+
+  /** Resolves this value to the compiled internal function used by SQL and dataset plans. */
+  private[scarlet] def resolve(name: String, function: SqlFunction): UserFunction =
+    SqlFunctions.compile(name, function.raw)
 
   /** Any method handle, including a bound instance method or a Scala object method. */
   def of(handle: MethodHandle): SqlFunction =

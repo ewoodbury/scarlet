@@ -64,7 +64,7 @@ object SqlFunctions:
       val spellings = entries.map((name, _) => (name.toLowerCase(Locale.ENGLISH), name)).toMap
       new SqlFunctions(compiled, spellings)
 
-  private def compile(name: String, raw: SqlFunction.Raw): UserFunction =
+  private[scarlet] def compile(name: String, raw: SqlFunction.Raw): UserFunction =
     raw.resolutionError match
       case Some(message) => throw new IllegalArgumentException(message)
       case None => ()
