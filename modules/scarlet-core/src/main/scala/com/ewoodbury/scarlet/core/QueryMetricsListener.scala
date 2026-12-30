@@ -49,7 +49,7 @@ object QueryMetricsListeners:
 
   private val listeners = new CopyOnWriteArrayList[QueryMetricsListener]
 
-  private val logger: System.Logger =
+  private lazy val logger: System.Logger =
     System.getLogger("com.ewoodbury.scarlet.core.QueryMetricsListeners")
 
   /** Registers `listener`. Registering the same instance twice registers it once. */
