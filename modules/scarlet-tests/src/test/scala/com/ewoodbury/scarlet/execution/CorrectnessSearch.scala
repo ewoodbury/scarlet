@@ -94,26 +94,34 @@ object CorrectnessSearch:
       outcome._2,
     )
 
+  /** A finished answer, or a refusal or error that stops the comparison. */
+  private enum Held:
+    case Table(answer: Answer)
+    case Stopped(result: (Status, String))
+
   private def run(generated: CorrectnessGen.Generated): (Status, String) =
-    val scarlet =
-      try Right(scarletRows(generated))
-      catch
-        case failure: ScarletUserException => Left(refused(failure))
-        case failure: ScarletUnsupportedException => Left(refused(failure))
-        case failure: ScarletResourceException => Left(refused(failure))
-        case failure: ClosedKernelRefusal => Left(refused(failure))
-        case failure: Throwable => Left((Status.Error, oneLine(shown(failure))))
-    scarlet match
-      case Left(done) => done
-      case Right(rows) =>
-        val duck =
-          try Right(duckRows(generated))
-          catch
-            case failure: Throwable =>
-              Left((Status.Error, "duck " + oneLine(shown(failure))))
-        duck match
-          case Left(done) => done
-          case Right(other) => compare(rows, other)
+    scarletHeld(generated) match
+      case Held.Stopped(done) => done
+      case Held.Table(rows) =>
+        duckHeld(generated) match
+          case Held.Stopped(done) => done
+          case Held.Table(other) => compare(rows, other)
+
+  private def scarletHeld(generated: CorrectnessGen.Generated): Held =
+    try Held.Table(scarletRows(generated))
+    catch
+      case failure: ScarletUserException => Held.Stopped(refused(failure))
+      case failure: ScarletUnsupportedException => Held.Stopped(refused(failure))
+      case failure: ScarletResourceException => Held.Stopped(refused(failure))
+      case failure: ClosedKernelRefusal => Held.Stopped(refused(failure))
+      case failure: Throwable =>
+        Held.Stopped((Status.Error, oneLine(shown(failure))))
+
+  private def duckHeld(generated: CorrectnessGen.Generated): Held =
+    try Held.Table(duckRows(generated))
+    catch
+      case failure: Throwable =>
+        Held.Stopped((Status.Error, "duck " + oneLine(shown(failure))))
 
   private def scarletRows(generated: CorrectnessGen.Generated): Answer =
     val settings = generated.settings
