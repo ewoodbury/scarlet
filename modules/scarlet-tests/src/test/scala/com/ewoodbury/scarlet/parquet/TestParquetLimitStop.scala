@@ -67,3 +67,30 @@ class TestParquetLimitStop extends AnyFlatSpec with Matchers:
       limitStopsBeforeCorrupt()
     }
   }
+
+  it should "deliver the row groups before a corrupt one however the workers race" in {
+    val schema = Vector(ColumnField("id", ColumnKind.Int32))
+    val path = Files.createTempFile("scarlet-parquet-race", ".parquet")
+    try
+      ParquetWriter.write(
+        Dataset.fromColumns(Vector(Column.int32("id", (0 until 40).toArray))),
+        path,
+        10,
+      )
+      val file = new RandomAccessFile(path.toFile, "rw")
+      try
+        val group = ParquetMeta.readFooter(file).rowGroups.lift(3).getOrElse(fail("no group 3"))
+        file.seek(group.chunks.headOption.getOrElse(fail("no column chunk")).dataPageOffset)
+        file.write(0)
+      finally file.close()
+      val lost = (0 until 2000).count { _ =>
+        val source = ParquetReader.source(path, schema)
+        try
+          Sql.run("select id from t limit 30", Map("t" -> Dataset.fromSource(source))) match
+            case QueryResult.Rows(rows) => rows.collect().size != 30
+            case QueryResult.Value(_, _) => true
+        catch case _: IllegalArgumentException => true
+      }
+      lost shouldBe 0
+    finally Files.deleteIfExists(path)
+  }

@@ -44,6 +44,8 @@ private[sql] object SqlGroupingSets:
         plainList.exists(isRollupOrCube)
     if !special then None
     else
+      if SqlFrom.hasJoins(plain) then
+        throw ScarletFailure.user("grouping sets over a join are not supported")
       val fullExprs = dedupe(plainList.flatMap(expand) ++ groupingSets.flatten, scoped)
       val (keyed, ordinals, resolved) =
         SqlConvert.keys(plain, new ExpressionList[Expression](fullExprs.asJava), scoped)
@@ -84,7 +86,7 @@ private[sql] object SqlGroupingSets:
         SqlGroup.prepare(callPlain, callOrdinals, callResolved, callKeyed, omitted)
       }
       prepareds.map {
-        case SqlConvert.Prepared.Rows(rows, spec) => SqlRel.project(rows, spec)
+        case SqlConvert.Prepared.Rows(rows, spec, _) => SqlRel.project(rows, spec)
         case SqlConvert.Prepared.Value(_) => SqlConvert.unsupported(plain)
       } match
         case Nil => None
@@ -95,7 +97,13 @@ private[sql] object SqlGroupingSets:
               throw ScarletFailure.user("grouping set columns disagree")
             left.union(right)
           }
-          Some(SqlConvert.Prepared.Rows(combined, SqlConvert.identitySpec(fields)))
+          Some(
+            SqlConvert.Prepared.Rows(
+              combined,
+              SqlConvert.identitySpec(fields),
+              SqlConvert.Origin.Grouped(scoped),
+            ),
+          )
 
   /** A top-level `GROUPING(...)` select item, with each argument resolved to a key index. */
   private final case class GroupingCall(at: Int, args: List[Int])

@@ -2,23 +2,17 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure, Partition, SortKey}
+import com.ewoodbury.scarlet.core.internal.Measure
 
 /**
- * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[Executor]].
- *
- * Those helpers are still built on numbered [[Row]]s. This adapter decodes a bucket, calls the
- * helper, and encodes the result back to a column batch. Spill off, or an estimate at or under the
- * budget, is not used; the caller keeps the in-memory kernel.
+ * Groups rows that are in memory. When spilling is on and the group would pass the budget, it goes
+ * through files with [[RowGroupSpill]].
  */
-@SuppressWarnings(
-  Array(
-    "org.wartremover.warts.Any",
-    "org.wartremover.warts.SeqApply",
-    "org.wartremover.warts.Var",
-  ),
-)
+@SuppressWarnings(Array("org.wartremover.warts.IsInstanceOf"))
 private[execution] object ColumnSpill:
+
+  /** Groups some rows in memory, with the measures it is given. */
+  type Fold = (Seq[ColumnBatch], Vector[Measure]) => (Vector[ColumnField], ColumnBatch)
 
   def group(
       batches: Seq[ColumnBatch],
@@ -26,55 +20,17 @@ private[execution] object ColumnSpill:
       keys: Vector[Int],
       measures: Vector[Measure],
       query: QueryContext,
-  )(inMemory: => (Vector[ColumnField], ColumnBatch)): (Vector[ColumnField], ColumnBatch) =
+  )(fold: Fold): (Vector[ColumnField], ColumnBatch) =
     val rows = batches.iterator.map(_.length).foldLeft(0)(_ + _)
     val estimate = WideGroupSpill.retainedBytes(rows, fields.size)
-    if !query.memory.shouldSpill(estimate) then query.memory.withReservation(estimate)(inMemory)
-    else
-      val numbered = number(batches, fields)
-      val folded = WideGroupSpill.fold(
-        WideColumnGroupOp(keys, measures, fields),
-        numbered,
-        fields,
-        query.conf,
-        query.metrics,
-        query.queryId,
-        () => (),
-      )
-      encode(folded, fields, keys, measures)
-
-  def sort(
-      tables: Seq[(Vector[ColumnField], ColumnBatch)],
-      fields: Vector[ColumnField],
-      keys: Vector[SortKey],
-      query: QueryContext,
-  )(inMemory: => ColumnBatch): ColumnBatch =
-    val rows = tables.iterator.map(_._2.length).foldLeft(0)(_ + _)
-    val estimate = WideOrderSpill.retainedBytes(rows, fields.size)
-    if !query.memory.shouldSpill(estimate) then query.memory.withReservation(estimate)(inMemory)
-    else
-      val parts = tables.map { (partFields, batch) =>
-        Partition(WideBatch.decode(batch, partFields))
-      }
-      WideOrderSpill.sort(
-        WideColumnSortOp(SortKey.pairs(keys), fields),
-        parts,
-        fields,
-        query.conf,
-        query.metrics,
-        query.queryId,
-      ) match
-        case None => inMemory
-        case Some(spilled) =>
-          val rows = spilled.iterator.flatMap(_.data.iterator).toVector
-          if rows.isEmpty then
-            tables.headOption
-              .map(_._2)
-              .getOrElse(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
-          else
-            WideBatch.encode(
-              WidePack.toColumns(rows, rows.headOption.map(_.fields).getOrElse(fields)),
-            )
+    if !query.memory.shouldSpill(estimate) then
+      query.memory.withReservation(estimate)(fold(batches, measures))
+    else if keys.nonEmpty then
+      val merges = measures.forall(LocalGroup.mergeable(fields, _))
+      RowGroupSpill.keyed(batches, fields, keys, merges, query)(fold(_, measures))
+    else if measures.exists(_.isInstanceOf[Measure.Distinct]) then
+      RowGroupSpill.distinctCounts(batches, fields, measures, query)(fold(batches, _))
+    else RowGroupSpill.global(batches, fields, measures, query)(fold(_, measures))
 
   def classicMeasures(
       fields: Vector[ColumnField],
@@ -92,25 +48,3 @@ private[execution] object ColumnSpill:
           case _ =>
             Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))
     body ++ distinct.toVector.map(Measure.Distinct(_))
-
-  private def number(
-      batches: Seq[ColumnBatch],
-      fields: Vector[ColumnField],
-  ): Array[(Long, Row)] =
-    batches.iterator
-      .flatMap(batch => WideBatch.decode(batch, fields).iterator)
-      .zipWithIndex
-      .map { (row, at) => (at.toLong, row) }
-      .toArray
-
-  private def encode(
-      folded: Vector[(Long, Row)],
-      inFields: Vector[ColumnField],
-      keys: Vector[Int],
-      measures: Vector[Measure],
-  ): (Vector[ColumnField], ColumnBatch) =
-    val outFields = GroupShape
-      .output(inFields, keys, measures)
-      .getOrElse(folded.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField]))
-    val rows = folded.sortBy(_._1).map(_._2)
-    (outFields, WideBatch.encode(WidePack.toColumns(rows, outFields)))

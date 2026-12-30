@@ -244,13 +244,10 @@ final class TestDerivedColumnAliases991 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a join of two renamed derived tables" should "be refused on duplicate column names" in {
-    // DuckDB returns (1, 1), (2, 2), (3, 3). Both sides carry the same column names, which the
-    // wide pack refuses; the qualified-name handling is the lead's. Recorded in Results.
-    refusedAtCollect(
+  "a join of two renamed derived tables" should "read each side's key" in {
+    val _ = duckPaths(
       "select a.x, b.p from (select k from t) a(x) join (select k from u) b(p) " +
         "on a.x = b.p order by a.x",
-      "column names must be unique",
       tables,
     )
   }

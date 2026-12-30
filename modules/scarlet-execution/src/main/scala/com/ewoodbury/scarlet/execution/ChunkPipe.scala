@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, JoinProbe, NarrowPipeline}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, HeldBytes, JoinProbe, NarrowPipeline}
 import com.ewoodbury.scarlet.core.ColumnField
 
 /**
@@ -22,6 +22,10 @@ private[execution] final class ChunkPipe private (
 
   def probe(join: JoinProbe, out: Vector[ColumnField]): ChunkPipe =
     new ChunkPipe(from, out, stages :+ ChunkPipe.Stage.Probe(join))
+
+  /** What the joins keep, which is reserved until the pipe is done. Threads may share it. */
+  lazy val held: HeldBytes.Arrays =
+    HeldBytes.arrays(stages.iterator.collect { case ChunkPipe.Stage.Probe(join) => join.held })
 
   /** The pipe for one worker. */
   def open(): ChunkPipe.Runner = new ChunkPipe.Runner(stages.map {

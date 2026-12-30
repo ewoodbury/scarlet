@@ -1,11 +1,15 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, MemoryScope, Reservation}
+
 /**
  * Page arrays one reader uses again. Filling a new array costs about as much as reading the page
  * into it, because the JVM clears it first. Holds no more arrays than pages were open at once.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class PageSpares:
+  // Every array made here, handed out or not.
+  private val reserved = new Reservation(MemoryScope.current)
   private var held = new Array[Array[Byte]](8)
   private var count = 0
 
@@ -27,9 +31,28 @@ private[parquet] final class PageSpares:
       i += 1
     if best >= 0 then remove(best)
     else
-      if largest >= 0 then { val _ = remove(largest) }
+      val gone = if largest >= 0 then HeapArrays.bytes(remove(largest).length, 1) else 0L
       // Pages of one column differ a little in size.
-      new Array[Byte](size + (size >> 3))
+      val length = size + (size >> 3)
+      reserved.add(HeapArrays.bytes(length, 1) - gone)
+      new Array[Byte](length)
+
+  /** Counts an array of `length` bytes that is not a page, in place of one of `before` bytes. */
+  def count(length: Int, before: Int): Unit =
+    reserved.add(HeapArrays.bytes(length, 1) - HeapArrays.bytes(before, 1))
+
+  private val chunks = new Reservation(MemoryScope.current)
+
+  /** Counts the arrays that hold one chunk of `columns` columns while it is decoded and copied. */
+  def working(columns: Int): Unit =
+    chunks.set(
+      math.max(chunks.bytes, columns.toLong * PageSpares.RowBytes * ParquetChunkDecode.ChunkSize),
+    )
+
+  /** Gives back what is reserved. The reader takes no page after this. */
+  def close(): Unit =
+    chunks.close()
+    reserved.close()
 
   private def remove(at: Int): Array[Byte] =
     val found = held(at)
@@ -37,3 +60,7 @@ private[parquet] final class PageSpares:
     held(at) = held(count)
     held(count) = Array.emptyByteArray
     found
+
+private object PageSpares:
+  /** Values, codes, marks and levels of one row, as decoded and again as gathered. */
+  private inline val RowBytes = 30L

@@ -22,7 +22,14 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
-    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideHashJoin(Scan,WideBroadcastJoin(Scan,WideProject(WideFilter1(Scan)))))))))"
+    // The groups are made once, ahead of this plan, because their total is needed first.
+    shape shouldBe "WideProject(WideSort(WideFilter2(Scan)))"
+    val from = sql.indexOf("(\n  select sum")
+    val until = sql.indexOf("order by value")
+    val fixed = sql.substring(0, from) + "0.15 " + sql.substring(until)
+    val (same, _, joined) = both(fixed, tables)
+    same.map(_.cells) shouldBe expected
+    joined shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideHashJoin(Scan,WideBroadcastJoin(Scan,WideProject(WideFilter1(Scan)))))))))"
   }
 
   "query 11 with a trailing-zero fraction" should "keep the exact scaled product" in {

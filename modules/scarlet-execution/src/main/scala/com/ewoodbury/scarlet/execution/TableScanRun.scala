@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.execution
 import java.util.ArrayList
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
+import scala.jdk.CollectionConverters.*
+
 import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter.JoinFilter
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch, WideDistinct}
 import com.ewoodbury.scarlet.core.*
@@ -76,6 +78,7 @@ private[execution] object TableScanRun:
     val cursor = source.scan(Some(Vector(field.name)), None, None)
     val input = InputRows(0L)
     val encoded = new ArrayList[ColumnBatch]()
+    val held = holder()
     try
       while cursor.hasNext do
         CancellationToken.checkCurrent()
@@ -89,7 +92,9 @@ private[execution] object TableScanRun:
         val column = WideInput
           .fromBatch(field, batch, 0)
           .getOrElse(WideInput.ofCells(field, TableScanStream.cellsOf(batch, 0)))
-        val _ = encoded.add(WideBatch.encode(WideColumns(Vector(column))))
+        val coded = WideBatch.encode(WideColumns(Vector(column)))
+        held.foreach(_.add(coded))
+        val _ = encoded.add(coded)
       val _ = cursor.close()
       // Float count stays off [[WideDistinct.count]], which still refuses those kinds.
       if field.kind == ColumnKind.Float64 || field.kind == ColumnKind.Float32 then
@@ -100,6 +105,11 @@ private[execution] object TableScanRun:
         try cursor.close()
         catch case closing => error.addSuppressed(closing)
         throw error
+    finally held.foreach(_.close())
+
+  /** Holds batches for the running query. None outside of one. */
+  private def holder(): Option[MemoryAccount#Holder] =
+    MemoryScope.current.collect { case memory: MemoryAccount => new memory.Holder }
 
   private def copied(encoded: ArrayList[ColumnBatch]): Vector[ColumnBatch] =
     Vector.tabulate(encoded.size)(index => encoded.get(index))
@@ -347,7 +357,7 @@ private[execution] object TableScanRun:
 
   /** Decoded batches for one key, completed only once the populating scan is exhausted. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class DecodeEntry:
+  private final class DecodeEntry(held: Option[MemoryAccount#Holder]):
     private val batches = new ArrayList[WideColumns]()
     private var bytes = 0L
     private var done = false
@@ -363,16 +373,27 @@ private[execution] object TableScanRun:
       synchronized {
         if dropped || done then false
         else if limit.exists(limit => bytes + estimate > limit) then
-          dropped = true
+          abort()
           false
         else
-          val _ = batches.add(batch)
-          bytes += estimate
-          true
+          try
+            held.foreach(_.add(batch))
+            val _ = batches.add(batch)
+            bytes += estimate
+            true
+          catch
+            // The query goes on without the cache.
+            case _: MemoryLimitExceededException =>
+              abort()
+              false
       }
 
     def complete(): Unit = synchronized { done = true }
-    def abort(): Unit = synchronized { dropped = true }
+    def abort(): Unit = synchronized {
+      dropped = true
+      batches.forEach(batch => held.foreach(_.drop(batch)))
+      batches.clear()
+    }
 
   /** Pulled scan rows plus in-memory leaf rows, checked against `maxInputRows`. */
   private[execution] final class InputRows(initial: Long):
@@ -400,9 +421,16 @@ private[execution] object TableScanRun:
         }
         if entries.containsKey(key) then false
         else
-          val _ = entries.put(key, new DecodeEntry())
+          val _ = entries.put(key, new DecodeEntry(stored))
           true
       }
+
+    /** Whether another scan of the query wants the same batches. */
+    def shared(source: TableSource, key: DecodeKey): Boolean =
+      streams.asScala.count(_.reads(source, key)) > 1
+
+    // The stored batches stay until the query ends.
+    private val stored = holder()
 
     def storeDecoded(source: TableSource, key: DecodeKey, batch: WideColumns): Boolean =
       decodeCache.synchronized {
@@ -450,6 +478,7 @@ private[execution] object TableScanRun:
           throw error
 
     private def closeAll(): Unit =
+      stored.foreach(_.close())
       val failure = new AtomicReference[Option[Throwable]](None)
       streams.forEach { stream =>
         try stream.close()
@@ -468,6 +497,7 @@ private[execution] object TableScanRun:
         case None => ()
 
     private def closeSuppressed(error: Throwable): Unit =
+      stored.foreach(_.close())
       streams.forEach { stream =>
         try stream.close()
         catch case closing => error.addSuppressed(closing)

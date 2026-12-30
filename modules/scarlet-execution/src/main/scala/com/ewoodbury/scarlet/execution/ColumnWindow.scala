@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.internal.{Partition, SortKey, WindowCall, Wind
  * by the partition keys and window keys restores the driver order: ties on every sort key can only
  * occur inside one bucket, where the bucket ranking already kept input order. Without partition
  * keys, on small input, or on a key kind with no hash partition, the whole input ranks on the
- * driver. This does not spill and does not use [[com.ewoodbury.scarlet.execution.ShuffleService]].
+ * driver. Rows that do not fit in memory go through [[WindowSpill]] when spilling is on.
  */
 private[execution] object ColumnWindow:
 
@@ -24,6 +24,7 @@ private[execution] object ColumnWindow:
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
       frame: WindowFrame,
+      query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = ColumnSlices.fields(parts, "wide window has no schema")
     val batches = ColumnSlices.batchesOrEmpty(parts, fields)
@@ -32,13 +33,16 @@ private[execution] object ColumnWindow:
     // Bucket copies, ranked outputs, and the final sort are live together; reserve the
     // working set once, before any of them is built.
     val estimate = 2L * WideOrderSpill.retainedBytes(total, outWidth)
-    val batch = PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
-      partitioned(batches, partitions, keys, calls, frame).getOrElse(
+    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
+    SpilledRows.orSpill(estimate, query) {
+      val batch = partitioned(batches, partitions, keys, calls, frame).getOrElse(
         WideWindow.rank(batches, partitions, keys, calls, frame),
       )
+      ColumnSlices.one(out, batch)
+    } {
+      val rows = WindowSpill.rank(batches.toVector, partitions, keys, calls, frame, query)
+      Seq(Partition(rows.map(WideColumnExchange.ColumnSlice(out, _))))
     }
-    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
-    ColumnSlices.one(out, batch)
 
   /** Rank hash-partitioned buckets in parallel, then restore driver order. `None` keeps driver. */
   private def partitioned(
