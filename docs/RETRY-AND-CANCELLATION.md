@@ -151,7 +151,7 @@ import java.util.concurrent.{CancellationException, TimeoutException}
 
 import scala.concurrent.duration.*
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 
 /** Host-side retry and cancellation, outside `com.ewoodbury.scarlet`. */
@@ -188,7 +188,7 @@ object RetryCancelExample:
     try
       val token = CancellationToken()
       token.cancel()
-      val rows = DistCollection(Seq(1, 2, 3), 1)
+      val rows = Dataset.from(Seq(1, 2, 3))
       try
         val result =
           hostRetry(listed)(engine.collect(rows, QueryOptions(cancellation = Some(token))))

@@ -16,6 +16,31 @@ says so — `a recursive with must be union all`
 (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlRecursive.scala:32`). A message
 that contains that phrase is unsupported only because the throw site called `unsupported`.
 
+## Typed-exception coverage by entry point
+
+`ScarletUserFailure` and `ScarletUnsupportedFailure` (both still
+`IllegalArgumentException`s, `ScarletException.scala:63-69`) are raised through
+`ScarletFailure.user` / `ScarletFailure.unsupported` (`ScarletFailure.scala:11-25`), with the
+message unchanged. Which entry points guarantee them, on `origin/main`:
+
+| Entry point | Error kinds | Exception class |
+| --- | --- | --- |
+| CSV reader (`CsvReader`, `CsvScanner`) | header and record shape, unterminated quoted field, text after a closing quote, non-positive `numPartitions`/`chunkRows`/`sampleRows` | `ScarletUserFailure` |
+| NDJSON reader (`NdjsonReader`, `NdjsonParser`, `NdjsonSchema`) | parse errors by line, schema and projection problems, non-positive `numPartitions`/`chunkRows` | `ScarletUserFailure` (parser wraps keep the cause) |
+| Text writers (`CsvWriter`, `NdjsonWriter`) | a `NaN` or infinite value with no text form, bad CSV delimiter | `ScarletUserFailure` |
+| JDBC (`Jdbc`) | read failures while pulling rows | `ScarletUserFailure` |
+| SQL (`Sql`, `SqlConvert` and the binders) | bad input, syntax, schema mismatch; unsupported statement, function, or plan shape | `ScarletUserFailure` / `ScarletUnsupportedFailure` |
+| Parquet metadata (`ParquetMeta`) | short or truncated file, bad magic, implausible footer length | plain `IllegalArgumentException` — not yet typed |
+| Number parsing (`NumberCodecs`) | malformed or out-of-range numbers in CSV/NDJSON values | plain `IllegalArgumentException` — not yet typed |
+| CAST (`WideCast`, `WideTryCast`) | bad text for a numeric, date, or boolean target | plain `IllegalArgumentException` — not yet typed |
+| Date functions (`WideDate`) | out-of-range date or timestamp arithmetic | plain `IllegalArgumentException` — not yet typed |
+
+"Not yet typed" means the failure is still a plain `IllegalArgumentException`; no date is
+promised for the conversion. The CSV minimum-buffer check
+(`CsvScanner.scala:31`) is an internal invariant and stays a `require`, and malformed field
+values from `FieldConverter` (`'$value' is not true or false`, `not a number`) are still plain
+`IllegalArgumentException`s.
+
 ## Retry behavior
 
 `com.ewoodbury.scarlet.core.NonRetryable`
@@ -145,20 +170,20 @@ Covered above: `private` inside `CancellationToken`
 
 `require` checks refuse bad arguments at the call that makes them:
 
-- `ScarletConf` construction validates every field — `spillFanIn must be >= 2, got X`,
+- `EngineConfig` construction validates every field — `spillFanIn must be >= 2, got X`,
   `threadPoolSize must be > 0, got X`, `columnarBatchSize must be > 0, got X`,
   `sortMaxSample must be > 0, got X`, `spillMaxFiles must be > 0, got X`,
   `spillMaxBytes must be > 0, got X`, and the rest
-  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:141-164`).
+  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/EngineConfig.scala:141-164`).
 - `QueryOptions` construction validates the caps — `memoryLimitBytes must be > 0, got X`,
   `spillMaxFiles must be > 0, got X`, `spillMaxBytes must be > 0, got X`
   (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:47-52`).
 - Every collection factory refuses a non-positive partition count — `Number of partitions must be positive.`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionSource.scala:12`,
-  `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionSource.scala:112`).
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetSource.scala:12`,
+  `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetSource.scala:112`).
 - `limitColumns` refuses a negative count or skip — `limit must not be negative`,
   `offset must not be negative`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollection.scala:195-196`).
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/Dataset.scala:195-196`).
 - Group plans refuse duplicate or equal keys and measures — `group keys must be different columns`,
   `a second sum needs another column`, `a second string min needs another column`
   (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/GroupPlan.scala:17`,
@@ -168,9 +193,8 @@ Covered above: `private` inside `CancellationToken`
 - Wide schemas and projections refuse empty, duplicate, or unknown columns — `a wide row needs at
   least one column`, `project needs a column`, `column names must be unique`,
   `column N outside width M`
-  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:50-55`,
-  `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:62`,
-  `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:68-72`).
+  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/internal/WideColumns.scala:97`,
+  `:60`, `:63`, `:72`).
   A packed row that is shorter than its schema, and a scan whose batch columns or kinds disagree
   with the schema, throw the same messages as a `ScarletUserFailure`
   (`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WidePack.scala:26`,
@@ -209,16 +233,12 @@ Covered above: `private` inside `CancellationToken`
 ### Batch iterators and cursors
 
 - `next` on an exhausted iterator throws `NoSuchElementException` with `no more batches`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:35`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:40`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonBatches.scala:36`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonBatches.scala:41`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:33`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:38`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/internal/ChunkedBatches.scala:27`,
+  `:32`; `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/internal/ParquetBatches.scala:48`,
+  `:53`).
 - `next` after `close` throws `IllegalStateException` with `the batch iterator is closed`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:30`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonBatches.scala:31`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:28`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/internal/ChunkedBatches.scala:21`,
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/internal/ParquetBatches.scala:43`).
 - A `ColumnarCursor` throws `NoSuchElementException` with `columnar cursor is closed` or
   `columnar cursor is exhausted`
   (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarCursor.scala:34`,
@@ -240,10 +260,9 @@ Covered above: `private` inside `CancellationToken`
 - Header and schema problems — `the header record is empty`, `the file has no header record to
   infer from`, and the inference refusals
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:149-164`); option
-  validation refuses a non-positive `numPartitions`, `chunkRows`, or `sampleRows`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:68`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:112`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:140`), and the
+  validation refuses a non-positive `chunkRows` or `sampleRows`
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:165`,
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:196`), and the
   scanner refuses a buffer under 16 bytes
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:31`).
 - Schemas and projections — `a schema needs at least one column`, `schema column names must be
@@ -260,7 +279,7 @@ Covered above: `private` inside `CancellationToken`
   and the same for JSON (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:81-91`).
 - An `IOException` from the underlying stream propagates; a batch iterator closes itself when a
   parse fails, so a failed read never leaks the stream
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:52-58`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/internal/CsvBatches.scala:32-35`).
 
 ### scarlet-parquet
 

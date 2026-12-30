@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -16,10 +16,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * checked separately: Scarlet refuses and DuckDB errors, so neither engine produces rows to
  * compare.
  */
-final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val d: Map[String, Dataset[Row]] =
     Map(

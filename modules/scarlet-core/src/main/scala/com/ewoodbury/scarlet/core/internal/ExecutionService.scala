@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.util.concurrent.atomic.AtomicLong
+
 import com.ewoodbury.scarlet.core.{Measured, Row}
 
 /**
@@ -235,7 +237,18 @@ private[scarlet] object ExecutionService {
    */
   private val registration = new Object
 
-  def get: ExecutionService = current
+  def get: ExecutionService =
+    val count = asks.get()
+    count.incrementAndGet()
+    current
+
+  private val asks: ThreadLocal[AtomicLong] = ThreadLocal.withInitial(() => new AtomicLong(0L))
+
+  /**
+   * How often this thread has asked for the service, which it does for every action. When the
+   * number is the same after some work, that work ran no query.
+   */
+  private[scarlet] def asked: Long = asks.get().get()
 
   /** Replaces the installed service. Shares [[registration]] with [[registerIfEmpty]]. */
   def set(service: ExecutionService): Unit =

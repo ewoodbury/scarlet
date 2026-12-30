@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, ScarletFailure}
 import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
-import com.ewoodbury.scarlet.sql.internal.{SqlBind, SqlConvert, SqlParams, SqlSubstring}
+import com.ewoodbury.scarlet.sql.internal.*
 
 /**
  * One SQL statement, parsed once.
@@ -32,6 +32,12 @@ final class PreparedQuery private (
   /** Last converted result, keyed by table identity, parameters, and engine configuration. */
   private val cache =
     new AtomicReference[Option[(CacheKey, EngineConfig, QueryResult)]](None)
+
+  /** Plans of earlier runs, without any result: a table over a file may change between runs. */
+  private val plans = new SqlPlans
+
+  /** How many plans this statement keeps. */
+  private[scarlet] def keptPlans: Int = plans.size
 
   /** Runs this statement over `tables`. */
   def run(tables: Map[String, Dataset[Row]]): QueryResult =
@@ -63,7 +69,7 @@ final class PreparedQuery private (
         options match
           case None => recall(tables, params)
           case Some(opts) =>
-            val result = QueryOptions.using(opts)(converted(tables))
+            val result = QueryOptions.using(opts)(converted(tables, params))
             result match
               case QueryResult.Rows(rows) =>
                 RetainedQueryOptions.attach(rows.plan, opts)
@@ -72,10 +78,17 @@ final class PreparedQuery private (
       }
     }
 
-  private def converted(tables: Map[String, Dataset[Row]]): QueryResult =
-    functions match
-      case Some(active) => SqlBind(SqlConvert.runParsedWithFunctions(parsed, tables, active))
-      case None => SqlBind(SqlConvert.runParsed(parsed, tables))
+  private def converted(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): QueryResult =
+    plans.rows(tables, params.toVector, fixed) {
+      functions match
+        case Some(active) => SqlBind(SqlConvert.runParsedWithFunctions(parsed, tables, active))
+        case None => SqlBind(SqlConvert.runParsed(parsed, tables))
+    }
+
+  /** Whether the statement means the same at any time. */
+  private lazy val fixed: Boolean =
+    !functions.exists(active => !active.allDeterministic) &&
+      !SqlShared.volatile(parsed.synchronized(SqlMentions.of(parsed).rendering))
 
   /**
    * The cached result when the key is still the default configuration. The check runs again after
@@ -86,7 +99,7 @@ final class PreparedQuery private (
       private val params: Vector[SqlParam],
   ):
     def matches(other: CacheKey): Boolean =
-      params == other.params && tables.length == other.tables.length &&
+      SqlPlans.sameParams(params, other.params) && tables.length == other.tables.length &&
         tables.zip(other.tables).forall { case ((name, rows), (otherName, otherRows)) =>
           name == otherName && (rows eq otherRows)
         }
@@ -137,7 +150,7 @@ final class PreparedQuery private (
     hit match
       case Some(result) => result
       case None =>
-        val result = converted(tables)
+        val result = converted(tables, params)
         reusable.foreach((found, config) => cache.set(Some((found, config, result))))
         result
 

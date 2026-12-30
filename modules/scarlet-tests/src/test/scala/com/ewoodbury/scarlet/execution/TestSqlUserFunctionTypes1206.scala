@@ -10,7 +10,7 @@ import userfunctions.UserFunctionFixtures
 import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.javaapi.sql.{Engine, SqlFunction, SqlFunctions}
 
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 final class TestSqlUserFunctionTypes1206 extends AnyFlatSpec with Matchers:
 
   private def fn(name: String): SqlFunction =
@@ -228,4 +228,44 @@ final class TestSqlUserFunctionTypes1206 extends AnyFlatSpec with Matchers:
           seen shouldBe size
         finally cursor.close()
     finally engine.close()
+  }
+
+  "non-templated object functions" should "skip nulls by default and pass null with acceptNulls" in {
+    val table = Table
+      .builder()
+      .int32("id", Array(1, 2, 3))
+      .nullableDate("dt", Array(10, 0, 20), Array(true, false, true))
+      .build()
+    val functions = SqlFunctions
+      .builder()
+      .add("strict_next", fn("strictNextDate"))
+      .add("null_next", fn("nullableNextDate").acceptNulls())
+      .build()
+    val engine = Engine.create(functions)
+    try
+      val rows = engine
+        .sql(
+          "select id, strict_next(dt), null_next(dt) from t order by id",
+          tableMap("t", table),
+        )
+        .rows()
+      rows.length shouldBe 3
+      rows(0).values()(1) shouldBe java.lang.Integer.valueOf(11)
+      rows(0).values()(2) shouldBe java.lang.Integer.valueOf(11)
+      Option(rows(1).values()(1)).isEmpty shouldBe true
+      rows(1).values()(2) shouldBe java.lang.Integer.valueOf(0)
+      rows(2).values()(1) shouldBe java.lang.Integer.valueOf(21)
+      rows(2).values()(2) shouldBe java.lang.Integer.valueOf(21)
+    finally engine.close()
+  }
+
+  "null API arguments" should "be refused with IllegalArgumentException" in {
+    val nullHandle: java.lang.invoke.MethodHandle = null
+    val nullName: String = null
+    val nullFn: SqlFunction = null
+    an[IllegalArgumentException] should be thrownBy SqlFunction.of(nullHandle)
+    an[IllegalArgumentException] should be thrownBy
+      SqlFunctions.builder().add(nullName, fn("echoInt"))
+    an[IllegalArgumentException] should be thrownBy
+      SqlFunctions.builder().add("x", nullFn)
   }

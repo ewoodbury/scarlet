@@ -1,15 +1,15 @@
 # Window operations
 
-Wide-row windows on `DistCollection`. Checked on `origin/main` (`3137c983`). The method
-row is in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Column kinds are in
+Wide-row windows on `Dataset`. Checked on `origin/main` (`3137c983`). The method
+row is in [DATASET-API.md](DATASET-API.md). Column kinds are in
 [COLUMN-KINDS.md](COLUMN-KINDS.md). The SQL surface and its refusals are in the Windows
 section of [SQL-REFERENCE.md](SQL-REFERENCE.md).
 
 ## The column API
 
 `windowColumns` appends one result column per call. The three-argument form uses the
-default frame (`DistCollection.scala:284-290`). The four-argument form takes that frame
-(`:292-300`). Both need `A =:= WideRow`. The plan is `Rel.Window`
+default frame (`Dataset.scala:284-290`). The four-argument form takes that frame
+(`:292-300`). Both need `A =:= Row`. The plan is `Rel.Window`
 (`TypedWindow.scala:14-32`). A wide column child keeps its rel. A child that is not a
 wide column tree stores `Rel.ElemScan` and the child plan as its one source. There is
 no element window.
@@ -118,17 +118,16 @@ was compiled and run on Homebrew JDK 17 against the built modules of this commit
 second run printed the same lines.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{SortKey, WideInput, WindowCall, WindowFn}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{SortKey, WindowCall, WindowFn}
 
 object WindowOperationsExample:
   def main(args: Array[String]): Unit =
-    val sales = DistCollection.ofColumns(
+    val sales = Dataset.fromColumns(
       Vector(
-        WideInput.ints("dept", Array(1, 1, 2, 1)),
-        WideInput.ints("amount", Array(10, 30, 5, 20)),
+        Column.int32("dept", Array(1, 1, 2, 1)),
+        Column.int32("amount", Array(10, 30, 5, 20)),
       ),
-      1,
     )
     val ranked = sales.windowColumns(
       Vector(0),
