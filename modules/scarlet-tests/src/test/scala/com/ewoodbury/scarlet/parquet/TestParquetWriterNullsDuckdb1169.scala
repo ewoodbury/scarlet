@@ -275,14 +275,17 @@ final class TestParquetWriterNullsDuckdb1169
       Files.deleteIfExists(dir)
   }
 
-  "a zero-row write" should "be refused by name" in {
+  "a zero-row write" should "write an empty Parquet file with the full schema" in {
     val dir = Files.createTempDirectory("writer-empty-1169")
+    val path = dir.resolve("empty.parquet")
     try
       val empty =
         DatasetPlans.ofColumns(schema.map(f => input(f.name, f.kind, Vector.empty[Cell])), 1)
-      val thrown = intercept[IllegalArgumentException] {
-        ParquetWriter.write(empty, dir.resolve("empty.parquet"))
-      }
-      thrown.getMessage should include("cannot write an empty collection")
-    finally Files.deleteIfExists(dir)
+      ParquetWriter.write(empty, path)
+      ParquetReader.read(path, schema).collect().toList shouldBe Nil
+      duckRows(path) shouldBe Nil
+      described(path).map(_.take(3)) shouldBe expectedTypes
+    finally
+      Files.deleteIfExists(path)
+      Files.deleteIfExists(dir)
   }
