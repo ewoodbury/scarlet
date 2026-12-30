@@ -247,6 +247,15 @@ private[sql] object SqlFinish:
       expr: Expression,
       rows: Dataset[Row],
   ): (Dataset[Row], Int) =
+    // An expression over aggregates that the select list computes is that item's column.
+    if tail.origin.isInstanceOf[SqlConvert.Origin.Grouped] then
+      val matched = SqlConvert.selectOrdinal(
+        expr,
+        SqlConvert.itemsOf(tail.plain),
+        tail.spec,
+        tail.origin.frame,
+      )
+      if matched.isDefined then return (rows, matched.get)
     val fields = fieldsOf(rows, element)
     val named = SqlConvert.frameOf(rows, fields)
     val frame = (tail.origin, tail.distinct) match
