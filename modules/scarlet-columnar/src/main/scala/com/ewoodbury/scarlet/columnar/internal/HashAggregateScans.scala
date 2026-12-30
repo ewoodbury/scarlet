@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 
-import HashAggregate.Int32Aggs
 
 /**
  * Row scans for [[HashAggregate]]: the dense and sparse loops that feed one `GroupTable` from
