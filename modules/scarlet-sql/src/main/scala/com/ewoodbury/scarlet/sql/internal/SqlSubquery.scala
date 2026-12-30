@@ -232,6 +232,7 @@ private[sql] object SqlSubquery:
     val ordering = plain.getOrderByElements
     if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    SqlClauses.refuseRowTail(plain)
     if plain.getFromItem == null then SqlConvert.unsupported(plain)
     plain
 

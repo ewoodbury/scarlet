@@ -57,24 +57,13 @@ private[execution] object ColumnGroup:
       measures: Vector[Measure],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val width = math.max(query.conf.defaultPartitions, 1)
-    val par = math.max(query.conf.threadPoolSize, 1)
     val merge = LocalGroup.mergeOf(keys.size, measures)
     val built = LocalGroup.Partials(partials, outFields, merge)
-    def merged(bucket: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) =
-      ColumnSpill.group(bucket, outFields, merge.keys, merge.measures, query) {
-        built.finish(bucket)
-      }
+    def merged(bucket: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) = built.finish(bucket)
     if partials.iterator.map(_.length).sum <= FewRows then
       val (doneFields, batch) = merged(partials)
       splitDone(partials, merge.keys, doneFields, batch, query)
-    else
-      val split = splitByKeys(partials, outFields, merge.keys, width, par)
-      query.mapMorsels((0 until width).toVector, par) { (_, index) =>
-        val bucket = split.lift(index).getOrElse(ColumnSlices.empty(outFields))
-        val (doneFields, batch) = merged(Seq(bucket))
-        Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, batch)))
-      }
+    else exchanged(partials, outFields, merge.keys, query)(reserving(outFields, query)(merged))
 
   /**
    * The finished groups of `rows`, in the partitions and the order that splitting the rows first
@@ -89,11 +78,14 @@ private[execution] object ColumnGroup:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val width = math.max(query.conf.defaultPartitions, 1)
     val lead = Vector.range(0, keys.size)
-    val split = splitByKeys(Vector(groups), fields, lead, width, 1, Some((rows, keys)))
-    Vector.tabulate(width) { at =>
-      val part = split.lift(at).getOrElse(ColumnSlices.empty(fields))
-      Partition(Seq(WideColumnExchange.ColumnSlice(fields, part)))
-    }
+    def parts(): Vector[Partition[WideColumnExchange.ColumnSlice]] =
+      val split = splitByKeys(Vector(groups), fields, lead, width, 1, Some((rows, keys)))
+      Vector.tabulate(width) { at =>
+        val part = split.lift(at).getOrElse(ColumnSlices.empty(fields))
+        Partition(Seq(WideColumnExchange.ColumnSlice(fields, part)))
+      }
+    val whole = WideColumnExchange.ColumnSlice(fields, groups)
+    new SplitGroups(whole, keys.size, width, () => parts())
 
   private[execution] def exchangeDirect(
       batches: Vector[ColumnBatch],
@@ -103,13 +95,39 @@ private[execution] object ColumnGroup:
   )(
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    exchanged(batches, fields, keys, query)(reserving(fields, query)(fold(_, fields)))
+
+  /** `finish` with about what the group table of its rows takes reserved. */
+  private def reserving(fields: Vector[ColumnField], query: QueryContext)(
+      finish: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
+  )(rows: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) =
+    val estimate =
+      WideGroupSpill.retainedBytes(rows.iterator.map(_.length).sum, fields.size)
+    query.memory.withReservation(estimate)(finish(rows))
+
+  /**
+   * Splits `batches` on `keys` and finishes each part. The rows stay reserved while they are split
+   * and the parts while they are finished. `finish` reserves what it adds.
+   */
+  private def exchanged(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      query: QueryContext,
+  )(
+      finish: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val width = math.max(query.conf.defaultPartitions, 1)
     val par = math.max(query.conf.threadPoolSize, 1)
-    val split = splitByKeys(batches, fields, keys, width, par)
-    query.mapMorsels((0 until width).toVector, par) { (_, index) =>
-      val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
-      val (outFields, batch) = fold(Seq(bucket), fields)
-      Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
+    query.memory.holding(batches.iterator) {
+      val split = splitByKeys(batches, fields, keys, width, par)
+      query.memory.holding(split.iterator) {
+        query.mapMorsels((0 until width).toVector, par) { (_, index) =>
+          val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
+          val (outFields, batch) = finish(Seq(bucket))
+          Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
+        }
+      }
     }
 
   private def run(
@@ -133,35 +151,72 @@ private[execution] object ColumnGroup:
       Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
     else
       val width = math.max(query.conf.defaultPartitions, 1)
-      val par = math.max(query.conf.threadPoolSize, 1)
-      def exchange(input: Vector[ColumnBatch], inFields: Vector[ColumnField], by: Vector[Int])(
-          finish: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
-      ) =
-        val split = splitByKeys(input, inFields, by, width, par)
-        query.mapMorsels((0 until width).toVector, par) { (_, index) =>
-          val bucket = split.lift(index).getOrElse(ColumnSlices.empty(inFields))
-          val (outFields, batch) = finish(Seq(bucket))
-          Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
-        }
       val rows = batches.iterator.map(_.length.toLong).sum
       if rows > 0L && rows <= FewRows then
         val (outFields, groups) = fold(batches, fields)
         splitDone(batches, keys, outFields, groups, query)
+      else if rows > 0L && spills(batches, fields, keys, measures(fields), query) then
+        spilled(batches, fields, keys, measures(fields), query)(fold(_, fields))
       else if rows > 0L then
         ClusteredGroup.rows(batches, keys, query)(fold(_, fields)).getOrElse {
           LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
             case Some(partials) =>
               val merge = partials.merge
-              exchange(partials.batches, partials.fields, merge.keys) { bucket =>
-                ColumnSpill.group(bucket, partials.fields, merge.keys, merge.measures, query) {
-                  partials.finish(bucket)
-                }
-              }
-            case None => exchange(batches, fields, keys)(fold(_, fields))
+              exchanged(partials.batches, partials.fields, merge.keys, query)(
+                reserving(partials.fields, query)(partials.finish),
+              )
+            case None => exchanged(batches, fields, keys, query)(fold(_, fields))
         }
       else
         val (outFields, empty) = fold(batches, fields)
         Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
+
+  /** Whether a group of `batches` has to go through files, and can as partial groups. */
+  private def spills(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Boolean =
+    // The split and the tables that finish it take about as much again as the rows.
+    query.memory.enabled && keys.distinct.size == keys.size &&
+      keys.forall(LocalGroup.groups(fields, _)) &&
+      measures.forall(LocalGroup.mergeable(fields, _)) &&
+      !query.memory.fitsSpillable(3L * HeldBytes.of(batches.iterator))
+
+  private def spilled(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  )(
+      fold: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val (outFields, _) = fold(Seq(ColumnSlices.empty(fields)))
+    val partials =
+      LocalGroup.Partials(Vector.empty, outFields, LocalGroup.mergeOf(keys.size, measures))
+    val spill = new GroupSpill(keys.size, partials.finish(_)._2, identity, query)
+    try
+      query.memory.holding(batches.iterator) {
+        spill.addRaw(batches, keys)(batch => fold(Seq(batch))._2)
+      }
+      spread(spill.finish(), outFields, query)
+    finally spill.close()
+
+  /** Finished groups in the usual number of partitions. */
+  private[execution] def spread(
+      groups: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = math.max(query.conf.defaultPartitions, 1)
+    Vector.tabulate(width) { at =>
+      val own = groups.zipWithIndex.collect { case (batch, i) if i % width == at => batch }
+      val slices = if own.isEmpty then Vector(ColumnSlices.empty(fields)) else own
+      Partition(slices.map(WideColumnExchange.ColumnSlice(fields, _)))
+    }
 
   /**
    * Rows split on the first key with its typed kernel. Several keys whose first one is too skewed

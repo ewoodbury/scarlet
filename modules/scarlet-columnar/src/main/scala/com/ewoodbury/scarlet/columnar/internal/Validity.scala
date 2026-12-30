@@ -4,6 +4,8 @@ import java.util.Arrays
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * Presence bits for a column. Bit 0 of word 0 is row 0. A set bit means the value is present; a
  * clear bit means null. The payload array is not consulted for a null row.

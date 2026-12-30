@@ -8,10 +8,9 @@ import java.util.concurrent.locks.ReentrantLock
 
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
-import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput, WorkerLocals}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The parallel chunked Parquet read: row groups decoded by worker threads, each with its own file
@@ -54,7 +53,12 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val limit = new AtomicReference[Option[Long]](None)
   private val dones = new AtomicInteger(0)
   private val exhausted = new AtomicBoolean(false)
-  private val window = 2 * workers
+  private val room = new AtomicReference[Option[ScanRoom]](None)
+  // The groups in [[arrived]], which are reserved until the reader of this takes them.
+  private val sizes = new HashMap[Int, Long]()
+  private val waiting = new AtomicReference(new Reservation(None))
+
+  private def running: Int = room.get().fold(workers)(_.workers)
 
   def hasNext: Boolean =
     if exhausted.get() then false
@@ -95,7 +99,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           Step.Skipped
     else if closedFlag.get() then Step.Closed
     else
-      val finished = dones.get() >= workers
+      val finished = dones.get() >= running
       failure.get() match
         case Some((failedAt, error)) if expected >= failedAt || finished => Step.Fail(error)
         case _ =>
@@ -123,7 +127,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   /** Called with [[lock]] held: whether [[decide]] would not wait. */
   private def settled(): Boolean =
     val expected = nextExpected.get()
-    arrived.containsKey(expected) || closedFlag.get() || dones.get() >= workers ||
+    arrived.containsKey(expected) || closedFlag.get() || dones.get() >= running ||
     failure.get().exists((failedAt, _) => expected >= failedAt)
 
   def next(): Vector[WideInput] =
@@ -133,6 +137,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       val expected = nextExpected.get()
       arrived.remove(expected) match
         case Some(batch) =>
+          waiting.get().add(-Option(sizes.remove(expected)).getOrElse(0L))
           release(expected)
           batch
         case None => throw new NoSuchElementException("no more batches")
@@ -148,7 +153,10 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         catch case _: InterruptedException => Thread.currentThread().interrupt()
       }
       lock.lock()
-      try arrived.clear()
+      try
+        arrived.clear()
+        sizes.clear()
+        waiting.get().close()
       finally lock.unlock()
 
   private def stop(): Unit =
@@ -162,11 +170,17 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       // Capture the limit on the consumer thread: workers are new threads, where
       // QueryOptions.current is not bound.
       limit.set(QueryOptions.current.memoryLimitBytes)
+      waiting.set(new Reservation(MemoryScope.current))
       val probe = new RandomAccessFile(path.toFile, "r")
-      try groupCount.set(ParquetMeta.readFooter(probe).rowGroups.size)
+      try
+        val meta = ParquetMeta.readFooter(probe)
+        val leaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
+        val columns = ParquetGroupDecode.readColumns(schema, indices, predicate, leaf)
+        room.set(Some(ScanRoom.of(meta, columns, workers)))
+        groupCount.set(meta.rowGroups.size)
       finally probe.close()
       val snapshot = WorkerLocals.snapshot()
-      threads.set((0 until workers).toVector.map { worker =>
+      threads.set((0 until running).toVector.map { worker =>
         val thread = new Thread(
           () => WorkerLocals.using(snapshot)(runWorker()),
           s"scarlet-parquet-decode-$worker",
@@ -176,6 +190,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         thread
       })
 
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // The reader waits for this thread, so it must hear of any end.
   private def runWorker(): Unit =
     val opened = new AtomicReference[Option[ParquetFileReader]](None)
     try
@@ -190,7 +207,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     catch
       case _: InterruptedException =>
         Thread.currentThread().interrupt()
-      case NonFatal(error) =>
+      case error: Throwable =>
         recordFailure(nextClaim.get(), error)
     finally
       opened.get().foreach { reader =>
@@ -205,20 +222,27 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   @tailrec
   private def decodeLoop(reader: ParquetFileReader): Unit =
-    if !stopping.get() then
+    if !stopping.get() && room.get().forall(_.stays()) then
       val group = nextClaim.getAndIncrement()
       if group < groupCount.get() && awaitWindow(group) then
         decodeOne(reader, group)
         decodeLoop(reader)
 
-  /** Waits until `group` is inside the prefetch window. False when the read is stopping. */
+  /**
+   * Whether nobody will read `group`, which a worker has claimed. A failure in a later group does
+   * not end the wait: the groups before it are still delivered.
+   */
+  private def abandoned(group: Int): Boolean =
+    closedFlag.get() || failure.get().exists((failedAt, _) => group >= failedAt)
+
+  /** Waits until `group` is inside the prefetch window. False when it is [[abandoned]]. */
   private def awaitWindow(group: Int): Boolean =
     lock.lock()
     try
       @tailrec
       def waitInside(): Boolean =
-        if stopping.get() || Thread.currentThread().isInterrupted then false
-        else if group < nextExpected.get() + window then true
+        if abandoned(group) || Thread.currentThread().isInterrupted then false
+        else if group < nextExpected.get() + 2 * running then true
         else
           try changed.await()
           catch
@@ -228,6 +252,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       waitInside()
     finally lock.unlock()
 
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // The reader waits for this thread, so it must hear of any end.
   private def decodeOne(reader: ParquetFileReader, group: Int): Unit =
     try
       val batch =
@@ -249,14 +276,19 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
             case Some(max) if estimate > max =>
               Some(new MemoryLimitExceededException(max, estimate))
             case _ =>
-              arrived.put(group, batch)
-              changed.signalAll()
+              // After a close nobody takes the group.
+              if !closedFlag.get() then
+                val size = batch.fold(0L)(WideArrays.bytes)
+                waiting.get().add(size)
+                sizes.put(group, size)
+                arrived.put(group, batch)
+                changed.signalAll()
               None
         finally lock.unlock()
       overLimit.foreach(error => recordFailure(group, error))
     catch
       case error: InterruptedException => throw error
-      case NonFatal(error) => recordFailure(group, error)
+      case error: Throwable => recordFailure(group, error)
 
   /** Retained estimate for one decoded group: 16 bytes per row of each input, plus a header. */
   private def retainedBytes(batch: Option[Vector[WideInput]]): Long =

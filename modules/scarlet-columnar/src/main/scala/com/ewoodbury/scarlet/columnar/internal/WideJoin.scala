@@ -986,7 +986,7 @@ private[scarlet] object WideJoin:
    * Probe rows with no build hit, null keys included: a left join keeps every unmatched left row,
    * and a null key never matches. Right non-key columns are invalid.
    */
-  private def preserve(
+  private[columnar] def preserve(
       probe: ColumnBatch,
       prototype: ColumnBatch,
       buildKey: Int,

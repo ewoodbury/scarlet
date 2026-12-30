@@ -11,7 +11,7 @@ import java.util.concurrent.{
   TimeoutException,
 }
 
-import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
+import scala.concurrent.duration.{FiniteDuration, MILLISECONDS, NANOSECONDS}
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -23,8 +23,8 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
-import com.ewoodbury.scarlet.runtime.TaskExecutionWrapper
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
+import com.ewoodbury.scarlet.runtime.{ScarletRuntime, TaskExecutionWrapper}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -161,6 +161,15 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         ColumnMetrics.spillFileCount should be > 0L
         SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
       }
+    }
+  }
+
+  it should "fail also when it ends before the watchdog's thread wakes" in {
+    // Each of these does nothing, so most would be over before another thread can stop them.
+    val options = QueryOptions(timeout = Some(FiniteDuration(1L, NANOSECONDS)))
+    (1 to 500).foreach { _ =>
+      val query = QueryContext.of(EngineConfig.get, ScarletRuntime.get, options)
+      intercept[TimeoutException](QueryContext.run(query)(_ => 1))
     }
   }
 

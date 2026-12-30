@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * Scan, filter, and project of a wide row.
