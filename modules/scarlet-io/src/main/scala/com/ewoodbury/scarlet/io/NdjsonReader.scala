@@ -6,7 +6,7 @@ import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.internal.BatchCursor
+import com.ewoodbury.scarlet.core.internal.{BatchCursor, ScarletFailure}
 import com.ewoodbury.scarlet.core.{ColumnField, Row, TableSource}
 import com.ewoodbury.scarlet.io.internal.{
   Closeables,
@@ -70,7 +70,10 @@ object NdjsonReader:
   ): Dataset[Row] =
     val plan =
       try
-        require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
+        if numPartitions < 1 then
+          throw ScarletFailure.user(
+            s"requirement failed: numPartitions $numPartitions must be positive",
+          )
         NdjsonSchema.plan(schema, projection)
       catch case error => Closeables.closeAfterFailure(in, error)
     val parser = new NdjsonParser(schema, plan.builders)
@@ -120,7 +123,8 @@ object NdjsonReader:
   ): NdjsonBatches =
     val plan =
       try
-        require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
+        if chunkRows < 1 then
+          throw ScarletFailure.user(s"requirement failed: chunkRows $chunkRows must be positive")
         NdjsonSchema.plan(schema, projection)
       catch case error => Closeables.closeAfterFailure(in, error)
     val parser = new NdjsonParser(schema, plan.builders)

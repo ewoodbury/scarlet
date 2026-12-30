@@ -147,16 +147,18 @@ private[scarlet] object ParquetAggregates:
           ColumnKind.Decimal(_, _) =>
         val exact = if least then stats.minExact else stats.maxExact
         val bytes = if least then stats.minBytes else stats.maxBytes
-        if exact then bytes.flatMap(integerCell(field.kind, _, leaf.physical)) else None
+        if exact then bytes.flatMap(integerCell(field.kind, _, leaf)) else None
       case _ => None
 
-  private def integerCell(kind: ColumnKind, bytes: Array[Byte], physical: Int): Option[Cell] =
-    ParquetMeta.statLong(physical, bytes).flatMap { value =>
+  private def integerCell(kind: ColumnKind, bytes: Array[Byte], leaf: LeafSchema): Option[Cell] =
+    ParquetMeta.statLong(leaf.physical, bytes).flatMap { value =>
       kind match
         case ColumnKind.Int32 => Some(Cell.Int32(value.toInt))
         case ColumnKind.Int64 => Some(Cell.Int64(value))
         case ColumnKind.Date => Some(Cell.Date(value.toInt))
-        case ColumnKind.Timestamp => Some(Cell.Timestamp(value))
+        case ColumnKind.Timestamp =>
+          // Footer bounds are in the leaf's unit; Timestamp stores micros.
+          Some(Cell.Timestamp(if leaf.timestampMillis then value * 1000L else value))
         case ColumnKind.Decimal(precision, scale) => Some(Cell.Decimal(precision, scale, value))
         case _ => None
     }

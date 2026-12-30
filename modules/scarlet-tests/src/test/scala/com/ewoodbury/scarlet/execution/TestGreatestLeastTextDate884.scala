@@ -1,28 +1,19 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.{LocalDate, LocalDateTime}
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * `GREATEST`/`LEAST` over text, date, and timestamp arguments through [[SqlQueryCheck.duckPaths]]:
  * optimize on and off, the row path, and the DuckDB oracle on the same tables, including nulls and
  * a mixed date/timestamp pair (DuckDB promotes the date).
  */
+import DifferentialFixtures.{day, input, micros}
+
 final class TestGreatestLeastTextDate884 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def micros(text: String): Long =
-    LocalDateTime.parse(text).toInstant(java.time.ZoneOffset.UTC).toEpochMilli * 1000L
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val tables: Map[String, Dataset[Row]] =
     Map(
