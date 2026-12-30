@@ -1,0 +1,45 @@
+name: Binary compatibility
+
+# MiMa check against a local baseline built from the pinned commit in
+# build.sbt (mimaBaselineCommit). See docs/BINARY-COMPATIBILITY.md.
+on:
+  pull_request:
+    branches: [ main ]
+
+# A newer push to the same branch makes the older run pointless; stop paying for it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mima:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Full history: the baseline is built from a pinned commit SHA in a
+      # detached worktree, so a shallow checkout would not contain it.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Cache coursier and sbt
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.sbt
+            ~/.ivy2/cache
+          key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-deps-${{ runner.os }}-
+
+      - name: Check binary compatibility
+        run: ./scripts/check-binary-compatibility.sh

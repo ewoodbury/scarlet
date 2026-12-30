@@ -182,7 +182,7 @@ private[sql] object SqlCast:
         tryTo[Double](body, floatText).map(ColumnLiteral.Float64.apply)
       case ColumnKind.Decimal(precision, scale) =>
         parseDecimal(body, precision, scale).map(v => ColumnLiteral.Decimal(precision, scale, v))
-      case ColumnKind.Date => DateRule.parseDay(body).map(ColumnLiteral.Date.apply)
+      case ColumnKind.Date => DateRule.parseDateText(body).map(ColumnLiteral.Date.apply)
       case ColumnKind.Timestamp =>
         DateRule
           .parseMicros(body)
