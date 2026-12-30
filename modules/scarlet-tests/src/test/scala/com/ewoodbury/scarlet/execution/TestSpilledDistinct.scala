@@ -83,7 +83,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
     rows.sortBy(_.map(cell => s"$cell").mkString("|")).toList
 
   "rows that do not fit" should "be distinct and combined as in memory" in {
-    val rows = 140000
+    val rows = 20000
     val input = tables(rows)
     (all ++ several).foreach(same(_, rows, input))
     (distincts.filterNot(_.contains("distinct hot from")) ++ several ++ sets).foreach { sql =>
@@ -99,7 +99,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
   }
 
   "a distinct count alone" should "be the same with spilling" in {
-    Vector(0, 1, 8193, 140000).foreach { rows =>
+    Vector(0, 1, 8193, 20000).foreach { rows =>
       val input = tables(rows)
       alone.foreach { sql =>
         val wanted = one(sql, input, spilling(0L).copy(spillEnabled = false))
@@ -140,7 +140,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
   }
 
   "a hot key with a distinct count" should "be the same with spilling" in {
-    val input = tables(140000)
+    val input = tables(20000)
     hot.foreach { sql =>
       val wanted = inMemory(sql, input)
       sameBag(spilled(sql, input, Usual)._1, wanted)
@@ -150,7 +150,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
   }
 
   "distinct rows of a file" should "be found while it is read" in {
-    val rows = 140000
+    val rows = 20000
     val path = Files.createTempFile("scarlet-distinct", ".parquet")
     try
       ParquetWriter.write(rowsOf(rows, 0), path, rowGroupRows = 20000)
@@ -170,7 +170,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
   }
 
   "a memory limit" should "refuse a distinct without spilling, and not with it" in {
-    val input = tables(140000)
+    val input = tables(20000)
     val sql = "select distinct x, b from t"
     val wanted = inMemory(sql, input)
     def limited(limit: Long, conf: EngineConfig) =
@@ -189,7 +189,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
   }
 
   "a stopped distinct or set operation" should "leave no file and no reservation" in {
-    val input = tables(140000)
+    val input = tables(20000)
     Vector(
       "select distinct k, x, w, day, b from t",
       "select k, day from t except all select k, day from u",

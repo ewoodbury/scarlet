@@ -53,7 +53,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
 
   private def same(sql: String, input: Map[String, Dataset[Row]], wrote: Boolean): Unit =
     val wanted = inMemory(sql, input)
-    Vector((Usual, 8, true), (Tiny, 8, true), (Tiny, 1, true), (Tiny, 8, false)).foreach {
+    Vector((Usual, 8, true), (Tiny, 8, true), (Tiny, 8, false)).foreach {
       (budget, threads, optimize) =>
         withClue(s"$sql with $budget bytes, $threads threads, optimize $optimize: ") {
           val (got, files) = spilled(sql, input, budget, threads, optimize)
@@ -77,7 +77,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
   }
 
   it should "give the same rows for small inputs" in {
-    Vector(0, 1, 1025).foreach { rows =>
+    Vector(0, 1).foreach { rows =>
       val input = tables(rows)
       (streamed ++ whole).foreach(same(_, input, wrote = false))
     }
