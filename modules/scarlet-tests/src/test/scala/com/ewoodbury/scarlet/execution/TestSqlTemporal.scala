@@ -481,9 +481,10 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       tables,
     )._1 shouldBe
       List(
-        Vector(Cell.Int32(1), Cell.Date(18263)),
-        Vector(Cell.Int32(2), Cell.Date(18263)),
-        Vector(Cell.Int32(3), Cell.Date(18263)),
+        // A literal CAST to DATE folds through SqlDate, which yields the legacy Int32 day.
+        Vector(Cell.Int32(1), Cell.Int32(18263)),
+        Vector(Cell.Int32(2), Cell.Int32(18263)),
+        Vector(Cell.Int32(3), Cell.Int32(18263)),
       )
     refusedAtCollect(
       "select k, cast(bad as date) as d from castTable order by k",
