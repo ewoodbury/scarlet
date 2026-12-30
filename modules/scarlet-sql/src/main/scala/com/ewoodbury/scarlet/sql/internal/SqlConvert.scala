@@ -418,7 +418,7 @@ private[sql] object SqlConvert:
   private[sql] def sortableKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
         ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid =>
+        ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
       true
     case _ => false
 
