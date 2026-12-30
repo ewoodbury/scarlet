@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1093: HAVING without GROUP BY and aggregates in ORDER BY with no GROUP BY. Plain
- * global aggregates agree with DuckDB. Every HAVING on a global aggregate, and every ORDER BY on
- * an aggregate, is refused in lead-owned `SqlGroup` / `SqlOrder`; DuckDB's expected rows are
- * recorded in the assignment Results.
+ * global aggregates agree with DuckDB, as does ORDER BY on a single aggregate (1209). HAVING on a
+ * global aggregate is still refused in lead-owned `SqlGroup`; DuckDB's expected rows are recorded
+ * in the assignment Results.
  */
 final class TestHavingWithoutGroupBy1093 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -102,7 +102,15 @@ final class TestHavingWithoutGroupBy1093 extends AnyFlatSpec with SqlQueryCheck:
     refused("select count(*) from t having avg(v) > 10", "that SQL syntax is not supported", input)
   }
 
-  it should "refuse ORDER BY on an aggregate with no GROUP BY" in {
-    refused("select count(*) from t order by count(*) desc", "ORDER BY is not supported", input)
-    refused("select sum(v) from t order by sum(v) desc", "ORDER BY is not supported", input)
+  it should "agree on ORDER BY on an aggregate with no GROUP BY" in {
+    agreePaths(
+      "select count(*) from t order by count(*) desc",
+      List(Vector(Cell.Int64(4L))),
+      input,
+    )
+    agreePaths(
+      "select sum(v) from t order by sum(v) desc",
+      List(Vector(Cell.Int64(60L))),
+      input,
+    )
   }

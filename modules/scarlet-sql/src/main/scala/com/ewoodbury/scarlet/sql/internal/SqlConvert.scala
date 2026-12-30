@@ -444,13 +444,25 @@ private[sql] object SqlConvert:
       items: List[SelectItem[?]],
       frame: Frame,
   ): (Frame, Vector[(Int, String)]) =
+    // A plain star expands in place over the input schema, before any computed column is
+    // appended, so `select id + 1 as next, * from t` keeps the written order.
+    val input = schema(frame).zipWithIndex
     val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
       case ((current, spec), item) =>
-        val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
-        val name = outputName(item, next, ordinal)
-        val (ready, at) =
-          if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
-        (ready, spec :+ (at, name))
+        unwrap(expressionOf(item)) match
+          case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
+            input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
+              val (ready, at) =
+                if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
+                else (builtFrame, ordinal)
+              (ready, done :+ (at, field.name))
+            }
+          case _ =>
+            val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
+            val name = outputName(item, next, ordinal)
+            val (ready, at) =
+              if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
+            (ready, spec :+ (at, name))
     }
     (built, uniqueNames(spec))
 
