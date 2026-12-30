@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.core.Row
  * lengths sit on the engine's chunk boundaries. The same seed builds the same case on every
  * machine. `java.util.Random` is the only source of choices.
  *
- * Not drawn yet, so a run cannot speak for them: a second table, joins, windows, set operations,
- * subqueries, `ORDER BY`, Parquet, text, dates, timestamps, times, decimals, floats, bools,
- * binary, uuid, and a memory limit. Rows above 1,000,000 are not drawn. Of the 300,000 to
- * 1,000,000 band, seven tenths stay at or below 400,000.
+ * Not drawn yet, so a run cannot speak for them: windows, set operations, subqueries, `ORDER BY`,
+ * Parquet, text, dates, timestamps, times, decimals, floats, bools, binary, uuid, and a memory
+ * limit. Rows above 1,000,000 are not drawn. Of the 300,000 to 1,000,000 band, seven tenths stay
+ * at or below 400,000.
  */
 @SuppressWarnings(
   Array(
@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group
+    case Project, Filter, Group, Join
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -61,9 +61,20 @@ object CorrectnessGen:
       sql: String,
       columns: Vector[ColumnData],
       settings: Settings,
+      secondColumns: Vector[ColumnData] = Vector.empty,
+      secondRows: Int = 0,
   ):
     def table: Dataset[Row] =
       Dataset.fromColumns(columns.map(scarletColumn))
+
+    /** The second table, present only for [[Shape.Join]]. */
+    def secondTable: Dataset[Row] =
+      Dataset.fromColumns(secondColumns.map(scarletColumn))
+
+    /** Every registered table: `t`, plus `u` for [[Shape.Join]]. */
+    def tables: Map[String, Dataset[Row]] =
+      if secondColumns.isEmpty then Map("t" -> table)
+      else Map("t" -> table, "u" -> secondTable)
 
   final case class Preview(rows: Int, shape: String)
 
@@ -83,8 +94,8 @@ object CorrectnessGen:
     val shape = pickShape(rng)
     val settings = pickSettings(rng)
     val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
-    val sql = statement(rng, shape, columns)
-    Generated(seed, rows, shape, sql, columns.toVector, settings)
+    if shape == Shape.Join then CorrectnessJoins.generate(seed, rng, rows, settings, columns)
+    else Generated(seed, rows, shape, statement(rng, shape, columns), columns.toVector, settings)
 
   /**
    * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search
@@ -101,7 +112,8 @@ object CorrectnessGen:
       else
         val seen = preview(seed)
         val nextSmall =
-          if small.length < 8 && seen.rows <= 1024 then small :+ seed else small
+          if small.length < 8 && seen.rows <= 1024 && seen.shape != "join" then small :+ seed
+          else small
         val tookSmall = nextSmall.length != small.length
         val nextLarge =
           if !tookSmall && large.length < 4 && seen.rows > 131072 && seen.rows <= 262145 &&
@@ -115,6 +127,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Join => "join"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -142,9 +155,10 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  private def pickShape(rng: Random): Shape = rng.nextInt(5) match
+  private def pickShape(rng: Random): Shape = rng.nextInt(6) match
     case 0 | 1 => Shape.Project
     case 2 | 3 => Shape.Filter
+    case 4 => Shape.Join
     case _ => Shape.Group
 
   private def pickSettings(rng: Random): Settings =
@@ -219,6 +233,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Join =>
+        throw new IllegalStateException("join shapes build their own statement")
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()
