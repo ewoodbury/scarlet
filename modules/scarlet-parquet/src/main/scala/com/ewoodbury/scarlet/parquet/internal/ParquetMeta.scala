@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.io.{ByteArrayOutputStream, RandomAccessFile}
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * The Parquet metadata this module decodes: the footer's file metadata (schema leaves, row groups,
  * column chunks, statistics) and one page header. Compact-protocol field ids follow the format's
@@ -95,21 +97,35 @@ private[parquet] object ParquetMeta:
   /**
    * Reads the footer at the end of `file` and decodes the metadata. The file is `PAR1`, the row
    * groups, the serialized footer, the footer's little-endian length, and `PAR1`; the footer
-   * itself is a bare FileMetaData struct with no magic of its own.
+   * itself is a bare FileMetaData struct with no magic of its own. One read of the end of the file
+   * brings all of a small footer, and all of a small file.
    */
   def readFooter(file: RandomAccessFile): FileMeta =
     val length = file.length()
     if length < 12 then throw new IllegalArgumentException("the file is too short to be Parquet")
-    file.seek(length - 8)
-    val tail = readFully(file, 8)
+    val end = math.min(length, EndBytes.toLong).toInt
+    file.seek(length - end)
+    val tail = readFully(file, end)
     requireMagic(tail.takeRight(4), "the file does not end with the Parquet magic")
-    val footerLength = Cursor(tail, 0).littleEndian(4).toInt
+    val footerLength = Cursor(tail, end - 8).littleEndian(4).toInt
     if footerLength <= 0 || footerLength > length - 12 then
       throw new IllegalArgumentException(s"the Parquet footer length $footerLength is implausible")
-    file.seek(0)
-    requireMagic(readFully(file, 4), "the file does not start with the Parquet magic")
-    file.seek(length - 8 - footerLength)
-    FooterCache.parsed(readFully(file, footerLength))(parse)
+    val head =
+      if end == length then tail.take(4)
+      else
+        file.seek(0)
+        readFully(file, 4)
+    requireMagic(head, "the file does not start with the Parquet magic")
+    val from = end - 8 - footerLength
+    val footer =
+      if from >= 0 then java.util.Arrays.copyOfRange(tail, from, end - 8)
+      else
+        file.seek(length - 8 - footerLength)
+        readFully(file, footerLength)
+    FooterCache.parsed(footer)(parse)
+
+  /** How much [[readFooter]] first reads of the end of a file. */
+  private val EndBytes = 8192
 
   private def readFully(file: RandomAccessFile, count: Int): Array[Byte] =
     val bytes = new Array[Byte](count)
@@ -139,7 +155,7 @@ private[parquet] object ParquetMeta:
     FileMeta(numRows, leaves, groups, alignOrders(orders, leaves.length))
 
   /** Runs `body` as a nested struct, restoring this struct's delta state afterwards. */
-  private def nested[A](reader: ThriftReader)(body: ThriftReader => A): A =
+  private inline def nested[A](reader: ThriftReader)(inline body: ThriftReader => A): A =
     val saved = reader.lastFieldId
     reader.beginStruct()
     val result = body(reader)
@@ -167,6 +183,20 @@ private[parquet] object ParquetMeta:
         throw new IllegalArgumentException(
           s"nested schema group '${element.name}' is not supported; this reader reads flat schemas",
         )
+    }
+    elements.filter(_.physical >= 0).foreach { element =>
+      element.converted match
+        case Some(11 | 12 | 13 | 14) =>
+          val name = element.converted.get match
+            case 11 => "UINT_8"
+            case 12 => "UINT_16"
+            case 13 => "UINT_32"
+            case _ => "UINT_64"
+          throw new IllegalArgumentException(
+            s"column '${element.name}' is an unsigned integer ($name), which this reader does not map; " +
+              "unsigned values above the signed range cannot be represented",
+          )
+        case _ => ()
     }
     elements.filter(_.physical >= 0).map { element =>
       LeafSchema(
@@ -305,13 +335,10 @@ private[parquet] object ParquetMeta:
         case 7 => columnLength = Some(reader.zigZagInt())
         case _ => reader.skip(header & 0x0f)
     }
-    val pageIndex =
-      for
-        columnsAt <- columnOffset
-        columnsBytes <- columnLength
-        offsetsAt <- offsetOffset
-        offsetsBytes <- offsetLength
-      yield PageIndexLocation(columnsAt, columnsBytes, offsetsAt, offsetsBytes)
+    val pageIndex = (columnOffset, columnLength, offsetOffset, offsetLength) match
+      case (Some(columnsAt), Some(columnsBytes), Some(offsetsAt), Some(offsetsBytes)) =>
+        Some(PageIndexLocation(columnsAt, columnsBytes, offsetsAt, offsetsBytes))
+      case _ => None
     meta.copy(pageIndex = pageIndex)
 
   private def parseColumnMetaData(reader: ThriftReader): ColumnChunkMeta =
@@ -410,12 +437,12 @@ private[parquet] object ParquetMeta:
     defined
 
   /** A compact list of structs. `reason` is the refusal when the element type is not a struct. */
-  private def structList[A](reader: ThriftReader, reason: String)(
-      element: ThriftReader => A,
+  private inline def structList[A](reader: ThriftReader, reason: String)(
+      inline element: ThriftReader => A,
   ): Vector[A] =
     val (size, kind) = reader.listHeader()
     require(kind == Thrift.StructType, reason)
-    (0 until size).map { _ => nested(reader)(element) }.toVector
+    Vector.fill(size)(nested(reader)(element))
 
   /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
   def parsePageHeader(reader: ThriftReader): PageHeaderInfo =

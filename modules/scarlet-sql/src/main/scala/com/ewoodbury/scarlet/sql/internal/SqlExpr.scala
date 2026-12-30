@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import java.util.Locale
+
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
@@ -69,7 +71,7 @@ private[sql] object SqlExpr:
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
         binder(function) match
-          case Some(bind) => bind(frame)
+          case Some(bind) => bind(function, frame)
           case None => lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
@@ -91,32 +93,26 @@ private[sql] object SqlExpr:
         SqlPred.condition(expr, frame)
       case other => SqlConvert.unsupported(other)
 
-  private val extractParts: Vector[(Vector[String], Int => ColumnExpr, String)] = Vector(
-    (Vector("year"), ColumnExpr.Year.apply, "year"),
-    (Vector("month"), ColumnExpr.Month.apply, "month"),
-    (Vector("day"), ColumnExpr.Day.apply, "day"),
-    (Vector("hour"), ColumnExpr.Hour.apply, "hour"),
-    (Vector("second"), ColumnExpr.Second.apply, "second"),
-    (Vector("minute"), ColumnExpr.Minute.apply, "minute"),
-    (Vector("dow", "dayofweek"), ColumnExpr.Dow.apply, "dow"),
-    (Vector("doy", "dayofyear"), ColumnExpr.Doy.apply, "doy"),
-    (Vector("quarter"), ColumnExpr.Quarter.apply, "quarter"),
-    (Vector("week"), ColumnExpr.Week.apply, "week"),
-    (Vector("isodow"), ColumnExpr.Isodow.apply, "isodow"),
-    (Vector("isoyear"), ColumnExpr.Isoyear.apply, "isoyear"),
-  )
-
   private[sql] def extractOf(
       extract: ExtractExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val name = extract.getName
-    extractParts
-      .collectFirst {
-        case (names, part, label) if names.exists(SqlString.named(name, _)) => (part, label)
-      } match
-      case Some((part, label)) => datePart(extract, frame, part, label)
-      case None => SqlConvert.unsupported(extract)
+    if name == null then SqlConvert.unsupported(extract)
+    name.toLowerCase(Locale.ROOT) match
+      case "year" => datePart(extract, frame, ColumnExpr.Year.apply, "year")
+      case "month" => datePart(extract, frame, ColumnExpr.Month.apply, "month")
+      case "day" => datePart(extract, frame, ColumnExpr.Day.apply, "day")
+      case "hour" => datePart(extract, frame, ColumnExpr.Hour.apply, "hour")
+      case "second" => datePart(extract, frame, ColumnExpr.Second.apply, "second")
+      case "minute" => datePart(extract, frame, ColumnExpr.Minute.apply, "minute")
+      case "dow" | "dayofweek" => datePart(extract, frame, ColumnExpr.Dow.apply, "dow")
+      case "doy" | "dayofyear" => datePart(extract, frame, ColumnExpr.Doy.apply, "doy")
+      case "quarter" => datePart(extract, frame, ColumnExpr.Quarter.apply, "quarter")
+      case "week" => datePart(extract, frame, ColumnExpr.Week.apply, "week")
+      case "isodow" => datePart(extract, frame, ColumnExpr.Isodow.apply, "isodow")
+      case "isoyear" => datePart(extract, frame, ColumnExpr.Isoyear.apply, "isoyear")
+      case _ => SqlConvert.unsupported(extract)
 
   private def datePart(
       extract: ExtractExpression,
@@ -152,39 +148,42 @@ private[sql] object SqlExpr:
    */
   private[sql] def scalar(function: Function): Boolean = binder(function).isDefined
 
-  /**
-   * Scalar functions in match order. The first binder that claims the name wins. Length is last so
-   * a more specific name is not classified as `length`.
-   */
-  private val functions: Vector[
-    (Function => Boolean, (Function, SqlConvert.Frame) => (SqlConvert.Frame, Int)),
-  ] =
-    Vector(
-      (dateTrunc, truncMinute),
-      (SqlTrunc.mentioned, SqlTrunc.bind),
-      (exactHost, replaceHost),
-      (SqlSubstring.mentioned, SqlSubstring.bind),
-      (SqlCoalesce.mentioned, SqlCoalesce.bind),
-      (SqlString.mentioned, SqlString.bind),
-      (SqlTextCall.mentioned, SqlTextCall.bind),
-      (SqlPosition.mentioned, SqlPosition.bind),
-      (SqlConcatWs.mentioned, SqlConcatWs.bind),
-      (modFunction, modOf),
-      (SqlRound.mentioned, SqlRound.bind),
-      (SqlMath.mentioned, SqlMath.bind),
-      (SqlDateDiff.mentioned, SqlDateDiff.bind),
-      (SqlDate.mentioned, SqlDate.bind),
-      (SqlRegexp.mentioned, SqlRegexp.bind),
-      (iifFunction, iifOf),
-      (length, lengthOf),
-    )
+  private type Bind = (Function, SqlConvert.Frame) => (SqlConvert.Frame, Int)
 
-  private def binder(
-      function: Function,
-  ): Option[SqlConvert.Frame => (SqlConvert.Frame, Int)] =
-    functions.collectFirst {
-      case (claims, bind) if claims(function) => frame => bind(function, frame)
-    }
+  /**
+   * The binder of a scalar function, in match order: the first one that claims the name wins.
+   * Length is last so a more specific name is not classified as `length`.
+   *
+   * This is a chain and not a table, because a table would make a class for every function when
+   * the first query runs. The names of the plain aggregates come first, so that a query without
+   * scalar functions loads none of these objects.
+   */
+  private def binder(function: Function): Option[Bind] =
+    if plainAggregate(function.getName) then None
+    else if dateTrunc(function) then Some(truncMinute)
+    else if SqlTrunc.mentioned(function) then Some(SqlTrunc.bind)
+    else if exactHost(function) then Some(replaceHost)
+    else if SqlSubstring.mentioned(function) then Some(SqlSubstring.bind)
+    else if SqlCoalesce.mentioned(function) then Some(SqlCoalesce.bind)
+    else if SqlString.mentioned(function) then Some(SqlString.bind)
+    else if SqlTextCall.mentioned(function) then Some(SqlTextCall.bind)
+    else if SqlPosition.mentioned(function) then Some(SqlPosition.bind)
+    else if SqlConcatWs.mentioned(function) then Some(SqlConcatWs.bind)
+    else if modFunction(function) then Some(modOf)
+    else if SqlRound.mentioned(function) then Some(SqlRound.bind)
+    else if SqlMath.mentioned(function) then Some(SqlMath.bind)
+    else if SqlDateDiff.mentioned(function) then Some(SqlDateDiff.bind)
+    else if SqlDate.mentioned(function) then Some(SqlDate.bind)
+    else if SqlRegexp.mentioned(function) then Some(SqlRegexp.bind)
+    else if iifFunction(function) then Some(iifOf)
+    else if length(function) then Some(lengthOf)
+    else None
+
+  /** Names that no binder in [[binder]] claims. */
+  private def plainAggregate(name: String): Boolean =
+    SqlString.named(name, "count") || SqlString.named(name, "sum") ||
+      SqlString.named(name, "min") || SqlString.named(name, "max") ||
+      SqlString.named(name, "avg")
 
   private[sql] def dateTrunc(function: Function): Boolean =
     SqlString.named(function.getName, "date_trunc")
