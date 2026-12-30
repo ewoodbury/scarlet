@@ -94,7 +94,7 @@ private[scarlet] object WideGroup:
     fields.lift(ordinal).exists(_.kind == ColumnKind.Utf8)
 
   private def wideKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid => true
+    case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Decimal(_, _) => true
     case _ => false
 
   private def dateOrTimestamp(fields: Vector[ColumnField], ordinal: Int): Boolean =
@@ -212,7 +212,7 @@ private[scarlet] object WideGroup:
    * A list of sums, mins, maxes, and present counts of int, long, or decimal columns, on the same
    * table as the one-measure kernel: one accumulator per measure column. With no key the list is
    * one group without the table. A decimal sum keeps the source scale, skips nulls, and refuses a
-   * 19th digit. None for a decimal key, a distinct beside a decimal measure, or any other list.
+   * 19th digit. None for a lone decimal key, a distinct beside a decimal, or any other list.
    */
   def listed(
       batches: Seq[ColumnBatch],
@@ -237,6 +237,7 @@ private[scarlet] object WideGroup:
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
             ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           true
+        case ColumnKind.Decimal(_, _) => keys.sizeIs > 1 && distinct.isEmpty
         case _ => false
       }
     val countedKinds =

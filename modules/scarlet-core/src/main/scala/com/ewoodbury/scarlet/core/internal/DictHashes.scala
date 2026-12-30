@@ -9,7 +9,9 @@ package com.ewoodbury.scarlet.core.internal
  * one. An `int` array does not.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
-private[scarlet] final class DictHashes(dictionary: Array[String]):
+private[scarlet] final class DictHashes(dictionary: Texts):
+  def this(strings: Array[String]) = this(Texts.of(strings))
+
   @volatile private var made: Array[Int] = null
 
   def known: Boolean = made ne null
@@ -29,8 +31,7 @@ private[scarlet] final class DictHashes(dictionary: Array[String]):
           val out = new Array[Int](dictionary.length)
           var code = 0
           while code < out.length do
-            val text = dictionary(code)
-            if text ne null then out(code) = text.hashCode
+            out(code) = dictionary.hash(code)
             code += 1
           made = out
         made
@@ -43,7 +44,9 @@ private[scarlet] final class DictHashes(dictionary: Array[String]):
   @volatile private var checked = false
 
   /** Whether every entry is a different string. The first call reads the whole dictionary. */
-  def distinct: Boolean =
+  def distinct: Boolean = single || repeatsNone
+
+  private def repeatsNone: Boolean =
     if !checked then
       synchronized {
         if !checked then
@@ -52,34 +55,53 @@ private[scarlet] final class DictHashes(dictionary: Array[String]):
       }
     slots ne null
 
+  /** Names the arrays made so far. */
+  def visit(out: HeapArrays): Unit =
+    val hashes = made
+    if hashes ne null then out.held(hashes, HeapArrays.bytes(hashes.length, 4))
+    val table = slots
+    if table ne null then out.held(table, HeapArrays.bytes(table.length, 4))
+
   /** The code of `text`, or -1. */
   def codeOf(text: String): Int =
     if !checked || (slots eq null) then dictionary.indexOf(text)
     else
       val table = slots
-      val at = slotOf(table, text, text.hashCode)
-      table(at) - 1
+      table(slotOf(table, text)) - 1
 
   private def indexed(hashes: Array[Int]): Array[Int] =
     val table = new Array[Int](Integer.highestOneBit(math.max(dictionary.length, 4)) * 4)
     var code = 0
     var fresh = true
     while fresh && code < dictionary.length do
-      val text = dictionary(code)
-      if text eq null then fresh = false
+      if !dictionary.encoded && (dictionary(code) eq null) then fresh = false
       else
-        val at = slotOf(table, text, hashes(code))
+        val at = slotOf(table, hashes, code)
         if table(at) != 0 then fresh = false
         else table(at) = code + 1
       code += 1
     if fresh then table else null
 
-  /** The slot that holds `text`, or the empty one where it would go. */
-  private def slotOf(table: Array[Int], text: String, hash: Int): Int =
-    val hashes = made
+  // A string hash keeps short, similar strings close together.
+  private def home(hash: Int, mask: Int): Int =
+    (hash * 0x9e3779b1) >>> Integer.numberOfLeadingZeros(mask)
+
+  /** The slot that holds the text of entry `code`, or the empty one where it would go. */
+  private def slotOf(table: Array[Int], hashes: Array[Int], code: Int): Int =
     val mask = table.length - 1
-    // A string hash keeps short, similar strings close together.
-    var at = (hash * 0x9e3779b1) >>> Integer.numberOfLeadingZeros(mask)
+    val hash = hashes(code)
+    var at = home(hash, mask)
+    while table(at) != 0 &&
+      !(hashes(table(at) - 1) == hash && dictionary.same(table(at) - 1, dictionary, code))
+    do at = (at + 1) & mask
+    at
+
+  /** The slot that holds `text`, or an empty one. */
+  private def slotOf(table: Array[Int], text: String): Int =
+    val hashes = values
+    val mask = table.length - 1
+    val hash = text.hashCode
+    var at = home(hash, mask)
     while table(at) != 0 &&
       !(hashes(table(at) - 1) == hash && dictionary(table(at) - 1).equals(text))
     do at = (at + 1) & mask
@@ -88,6 +110,9 @@ private[scarlet] final class DictHashes(dictionary: Array[String]):
 private[scarlet] object DictHashes:
   /** Hashes that were already at hand. Retains `hashes`. */
   def of(dictionary: Array[String], hashes: Array[Int]): DictHashes =
+    of(Texts.of(dictionary), hashes)
+
+  def of(dictionary: Texts, hashes: Array[Int]): DictHashes =
     require(
       hashes.length == dictionary.length,
       s"${hashes.length} hashes for ${dictionary.length} strings",
@@ -98,6 +123,9 @@ private[scarlet] object DictHashes:
 
   /** [[of]] for a dictionary in which no string repeats. */
   def ofDistinct(dictionary: Array[String], hashes: Array[Int]): DictHashes =
+    ofDistinct(Texts.of(dictionary), hashes)
+
+  def ofDistinct(dictionary: Texts, hashes: Array[Int]): DictHashes =
     val out = of(dictionary, hashes)
     out.single = true
     out

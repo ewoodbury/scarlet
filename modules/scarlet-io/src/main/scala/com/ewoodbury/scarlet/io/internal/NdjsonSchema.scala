@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
 import com.ewoodbury.scarlet.core.ColumnField
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideInput}
 
 /**
  * The validated NDJSON read plan: one builder per schema column (`None` where the projection drops
@@ -26,9 +26,11 @@ private[io] object NdjsonSchema:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
   ): Plan =
-    require(schema.nonEmpty, "a schema needs at least one column")
+    if schema.isEmpty then
+      throw ScarletFailure.user("requirement failed: a schema needs at least one column")
     val names = schema.map(_.name)
-    require(names.distinct.size == names.size, "schema column names must be unique")
+    if names.distinct.size != names.size then
+      throw ScarletFailure.user("requirement failed: schema column names must be unique")
     val order = Projection.order(schema, projection)
     val projected = order.toSet
     val fields = schema.toArray

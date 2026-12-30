@@ -2,13 +2,13 @@
 
 `filter`, `filterColumn`, `filterStringIn`, `filterKeys`, `filterValues`,
 `filterJoinKey`, `filterJoinLeft`, and `filterJoinRight`. Checked on `origin/main`
-(`0b0db22b`). Method rows are in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md).
+(`0b0db22b`). Method rows are in [DATASET-API.md](DATASET-API.md).
 The compare set, NaN, and column kinds are in [COLUMN-KINDS.md](COLUMN-KINDS.md).
 `WHERE` is in [SQL-REFERENCE.md](SQL-REFERENCE.md).
 
 ## filter
 
-`filter(p)` is lazy and does not check a kind at the call (`DistCollection.scala:38-39`).
+`filter(p)` is lazy and does not check a kind at the call (`Dataset.scala:38-39`).
 `ElemChain.filter` stores `Rel.FilterOpaque` when the element kind declares a specialized
 predicate (`ElemChain.scala:28-35`). Any other predicate is `Plan.FilterOp`.
 
@@ -21,7 +21,7 @@ stage, which runs the closure (`Operation.scala:187`).
 
 ## filterColumn
 
-`filterColumn(ordinal, compare)` wraps `Rel.Filter` (`DistCollection.scala:45-50`). The
+`filterColumn(ordinal, compare)` wraps `Rel.Filter` (`Dataset.scala:45-50`). The
 call does not throw when `allows` is false. The comment says a null in that column is
 dropped, and a compare the closed set does not name stays on the row path (`:41-44`).
 
@@ -99,18 +99,18 @@ kinds and is refused with `$expr does not apply to $kinds`, for example
 
 ## filterStringIn
 
-`filterStringIn(values*)` keeps strings contained in the list (`DistCollection.scala:227-239`).
+`filterStringIn(values*)` keeps strings contained in the list (`Dataset.scala:227-239`).
 It always stores `Plan.FilterOp` and a `DictionaryStringPredicate`. `apply` is
-`membership.contains` (`DistCollectionPredicates.scala:8-15`). The class does not reject a
+`membership.contains` (`DatasetPredicates.scala:8-15`). The class does not reject a
 null. The planner reads `literals` and does not call `apply`. It recognizes a list of one
 to eight non-null strings (`PlanNarrow.scala:306-322`) and builds `Utf8Literals`, which
 filters dictionary codes (`PredicatePlan.scala:385-387`, `:95-96`,
 `ColumnKernel.scala:176-180`). An empty list, a list longer than eight, or a list that
-contains null stays on that scalar `contains` path (`DistCollection.scala:228-230`).
+contains null stays on that scalar `contains` path (`Dataset.scala:228-230`).
 
 ## filterKeys and filterValues
 
-Both are lazy (`DistCollection.scala:360-370`). They store `Rel.FilterOpaque` with
+Both are lazy (`Dataset.scala:360-370`). They store `Rel.FilterOpaque` with
 `ColumnPick.Key` or `ColumnPick.Value` (`TypedKeyValue.scala:49-54`). There is no kind
 check at the call. The wide planner returns no physical op for a picked opaque filter
 (`PhysicalPlanner.scala:141`). The element planner lowers it through `PlanNarrow.slotFilter`
@@ -127,7 +127,7 @@ an int pair drops the row when either component is null and does not call the pr
 ## Join column filters
 
 `filterJoinKey`, `filterJoinLeft`, and `filterJoinRight` require `(Int, (Int, Int))`
-(`DistCollection.scala:378-393`). Each stores `Plan.FilterOp` and an
+(`Dataset.scala:378-393`). Each stores `Plan.FilterOp` and an
 `IntJoinTriplePredicate` for `Key`, `LeftValue`, or `RightValue` (`:395-408`). The row
 `apply` unboxes the tuple and calls the `Int => Boolean` (`:402-407`).
 
@@ -150,7 +150,7 @@ reaches `FilterChain` throws `columnar filter does not support an outer-join bat
 `ColumnarFallback` as a row fallback; this `IllegalStateException` is not one.
 
 The method comment says an int inner join drops a null component without calling the
-predicate, and that an outer join stays on the row path (`DistCollection.scala:375-376`).
+predicate, and that an outer join stays on the row path (`Dataset.scala:375-376`).
 The kernel above is what a lowered slot filter runs.
 
 ## WHERE
@@ -170,28 +170,26 @@ This program lives outside the repository. `filterColumn` keeps `n > 1` and drop
 `n`. The null `label` on a kept row stays null. `filterStringIn` keeps `ab` and `cd`.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.ColumnCompare
 import com.ewoodbury.scarlet.core.ColumnLiteral
 import com.ewoodbury.scarlet.core.CompareOp
-import com.ewoodbury.scarlet.core.WideInput
 
 object FiltersExample:
   def main(args: Array[String]): Unit =
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.nullableInts("n", Array(2, 0, 5, 1), Array(true, false, true, true)),
-        WideInput.nullableStrings(
+        Column.nullableInt32("n", Array(2, 0, 5, 1), Array(true, false, true, true)),
+        Column.nullableUtf8(
           "label",
           Array("ab", "cd", "ef", "zz"),
           Array(true, true, false, true),
         ),
-      ),
-      1,
+      )
     )
     val big = rows.filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1)))
     big.collect().foreach(row => println(row.cells.mkString(",")))
-    val labels = DistCollection.ofStrings(Array("ab", "zz", "cd"), 1).filterStringIn("ab", "cd")
+    val labels = Dataset.ofStrings(Array("ab", "zz", "cd")).filterStringIn("ab", "cd")
     labels.collect().foreach(println)
 ```
 

@@ -20,8 +20,9 @@ import scala.util.Try
  * size.
  *
  * `duckPeakKb` is `VmHWM` of a separate process that runs one DuckDB query. The profile leaves it
- * empty unless `PROFILE_DUCK_PEAK=1`, so a timing pass does not start that process. Spark is
- * reported only when `SPARK_HOME` or `spark-submit` is on the machine.
+ * empty unless `PROFILE_DUCK_PEAK=1`, so a timing pass does not start that process. The cluster
+ * harness (`bench/cluster/run.sh`) sets the flag to 1 by default; local runs leave it unset. Spark
+ * is reported only when `SPARK_HOME` or `spark-submit` is on the machine.
  */
 object PeakRss:
 
@@ -83,7 +84,10 @@ object PeakRss:
    * or the child fails. `suite` is `tpch` or `click`.
    */
   def duckPeakText(suite: String, sql: String, settings: DuckDbProfile.Settings): String =
-    if sys.env.get("PROFILE_DUCK_PEAK").forall(_.trim != "1") then ""
+    // The user-function lineitem run measures its own DuckDB function; the child JVM for the
+    // memory column would run on the benchmark CPUs outside this process and trip the harness.
+    if sys.env.get("PROFILE_DUCK_PEAK").forall(_.trim != "1") || settings.query.contains("UF") then
+      ""
     else duckPeakKb(suite, sql, settings).fold("")(_.toString)
 
   def jarNote(entries: Seq[String]): String =

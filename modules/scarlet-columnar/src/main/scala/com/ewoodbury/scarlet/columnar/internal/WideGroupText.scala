@@ -5,6 +5,7 @@ import java.util.Arrays
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.columnar.internal.WideGroup.columnAt
+import com.ewoodbury.scarlet.core.internal.Texts
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -101,10 +102,15 @@ private[scarlet] object WideGroupText:
     private var hashes = new Array[Int](groupCap)
     private var size = 0
     // The dictionary of the last single string key, and the group of each code seen in it.
-    private var slotDictionary = Array.empty[String]
+    private var slotDictionary = Texts.empty
     private var dictionarySlots = Array.emptyIntArray
 
     def groups: Int = size
+
+    /** About what the table takes, without the strings of its keys: they are in the input. */
+    def bytes: Long =
+      val group = width * 9L + 4L + sides.map(_.groupBytes).sum
+      groupCap * group + cap * 4L
 
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
@@ -134,7 +140,7 @@ private[scarlet] object WideGroupText:
         // One more value per key than its dictionary, for null.
         val combinations = columns.foldLeft(1L) { (total, column) =>
           if total > SmallCombinations then total
-          else total * (column.dictionary.length.toLong + 1L)
+          else total * (column.texts.length.toLong + 1L)
         }
         if combinations > SmallCombinations || combinations * 4 > rows then false
         else
@@ -156,7 +162,7 @@ private[scarlet] object WideGroupText:
     /** Makes each row's combination in `at` one key longer. */
     private def combine(column: DictUtf8Column, rows: Int, at: Array[Int]): Unit =
       val words = column.validity.words
-      val span = column.dictionary.length + 1
+      val span = column.texts.length + 1
       if Validity.livePresent(words, rows) then combineCodes(column.codes, span, rows, at)
       else
         val codes = column.codes
@@ -209,7 +215,7 @@ private[scarlet] object WideGroupText:
      */
     private def absorbDict(batch: ColumnBatch, key: Int, ordinals: Vector[Int]): Unit =
       val column = textColumn(batch, key)
-      val dictionary = column.dictionary
+      val dictionary = column.texts
       val codes = column.codes
       val words = column.validity.words
       val rows = column.length
@@ -227,7 +233,8 @@ private[scarlet] object WideGroupText:
           val code = codes(row)
           if codeSlot(code) < 0 then
             val id = intern.idOf(
-              dictionary(code),
+              dictionary,
+              code,
               DictUtf8Column.hashAt(textHashes, dictionary, code),
             )
             codeSlot(code) = slotOfId(id, intern.hashOf(id))

@@ -5,7 +5,7 @@ import java.math.{BigDecimal, RoundingMode}
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules, ScarletFailure}
 
 /**
  * Exact decimal arithmetic on a wide batch.
@@ -42,7 +42,7 @@ private[scarlet] object WideDecimal:
         rightColumn.precision,
         rightColumn.scale,
       )
-      .getOrElse(throw new IllegalArgumentException("decimal precision exceeds 18"))
+      .getOrElse(throw ScarletFailure.unsupported("decimal precision exceeds 18"))
     if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
     val leftWhole = Validity.livePresent(leftColumn.validity, length)
     val rightWhole = Validity.livePresent(rightColumn.validity, length)
@@ -478,7 +478,7 @@ private[scarlet] object WideDecimal:
         go(0)
 
   private def overflow(): Nothing =
-    throw new IllegalArgumentException(
+    throw ScarletFailure.user(
       s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
     )
 
@@ -512,7 +512,7 @@ private[scarlet] object WideDecimal:
           while (row < length) do
             val value = source.values(row)
             if value >= limit || value <= -limit then
-              throw new IllegalArgumentException(
+              throw ScarletFailure.user(
                 s"decimal value does not fit precision $precision",
               )
             out(row) = value
@@ -526,7 +526,7 @@ private[scarlet] object WideDecimal:
             if Validity.isSet(sourceWords, row) then
               val value = source.values(row)
               if value >= limit || value <= -limit then
-                throw new IllegalArgumentException(
+                throw ScarletFailure.user(
                   s"decimal value does not fit precision $precision",
                 )
               out(row) = value
@@ -578,7 +578,7 @@ private[scarlet] object WideDecimal:
           scale,
         )
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"cannot cast ${other.logicalType} to decimal($precision, $scale)",
         )
 
@@ -619,7 +619,7 @@ private[scarlet] object WideDecimal:
   private def unscaledDouble(value: Double, precision: Int, scale: Int): Long =
     if java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value) then
       val name = if java.lang.Double.isNaN(value) then "NaN" else "Infinity"
-      throw new IllegalArgumentException(s"cannot cast $name to decimal($precision, $scale)")
+      throw ScarletFailure.user(s"cannot cast $name to decimal($precision, $scale)")
     // The exact binary value, not Double.toString, so 1.005 rounds to 1.00 the way DuckDB does.
     scaled(new BigDecimal(value), precision, scale, "")
 
@@ -650,11 +650,11 @@ private[scarlet] object WideDecimal:
     if start == 0 && end == text.length then text else text.substring(start, end)
 
   private def notNumber(text: String): Nothing =
-    throw new IllegalArgumentException(s"$text is not a number")
+    throw ScarletFailure.user(s"$text is not a number")
 
   private def unfit(text: String, precision: Int, scale: Int): Nothing =
     val where = if text.isEmpty then "value" else text
-    throw new IllegalArgumentException(s"$where does not fit decimal($precision, $scale)")
+    throw ScarletFailure.user(s"$where does not fit decimal($precision, $scale)")
 
   /**
    * Keeps rows whose decimal column passes `op` against `constant`. A null does not pass. Other
@@ -671,7 +671,7 @@ private[scarlet] object WideDecimal:
   ): ColumnBatch =
     DecimalRules.check(precision, scale)
     if (!DecimalRules.fits(constant, precision)) then
-      throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+      throw ScarletFailure.user(s"decimal value does not fit precision $precision")
     val column = decimal(columnAt(batch, ordinal))
     val kept = new Array[Int](batch.length)
     var count = 0
@@ -702,7 +702,7 @@ private[scarlet] object WideDecimal:
   ): ColumnBatch =
     DecimalRules.check(precision, scale)
     if (constants.exists(constant => !DecimalRules.fits(constant, precision))) then
-      throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+      throw ScarletFailure.user(s"decimal value does not fit precision $precision")
     val column = decimal(columnAt(batch, ordinal))
     val kept = new Array[Int](batch.length)
     var count = 0
@@ -734,7 +734,7 @@ private[scarlet] object WideDecimal:
   private def decimal(column: Column): DecimalColumn = column match
     case values: DecimalColumn => values
     case other =>
-      throw new IllegalArgumentException(s"expected a decimal, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a decimal, found ${other.logicalType}")
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
     batch.columns
@@ -766,12 +766,12 @@ private[scarlet] object WideDecimal:
       BoolColumn.of(values, validity, count)
     case source: DictUtf8Column =>
       val (codes, validity) = takeInts(source.codes, row => source.isValid(row), rows, count)
-      DictUtf8Column.of(source.dictionary, codes, validity, count)
+      DictUtf8Column.of(source.texts, codes, validity, count)
     case other =>
-      throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"${other.logicalType} is not supported")
 
   private def unsupported(column: Column): Nothing =
-    throw new IllegalArgumentException(s"${column.logicalType} is not supported here")
+    throw ScarletFailure.unsupported(s"${column.logicalType} is not supported here")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def takeLongs(

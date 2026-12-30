@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 
 /**
  * One searched case.
@@ -38,7 +39,7 @@ private[scarlet] object WideCase:
       case ColumnKind.Binary => binaries(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Uuid => uuids(batch, choice, thenArm, elseArm, length)
       case other =>
-        throw new IllegalArgumentException(s"$other is not supported")
+        throw ScarletFailure.unsupported(s"$other is not supported")
 
   /** 0 is a null condition, 1 takes the then arm, and 2 takes the else arm. */
   private def choices(column: Column, length: Int): Array[Byte] = column match
@@ -55,7 +56,7 @@ private[scarlet] object WideCase:
         row += 1
       out
     case other =>
-      throw new IllegalArgumentException(s"expected a bool, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a bool, found ${other.logicalType}")
 
   /** Picks then/else rows of one primitive-valued column kind, keeping only present cells. */
   private inline def prim[A: scala.reflect.ClassTag, C <: Column](
@@ -223,7 +224,7 @@ private[scarlet] object WideCase:
       val source = picked(choice(row), thenColumn, elseColumn)
       source match
         case Some(column) if column.isValid(row) =>
-          values(row) = column.dictionary(column.codes(row))
+          values(row) = column.texts(column.codes(row))
         case _ => ()
       row += 1
     // Null slots are absent, as in BatchCodec.
@@ -358,59 +359,59 @@ private[scarlet] object WideCase:
   private def intColumn(column: Column): Int32Column = column match
     case values: Int32Column => values
     case other =>
-      throw new IllegalArgumentException(s"expected an int, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected an int, found ${other.logicalType}")
 
   private def dateColumn(column: Column): DateColumn = column match
     case values: DateColumn => values
     case other =>
-      throw new IllegalArgumentException(s"expected a date, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a date, found ${other.logicalType}")
 
   private def timestampColumn(column: Column): TimestampColumn = column match
     case values: TimestampColumn => values
     case other =>
-      throw new IllegalArgumentException(s"expected a timestamp, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a timestamp, found ${other.logicalType}")
 
   private def longColumn(column: Column): Int64Column = column match
     case values: Int64Column => values
     case other =>
-      throw new IllegalArgumentException(s"expected a long, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a long, found ${other.logicalType}")
 
   private def floatColumn(column: Column): Float32Column = column match
     case values: Float32Column => values
     case other =>
-      throw new IllegalArgumentException(s"expected a float, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a float, found ${other.logicalType}")
 
   private def doubleColumn(column: Column): Float64Column = column match
     case values: Float64Column => values
     case other =>
-      throw new IllegalArgumentException(s"expected a double, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a double, found ${other.logicalType}")
 
   private def boolColumn(column: Column): BoolColumn = column match
     case values: BoolColumn => values
     case other =>
-      throw new IllegalArgumentException(s"expected a bool, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a bool, found ${other.logicalType}")
 
   private def textColumn(column: Column): DictUtf8Column = column match
     case values: DictUtf8Column => values
     case other =>
-      throw new IllegalArgumentException(s"expected a string, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a string, found ${other.logicalType}")
 
   private def binaryColumn(column: Column): BinaryColumn = column match
     case values: BinaryColumn => values
     case other =>
-      throw new IllegalArgumentException(s"expected a binary, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a binary, found ${other.logicalType}")
 
   private def uuidColumn(column: Column): UuidColumn = column match
     case values: UuidColumn => values
     case other =>
-      throw new IllegalArgumentException(s"expected a uuid, found ${other.logicalType}")
+      throw ScarletFailure.unsupported(s"expected a uuid, found ${other.logicalType}")
 
   private def decimalColumn(column: Column, precision: Int, scale: Int): DecimalColumn =
     column match
       case values: DecimalColumn if values.precision == precision && values.scale == scale =>
         values
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"expected decimal($precision, $scale), found ${other.logicalType}",
         )
 

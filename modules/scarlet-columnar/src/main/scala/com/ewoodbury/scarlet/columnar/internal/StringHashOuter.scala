@@ -43,7 +43,7 @@ private[scarlet] object StringHashOuter:
         else
           StringHashJoinSpill.retainedBytes(
             rows,
-            side.keys.dictionary.length,
+            side.keys.texts.length,
             StringHashCount.dictionaryBytes(side.batch),
           )
       }.sum
@@ -445,7 +445,7 @@ private[scarlet] object StringHashOuter:
     new ColumnBatch(
       pairSchema,
       Vector(
-        DictUtf8Column.of(keys.dictionary, outCodes, Validity.fromWords(keyWords, total), total),
+        DictUtf8Column.of(keys.texts, outCodes, Validity.fromWords(keyWords, total), total),
         Int32Column.of(outValues, Validity.fromWords(valueWords, total), total),
       ),
       total,

@@ -156,16 +156,27 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
-  it should "refuse a compressed file by codec name" in {
+  it should "read a GZIP-compressed file" in {
     withDuckDb { path =>
       duckExecute(
         s"""COPY (SELECT 1 AS id) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'gzip')""".stripMargin,
+      )
+      cellsOf(
+        ParquetReader.read(path, Vector(ColumnField("id", ColumnKind.Int32))),
+      ) shouldBe Vector(Vector(Cell.Int32(1)))
+    }
+  }
+
+  it should "refuse an LZ4-compressed file by codec name" in {
+    withDuckDb { path =>
+      duckExecute(
+        s"""COPY (SELECT 1 AS id) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'lz4')""".stripMargin,
       )
       val failure = intercept[IllegalArgumentException](
         ParquetReader.read(path, Vector(ColumnField("id", ColumnKind.Int32))),
       )
       failure.getMessage should include("compression codec")
-      failure.getMessage should include("GZIP")
+      failure.getMessage should include("LZ4")
       failure.getMessage should include("not supported")
     }
   }

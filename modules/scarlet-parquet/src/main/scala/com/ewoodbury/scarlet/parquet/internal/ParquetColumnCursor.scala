@@ -525,23 +525,6 @@ private[parquet] final class ParquetColumnCursor(
   /** Where each `LIKE` text was last found in this page; see [[ReusableChunk.likeKeep]]. */
   private var likeHits = Array.emptyIntArray
 
-  /** One PLAIN UTF-8 value. A gated row keeps its `String` only when every `LIKE` passes. */
-  private def acceptPlainUtf8(
-      cur: Cursor,
-      out: ReusableChunk,
-      at: Int,
-      arr: Array[String],
-  ): Unit =
-    val len = cur.littleEndian(4).toInt
-    if out.likeApply then
-      val pass = out.likeKeep(cur.bytes, ready, cur.position, len, likeHits)
-      out.likeMask(at) = pass
-      if pass && !out.likeOnly then
-        arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
-      else arr(at) = ""
-    else arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
-    cur.advance(len)
-
   private def decodePlainDense(out: ReusableChunk, dstOffset: Int, take: Int): Unit =
     needPlain(take)
     val p = plainPos
@@ -606,20 +589,17 @@ private[parquet] final class ParquetColumnCursor(
         val arr = out.ensureBools()
         System.arraycopy(plainBools, plainBoolSlot, arr, dstOffset, take)
         plainBoolSlot += take
+      case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) if take == out.length =>
+        plainPos = out.readTexts(page, ready, p, Array.emptyIntArray, likeHits, where)
       case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) =>
         val arr = out.ensureStrings()
         val cur = Cursor(page, p)
         var at = dstOffset
-        if out.likeApply then
-          while at < end do
-            acceptPlainUtf8(cur, out, at, arr)
-            at += 1
-        else
-          while at < end do
-            val len = cur.littleEndian(4).toInt
-            arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
-            cur.advance(len)
-            at += 1
+        while at < end do
+          val len = cur.littleEndian(4).toInt
+          arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+          cur.advance(len)
+          at += 1
         plainPos = cur.position
       case (ParquetFormat.TypeByteArray, ColumnKind.Binary) =>
         val arr = out.ensureBinaries()
@@ -762,32 +742,26 @@ private[parquet] final class ParquetColumnCursor(
             pres(at) = false
             arr(at) = false
           r += 1
+      case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) if take == out.length =>
+        var r = 0
+        while r < take do
+          pres(r) = lv(r) == 1
+          r += 1
+        plainPos = out.readTexts(page, ready, cur.position, lv, likeHits, where)
       case (ParquetFormat.TypeByteArray, ColumnKind.Utf8) =>
         val arr = out.ensureStrings()
         var r = 0
-        if out.likeApply then
-          while r < take do
-            val at = dstOffset + r
-            if lv(r) == 1 then
-              pres(at) = true
-              acceptPlainUtf8(cur, out, at, arr)
-            else
-              pres(at) = false
-              arr(at) = ""
-              out.likeMask(at) = false
-            r += 1
-        else
-          while r < take do
-            val at = dstOffset + r
-            if lv(r) == 1 then
-              pres(at) = true
-              val len = cur.littleEndian(4).toInt
-              arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
-              cur.advance(len)
-            else
-              pres(at) = false
-              arr(at) = ""
-            r += 1
+        while r < take do
+          val at = dstOffset + r
+          if lv(r) == 1 then
+            pres(at) = true
+            val len = cur.littleEndian(4).toInt
+            arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+            cur.advance(len)
+          else
+            pres(at) = false
+            arr(at) = ""
+          r += 1
         plainPos = cur.position
       case (ParquetFormat.TypeByteArray, ColumnKind.Binary) =>
         val arr = out.ensureBinaries()

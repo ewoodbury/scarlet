@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{CompareOp, HostText, TextRule, TextTrim}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * UTF-16 length, a 1-based slice, and the case and trim maps of a string column.
@@ -19,7 +19,7 @@ private[scarlet] object WideText:
   def length(column: Column, count: Int): Int32Column = column match
     case texts: DictUtf8Column =>
       val values = new Array[Int](count)
-      val dictionary = texts.dictionary
+      val dictionary = texts.texts
       val codes = texts.codes
       val allPresent = dense(texts, count)
       // A dictionary no larger than the batch is measured once. A wider dictionary is measured
@@ -29,13 +29,13 @@ private[scarlet] object WideText:
         val lengths = new Array[Int](dictionary.length)
         var code = 0
         while code < dictionary.length do
-          lengths(code) = TextRule.length(dictionary(code))
+          lengths(code) = dictionary.units(code)
           code += 1
         writeLengths(texts, codes, lengths, values, count, allPresent)
       else writeRowLengths(texts, dictionary, codes, values, count, allPresent)
       Int32Column.of(values, presence(texts, count, allPresent), count)
     case other =>
-      throw new IllegalArgumentException(s"length of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"length of ${other.logicalType} is not supported")
 
   def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
@@ -45,11 +45,11 @@ private[scarlet] object WideText:
       while row < count do
         if texts.isValid(row) then
           present(row) = true
-          values(row) = TextRule.slice(texts.dictionary(texts.codes(row)), start, units)
+          values(row) = TextRule.slice(texts.texts(texts.codes(row)), start, units)
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"substring of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"substring of ${other.logicalType} is not supported")
 
   def host(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
@@ -58,7 +58,7 @@ private[scarlet] object WideText:
       if dictionary.length <= count then hostDictionary(texts, dictionary, codes, count)
       else hostRows(texts, dictionary, codes, count)
     case other =>
-      throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"replace of ${other.logicalType} is not supported")
 
   def upper(column: Column, count: Int): DictUtf8Column =
     transform(column, count, "upper", TextRule.upper)
@@ -76,11 +76,11 @@ private[scarlet] object WideText:
   def md5(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
       val digest = java.security.MessageDigest.getInstance("MD5")
-      val hashes = new Array[String](texts.dictionary.length)
+      val hashes = new Array[String](texts.texts.length)
       var code = 0
       while code < hashes.length do
         digest.reset()
-        digest.update(texts.dictionary(code).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        digest.update(texts.texts(code).getBytes(java.nio.charset.StandardCharsets.UTF_8))
         hashes(code) = hexDigest(digest.digest())
         code += 1
       val values = new Array[String](count)
@@ -93,7 +93,7 @@ private[scarlet] object WideText:
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"md5 of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"md5 of ${other.logicalType} is not supported")
 
   private val hexDigits: Array[Char] =
     Array('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
@@ -127,14 +127,14 @@ private[scarlet] object WideText:
           if texts.isValid(row) && cuts.isValid(row) then
             present(row) = true
             values(row) = TextRule.trim(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               end,
-              cuts.dictionary(cuts.codes(row)),
+              cuts.texts(cuts.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"trim of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"trim of ${other.logicalType} is not supported")
 
   def left(column: Column, counts: Column, count: Int): DictUtf8Column =
     end(column, counts, count, "left", TextRule.left)
@@ -154,22 +154,22 @@ private[scarlet] object WideText:
           if leftOn && rightOn then
             present(row) = true
             values(row) = TextRule.concat(
-              leftText.dictionary(leftText.codes(row)),
-              rightText.dictionary(rightText.codes(row)),
+              leftText.texts(leftText.codes(row)),
+              rightText.texts(rightText.codes(row)),
             )
           else if skipNull && leftOn then
             present(row) = true
-            values(row) = leftText.dictionary(leftText.codes(row))
+            values(row) = leftText.texts(leftText.codes(row))
           else if skipNull && rightOn then
             present(row) = true
-            values(row) = rightText.dictionary(rightText.codes(row))
+            values(row) = rightText.texts(rightText.codes(row))
           else if skipNull then
             present(row) = true
             values(row) = ""
           row += 1
         internPresent(values, present, count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"concat of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"concat of ${other.logicalType} is not supported")
 
   def concatWs(sep: Column, parts: Vector[Column], count: Int): DictUtf8Column =
     (sep, utf8Parts(parts, Vector.empty)) match
@@ -186,7 +186,7 @@ private[scarlet] object WideText:
             while parts.hasNext do
               val text = parts.next()
               if text.isValid(row) then
-                picked(pickedCount) = text.dictionary(text.codes(row))
+                picked(pickedCount) = text.texts(text.codes(row))
                 pickedCount += 1
             values(row) = TextRule.concatWs(
               sepText.dictionary(sepText.codes(row)),
@@ -197,9 +197,9 @@ private[scarlet] object WideText:
       case (other, Left(bad)) =>
         val kind =
           if other.isInstanceOf[DictUtf8Column] then bad.logicalType else other.logicalType
-        throw new IllegalArgumentException(s"concat_ws of $kind is not supported")
+        throw ScarletFailure.unsupported(s"concat_ws of $kind is not supported")
       case (other, _) =>
-        throw new IllegalArgumentException(s"concat_ws of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"concat_ws of ${other.logicalType} is not supported")
 
   /**
    * An int per dictionary entry is enough to remember a host already extracted. Past this, each
@@ -228,7 +228,7 @@ private[scarlet] object WideText:
 
   private def writeRowLengths(
       texts: DictUtf8Column,
-      dictionary: Array[String],
+      dictionary: Texts,
       codes: Array[Int],
       values: Array[Int],
       count: Int,
@@ -237,12 +237,12 @@ private[scarlet] object WideText:
     var row = 0
     if allPresent then
       while row < count do
-        values(row) = TextRule.length(dictionary(codes(row)))
+        values(row) = dictionary.units(codes(row))
         row += 1
     else
       val words = presentWords(texts, count)
       while row < count do
-        if Validity.isSet(words, row) then values(row) = TextRule.length(dictionary(codes(row)))
+        if Validity.isSet(words, row) then values(row) = dictionary.units(codes(row))
         row += 1
 
   private def hostDictionary(
@@ -380,22 +380,22 @@ private[scarlet] object WideText:
             cut(
               texts,
               count,
-              row => take(texts.dictionary(texts.codes(row)), units.values(row)),
+              row => take(texts.texts(texts.codes(row)), units.values(row)),
               units.isValid,
             )
           case units: Int64Column =>
             cut(
               texts,
               count,
-              row => take(texts.dictionary(texts.codes(row)), unitsOf(units.values(row))),
+              row => take(texts.texts(texts.codes(row)), unitsOf(units.values(row))),
               units.isValid,
             )
           case other =>
-            throw new IllegalArgumentException(
+            throw ScarletFailure.unsupported(
               s"$name count of ${other.logicalType} is not supported",
             )
       case other =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   private def cut(
       texts: DictUtf8Column,
@@ -431,11 +431,11 @@ private[scarlet] object WideText:
       while row < count do
         if texts.isValid(row) then
           present(row) = true
-          values(row) = map(texts.dictionary(texts.codes(row)))
+          values(row) = map(texts.texts(texts.codes(row)))
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   def startsWith(column: Column, prefix: Column, count: Int): BoolColumn =
     affix(column, prefix, count, "starts_with", TextRule.startsWith)
@@ -458,11 +458,11 @@ private[scarlet] object WideText:
         val compiled = java.util.regex.Pattern.compile(pattern)
         val values = new Array[Byte](count)
         val present = new Array[Boolean](count)
-        if texts.dictionary.length <= count then
-          val hits = new Array[Boolean](texts.dictionary.length)
+        if texts.texts.length <= count then
+          val hits = new Array[Boolean](texts.texts.length)
           var code = 0
           while code < hits.length do
-            hits(code) = compiled.matcher(texts.dictionary(code)).find()
+            hits(code) = compiled.matcher(texts.texts(code)).find()
             code += 1
           var row = 0
           while row < count do
@@ -475,12 +475,11 @@ private[scarlet] object WideText:
           while row < count do
             if texts.isValid(row) then
               present(row) = true
-              if compiled.matcher(texts.dictionary(texts.codes(row))).find() then
-                values(row) = 1.toByte
+              if compiled.matcher(texts.texts(texts.codes(row))).find() then values(row) = 1.toByte
             row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"regexp_matches of ${other.logicalType} is not supported",
         )
 
@@ -494,13 +493,13 @@ private[scarlet] object WideText:
           if texts.isValid(row) && parts.isValid(row) then
             present(row) = true
             values(row) = TextRule.position(
-              texts.dictionary(texts.codes(row)),
-              parts.dictionary(parts.codes(row)),
+              texts.texts(texts.codes(row)),
+              parts.texts(parts.codes(row)),
             )
           row += 1
         Int32Column.of(values, Validity.pack(count, at => present(at)), count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"position of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"position of ${other.logicalType} is not supported")
 
   def replace(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
     (column, from, to) match
@@ -512,14 +511,14 @@ private[scarlet] object WideText:
           if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
             present(row) = true
             values(row) = TextRule.replace(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               search.dictionary(search.codes(row)),
-              put.dictionary(put.codes(row)),
+              put.texts(put.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"replace of ${other.logicalType} is not supported")
 
   def translate(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
     (column, from, to) match
@@ -531,14 +530,14 @@ private[scarlet] object WideText:
           if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
             present(row) = true
             values(row) = TextRule.translate(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               search.dictionary(search.codes(row)),
-              put.dictionary(put.codes(row)),
+              put.texts(put.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"translate of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"translate of ${other.logicalType} is not supported")
 
   def ascii(column: Column, count: Int): Int32Column = column match
     case texts: DictUtf8Column =>
@@ -548,11 +547,11 @@ private[scarlet] object WideText:
       while row < count do
         if texts.isValid(row) then
           present(row) = true
-          values(row) = TextRule.ascii(texts.dictionary(texts.codes(row)))
+          values(row) = TextRule.ascii(texts.texts(texts.codes(row)))
         row += 1
       Int32Column.of(values, Validity.pack(count, at => present(at)), count)
     case other =>
-      throw new IllegalArgumentException(s"ascii of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"ascii of ${other.logicalType} is not supported")
 
   def chr(column: Column, count: Int): DictUtf8Column = column match
     case units: Int32Column =>
@@ -566,7 +565,7 @@ private[scarlet] object WideText:
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"chr of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"chr of ${other.logicalType} is not supported")
 
   def splitPart(column: Column, delim: Column, counts: Column, count: Int): DictUtf8Column =
     (column, delim, counts) match
@@ -575,13 +574,13 @@ private[scarlet] object WideText:
       case (texts: DictUtf8Column, sep: DictUtf8Column, units: Int64Column) =>
         splitAt(texts, sep, count, row => units.values(row), units.isValid)
       case (_: DictUtf8Column, _: DictUtf8Column, other) =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"split_part count of ${other.logicalType} is not supported",
         )
       case (_: DictUtf8Column, other, _) =>
-        throw new IllegalArgumentException(s"split_part of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"split_part of ${other.logicalType} is not supported")
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"split_part of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"split_part of ${other.logicalType} is not supported")
 
   private def splitAt(
       texts: DictUtf8Column,
@@ -597,7 +596,7 @@ private[scarlet] object WideText:
       if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
         present(row) = true
         values(row) = TextRule.splitPart(
-          texts.dictionary(texts.codes(row)),
+          texts.texts(texts.codes(row)),
           sep.dictionary(sep.codes(row)),
           index(row),
         )
@@ -612,22 +611,22 @@ private[scarlet] object WideText:
             cut(
               texts,
               count,
-              row => TextRule.repeat(texts.dictionary(texts.codes(row)), units.values(row).toLong),
+              row => TextRule.repeat(texts.texts(texts.codes(row)), units.values(row).toLong),
               units.isValid,
             )
           case units: Int64Column =>
             cut(
               texts,
               count,
-              row => TextRule.repeat(texts.dictionary(texts.codes(row)), units.values(row)),
+              row => TextRule.repeat(texts.texts(texts.codes(row)), units.values(row)),
               units.isValid,
             )
           case other =>
-            throw new IllegalArgumentException(
+            throw ScarletFailure.unsupported(
               s"repeat count of ${other.logicalType} is not supported",
             )
       case other =>
-        throw new IllegalArgumentException(s"repeat of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"repeat of ${other.logicalType} is not supported")
 
   private def padTo(
       column: Column,
@@ -646,18 +645,18 @@ private[scarlet] object WideText:
           if texts.isValid(row) && units.isValid(row) && fill.isValid(row) then
             present(row) = true
             values(row) = take(
-              texts.dictionary(texts.codes(row)),
+              texts.texts(texts.codes(row)),
               units.values(row),
-              fill.dictionary(fill.codes(row)),
+              fill.texts(fill.codes(row)),
             )
           row += 1
         internPresent(values, present, count)
       case (_: DictUtf8Column, _: Int32Column, other) =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
       case (_: DictUtf8Column, units, _) =>
-        throw new IllegalArgumentException(s"$name count of ${units.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name count of ${units.logicalType} is not supported")
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   private def affix(
       column: Column,
@@ -674,12 +673,12 @@ private[scarlet] object WideText:
         while row < count do
           if texts.isValid(row) && parts.isValid(row) then
             present(row) = true
-            if test(texts.dictionary(texts.codes(row)), parts.dictionary(parts.codes(row))) then
+            if test(texts.texts(texts.codes(row)), parts.texts(parts.codes(row))) then
               values(row) = 1.toByte
           row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   /** Both columns are strings. A null on either side stays null. `LIKE` uses `LikeMatch`. */
   def compare(

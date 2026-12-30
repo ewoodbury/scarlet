@@ -69,7 +69,7 @@ private[sql] object SqlScalar:
         case QueryResult.Value(Some(result), _) => Found.Kept(SqlExpr.literalFor(result, kind))
         case QueryResult.Value(None, _) => Found.Unknown
         case QueryResult.Rows(rows) if SqlConvert.explaining.value => Found.Unknown
-        case QueryResult.Rows(rows) => oneRow(rows, kind)
+        case QueryResult.Rows(rows) => oneRow(SqlRel.limit(rows, 2), kind)
 
   private def oneRow(rows: Dataset[Row], kind: ColumnKind): Found =
     rows.collect().toList match
@@ -94,7 +94,7 @@ private[sql] object SqlScalar:
         case QueryResult.Value(None, _) => SqlParams.nullColumn(ColumnKind.Int64, frame)
         case QueryResult.Rows(rows) if SqlConvert.explaining.value =>
           SqlParams.nullColumn(onlyKind(rows), frame)
-        case QueryResult.Rows(rows) => placeRows(rows, frame)
+        case QueryResult.Rows(rows) => placeRows(SqlRel.limit(rows, 2), frame)
 
   private def placeRows(
       rows: Dataset[Row],

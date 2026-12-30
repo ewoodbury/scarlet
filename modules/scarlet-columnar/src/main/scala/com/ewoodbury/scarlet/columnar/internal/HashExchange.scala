@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
@@ -325,7 +326,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean,
   ): (Array[Int], Array[Int]) =
     val keys = utf8At(batch, keyOrdinal)
-    val dictionary = keys.dictionary
+    val dictionary = keys.texts
     val codes = keys.codes
     val hashes = keys.hashesFor(batch.length)
     destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
@@ -380,7 +381,7 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean,
   ): (Array[Int], Array[Int]) =
     val keys = utf8At(batch, keyOrdinal)
-    val dictionary = keys.dictionary
+    val dictionary = keys.texts
     val codes = keys.codes
     val hashes = keys.hashesFor(batch.length)
     destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
@@ -658,7 +659,7 @@ private[scarlet] object HashExchange:
     // and when there is no null key to drop.
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val dictionary = keys.dictionary
+      val dictionary = keys.texts
       val codes = keys.codes
       val hashes = keys.hashesFor(batch.length)
       assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
@@ -700,7 +701,7 @@ private[scarlet] object HashExchange:
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
     if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
-      val dictionary = keys.dictionary
+      val dictionary = keys.texts
       val codes = keys.codes
       val hashes = keys.hashesFor(batch.length)
       assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>

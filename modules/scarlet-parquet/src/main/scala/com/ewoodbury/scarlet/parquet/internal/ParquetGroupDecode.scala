@@ -210,7 +210,7 @@ private[parquet] object ParquetGroupDecode:
     case Some(pushed) =>
       if QueryOptions.current.maxInputRows.isDefined then true
       else
-        ParquetPredicateEval.groupMayMatch(
+        ParquetPageEval.groupMayMatch(
           pushed,
           schema,
           reader.statisticsOf(group),
@@ -417,6 +417,19 @@ private[parquet] object ParquetGroupDecode:
                   keptCount,
                 ),
               )
+
+  /** The leaves a scan reads: those it gives, and those its filters look at. */
+  def readColumns(
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      bloomLeaf: Option[Int],
+  ): Vector[Int] =
+    val filtered = predicate.toVector
+      .flatMap(predicateNames)
+      .map(name => schema.indexWhere(_.name == name))
+      .filter(_ >= 0)
+    (indices ++ filtered ++ bloomLeaf).distinct
 
   /** The conjuncts of `predicate`, left to right. */
   private def conjuncts(predicate: TablePredicate): Vector[TablePredicate] = predicate match

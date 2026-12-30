@@ -101,7 +101,7 @@ private[scarlet] object ValueSort:
       var row = 0
       while (row < current.length) {
         val key =
-          if (Validity.isSet(keyWords, row)) keys.dictionary(keys.codes(row)) else ""
+          if (Validity.isSet(keyWords, row)) keys.texts(keys.codes(row)) else ""
         val value = if (Validity.isSet(valueWords, row)) values.values(row) else 0
         order(cursor) = new StringRef(batch, row, key, value)
         cursor += 1

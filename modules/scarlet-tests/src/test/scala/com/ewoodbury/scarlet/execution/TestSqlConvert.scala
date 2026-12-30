@@ -930,7 +930,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "sum distinct" should "name the node" in {
-    named("select sum(distinct id) from tiny", "that function")
+    named("select sum(distinct id) from tiny", "sum(distinct)")
   }
 
   "count distinct star" should "name the node" in {

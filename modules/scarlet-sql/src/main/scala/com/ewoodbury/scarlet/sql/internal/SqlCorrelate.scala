@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.schema.Table
+import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -139,19 +139,106 @@ private[sql] object SqlCorrelate:
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
+    SqlClauses.refuseGroupedTail(plain)
     val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, frame, inner)
     if !sameKind(SqlConvert.kindAt(frame, outerKey), SqlConvert.kindAt(inner, innerKey)) then
       mismatch()
     val expr = single(plain)
     if SqlFrom.mentionsOuter(expr, frame, inner) then refuse()
-    val (valued, valueAt) = SqlExpr.side(expr, inner)
-    val filtered = local.foldLeft(valued)((current, part) => SqlPred.predicate(part, current))
-    val grouped =
-      filtered.rows.groupColumns(Vector(innerKey), Vector(Measure.Min(valueAt)))
-    refuseMany(frame, grouped, outerKey)
-    val minAt = named(grouped, "min")
+    aggregateOf(expr, inner) match
+      case Some(call) => attachedAggregate(frame, inner, outerKey, innerKey, local, call)
+      case None =>
+        val (valued, valueAt) = SqlExpr.side(expr, inner)
+        val filtered = local.foldLeft(valued)((current, part) => SqlPred.predicate(part, current))
+        val grouped =
+          filtered.rows.groupColumns(Vector(innerKey), Vector(Measure.Min(valueAt)))
+        refuseMany(frame, grouped, outerKey)
+        joinValue(frame, outerKey, grouped, named(grouped, "min"))
+
+  /**
+   * A correlated aggregate over one inner column. `count(*)` reads the emitted row count; the
+   * other aggregates group by the correlation key and take their measure. `avg` divides the sum by
+   * the present count, as a grouped average does.
+   */
+  private def attachedAggregate(
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+      outerKey: Int,
+      innerKey: Int,
+      local: Vector[Expression],
+      call: AggregateCall,
+  ): (SqlConvert.Frame, Int) =
+    val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
+    val (grouped, valueAt) = call match
+      case AggregateCall.CountStar =>
+        val rows = filtered.rows.groupColumns(Vector(innerKey), Vector.empty[Measure])
+        (rows, named(rows, "count"))
+      case AggregateCall.Single(measures, valueName) =>
+        val rows = filtered.rows.groupColumns(Vector(innerKey), measures)
+        (rows, named(rows, valueName))
+      case AggregateCall.Average(column) =>
+        val rows =
+          filtered.rows.groupColumns(
+            Vector(innerKey),
+            Vector(Measure.Sum(column), Measure.Present(column)),
+          )
+        val widened =
+          rows.compute(ColumnExpr.Cast(named(rows, "present"), ColumnKind.Float64), "denom")
+        val averaged =
+          widened.compute(ColumnExpr.Div(named(widened, "sum"), widthOf(widened) - 1), "avg")
+        (averaged, widthOf(averaged) - 1)
+    val countLike = call match
+      case AggregateCall.CountStar => true
+      case AggregateCall.Single(measures, _) => measures.exists(_.isInstanceOf[Measure.Present])
+      case AggregateCall.Average(_) => false
+    joinValue(frame, outerKey, grouped, valueAt, countLike = countLike)
+
+  private enum AggregateCall:
+    case CountStar
+    case Single(measures: Vector[Measure], valueName: String)
+    case Average(column: Int)
+
+  private def aggregateOf(expr: Expression, inner: SqlConvert.Frame): Option[AggregateCall] =
+    SqlConvert.unwrap(expr) match
+      case function: Function if !function.isDistinct && !function.isUnique =>
+        val name = function.getName
+        if name == null then None
+        else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then
+          Some(AggregateCall.CountStar)
+        else
+          SqlConvert.arguments(function) match
+            case List(arg) =>
+              SqlConvert.unwrap(arg) match
+                case column: Column =>
+                  SqlFrom.owned(inner, column).flatMap { at =>
+                    name.toLowerCase(java.util.Locale.ENGLISH) match
+                      case "count" =>
+                        Some(AggregateCall.Single(Vector(Measure.Present(at)), "present"))
+                      case "sum" => Some(AggregateCall.Single(Vector(Measure.Sum(at)), "sum"))
+                      case "min" => Some(AggregateCall.Single(Vector(Measure.Min(at)), "min"))
+                      case "max" => Some(AggregateCall.Single(Vector(Measure.Max(at)), "max"))
+                      case "avg" => Some(AggregateCall.Average(at))
+                      case _ => None
+                  }
+                case _ => None
+            case _ => None
+      case _ => None
+
+  /**
+   * Left-join the per-key `grouped` values onto the outer rows, keeping the outer shape and a null
+   * value for outer rows whose correlation key is null or joins no inner row.
+   */
+  private def joinValue(
+      frame: SqlConvert.Frame,
+      outerKey: Int,
+      grouped: Dataset[Row],
+      valueAt: Int,
+      countLike: Boolean = false,
+  ): (SqlConvert.Frame, Int) =
     val valueKind =
-      SqlConvert.fieldsOf(grouped).lift(minAt).map(_.kind).getOrElse(SqlConvert.unsupported(expr))
+      SqlConvert.fieldsOf(grouped).lift(valueAt).map(_.kind).getOrElse {
+        throw ScarletFailure.user("a group did not emit the correlated value")
+      }
     val spec = SqlConvert.outerSpec(frame)
     val width = spec.size
     val flagged = frame.rows.compute(ColumnExpr.IsNull(outerKey), "corrNull")
@@ -163,10 +250,22 @@ private[sql] object SqlCorrelate:
       .filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       .projectColumns(spec)
     val joined = present.leftJoinColumns(grouped, outerKey, 0)
-    val valueOrdinal = width + keptBefore(minAt)
+    val valueOrdinal = width + keptBefore(valueAt)
     val withValue = joined.projectColumns(spec :+ ((valueOrdinal, "corr")))
     val combined = withValue.union(nullValue(missing, spec, valueKind))
-    (frame.copy(rows = combined), width)
+    if !countLike then (frame.copy(rows = combined), width)
+    else
+      // A count of no rows is zero, not null: a left-join miss and a null correlation key
+      // both leave the value null, and both count as an empty set.
+      val flagAt = widthOf(combined)
+      val flagged = combined.compute(ColumnExpr.IsNull(widthOf(combined) - 1), "corrIsNull")
+      val withZero = flagged.compute(ColumnExpr.Lit(ColumnLiteral.Int64(0L)), "corrZero")
+      val filled =
+        withZero.compute(
+          ColumnExpr.Case(flagAt, Some(widthOf(withZero) - 1), Some(widthOf(combined) - 1)),
+          "corrFilled",
+        )
+      (frame.copy(rows = filled.projectColumns(spec :+ ((widthOf(filled) - 1, "corr")))), width)
 
   private def references(
       plain: PlainSelect,
@@ -211,7 +310,7 @@ private[sql] object SqlCorrelate:
     val no = widthOf(withFalse) - 1
     val withSample = withFalse.compute(ColumnExpr.Lit(correlateSample(kind)), "corrSample")
     val sample = widthOf(withSample) - 1
-    val cased = withSample.compute(ColumnExpr.Case(no, Some(sample), None), "corr")
+    val cased = withSample.compute(ColumnExpr.Case(no, Some(sample), None), "corrValue")
     cased.projectColumns(spec :+ ((widthOf(cased) - 1, "corr")))
 
   /**

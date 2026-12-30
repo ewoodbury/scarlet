@@ -5,7 +5,7 @@ import java.util.Arrays
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{GroupList, GroupShape, Measure, WideColumns, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Groups a key list and a measure list the one-key and two-key kernels do not run.
@@ -843,7 +843,7 @@ private[scarlet] object WideGroupList:
     private val scratchPresent = new Array[Boolean](width)
     private val emptyInts = new Array[Int](0)
     private val emptyLongs = new Array[Long](0)
-    private val emptyText = new Array[String](0)
+    private val emptyText = Texts.empty
     private val lastDict = Array.fill(width)(emptyText)
     private val lastIds = Array.fill(width)(emptyInts)
 
@@ -904,7 +904,7 @@ private[scarlet] object WideGroupList:
         if ids(code) == 0 then
           val dictionary = prepared.dict(key)
           val hash = DictUtf8Column.hashAt(prepared.hashes(key), dictionary, code)
-          ids(code) = texts(key).intern(dictionary(code), hash) + 1
+          ids(code) = texts(key).intern(dictionary, code, hash) + 1
         scratchNum(key) = ids(code).toLong
       else if tags(key) == intTag then scratchNum(key) = prepared.ints(key)(row).toLong
       else scratchNum(key) = prepared.longs(key)(row)
@@ -937,7 +937,7 @@ private[scarlet] object WideGroupList:
       val words = new Array[Array[Long]](width)
       val ints = new Array[Array[Int]](width)
       val longs = new Array[Array[Long]](width)
-      val dict = new Array[Array[String]](width)
+      val dict = new Array[Texts](width)
       val codes = new Array[Array[Int]](width)
       val hashes = new Array[Array[Int]](width)
       fill(batch, words, ints, longs, dict, codes, hashes, 0)
@@ -949,7 +949,7 @@ private[scarlet] object WideGroupList:
         words: Array[Array[Long]],
         ints: Array[Array[Int]],
         longs: Array[Array[Long]],
-        dict: Array[Array[String]],
+        dict: Array[Texts],
         codes: Array[Array[Int]],
         hashes: Array[Array[Int]],
         key: Int,
@@ -978,12 +978,12 @@ private[scarlet] object WideGroupList:
           val text = WideGroupText.textColumn(batch, ordinals(key))
           // The id of each code used so far, zero for the rest. Ids never change, so batches over
           // one dictionary share them.
-          if !(lastDict(key) eq text.dictionary) then
-            lastDict(key) = text.dictionary
+          if !(lastDict(key) eq text.texts) then
+            lastDict(key) = text.texts
             lastIds(key) = CountTexts.freshIds(text, texts(key), batch.length)
           ints(key) = lastIds(key)
           longs(key) = emptyLongs
-          dict(key) = text.dictionary
+          dict(key) = text.texts
           codes(key) = text.codes
           hashes(key) = text.hashesFor(batch.length)
         fill(batch, words, ints, longs, dict, codes, hashes, key + 1)
@@ -1048,7 +1048,7 @@ private[scarlet] object WideGroupList:
         val words: Array[Array[Long]],
         val ints: Array[Array[Int]],
         val longs: Array[Array[Long]],
-        val dict: Array[Array[String]],
+        val dict: Array[Texts],
         val codes: Array[Array[Int]],
         val hashes: Array[Array[Int]],
     )

@@ -277,7 +277,7 @@ private[scarlet] object GroupByKey:
     ) { (outCodes, offsets, outValues, valueBits) =>
       val groups = outCodes.length
       GroupedStringBatch(
-        DictUtf8Column.of(keys.dictionary, outCodes, Validity.allValid(groups), groups),
+        DictUtf8Column.of(keys.texts, outCodes, Validity.allValid(groups), groups),
         offsets,
         outValues,
         valueBits,

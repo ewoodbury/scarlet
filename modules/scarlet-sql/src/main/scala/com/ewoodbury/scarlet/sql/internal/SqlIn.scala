@@ -281,6 +281,13 @@ private[sql] object SqlIn:
 
   private def one(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
     val item = SqlConvert.unwrap(expr)
+    kind match
+      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+        constantValue(item) match
+          case Some(ConstantValue.IntConst(_)) | Some(ConstantValue.DoubleConst(_)) =>
+            throw ScarletFailure.user(s"a number is not ${kindPhrase(kind)}")
+          case _ => ()
+      case _ => ()
     item match
       case _: NullValue => None
       case number: LongValue if refusedNumber(kind) => SqlConvert.unsupported(number)
@@ -291,10 +298,123 @@ private[sql] object SqlIn:
           if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
             !timeLike(text) =>
         throw ScarletFailure.user(s"${text.getValue} is not ${kindPhrase(kind)}")
+      case bool: BooleanValue if kind == ColumnKind.Bool => Some(ColumnLiteral.Bool(bool.getValue))
       case _ =>
-        SqlExpr.typedLiteral(item, kind).flatMap(rescaled(_, kind)) match
+        constant(item, kind).flatMap(rescaled(_, kind)) match
           case Some(value) if value.kind == kind => Some(value)
-          case _ => SqlConvert.unsupported(item)
+          case _ =>
+            SqlExpr.typedLiteral(item, kind).flatMap(rescaled(_, kind)) match
+              case Some(value) if value.kind == kind => Some(value)
+              case _ => SqlConvert.unsupported(item)
+
+  /** A constant made only of literals: arithmetic on them is folded at bind time. */
+  private enum ConstantValue:
+    case IntConst(value: Long)
+    case DoubleConst(value: Double)
+    case TextConst(value: String)
+    case BoolConst(value: Boolean)
+
+  private def constant(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
+    constantValue(SqlConvert.unwrap(expr)).flatMap(toLiteral(_, kind))
+
+  private def constantValue(expr: Expression): Option[ConstantValue] = expr match
+    case value: LongValue => Some(ConstantValue.IntConst(value.getValue))
+    case value: DoubleValue => Some(ConstantValue.DoubleConst(value.getValue))
+    case value: StringValue => Some(ConstantValue.TextConst(value.getValue))
+    case value: BooleanValue => Some(ConstantValue.BoolConst(value.getValue))
+    case signed: SignedExpression if signed.getSign == '-' =>
+      constantValue(signed.getExpression).flatMap {
+        case ConstantValue.IntConst(value) =>
+          try Some(ConstantValue.IntConst(Math.negateExact(value)))
+          catch case _: ArithmeticException => throw overflow
+        case ConstantValue.DoubleConst(value) => Some(ConstantValue.DoubleConst(-value))
+        case _ => None
+      }
+    case signed: SignedExpression if signed.getSign == '+' => constantValue(signed.getExpression)
+    case binary: BinaryExpression =>
+      (constantValue(binary.getLeftExpression), constantValue(binary.getRightExpression)) match
+        case (Some(left), Some(right)) => combine(binary.getStringExpression, left, right)
+        case _ => None
+    case _ => None
+
+  private def overflow: Nothing =
+    throw ScarletFailure.user("integer overflow in an IN list constant")
+
+  private def combine(
+      op: String,
+      left: ConstantValue,
+      right: ConstantValue,
+  ): Option[ConstantValue] =
+    op match
+      case "||" =>
+        (left, right) match
+          case (ConstantValue.TextConst(a), ConstantValue.TextConst(b)) =>
+            Some(ConstantValue.TextConst(a + b))
+          case _ => None
+      case "+" | "-" | "*" | "/" | "%" => arithmetic(op, left, right)
+      case _ => None
+
+  private def arithmetic(
+      op: String,
+      left: ConstantValue,
+      right: ConstantValue,
+  ): Option[ConstantValue] =
+    (left, right) match
+      case (ConstantValue.IntConst(a), ConstantValue.IntConst(b)) =>
+        try
+          op match
+            case "+" => Some(ConstantValue.IntConst(Math.addExact(a, b)))
+            case "-" => Some(ConstantValue.IntConst(Math.subtractExact(a, b)))
+            case "*" => Some(ConstantValue.IntConst(Math.multiplyExact(a, b)))
+            case "/" =>
+              if b == 0 then throw ScarletFailure.user("division by zero in an IN list constant")
+              Some(ConstantValue.IntConst(a / b))
+            case "%" =>
+              if b == 0 then throw ScarletFailure.user("division by zero in an IN list constant")
+              Some(ConstantValue.IntConst(a % b))
+            case _ => None
+        catch case _: ArithmeticException => throw overflow
+      case (ConstantValue.IntConst(a), ConstantValue.DoubleConst(b)) => doubleOp(op, a.toDouble, b)
+      case (ConstantValue.DoubleConst(a), ConstantValue.IntConst(b)) => doubleOp(op, a, b.toDouble)
+      case (ConstantValue.DoubleConst(a), ConstantValue.DoubleConst(b)) => doubleOp(op, a, b)
+      case _ => None
+
+  private def doubleOp(op: String, a: Double, b: Double): Option[ConstantValue] =
+    if op == "/" && b == 0.0 then
+      throw ScarletFailure.user("division by zero in an IN list constant")
+    else if op == "%" then None
+    else
+      Some(
+        ConstantValue.DoubleConst(
+          op match
+            case "+" => a + b
+            case "-" => a - b
+            case "*" => a * b
+            case "/" => a / b
+            case _ => throw ScarletFailure.user("integer overflow in an IN list constant"),
+        ),
+      )
+
+  private def toLiteral(value: ConstantValue, kind: ColumnKind): Option[ColumnLiteral] =
+    value match
+      case ConstantValue.IntConst(number) =>
+        kind match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+              ColumnKind.Decimal(_, _) =>
+            Some(SqlExpr.literalFor(number, kind))
+          case _ => None
+      case ConstantValue.DoubleConst(number) =>
+        kind match
+          case ColumnKind.Float64 => Some(ColumnLiteral.Float64(number))
+          case ColumnKind.Float32 => Some(ColumnLiteral.Float32(number.toFloat))
+          case ColumnKind.Decimal(precision, scale) =>
+            if number < 0 then
+              Some(DecimalLiteral.negate(DecimalLiteral.parse(math.abs(number).toString)))
+            else Some(DecimalLiteral.parse(number.toString))
+          case _ => None
+      case ConstantValue.TextConst(text) => SqlExpr.typedLiteral(new StringValue(text), kind)
+      case ConstantValue.BoolConst(flag) =>
+        if kind == ColumnKind.Bool then Some(ColumnLiteral.Bool(flag)) else None
 
   private def fractions(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) => true

@@ -1,11 +1,9 @@
 package com.ewoodbury.scarlet.core.internal
 
-import java.util.Arrays
-
-import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * One named input column. The copying builders copy the arrays; the `owned*` builders take the
@@ -18,141 +16,57 @@ private[scarlet] sealed trait WideInput:
 
 private[scarlet] object WideInput:
 
-  /** A column of `cells` of `field`'s kind; a null cell is absent, any other kind refuses. */
+  /** A column of `cells` of `field`'s kind; see `WideInputCells`. */
   def ofCells(field: ColumnField, cells: Vector[Cell]): WideInput =
-    val present = Array.ofDim[Boolean](cells.length)
-    def fill[A: ClassTag](read: Cell => Option[A], empty: A): Array[A] =
-      val values = new Array[A](cells.length)
-      cells.iterator.zipWithIndex.foreach { (cell, row) =>
-        read(cell) match
-          case Some(value) =>
-            present(row) = true
-            values(row) = value
-          case None =>
-            cell match
-              case Cell.Null => values(row) = empty
-              case other => refuse(field, other)
-      }
-      values
+    WideInputCells.ofCells(field, cells)
 
-    field.kind match
-      case ColumnKind.Int32 =>
-        WideInput.nullableInts(field.name, fill(intCell, 0), present)
-      case ColumnKind.Int64 =>
-        WideInput.nullableLongs(field.name, fill(longCell, 0L), present)
-      case ColumnKind.Float64 =>
-        WideInput.nullableDoubles(field.name, fill(doubleCell, 0.0), present)
-      case ColumnKind.Float32 =>
-        WideInput.nullableFloats(field.name, fill(floatCell, 0.0f), present)
-      case ColumnKind.Bool =>
-        WideInput.nullableBools(field.name, fill(boolCell, false), present)
-      case ColumnKind.Utf8 =>
-        WideInput.nullableStrings(field.name, fill(textCell, ""), present)
-      case ColumnKind.Decimal(precision, scale) =>
-        WideInput.nullableDecimals(field.name, precision, scale, fill(decimalCell, 0L), present)
-      case ColumnKind.Date =>
-        WideInput.nullableDates(field.name, fill(dateCell, 0), present)
-      case ColumnKind.Timestamp =>
-        WideInput.nullableTimestamps(field.name, fill(timestampCell, 0L), present)
-      case ColumnKind.Time =>
-        WideInput.nullableTimes(field.name, fill(timeCell, 0L), present)
-      case ColumnKind.Binary =>
-        WideInput.nullableBinaries(field.name, fill(binaryCell, BinaryBytes.empty), present)
-      case ColumnKind.Uuid =>
-        val msbs = new Array[Long](cells.length)
-        val lssbs = new Array[Long](cells.length)
-        cells.iterator.zipWithIndex.foreach { (cell, row) =>
-          cell match
-            case Cell.Uuid(msb, lsb) =>
-              present(row) = true
-              msbs(row) = msb
-              lssbs(row) = lsb
-            case Cell.Null => ()
-            case other => refuse(field, other)
-        }
-        WideInput.nullableUuids(field.name, msbs, lssbs, present)
-
-  /**
-   * Builds `field`'s column straight from a batch's typed arrays and presence array, with no
-   * per-cell `Cell` allocation. Returns `None` when the ordinal is outside the batch, the kind
-   * differs, or any array length differs from the batch length, so the caller can fall back to the
-   * `ofCells` path. The `nullable*` builders copy the arrays, so the batch keeps ownership of its
-   * storage. Absent rows keep the batch's placeholder values, which downstream readers ignore;
-   * string and binary placeholders are replaced so the builders' non-null contract holds exactly
-   * as the cell path's empty placeholders did.
-   */
+  /** Builds `field`'s column from a batch's typed arrays; see `WideInputCells`. */
   private[scarlet] def fromBatch(
       field: ColumnField,
       batch: ColumnarBatch,
       ordinal: Int,
   ): Option[WideInput] =
-    batch.fields.lift(ordinal) match
-      case Some(found) if found.kind == field.kind =>
-        def column[A](
-            values: Array[A],
-            present: Array[Boolean],
-        )(build: Array[A] => WideInput): Option[WideInput] =
-          if present.length == batch.length && values.length == batch.length then
-            Some(build(values))
-          else None
-        BatchAccess.column(batch, ordinal) match
-          case source: WideInt32 =>
-            val present = source.present
-            column(source.values, present)(values => nullableInts(field.name, values, present))
-          case source: WideInt64 =>
-            val present = source.present
-            field.kind match
-              case ColumnKind.Decimal(precision, scale) =>
-                column(source.values, present)(values =>
-                  nullableDecimals(field.name, precision, scale, values, present),
-                )
-              case _ =>
-                column(source.values, present)(values =>
-                  nullableLongs(field.name, values, present),
-                )
-          case source: WideFloat64 =>
-            val present = source.present
-            column(source.values, present)(values => nullableDoubles(field.name, values, present))
-          case source: WideFloat32 =>
-            val present = source.present
-            column(source.values, present)(values => nullableFloats(field.name, values, present))
-          case source: WideBool =>
-            val present = source.present
-            column(source.values, present)(values => nullableBools(field.name, values, present))
-          case source: WideUtf8 =>
-            val present = source.present
-            column(source.values, present) { values =>
-              val cleaned =
-                Array.tabulate(values.length)(row => if present(row) then values(row) else "")
-              ownedNullableStrings(field.name, cleaned, present.clone())
-            }
-          case source: WideDate =>
-            val present = source.present
-            column(source.values, present)(values => nullableDates(field.name, values, present))
-          case source: WideTimestamp =>
-            val present = source.present
-            column(source.values, present)(values =>
-              nullableTimestamps(field.name, values, present),
-            )
-          case source: WideTime =>
-            val present = source.present
-            column(source.values, present)(values => nullableTimes(field.name, values, present))
-          case source: WideBinary =>
-            val present = source.present
-            column(source.values, present) { values =>
-              val cleaned = Array.tabulate(values.length) { row =>
-                if present(row) then values(row) else BinaryBytes.empty
-              }
-              requireLength(field.name, cleaned.length, present.length)
-              requireNoNull(field.name, cleaned)
-              new BinaryInput(field.name, cleaned, present.clone())
-            }
-          case source: WideUuid =>
-            val present = source.present
-            if source.msbs.length == batch.length && source.lssbs.length == batch.length then
-              Some(nullableUuids(field.name, source.msbs, source.lssbs, present))
-            else None
-      case _ => None
+    WideInputCells.fromBatch(field, batch, ordinal)
+
+  /**
+   * A `BinaryInput` column from already-cleaned arrays, for the batch path in `WideInputCells`.
+   */
+  private[scarlet] def binaryInput(
+      name: String,
+      values: Array[BinaryBytes],
+      present: Array[Boolean],
+  ): WideInput =
+    new BinaryInput(name, values, present)
+
+  private def allSet(flags: Array[Boolean]): Boolean = WideInputChecks.allSet(flags)
+
+  private def requireNoNull[A <: AnyRef](name: String, values: Array[A]): Unit =
+    WideInputChecks.requireNoNull(name, values)
+
+  private def decimalsFit(
+      values: Array[Long],
+      present: Array[Boolean],
+      precision: Int,
+  ): Boolean =
+    WideInputChecks.decimalsFit(values, present, precision)
+
+  private[scarlet] def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
+    WideInputChecks.decimalsFitDense(values, precision)
+
+  private def requireDecimalsFit(
+      values: Array[Long],
+      present: Array[Boolean],
+      precision: Int,
+  ): Unit =
+    WideInputChecks.requireDecimalsFit(values, present, precision)
+
+  private def requireRows(name: String, values: Int, present: Int, fullyPresent: Boolean): Unit =
+    WideInputChecks.requireRows(name, values, present, fullyPresent)
+
+  private def requireLength(name: String, values: Int, present: Int): Unit =
+    WideInputChecks.requireLength(name, values, present)
+
+  private def allPresent(length: Int): Array[Boolean] = WideInputChecks.allPresent(length)
 
   /** An all-null column of `field`'s kind with `length` rows. */
   private[scarlet] def allNull(field: ColumnField, length: Int): WideInput =
@@ -175,53 +89,6 @@ private[scarlet] object WideInput:
         nullableBinaries(field.name, Array.fill(length)(BinaryBytes.empty), present)
       case ColumnKind.Uuid =>
         nullableUuids(field.name, Array.ofDim[Long](length), Array.ofDim[Long](length), present)
-
-  private def intCell(cell: Cell): Option[Int] = cell match
-    case Cell.Int32(value) => Some(value)
-    case _ => None
-
-  private def longCell(cell: Cell): Option[Long] = cell match
-    case Cell.Int64(value) => Some(value)
-    case _ => None
-
-  private def doubleCell(cell: Cell): Option[Double] = cell match
-    case Cell.Float64(value) => Some(value)
-    case _ => None
-
-  private def floatCell(cell: Cell): Option[Float] = cell match
-    case Cell.Float32(value) => Some(value)
-    case _ => None
-
-  private def boolCell(cell: Cell): Option[Boolean] = cell match
-    case Cell.Bool(value) => Some(value)
-    case _ => None
-
-  private def textCell(cell: Cell): Option[String] = cell match
-    case Cell.Utf8(value) => Some(value)
-    case _ => None
-
-  private def decimalCell(cell: Cell): Option[Long] = cell match
-    case Cell.Decimal(_, _, value) => Some(value)
-    case _ => None
-
-  private def dateCell(cell: Cell): Option[Int] = cell match
-    case Cell.Date(days) => Some(days)
-    case _ => None
-
-  private def timestampCell(cell: Cell): Option[Long] = cell match
-    case Cell.Timestamp(micros) => Some(micros)
-    case _ => None
-
-  private def timeCell(cell: Cell): Option[Long] = cell match
-    case Cell.Time(micros) => Some(micros)
-    case _ => None
-
-  private def binaryCell(cell: Cell): Option[BinaryBytes] = cell match
-    case Cell.Binary(value) => Some(value)
-    case _ => None
-
-  private def refuse(field: ColumnField, cell: Cell): Nothing =
-    throw new IllegalArgumentException(s"${field.name} is $cell, expected ${field.kind}")
 
   def ints(name: String, values: Array[Int]): WideInput =
     require(name.nonEmpty, "column name must not be empty")
@@ -821,94 +688,6 @@ private[scarlet] object WideInput:
     new UuidInput(name, msbs, lssbs, present, fullyPresent)
 
   /** A primitive loop: the collection forall on an array boxes and dispatches per element. */
-  private def allSet(flags: Array[Boolean]): Boolean =
-    @tailrec
-    def loop(index: Int): Boolean =
-      if index >= flags.length then true
-      else if !flags(index) then false
-      else loop(index + 1)
-    loop(0)
-
-  private def requireNoNull[A <: AnyRef](name: String, values: Array[A]): Unit =
-    @tailrec
-    def check(index: Int): Unit =
-      if (index < values.length) then
-        if (!java.util.Objects.nonNull(values(index))) then
-          throw new IllegalArgumentException(
-            s"requirement failed: column $name stores null in the value array",
-          )
-        check(index + 1)
-    check(0)
-
-  private def decimalsFit(
-      values: Array[Long],
-      present: Array[Boolean],
-      precision: Int,
-  ): Boolean =
-    val limit = DecimalRules.pow10(precision)
-    val low = -limit
-    @tailrec
-    def loop(index: Int): Boolean =
-      if index + 4 <= values.length then
-        val v0 = values(index)
-        val v1 = values(index + 1)
-        val v2 = values(index + 2)
-        val v3 = values(index + 3)
-        val ok0 = !present(index) || (if v0 >= 0L then v0 < limit else v0 > low)
-        val ok1 = !present(index + 1) || (if v1 >= 0L then v1 < limit else v1 > low)
-        val ok2 = !present(index + 2) || (if v2 >= 0L then v2 < limit else v2 > low)
-        val ok3 = !present(index + 3) || (if v3 >= 0L then v3 < limit else v3 > low)
-        if ok0 && ok1 && ok2 && ok3 then loop(index + 4) else false
-      else if index >= values.length then true
-      else if !present(index) then loop(index + 1)
-      else
-        val value = values(index)
-        (if value >= 0L then value < limit else value > low) && loop(index + 1)
-    loop(0)
-
-  private[scarlet] def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
-    val limit = DecimalRules.pow10(precision)
-    val low = -limit
-    @tailrec
-    def loop(index: Int): Boolean =
-      if index + 4 <= values.length then
-        val v0 = values(index)
-        val v1 = values(index + 1)
-        val v2 = values(index + 2)
-        val v3 = values(index + 3)
-        val ok0 = if v0 >= 0L then v0 < limit else v0 > low
-        val ok1 = if v1 >= 0L then v1 < limit else v1 > low
-        val ok2 = if v2 >= 0L then v2 < limit else v2 > low
-        val ok3 = if v3 >= 0L then v3 < limit else v3 > low
-        if ok0 && ok1 && ok2 && ok3 then loop(index + 4) else false
-      else if index >= values.length then true
-      else
-        val value = values(index)
-        (if value >= 0L then value < limit else value > low) && loop(index + 1)
-    loop(0)
-
-  private def requireDecimalsFit(
-      values: Array[Long],
-      present: Array[Boolean],
-      precision: Int,
-  ): Unit =
-    require(
-      decimalsFit(values, present, precision),
-      s"decimal value does not fit precision $precision",
-    )
-
-  /** The presence flags of a fully present column can be a shared array longer than its rows. */
-  private def requireRows(name: String, values: Int, present: Int, fullyPresent: Boolean): Unit =
-    requireLength(name, values, if fullyPresent && present > values then values else present)
-
-  private def requireLength(name: String, values: Int, present: Int): Unit =
-    require(name.nonEmpty, "column name must not be empty")
-    require(values == present, s"column $name presence length $present does not match $values")
-
-  private def allPresent(length: Int): Array[Boolean] =
-    val bits = new Array[Boolean](length)
-    Arrays.fill(bits, true)
-    bits
 
   private final class IntInput(
       val name: String,

@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * measure, and a double for a float or double measure. Min and max keep the measure's kind. A
  * string, date, timestamp, or time measure emits count, min, and max, and has no sum. A date is
  * days, a timestamp is microseconds, and a time is microseconds since midnight; none is summed.
- * Those strings compare with JVM `compareTo`. `textMin` appends the min of one other string column
- * after max. A bool measure is not in this set. A null key is dropped for other key kinds; a
- * binary or uuid key keeps one null group. A null measure is counted and is not a sum, min, or
+ * Those strings compare by Unicode code point. `textMin` appends the min of one other string
+ * column after max. A bool measure is not in this set. A null key is dropped for other key kinds;
+ * a binary or uuid key keeps one null group. A null measure is counted and is not a sum, min, or
  * max. A binary or uuid measure emits count only. `distinct` appends one long column when that
  * source column is an int, a long, a string, a date, a timestamp, a time, a binary, or a uuid.
  */

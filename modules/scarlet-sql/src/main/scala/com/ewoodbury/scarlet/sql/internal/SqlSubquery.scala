@@ -46,8 +46,9 @@ private[sql] object SqlSubquery:
     else groupedMembership(plain, grouped, frame, keyed, outerColumn, selected, isNot)
 
   /**
-   * `(a, b) IN (SELECT x, y ...)`. The inner select runs once. A null in either inner key makes
-   * `NOT IN` match nothing. `IN` keeps each outer row whose pair is present.
+   * `(a, b) IN (SELECT x, y ...)`. The inner select runs once. `IN` keeps each outer row whose
+   * pair is present. `NOT IN` is three-valued: an inner pair with a partial NULL excludes only
+   * outer rows that could still match it, and an all-NULL inner pair excludes every outer row.
    */
   def pairs(
       select: ParenthesedSelect,
@@ -61,9 +62,7 @@ private[sql] object SqlSubquery:
       SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value)
     }
     if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.user(oneKey)
-    if isNot && !SqlConvert.explaining.value && (hasNull(produced, 0) || hasNull(produced, 1))
-    then SqlParams.nothing(frame)
-    else if isNot then antiPairs(frame, produced, keys)
+    if isNot then antiPairs(frame, produced, keys)
     else semiPairs(frame, produced, keys)
 
   private def semiPairs(
@@ -87,11 +86,95 @@ private[sql] object SqlSubquery:
       rows: Dataset[Row],
       keys: Vector[Int],
   ): SqlConvert.Frame =
-    val hits = semiPairs(frame, rows, keys).rows
-    val present = keys.zipWithIndex.foldLeft(frame.rows) { case (current, (key, index)) =>
-      nonNull(current, key, s"pairNull$index", "a pair key did not append")
-    }
-    frame.copy(rows = present.projectColumns(SqlConvert.outerSpec(frame)).except(hits, all = true))
+    val (k0, k1) = keys match
+      case Vector(first, second) => (first, second)
+      case _ => throw ScarletFailure.user("semiPairs requires two keys")
+    if bothNull(rows) then SqlParams.nothing(frame)
+    else
+      val hits = semiPairs(frame, rows, keys).rows
+      val withoutNullSecond =
+        unmatched(frame, nullPartnerKeys(rows, 0, 1), k0, keepNullOuter = true)
+      val withoutNullFirst =
+        unmatched(withoutNullSecond, nullPartnerKeys(rows, 1, 0), k1, keepNullOuter = true)
+      val clearedSecond = nullKeyPass(withoutNullFirst, rows, k0, k1)
+      val cleared = nullKeyPass(clearedSecond, rows, k1, k0)
+      frame.copy(rows = cleared.rows.except(hits, all = true))
+
+  /**
+   * Outer rows with a null `key` are unknown against an inner row whose `partner` is null, so a
+   * null `partner` in the inner side drops every such row. Otherwise a null `key` is unknown
+   * against an inner row sharing the `partner` value, and a null `partner` is unknown against
+   * every inner row, so both are dropped. Non-null `key` rows pass through untouched.
+   */
+  private def nullKeyPass(
+      frame: SqlConvert.Frame,
+      rows: Dataset[Row],
+      key: Int,
+      partner: Int,
+  ): SqlConvert.Frame =
+    val present =
+      nonNull(frame.rows, key, "pairNullKey", "a pair key did not append")
+        .projectColumns(SqlConvert.outerSpec(frame))
+    val nullKey = nullKeyPart(frame, key)
+    val keptNull =
+      if hasNull(rows, partner) then
+        SqlParams.nothing(frame).rows.projectColumns(SqlConvert.outerSpec(frame))
+      else
+        unmatched(
+          frame.copy(rows = nullKey),
+          distinctPartnerValues(rows, partner),
+          partner,
+          keepNullOuter = false,
+        ).rows
+    frame.copy(rows = present.union(keptNull))
+
+  private def nullKeyPart(frame: SqlConvert.Frame, key: Int): Dataset[Row] =
+    val flagged = frame.rows.compute(ColumnExpr.IsNull(key), "pairNullKey")
+    val flag = WideFields
+      .known(flagged.plan)
+      .map(_.size - 1)
+      .getOrElse(throw ScarletFailure.user("a pair key did not append"))
+    flagged
+      .filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      .projectColumns(SqlConvert.outerSpec(frame))
+
+  /** The distinct non-null `partner` values of the inner rows. */
+  private def distinctPartnerValues(rows: Dataset[Row], partner: Int): Dataset[Row] =
+    rows
+      .groupColumns(partner, 1 - partner)
+      .projectColumns(Vector((0, "pairKey"), (1, "pairCount")))
+
+  /** Inner rows with both keys null: every outer row is unknown against one of them. */
+  private def bothNull(rows: Dataset[Row]): Boolean =
+    val first = rows.compute(ColumnExpr.IsNull(0), "pairBothFirst")
+    val flag0 = WideFields
+      .known(first.plan)
+      .map(_.size - 1)
+      .getOrElse(throw ScarletFailure.user("a pair key did not append"))
+    val second = first.compute(ColumnExpr.IsNull(1), "pairBothSecond")
+    val flag1 = WideFields
+      .known(second.plan)
+      .map(_.size - 1)
+      .getOrElse(throw ScarletFailure.user("a pair key did not append"))
+    second
+      .filterColumn(flag1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      .filterColumn(flag0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      .count() > 0
+
+  /**
+   * The distinct values of `key` from inner rows whose `partner` is null. An outer row sharing one
+   * of those keys could still match that inner pair, so `NOT IN` must not keep it.
+   */
+  private def nullPartnerKeys(rows: Dataset[Row], key: Int, partner: Int): Dataset[Row] =
+    val flagged = rows.compute(ColumnExpr.IsNull(partner), "pairPartnerNull")
+    val flag = WideFields
+      .known(flagged.plan)
+      .map(_.size - 1)
+      .getOrElse(throw ScarletFailure.user("a pair key did not append"))
+    flagged
+      .filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      .groupColumns(key, partner)
+      .projectColumns(Vector((0, "pairKey"), (1, "pairCount")))
 
   /** The rows whose `key` is present, flagged through a computed `IsNull` column. */
   private def nonNull(
@@ -136,7 +219,9 @@ private[sql] object SqlSubquery:
     if expr == null then false else walk(SqlConvert.unwrap(expr))
 
   private def body(select: ParenthesedSelect): PlainSelect =
-    val plain = select.getPlainSelect
+    val plain = select.getSelect match
+      case plain: PlainSelect => plain
+      case other => SqlConvert.unsupported(other)
     if plain == null then SqlConvert.unsupported(select)
     val distinct = plain.getDistinct
     if distinct != null then
@@ -147,11 +232,19 @@ private[sql] object SqlSubquery:
     val ordering = plain.getOrderByElements
     if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    SqlClauses.refuseRowTail(plain)
     if plain.getFromItem == null then SqlConvert.unsupported(plain)
     plain
 
   private def open(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
-    SqlConvert.bind(frame.tables, plain.getFromItem)
+    val bound =
+      SqlWith.bind(plain, frame.tables, explainOnly = SqlConvert.explaining.value)
+    plain.getFromItem match
+      case derived: ParenthesedSelect =>
+        val (name, rows) = SqlDerived.open(derived, bound)
+        val ordinals = SqlConvert.fieldsOf(rows).indices.toVector
+        SqlConvert.Frame(rows, 0, Set(name), bound, Vector((name, ordinals)))
+      case from => SqlConvert.bind(bound, from)
 
   /**
    * The one IN key. A column stays put. An uncorrelated scalar, or any other expression the binder
@@ -336,8 +429,14 @@ private[sql] object SqlSubquery:
         frame.copy(rows = frame.rows.joinColumns(built, outerColumn, 0))
 
   private def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
-    val absent = ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false))
-    rows.filterColumn(ordinal, absent).count() > 0
+    val flagged = rows.compute(ColumnExpr.IsNull(ordinal), "hasNullFlag")
+    val flag = WideFields
+      .known(flagged.plan)
+      .map(_.size - 1)
+      .getOrElse(throw ScarletFailure.user("a key did not append"))
+    flagged
+      .filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      .count() > 0
 
   private def applyHaving(
       rows: Dataset[Row],

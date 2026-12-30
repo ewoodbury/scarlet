@@ -37,8 +37,8 @@ private[sql] object SqlGroupOutput:
                   .getOrElse(fields.lift(at).map(_.name).getOrElse(SqlGroup.refused())),
               )
           (piece :: acc, pending, rest, avgs)
-        case ((acc, pending, rest, avgs), SqlGroup.Slot.Null(kind, label)) =>
-          (SqlGroup.Piece.Null(kind, label) :: acc, pending, rest, avgs)
+        case ((acc, pending, rest, avgs), SqlGroup.Slot.Null(kind, label, source)) =>
+          (SqlGroup.Piece.Null(kind, label, source) :: acc, pending, rest, avgs)
         case ((acc, pending, rest, avgs), SqlGroup.Slot.Const(expr, label)) =>
           (SqlGroup.Piece.Lit(expr, label) :: acc, pending, rest, avgs)
         case ((acc, bound :: pending, rest, avgs), SqlGroup.Slot.Agg(_)) =>
@@ -169,7 +169,7 @@ private[sql] object SqlGroupOutput:
       case ((current, found), _) => (current, found)
     }
     val (withRatios, ratioAtRev, litKeysRev) =
-      pieces.foldLeft((updated, List.empty[Int], List.empty[(String, Int)])) {
+      pieces.foldLeft((updated, List.empty[Int], List.empty[(String, Int, Option[Int])])) {
         case ((current, acc, lits), SqlGroup.Piece.Quotient(left, right, _)) =>
           val (next, ordinal) = ratioColumn(current, left, right, at)
           (next, ordinal :: acc, lits)
@@ -179,15 +179,15 @@ private[sql] object SqlGroupOutput:
         case ((current, acc, lits), SqlGroup.Piece.Share(numer, denom, factor, _)) =>
           val (next, ordinal) = shareColumn(current, numer, denom, factor, at)
           (next, ordinal :: acc, lits)
-        case ((current, acc, lits), SqlGroup.Piece.Null(kind, label)) =>
+        case ((current, acc, lits), SqlGroup.Piece.Null(kind, label, source)) =>
           val (next, ordinal) = SqlGroupingSets.nullColumn(current, kind)
-          (next, ordinal :: acc, (label, ordinal) :: lits)
+          (next, ordinal :: acc, (label, ordinal, Some(source)) :: lits)
         case ((current, acc, lits), SqlGroup.Piece.Derived(key, _)) =>
           val (next, ordinal) = derivedColumn(current, key)
           (next, ordinal :: acc, lits)
         case ((current, acc, lits), SqlGroup.Piece.Lit(expr, label)) =>
           val (next, ordinal) = SqlExpr.side(expr, current)
-          (next, ordinal :: acc, (label, ordinal) :: lits)
+          (next, ordinal :: acc, (label, ordinal, None) :: lits)
         case ((current, acc, lits), _) => (current, acc, lits)
       }
     val spec = pieces
@@ -195,7 +195,7 @@ private[sql] object SqlGroupOutput:
         val (built, pending) = state
         piece match
           case SqlGroup.Piece.Col(ordinal, name) => (built :+ (ordinal, name), pending)
-          case SqlGroup.Piece.Null(_, name) =>
+          case SqlGroup.Piece.Null(_, name, _) =>
             pending match
               case ordinal :: tail => (built :+ (ordinal, name), tail)
               case Nil => throw ScarletFailure.user("a group did not emit a null key")
@@ -231,18 +231,9 @@ private[sql] object SqlGroupOutput:
               case Nil => throw ScarletFailure.user("a group did not emit a derived key")
       }
       ._1
-    (withRatios, unique(spec), at.copy(keys = at.keys ++ litKeysRev.reverse))
-
-  /** A repeated output name takes the next free `name2`, `name3`, like a second avg. */
-  private def unique(spec: Vector[(Int, String)]): Vector[(Int, String)] =
-    val names = spec.map(_._2).toSet
-    spec.foldLeft(Vector.empty[(Int, String)]) { case (done, (ordinal, name)) =>
-      val used = done.map(_._2).toSet
-      val free =
-        if !used.contains(name) then name
-        else Iterator.from(2).map(n => s"$name$n").filterNot(c => used(c) || names(c)).next()
-      done :+ (ordinal, free)
-    }
+    val nulls = litKeysRev.collect { case (_, ordinal, Some(source)) => source -> ordinal }
+    val keys = at.keys ++ litKeysRev.reverse.map((label, ordinal, _) => (label, ordinal))
+    (withRatios, SqlConvert.uniqueNames(spec), at.copy(keys = keys, places = at.places ++ nulls))
 
   private def averageColumn(
       frame: SqlConvert.Frame,

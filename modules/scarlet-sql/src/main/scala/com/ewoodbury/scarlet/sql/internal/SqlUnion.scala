@@ -44,12 +44,28 @@ private[sql] object SqlUnion:
     if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
     if !ops.forall(setOp) then SqlConvert.unsupported(set)
     val rows = selects.map(select => arm(select, bound, set, explainOnly))
+    // INTERSECT binds tighter than UNION and EXCEPT: fold each run of consecutive intersects
+    // into one term first, then fold the terms with UNION/EXCEPT left to right.
     val combined = rows match
       case first +: rest =>
-        ops.zip(rest).foldLeft(first) { (left, pair) =>
-          val (op, right) = pair
-          combine(left, right, op, set)
-        }
+        val (terms, separators) = ops
+          .zip(rest)
+          .foldLeft(
+            (Vector(first), Vector.empty[net.sf.jsqlparser.statement.select.SetOperation]),
+          ) { case ((current, seps), (op, right)) =>
+            if op.isInstanceOf[IntersectOp] then
+              current.lastOption match
+                case None => SqlConvert.unsupported(set)
+                case Some(last) => (current.dropRight(1) :+ combine(last, right, op, set), seps)
+            else (current :+ right, seps :+ op)
+          }
+        terms.headOption match
+          case None => SqlConvert.unsupported(set)
+          case Some(first) =>
+            separators.zip(terms.drop(1)).foldLeft(first) { (left, pair) =>
+              val (op, right) = pair
+              combine(left, right, op, set)
+            }
       case _ => SqlConvert.unsupported(set)
     QueryResult.Rows(limit(set, order(set, combined)))
 
@@ -84,13 +100,12 @@ private[sql] object SqlUnion:
     select match
       case plain: PlainSelect => plainRows(plain, tables, explainOnly)
       case body: ParenthesedSelect =>
-        val inner = body.getPlainSelect
-        if inner != null then plainRows(inner, tables, explainOnly)
-        else
-          body.getSelect match
-            case set: SetOperationList => setRows(set, tables, node, explainOnly)
-            case plain: PlainSelect => plainRows(plain, tables, explainOnly)
-            case other => SqlConvert.unsupported(other)
+        // `getPlainSelect` casts the inner select and throws when it is a set operation, so
+        // dispatch on `getSelect` instead.
+        body.getSelect match
+          case plain: PlainSelect => plainRows(plain, tables, explainOnly)
+          case set: SetOperationList => setRows(set, tables, node, explainOnly)
+          case other => SqlConvert.unsupported(other)
       case set: SetOperationList => setRows(set, tables, node, explainOnly)
       case other => SqlConvert.unsupported(other)
 
@@ -139,7 +154,8 @@ private[sql] object SqlUnion:
    * Both arms onto one schema: the left names, with each column at the common kind of the two
    * arms. An int beside a long becomes Int64; an int beside a decimal becomes that decimal's kind
    * widened to hold the int; two decimals take the wider scale and the wider integer width. Any
-   * other kind pair still disagrees, as before.
+   * float beside an int, long, decimal, or the other float kind becomes Float64. Any other kind
+   * pair still disagrees, as before.
    */
   private def align(
       left: Dataset[Row],
@@ -164,16 +180,10 @@ private[sql] object SqlUnion:
       (left, right) match
         case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
           Some(ColumnKind.Int64)
-        case (int, decimal) if intDigits(int).isDefined =>
-          decimal match
-            case ColumnKind.Decimal(precision, scale) =>
-              Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-            case _ => None
-        case (decimal, int) if intDigits(int).isDefined =>
-          decimal match
-            case ColumnKind.Decimal(precision, scale) =>
-              Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-            case _ => None
+        case (int, ColumnKind.Decimal(precision, scale)) if intDigits(int).isDefined =>
+          Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+        case (ColumnKind.Decimal(precision, scale), int) if intDigits(int).isDefined =>
+          Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
         case (
               ColumnKind.Decimal(leftPrecision, leftScale),
               ColumnKind.Decimal(rightPrecision, rightScale),
@@ -190,6 +200,14 @@ private[sql] object SqlUnion:
               scale,
             ),
           )
+        case (ColumnKind.Float32, ColumnKind.Float64) | (ColumnKind.Float64, ColumnKind.Float32) =>
+          Some(ColumnKind.Float64)
+        case (numeric, float)
+            if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
+          Some(ColumnKind.Float64)
+        case (float, numeric)
+            if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
+          Some(ColumnKind.Float64)
         case _ => None
 
   /** Integer digits an int kind occupies, when it is an int kind. */
@@ -197,6 +215,14 @@ private[sql] object SqlUnion:
     case ColumnKind.Int32 => Some(DecimalRules.Int32Precision)
     case ColumnKind.Int64 => Some(DecimalRules.MaxPrecision)
     case _ => None
+
+  private def isFloat(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float32 | ColumnKind.Float64 => true
+    case _ => false
+
+  private def isDecimal(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
 
   /** Decimal precision that holds both the decimal arm and the int arm at its scale. */
   private def intDecimalPrecision(int: ColumnKind, precision: Int, scale: Int): Int =
@@ -232,12 +258,13 @@ private[sql] object SqlUnion:
       target: ColumnKind,
   ): (SqlConvert.Frame, Int) =
     SqlConvert.kindAt(frame, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
         frame.bind(ColumnExpr.Cast(ordinal, target))
       case ColumnKind.Decimal(precision, scale) =>
         target match
           case ColumnKind.Decimal(targetPrecision, targetScale) =>
             widenDecimal(frame, ordinal, scale, targetPrecision, targetScale)
+          case ColumnKind.Float64 => frame.bind(ColumnExpr.Cast(ordinal, target))
           case _ => throw ScarletFailure.user("union column kinds disagree")
       case _ => throw ScarletFailure.user("union column kinds disagree")
 
@@ -292,6 +319,9 @@ private[sql] object SqlUnion:
       rows: Dataset[Row],
       width: Int,
   ): (Dataset[Row], (Int, Boolean)) =
+    // Name the NULLS FIRST refusal here; SqlOrder.refuseTail refuses it only generically.
+    if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) then
+      throw ScarletFailure.unsupported("NULLS FIRST is not supported")
     SqlOrder.refuseTail(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)

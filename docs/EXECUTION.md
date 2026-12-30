@@ -1,6 +1,6 @@
 # Execution paths
 
-How a query runs today, after #581. The target layout is in `docs/PHYSICAL-V2.md`.
+How a query runs today, after #1627. The target layout is in `docs/PHYSICAL-V2.md`.
 The next-PR sequences recorded in `ewoodbury/notes` (`sparklet/physical-stage-executor-2026-12-02.md`
 and its successor `physical-next-2026-12-03.md`) are historical records of landed work; the
 first names itself historical in its status line. Typed admission, layouts, and shape strings stay inventoried
@@ -12,7 +12,7 @@ path.
 ## Three backplanes
 
 ```text
-DistCollection action or Sql.run
+Dataset action or Sql.run
         |
         v
 DefaultExecutionService
@@ -20,10 +20,12 @@ DefaultExecutionService
         +-- Executor.act / PhysicalPlanner.accepted
         |     typed plans -> RunNarrow/RunAggregate/RunJoin/RunSort/RunAction arms
         |     wide Rel    -> ColumnLower builds PhysicalOp.Wide* nodes;
-        |                    Executor / StageExecutor, the only wide executor;
-        |                    a tree it does not accept is refused.
-        |                    Hash join/group emit one partition per shuffle
-        |                    bucket; sort/limit gather.
+        |                    Executor, the only wide executor; StageExecutor
+        |                    is the row stage DAG only. A tree Executor does
+        |                    not accept is refused. Hash join/group emit one
+        |                    partition per shuffle bucket; sort/limit gather.
+        |                    Scan joins with a group run through StreamedJoin
+        |                    instead of materializing the join output.
         |
         +-- PhysicalPlanner.partitions / fallback for wide Rel misses
         |     finish refused operators from rows, or lower a column scan built
@@ -39,13 +41,13 @@ DefaultExecutionService
 ```
 
 SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) and
-`SqlConvert` builds wide `DistCollection` methods. The module depends on
+`SqlConvert` builds wide `Dataset` methods. The module depends on
 `scarlet-api` and `scarlet-columnar`. A statement outside the closed set throws, and the message names the node.
-`SqlBind` always rebuilds the wide plan from `Rel`. `optimize` is on by default. `Optimize.simplify` pushes a filter under a project when the output column is one input column, under a join to the side that owns the column (a right-side filter stays above a left join), under a group when the predicate is a key, and under a compute when the predicate is not the new column. It drops an inner project column the outer project does not read, and unread join columns except the keys. A compute whose inputs are literals folds to a literal column, and a filter that is always true is dropped. An unhinted inner join whose both sides have a known row count puts the smaller side on the right and projects back to the original output; a left join is not reordered. There is no further cost model. An ungrouped count, sum, min, or max is computed on the simplified plan, and that same plan is attached.
+`SqlBind` always rebuilds the wide plan from `Rel`. `optimize` is on by default. `Optimize.simplify` pushes a filter under a project when the output column is one input column, under a join to the side that owns the column (a right-side filter stays above a left join), under a group when the predicate is a key, and under a compute when the predicate is not the new column. It drops an inner project column the outer project does not read, and unread join columns except the keys. A compute whose inputs are literals folds to a literal column, and a filter that is always true is dropped. `Optimize` does not reorder joins. `ColumnLower` does, through `JoinCost`: an unhinted inner join whose both sides have a known row count puts the smaller side on the right and projects back to the original output, and a build side within the broadcast budget (`broadcastJoinThreshold` by row count, or `broadcastBuildBudgetBytes` for a streamed scan) is broadcast; a left join is not reordered. There is no further cost model. An ungrouped count, sum, min, or max is computed on the simplified plan, and that same plan is attached.
 
 ## Typed path
 
-A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
+A typed `Dataset` builds specialized `Plan` nodes (filters, maps, pair joins,
 `reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` calls `Executor.act` with a
 typed action (collect, count, sum, take, grouped sum). `Executor.act` lowers through
 `PhysicalPlanner.accepted` / `lower`, which produces a `PhysicalOp` tree — the decision rows live
@@ -82,8 +84,9 @@ same nodes.
 through `ColumnLower` to the `PhysicalOp.Wide*` nodes the executor runs. When
 lowering succeeds, `Executor` runs a narrow scan, filter, project,
 compute, and limit tree, a group, a join, and a sort as stages of column
-batches through `StageExecutor`. It is the only wide executor; a tree it does
-not accept is refused. A limit applies
+batches. It is the only wide executor; a tree it does
+not accept is refused. `StageExecutor` belongs to the row stage DAG
+(`DAGScheduler`), not to this path. A limit applies
 `WideOrder.limit` to those batches in memory and gathers to one partition,
 without a `ShuffleService` write. A
 group uses the `WideGroup` kernels and `HashExchange` bucket rule, in
@@ -95,6 +98,24 @@ kernels on the staged batches and emits one partition.
 The user-visible sort partition count stays one; this does not change that
 parity pin. Because the result is already one partition, the sort does not
 range-shuffle and re-merge the same rows. The action decodes once at the end.
+
+Two shapes shortcut the staged plan. A group over a tree of inner joins on a
+scan runs through `StreamedJoin`: the right sides are read and hashed first,
+then each scan worker takes one 4,096-row batch at a time through the filters
+and probes (`ChunkPipe`, `JoinProbe`, `JoinIndex`) into its own group table
+(`FusedScanGroup`, `OpenGroup`), with the batch still in cache. Nothing
+between the scan and the group is written out for a whole table. Streaming is
+off when `query.memory.enabled` or `spillEnabled` is on; `enabled` follows
+`spillEnabled`, so a memory limit alone does not turn it off. A streamed scan
+also takes a `RuntimeFilter` built from the build side: a hashed filter for a
+build of at most 262,144 rows or 200,000 distinct keys, or an exact bitmap
+when the scan has at least four times as many rows as the build. The right
+side of a left join is grouped by its join key before the join
+(`GroupBelowJoin`) when the rows repeat keys at least three to one on both
+sides. Single-string-key counts fold into an array at the string's dictionary
+id (`CountTexts`), and a group whose keys repeat in nearby rows folds those
+rows before the exchange (`LocalGroup`); a group on keys already ordered in
+the file uses `ClusteredGroup` instead of shuffling.
 
 Wide filter, project, and compute can stay partition-parallel. A wide hash join or a
 keyed group is hash-partitioned into `defaultShufflePartitions` buckets and each
@@ -198,7 +219,7 @@ required close). A `MorselScheduler` pool worker drops its `HashAggregate` sum h
 `HashCount` tables when its task returns, but a `LongHashReduce` table of at most 65536 slots
 (`retainSlots`) stays on that worker thread for the next reduce with the same operator; a larger
 table is dropped. The retention is bounded per worker thread and is not evicted on idle — the
-thread outlives the call. `ScarletConf` and `ScarletRuntime` are process-global.
+thread outlives the call. `EngineConfig` and `ScarletRuntime` are process-global.
 `LocalShuffleService` and `LocalBroadcastService` tag writes with the active `JobScope` id
 and drop that job's data when the public action finishes, including when it fails. Untagged
 writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries only
@@ -233,9 +254,9 @@ An explicit context is honored for:
 - `columnarBatchSize` and `threadPoolSize` on `PhysicalPlanner.batchSize` and
   `parallelism` during that same `lower` / `try*` scope, including `layoutOf`
 
-A compatibility default remains so DistCollection, `Sql.run`, and the public
-`ExecutionService` methods do not take a context. That default reads `ScarletConf` live: a
-mid-action `ScarletConf.set` is still visible. Runtime components (scheduler, shuffle,
+A compatibility default remains so Dataset, `Sql.run`, and the public
+`ExecutionService` methods do not take a context. That default reads `EngineConfig` live: a
+mid-action `EngineConfig.set` is still visible. Runtime components (scheduler, shuffle,
 partitioner, broadcast) are resolved once when the context is created; a later
 `ScarletRuntime.set` or thread-local override is not visible to that action.
 
@@ -263,7 +284,7 @@ names are not unique keeps that schema on the miss fallback.
 Those same `lower` / `try*` scopes now also take broadcast build budgets, `JoinCost`'s
 `broadcastJoinThreshold`, `LoweringTrace`'s `traceLowering` flag, and the sort spill /
 rank-split helpers in `SelectedSort` and `RunSort` from the active query conf.
-`batchSize`, `parallelism`, and `shuffleWidth` still fall back to `ScarletConf.get` only
+`batchSize`, `parallelism`, and `shuffleWidth` still fall back to `EngineConfig.get` only
 when called outside a `lower` / `try*` scope (tests and benches).
 
 An explicit `QueryContext.of` holds its own metrics sink. Notes taken under that job,
@@ -273,8 +294,8 @@ what `ColumnMetrics.withSink` around a public action expects.
 
 ## Inventory
 
-`TestColumnarContract` is the executable inventory of typed `Plan` shapes. It asserts 251
-accepted fixtures, 32 excluded fixtures, and 283 covered in total. Adding a logical node
+`TestColumnarContract` is the executable inventory of typed `Plan` shapes. It asserts 254
+accepted fixtures, 35 excluded fixtures, and 289 covered in total. Adding a logical node
 requires classifying it. That contract does not inventory SQL statements or every wide
 operator shape. `TestPlanParity` pins twin typed, wide, and SQL queries: checksum, output
 partition count, physical shape, and a batch or fused metric so a silent row rerun fails.
@@ -284,5 +305,5 @@ key.
 `make test-parity-scale`
 runs the 1e5 and 1e6 wide variants; they are not in the default suite. The `Plan parity scale`
 workflow runs that same main nightly and on demand; it is not a pull-request gate, and it does
-not run 1e7. `TestDuckConformance` runs a small in-memory DuckDB oracle on a count, a grouped sum, an inner join, TPC-H query 6, a decimal average, a decimal order, a three-key decimal order, a union all, a union distinct, a select distinct, an intersect, an except, an intersect all, an except all, a non-recursive CTE, ranking windows, window sum, count, and avg, window ROWS and RANGE frames, a RANGE literal offset, lag, lead, first_value, and last_value, IGNORE NULLS on those four, a named window, a numeric CAST, IS NULL, COALESCE, NULLIF, EXTRACT month, day, hour, second, dow, doy, quarter, week, isodow, and isoyear, UPPER, LOWER, TRIM, CONCAT, ||, SUBSTRING, SUBSTR, ILIKE, LEFT, RIGHT, STARTS_WITH, ENDS_WITH, POSITION, STRPOS, INSTR, REPLACE, REPEAT, REVERSE, LPAD, RPAD, CONCAT_WS, TRANSLATE, ASCII, CHR, SPLIT_PART, and TPC-H query 13 already claimed by Scarlet; a Postgres oracle is still deferred. Other wide and SQL coverage lives in
+not run 1e7. `TestDuckConformance` runs a small in-memory DuckDB oracle on counts, grouped sums, joins, TPC-H queries, decimal and window functions, set operations, casts, null predicates, and string functions; a Postgres oracle is still deferred. Other wide and SQL coverage lives in
 `TestSql*`, `TestTpch*`, `TestWide*`, and related suites.

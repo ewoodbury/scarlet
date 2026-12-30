@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",
@@ -406,12 +408,12 @@ private[scarlet] object DirectScatter:
    * only strings the part uses.
    */
   private final class TextFill(layout: Layout, columns: Array[DictUtf8Column]) extends Fill:
-    private val head = columns(0).dictionary
+    private val head = columns(0).texts
     private val shared =
-      columns.forall(column => ColumnBatches.sameDictionary(column.dictionary, head))
+      columns.forall(column => ColumnBatches.sameDictionary(column.texts, head))
     // The most strings a part can hold, when no two batches share any.
     private val entries =
-      columns.iterator.map(_.dictionary.length.toLong).sum.min(Int.MaxValue.toLong).toInt
+      columns.iterator.map(_.texts.length.toLong).sum.min(Int.MaxValue.toLong).toInt
     private val outputs = layout.totals.map(new Array[Int](_))
     private val present = new Present(layout, columns)
     def pieces: Int = layout.batches
@@ -429,17 +431,17 @@ private[scarlet] object DirectScatter:
     private def recode(part: Int, validity: Validity): DictUtf8Column.Words =
       val codes = outputs(part)
       val bits = validity.words
-      val longest = columns.iterator.map(_.dictionary.length).max
+      val longest = columns.iterator.map(_.texts.length).max
       val words = DictUtf8Column.Words.withExpected(math.min(codes.length, entries))
       val remap = new Array[Int](longest)
-      var mapped = columns(0).dictionary
+      var mapped = columns(0).texts
       var b = 0
       while (b < layout.batches) {
         val from = layout.starts(b)(part)
         val until =
           if b + 1 < layout.batches then layout.starts(b + 1)(part) else layout.totals(part)
         if (from < until) then
-          val dictionary = columns(b).dictionary
+          val dictionary = columns(b).texts
           val hashes = columns(b).hashesFor(until - from)
           if !(dictionary eq mapped) then
             java.util.Arrays.fill(remap, 0, dictionary.length, 0)
@@ -451,7 +453,8 @@ private[scarlet] object DirectScatter:
               var found = remap(code)
               if (found == 0) then
                 found = words.intern(
-                  dictionary(code),
+                  dictionary,
+                  code,
                   DictUtf8Column.hashAt(hashes, dictionary, code),
                 ) + 1
                 remap(code) = found

@@ -102,9 +102,23 @@ facade.
 never mutates `ScarletConf` for other queries
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:10-13`).
 
+## Memory for all queries of a process
+
+All queries of a JVM share one memory pool. It is half of the heap unless the system property
+`scarlet.memory.limit` says otherwise: a share of the heap such as `-Dscarlet.memory.limit=60%`,
+or a size such as `-Dscarlet.memory.limit=4g`. It is read once, when the first query starts.
+
+- A new query waits up to 10 seconds while the pool is full, then fails.
+- A running query that needs more than is left fails at once.
+- Both failures are a `MemoryLimitExceededException` whose message names the pool and the setting.
+- A scan starts fewer workers when the pool has no room for the pages of all of them.
+
+`QueryOptions` can limit one query further. The pool counts the arrays that Scarlet tracks, not
+the whole heap.
+
 ## Environment and defaults
 
-- `SCARLET_TRACE_LOWERING` is the only environment input that affects the configuration. The
+- `SCARLET_TRACE_LOWERING` is the only environment variable that affects the configuration. The
   process starts with `traceLowering` on exactly when
   `SCARLET_TRACE_LOWERING=1` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:184-188`):
   `traceEnabled` accepts only the string `"1"`, and the process-wide instance is built with

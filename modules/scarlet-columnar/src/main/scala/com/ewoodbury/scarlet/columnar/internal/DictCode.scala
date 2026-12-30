@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{TextRule, Utf8Codes}
+import com.ewoodbury.scarlet.core.internal.{TextRule, Texts, Utf8Codes}
 
 /**
  * Resolves a [[DictUtf8Column]] dictionary once. Callers intern or look up; the row loop then
@@ -108,7 +108,7 @@ private[columnar] object DictCode:
     else if fullyPresent then
       Some(
         DictUtf8Column
-          .hashed(view.dictionary, view.hashes, view.codes, Validity.allValid(length), length),
+          .hashed(view.texts, view.hashes, view.codes, Validity.allValid(length), length),
       )
     else
       var codes = view.codes
@@ -120,7 +120,7 @@ private[columnar] object DictCode:
         row += 1
       Some(
         DictUtf8Column
-          .hashed(view.dictionary, view.hashes, codes, Validity.packed(present), length),
+          .hashed(view.texts, view.hashes, codes, Validity.packed(present), length),
       )
 
   /**
@@ -136,7 +136,7 @@ private[columnar] object DictCode:
       fullyPresent: Boolean,
   ): DictUtf8Column =
     val source = view.codes
-    val dictionary = view.dictionary
+    val dictionary = view.texts
     require(source.length == length, s"codes length ${source.length} does not match $length")
     require(
       fullyPresent || present.length == length,
@@ -154,7 +154,7 @@ private[columnar] object DictCode:
         val from = source(row)
         var found = mapped(from)
         if found == 0 then
-          found = words.intern(dictionary(from), hashes(from)) + 1
+          found = words.intern(dictionary, from, hashes(from)) + 1
           mapped(from) = found
         code = found - 1
       if code != codes(row) then
@@ -241,7 +241,7 @@ private[columnar] final class DictIntern:
   private val words = DictUtf8Column.Words.empty
 
   // The last few dictionaries [[idsOf]] mapped, and the ids found so far for each.
-  private val mapped = new Array[Array[String]](DictIntern.Remembered)
+  private val mapped = new Array[Texts](DictIntern.Remembered)
   private val mappedIds = new Array[Array[Int]](DictIntern.Remembered)
   private val mappedWhole = new Array[Boolean](DictIntern.Remembered)
   private var nextMapped = 0
@@ -251,13 +251,16 @@ private[columnar] final class DictIntern:
   private[columnar] def idOf(text: String, hash: Int): Int =
     words.intern(text, hash) + 1
 
+  private[columnar] def idOf(texts: Texts, code: Int, hash: Int): Int =
+    words.intern(texts, code, hash) + 1
+
   /**
    * The id of each dictionary code of `column`. A dictionary longer than the column maps only the
    * codes on valid rows, and leaves `0` for the rest. The array is kept with its dictionary, and a
    * later column over the same one adds the codes it uses. Ids already in it never change.
    */
   def idsOf(column: DictUtf8Column): Array[Int] =
-    val dictionary = column.dictionary
+    val dictionary = column.texts
     val hashes = column.hashesFor(column.length)
     val known = mapped.indexWhere(_ eq dictionary)
     val out =
@@ -276,7 +279,7 @@ private[columnar] final class DictIntern:
       val adopted = words.adopt(column)
       var code = 0
       while code < dictionary.length do
-        out(code) = if adopted then code + 1 else idOf(dictionary(code), hashes(code))
+        out(code) = if adopted then code + 1 else idOf(dictionary, code, hashes(code))
         code += 1
     else
       val codes = column.codes
@@ -286,7 +289,7 @@ private[columnar] final class DictIntern:
         if Validity.isSet(bits, row) then
           val code = codes(row)
           if out(code) == 0 then
-            out(code) = idOf(dictionary(code), DictUtf8Column.hashAt(hashes, dictionary, code))
+            out(code) = idOf(dictionary, code, DictUtf8Column.hashAt(hashes, dictionary, code))
         row += 1
     out
 

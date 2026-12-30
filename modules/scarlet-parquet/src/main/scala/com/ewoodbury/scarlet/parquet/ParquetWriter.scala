@@ -2,8 +2,9 @@ package com.ewoodbury.scarlet.parquet
 
 import java.io.{ByteArrayOutputStream, OutputStream}
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
 
+import scala.annotation.nowarn
 import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
@@ -22,9 +23,9 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * is smaller than PLAIN. A longer group is PLAIN pages of [[PlainPageRows]] rows, with no
  * dictionary. Every chunk then records a ColumnIndex and an OffsetIndex after its data bytes.
  * Floats stay PLAIN because NaN has no dictionary key, and booleans stay PLAIN because their bit
- * packing is already denser. The file footer names the type-defined column order. Memory holds the
- * collected rows and the assembled file, which is the writer's documented bound; a row group's
- * page buffers are the only per-group state.
+ * packing is already denser. The file footer names the type-defined column order. Rows are written
+ * one row group at a time, so memory holds one group plus its page buffers; the path form writes
+ * to a temporary sibling file and renames it into place only on success.
  *
  * The schema comes from the collection's first row, so an empty collection is refused: there is
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
@@ -36,6 +37,8 @@ import com.ewoodbury.scarlet.parquet.internal.*
  */
 object ParquetWriter:
 
+  // The temp sibling must be deleted even on an Error (e.g. OOM) before rethrowing.
+  @nowarn("id=E235")
   def write(
       collection: Dataset[Row],
       path: Path,
@@ -43,9 +46,21 @@ object ParquetWriter:
       compression: ParquetCompression = ParquetCompression.Uncompressed,
   ): Unit =
     require(rowGroupRows >= 1, s"rowGroupRows $rowGroupRows must be positive")
-    val out = Files.newOutputStream(path)
-    try write(collection, out, rowGroupRows, compression)
-    finally out.close()
+    val temp = Files.createTempFile(
+      path.toAbsolutePath.getParent,
+      path.getFileName.toString + ".",
+      ".tmp",
+    )
+    try
+      val out = Files.newOutputStream(temp)
+      try write(collection, out, rowGroupRows, compression)
+      finally out.close()
+      moveIntoPlace(temp, path)
+    catch
+      case error: Throwable =>
+        try Files.deleteIfExists(temp)
+        catch case _: Exception => ()
+        throw error
 
   /**
    * Writes and flushes uncompressed; `out` stays open — the caller owns it. The path form carries
@@ -61,6 +76,9 @@ object ParquetWriter:
   /**
    * Writes and flushes with `compression`; `out` stays open — the caller owns it.
    */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+  )
   def write(
       collection: Dataset[Row],
       out: OutputStream,
@@ -68,39 +86,81 @@ object ParquetWriter:
       compression: ParquetCompression,
   ): Unit =
     require(rowGroupRows >= 1, s"rowGroupRows $rowGroupRows must be positive")
-    val rows = collection.collect().toVector
-    require(
-      rows.nonEmpty,
-      "cannot write an empty collection: the Parquet schema comes from its first row",
+    val counting = new CountingOutputStream(out)
+    counting.write(Array[Byte]('P', 'A', 'R', '1'))
+    @SuppressWarnings(
+      Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
     )
-    val distinct = rows.map(_.fields).distinct
-    require(distinct.length == 1, "the collection's rows disagree on their schema")
-    val schema = distinct.headOption.getOrElse(
-      throw new IllegalArgumentException("the collection has no schema"),
-    )
-    rows.foreach { row =>
+    def flushGroup(
+        groupRows: ArrayBuffer[Row],
+        schema: Vector[ColumnField],
+        rowGroups: ArrayBuffer[ParquetMeta.RowGroupMeta],
+    ): Unit =
+      if groupRows.nonEmpty then
+        val chunks = schema.zipWithIndex.map { (field, column) =>
+          writeColumnChunk(
+            counting,
+            () => counting.position,
+            groupRows.toVector,
+            field,
+            column,
+            compression,
+          )._2
+        }
+        val _ = rowGroups.addOne(ParquetMeta.RowGroupMeta(groupRows.length.toLong, chunks))
+        groupRows.clear()
+    var schema: Vector[ColumnField] = Vector.empty
+    val rowGroups = ArrayBuffer.empty[ParquetMeta.RowGroupMeta]
+    val groupRows = ArrayBuffer.empty[Row]
+    var total = 0L
+    val rows = collection.collect().iterator
+    while rows.hasNext do
+      val row = rows.next()
+      if total == 0 then schema = row.fields
+      require(
+        row.fields == schema,
+        "the collection's rows disagree on their schema",
+      )
       require(
         row.cells.length == schema.length,
         s"a row has ${row.cells.length} cells, the schema has ${schema.length}",
       )
       row.cells.zip(schema).foreach { (cell, field) => checkCell(field, cell) }
-    }
-
-    val file = ByteArrayOutputStream()
-    file.write(Array[Byte]('P', 'A', 'R', '1'))
-    val groups = rows.grouped(rowGroupRows).toVector
-    val rowGroups = groups.map { groupRows =>
-      val chunks = schema.zipWithIndex.map { (field, column) =>
-        writeColumnChunk(file, groupRows, field, column, compression)._2
-      }
-      ParquetMeta.RowGroupMeta(groupRows.length.toLong, chunks)
-    }
-    val footer = footerOf(schema, rows.length.toLong, rowGroups)
-    file.write(footer)
-    PlainCodecs.writeLittleEndianInt(file, footer.length)
-    file.write(Array[Byte]('P', 'A', 'R', '1'))
-    out.write(file.toByteArray)
+      val _ = groupRows.addOne(row)
+      total += 1
+      if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
+    require(
+      total > 0,
+      "cannot write an empty collection: the Parquet schema comes from its first row",
+    )
+    flushGroup(groupRows, schema, rowGroups)
+    val footer = footerOf(schema, total, rowGroups.toVector)
+    counting.write(footer)
+    counting.write(footer.length & 0xff)
+    counting.write((footer.length >>> 8) & 0xff)
+    counting.write((footer.length >>> 16) & 0xff)
+    counting.write((footer.length >>> 24) & 0xff)
+    counting.write(Array[Byte]('P', 'A', 'R', '1'))
     out.flush()
+
+  /** Counts bytes written so column chunk offsets can be recorded against the live stream. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private final class CountingOutputStream(delegate: OutputStream) extends OutputStream:
+    private var total: Long = 0L
+    def position: Long = total
+    override def write(byte: Int): Unit =
+      delegate.write(byte)
+      total += 1
+    override def write(bytes: Array[Byte], offset: Int, length: Int): Unit =
+      delegate.write(bytes, offset, length)
+      total += length
+
+  private def moveIntoPlace(temp: Path, path: Path): Unit =
+    try
+      val _ = Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE)
+    catch
+      case _: AtomicMoveNotSupportedException =>
+        val _ = Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
 
   /** Past this many rows a chunk is PLAIN pages, so a reader can skip a page. */
   private val PlainPageRows: Int = 20000
@@ -114,7 +174,8 @@ object ParquetWriter:
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
   )
   private def writeColumnChunk(
-      file: ByteArrayOutputStream,
+      out: OutputStream,
+      position: () => Long,
       groupRows: Vector[Row],
       field: ColumnField,
       column: Int,
@@ -145,9 +206,9 @@ object ParquetWriter:
           val compressedDict =
             ParquetCompressionCodecs.compress(compression.codecId, dictPlain, where)
           val dictHeader = dictionaryPageHeader(entries, dictPlain.length, compressedDict.length)
-          val offset = file.size().toLong
-          file.write(dictHeader)
-          file.write(compressedDict)
+          val offset = position()
+          out.write(dictHeader)
+          out.write(compressedDict)
           compressedTotal += dictHeader.length + compressedDict.length
           uncompressedTotal += dictHeader.length + dictPlain.length
           offset
@@ -159,10 +220,10 @@ object ParquetWriter:
         ParquetCompressionCodecs.compress(compression.codecId, uncompressedBody, where)
       val header =
         dataPageHeader(slice.length, uncompressedBody.length, compressedBody.length, encoding)
-      val offset = file.size().toLong
+      val offset = position()
       if sliceIndex == 0 then dataPageOffset = offset
-      file.write(header)
-      file.write(compressedBody)
+      out.write(header)
+      out.write(compressedBody)
       val pageBytes = header.length + compressedBody.length
       compressedTotal += pageBytes
       uncompressedTotal += header.length + uncompressedBody.length
@@ -181,10 +242,10 @@ object ParquetWriter:
     }
     val columnBytes = ParquetMeta.columnIndexBytes(pageStats.toVector)
     val offsetBytes = ParquetMeta.offsetIndexBytes(locations.toVector)
-    val columnAt = file.size().toLong
-    file.write(columnBytes)
-    val offsetAt = file.size().toLong
-    file.write(offsetBytes)
+    val columnAt = position()
+    out.write(columnBytes)
+    val offsetAt = position()
+    out.write(offsetBytes)
     (
       field.name,
       ParquetMeta.ColumnChunkMeta(

@@ -134,7 +134,7 @@ private[scarlet] object StringSortMerge:
       val texts = new Array[String](keys.length)
       var at = 0
       while (at < order.length) {
-        texts(order(at)) = keys.dictionary(keys.codes(order(at)))
+        texts(order(at)) = keys.texts(keys.codes(order(at)))
         at += 1
       }
       IndexMerge.sort(order) { (src, dst, start, mid, end) =>

@@ -34,7 +34,7 @@ private[scarlet] object ProjectedStringAboveReduce:
       op: (Int, Int) => Int,
   ): Vector[ColumnBatch] =
     ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
-    val slot = stringSlot(above)
+    val slot = ProjectedPairSupport.stringSlot(above)
     ProjectedReduceSupport.reduce(
       batches,
       batchSize,
@@ -47,21 +47,6 @@ private[scarlet] object ProjectedStringAboveReduce:
         StringHashReduce.exchangeReduced(combined, parts, parallel, size, op),
     )
 
-  /** The predicate is the function the planner stored, not a second wrapper. */
-  private def stringSlot(step: Selection.Step): StringPairProject.Slot = step match
-    case Selection.Step.Utf8(0, predicate) => StringPairProject.Slot.Key(predicate)
-    case Selection.Step.Int32(1, predicate) => StringPairProject.Slot.Value(predicate)
-    case Selection.Step.Utf8(column, _) =>
-      throw new IllegalStateException(s"pair slot must be a key or a value, got $column")
-    case Selection.Step.Int32(column, _) =>
-      throw new IllegalStateException(s"pair slot must be a key or a value, got $column")
-    case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-        Selection.Step.IntPair(_) | Selection.Step.LongPair(_) | Selection.Step.StringPair(_) |
-        Selection.Step.IntTriple(_, _) =>
-      throw new IllegalStateException(
-        "slot above a string pair project is a string key or an int value",
-      )
-
   private def partial(
       morsel: Morsel,
       mapper: StringPairProject.StringPairMap,
@@ -72,7 +57,7 @@ private[scarlet] object ProjectedStringAboveReduce:
     if (rows == 0) then ColumnBatches.emptyStringPairs
     else
       val dictionaryLength =
-        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).dictionary.length
+        ColumnKernel.asUtf8(ColumnKernel.columnAt(morsel.batch, 0), 0).texts.length
       val table = new Table(rows, dictionaryLength, op)
       StringPairProject.visitReduced(morsel.batch, morsel.start, rows, mapper, above, table)
       ColumnMetrics.fused()
@@ -156,7 +141,7 @@ private[scarlet] object ProjectedStringAboveReduce:
 
     private def hashAdd(key: String, weight: Int): Unit =
       ensure()
-      val slot = locate(key)
+      val slot = ProjectedPairSupport.locate(keys, mask, key)
       if (BatchCodec.isAbsent(keys(slot))) then
         if (occupied >= limit) then
           throw new IllegalStateException(s"string reduce table is full at $occupied groups")
@@ -175,13 +160,3 @@ private[scarlet] object ProjectedStringAboveReduce:
         values = new Array[Int](capacity)
         order = new Array[Int](math.max(rows, 1))
         ready = true
-
-    /** Probe with the mixed `hashCode`. Distinct strings that share a hash stay distinct. */
-    private def locate(key: String): Int =
-      var slot = ColumnHash.mix(key.hashCode) & mask
-      var current = keys(slot)
-      while (!BatchCodec.isAbsent(current) && !current.equals(key)) {
-        slot = (slot + 1) & mask
-        current = keys(slot)
-      }
-      slot

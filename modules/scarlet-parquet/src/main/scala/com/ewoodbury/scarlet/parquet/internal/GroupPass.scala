@@ -23,14 +23,19 @@ private[parquet] final class GroupPass private (
   import GroupPass.*
   import ParquetChunkDecode.{ChunkSize, EveryRow}
 
+  reader.working(leaves.length)
+
+  /** Rows the buffers hold: a chunk, or a whole row group that is smaller, in words of 64 rows. */
+  private val room = math.min((math.min(chunkRows, ChunkSize) + 63) & ~63, ChunkSize)
+
   val cursors: Array[ParquetColumnCursor] =
     leaves.map(leaf => new ParquetColumnCursor(reader, group, leaf, schema(leaf)))
   val chunks: Array[ReusableChunk] =
-    leaves.map(leaf => new ReusableChunk(schema(leaf), reader.leafOf(leaf), ChunkSize))
+    leaves.map(leaf => new ReusableChunk(schema(leaf), reader.leafOf(leaf), room))
   val loaded = new Array[Boolean](leaves.length)
   private val pendingSkip = new Array[Int](leaves.length)
-  private val selA = new Array[Int](ChunkSize)
-  private val selB = new Array[Int](ChunkSize)
+  private val selA = new Array[Int](room)
+  private val selB = new Array[Int](room)
 
   /** The rows of the chunk, and those still selected: `sel(0 until count)`. */
   var rows = 0
@@ -239,14 +244,10 @@ private[parquet] object GroupPass:
       leaves.toArray,
       math.min(chunkRows, Int.MaxValue.toLong).toInt,
     )
-    val elsewhere = joins.map(_._2) ++ pairs.flatMap((l, r, _) => Vector(l, r)) ++ indices
     val filters = stages.map {
       case single: SingleColStage =>
         val slot = slotOf(single.leaf)
-        val chunk = pass.chunks(slot)
-        single.armPlainUtf8(chunk)
-        chunk.likeOnly = !elsewhere.contains(single.leaf) &&
-          stages.count(_.leaves.contains(single.leaf)) == 1
+        single.armPlainUtf8(pass.chunks(slot))
         new ByColumn(single, slot)
       case tree: TreeStage => new ByTree(tree, slotOf)
       case rows: FallbackStage => new ByRow(rows, slotOf)

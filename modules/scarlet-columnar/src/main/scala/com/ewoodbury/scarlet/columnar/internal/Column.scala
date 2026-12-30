@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules, DictHashes, Utf8Codes}
+import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules, DictHashes, Texts, Utf8Codes}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is
@@ -261,15 +262,16 @@ private[scarlet] object BoolColumn:
     new BoolColumn(values, validity, length)
 
 /**
- * Dictionary-coded strings. `dictionary` holds the distinct JVM strings in first-seen order, and
- * `codes` indexes it. There is no separate UTF-8 byte buffer.
+ * Dictionary-coded strings. `texts` holds the distinct strings in first-seen order, and `codes`
+ * indexes it. A scan leaves them as UTF-8 bytes, so read one entry with `texts(code)`, or its hash
+ * or length without the string. `dictionary` makes every one of them a string.
  *
  * Filter, slice, and the hash exchange keep this dictionary. Concat keeps the head dictionary when
  * every piece contains the same strings in the same order, and otherwise remaps each present code
  * into a new dictionary.
  */
 private[scarlet] final class DictUtf8Column private (
-    val dictionary: Array[String],
+    val texts: Texts,
     val codes: Array[Int],
     val validity: Validity,
     val length: Int,
@@ -277,13 +279,16 @@ private[scarlet] final class DictUtf8Column private (
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Utf8Dict
 
+  /** Every entry as a string. The same array each time. */
+  def dictionary: Array[String] = texts.all
+
   /** `String.hashCode` of each dictionary entry. Made once for all columns that share it. */
   private[columnar] def hashes: Array[Int] = hashStore.values
 
   /** [[hashes]], or null when the few strings `rows` rows use are cheaper to read. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private[columnar] def hashesFor(rows: Int): Array[Int] =
-    if hashStore.known || dictionary.length <= rows then hashStore.values else null
+    if hashStore.known || texts.length <= rows then hashStore.values else null
 
   /** Other rows of the same dictionary. */
   private[columnar] def withCodes(
@@ -292,7 +297,7 @@ private[scarlet] final class DictUtf8Column private (
       length: Int,
   ): DictUtf8Column =
     Column.check(length, codes.length, validity)
-    new DictUtf8Column(dictionary, codes, validity, length, hashStore)
+    new DictUtf8Column(texts, codes, validity, length, hashStore)
 
   /** Returns the dictionary code for `value`, or `-1` when this batch does not contain it. */
   private[columnar] def codeOf(value: String): Int = hashStore.codeOf(value)
@@ -302,11 +307,11 @@ private[scarlet] final class DictUtf8Column private (
    * more than work done once per row, however many entries these rows leave unused.
    */
   private[columnar] def fitted(count: Int): DictUtf8Column =
-    if dictionary.length <= math.max(count, 1) then this
+    if texts.length <= math.max(count, 1) then this
     else
       val present = Array.tabulate(length)(validity.isValid)
       val live = if codes.length == length then codes else Arrays.copyOf(codes, length)
-      DictCode.recode(new Utf8Codes(live, dictionary, hashStore), present, length, false)
+      DictCode.recode(new Utf8Codes(live, texts, hashStore), present, length, false)
 
 private[scarlet] object DictUtf8Column:
 
@@ -376,15 +381,26 @@ private[scarlet] object DictUtf8Column:
   ): DictUtf8Column =
     hashed(dictionary, new DictHashes(dictionary), codes, validity, length)
 
+  def of(texts: Texts, codes: Array[Int], validity: Validity, length: Int): DictUtf8Column =
+    hashed(texts, new DictHashes(texts), codes, validity, length)
+
   private[columnar] def hashed(
       dictionary: Array[String],
       hashes: DictHashes,
       codes: Array[Int],
       validity: Validity,
       length: Int,
+  ): DictUtf8Column = hashed(Texts.of(dictionary), hashes, codes, validity, length)
+
+  private[columnar] def hashed(
+      texts: Texts,
+      hashes: DictHashes,
+      codes: Array[Int],
+      validity: Validity,
+      length: Int,
   ): DictUtf8Column =
     Column.check(length, codes.length, validity)
-    new DictUtf8Column(dictionary, codes, validity, length, hashes)
+    new DictUtf8Column(texts, codes, validity, length, hashes)
 
   /** The hash of entry `code`. `hashes` is what [[DictUtf8Column.hashesFor]] gave. */
   private[columnar] inline def hashAt(
@@ -393,119 +409,15 @@ private[scarlet] object DictUtf8Column:
       code: Int,
   ): Int = if hashes ne null then hashes(code) else StringHash.hash(dictionary(code))
 
+  private[columnar] inline def hashAt(hashes: Array[Int], texts: Texts, code: Int): Int =
+    if hashes ne null then hashes(code) else texts.hash(code)
+
   private def publish(words: Words, codes: Array[Int], present: Array[Boolean]): DictUtf8Column =
     words.column(codes, Validity.packed(present), present.length)
 
-  /**
-   * First-seen strings, interned by open addressing: `slots` holds code+1 per occupied slot (0 is
-   * empty), `strings` and the cached `hashes` are append-only per code, probing is linear over a
-   * power-of-two `mask`, and slots double when the load passes 0.5. Confined to construction;
-   * [[toArray]] is the published dictionary, in first-seen order.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Words(initialSlots: Int, initialStrings: Int):
-    private var slots = new Array[Int](initialSlots)
-    private var mask = slots.length - 1
-    private var size = 0
-    private var strings = new Array[String](initialStrings)
-    private var hashes = new Array[Int](initialStrings)
-    // True after [[adopt]], until a string has to be looked up.
-    private var unindexed = false
-
-    /**
-     * Takes the dictionary of `column` as the first entries of an empty table: the id of each code
-     * is the code. False when the table has entries, or the dictionary may repeat a string. The
-     * arrays are shared and never written, because a new entry finds them full.
-     */
-    def adopt(column: DictUtf8Column): Boolean =
-      val store = column.hashStore
-      if size > 0 || !store.knownDistinct || column.dictionary.length == 0 then false
-      else
-        strings = column.dictionary
-        hashes = store.values
-        size = strings.length
-        unindexed = true
-        true
-
-    private def index(): Unit =
-      unindexed = false
-      val room = Integer.highestOneBit(math.max(size, 8)) * 4
-      mask = room - 1
-      slots = new Array[Int](room)
-      place()
-
-    /** The `hashCode` of the string `code` stands for. */
-    def hashOf(code: Int): Int = hashes(code)
-
-    def intern(text: String): Int = intern(text, text.hashCode())
-
-    /** [[intern]] of a string whose `hashCode` is already at hand. */
-    def intern(text: String, hash: Int): Int =
-      if unindexed then index()
-      var slot = mix(hash) & mask
-      var code = slots(slot) - 1
-      while (
-        code >= 0 &&
-        (hashes(code) != hash || ((strings(code) ne text) && strings(code) != text))
-      )
-        slot = (slot + 1) & mask
-        code = slots(slot) - 1
-      if (code >= 0) then code
-      else
-        if (size == strings.length) then
-          strings = java.util.Arrays.copyOf(strings, strings.length * 2)
-          hashes = java.util.Arrays.copyOf(hashes, hashes.length * 2)
-        strings(size) = text
-        hashes(size) = hash
-        size += 1
-        slots(slot) = size
-        if (size * 2 > slots.length) then growSlots()
-        size - 1
-
-    /** Mixes the full [[String.hashCode]] so every character feeds the probe start. */
-    private def mix(hash: Int): Int =
-      val mixed = hash * 0x9e3779b1
-      mixed ^ (mixed >>> 16)
-
-    private def growSlots(): Unit =
-      val grown = new Array[Int](slots.length * 2)
-      mask = grown.length - 1
-      slots = grown
-      place()
-
-    private def place(): Unit =
-      var code = 0
-      while (code < size)
-        var slot = mix(hashes(code)) & mask
-        while (slots(slot) != 0) slot = (slot + 1) & mask
-        slots(slot) = code + 1
-        code += 1
-
-    def toArray: Array[String] = java.util.Arrays.copyOf(strings, size)
-
-    def count: Int = size
-
-    /** The dictionary with the hashes it was built from. */
-    def hashStore(dictionary: Array[String]): DictHashes =
-      DictHashes.ofDistinct(dictionary, java.util.Arrays.copyOf(hashes, size))
-
-    /** A column of codes this table gave. */
-    def column(codes: Array[Int], validity: Validity, length: Int): DictUtf8Column =
-      val dictionary = toArray
-      hashed(dictionary, hashStore(dictionary), codes, validity, length)
-
-  private[columnar] object Words:
-    def empty: Words = new Words(16, 16)
-
-    /** Pre-sized open-addressing table for roughly `expected` distinct strings. */
-    def withExpected(expected: Int): Words =
-      val capped = math.min(math.max(16, expected), 1 << 16)
-      val targetSlots = math.min(1 << 17, math.max(16, nextPow2(capped * 2)))
-      new Words(targetSlots, capped)
-
-    private def nextPow2(n: Int): Int =
-      val v = Integer.highestOneBit(math.max(1, n - 1)) << 1
-      if (v > 0) then v else 1 << 30
+  private[columnar] type Words = com.ewoodbury.scarlet.columnar.internal.Words
+  private[columnar] val Words: com.ewoodbury.scarlet.columnar.internal.Words.type =
+    com.ewoodbury.scarlet.columnar.internal.Words
 
 /**
  * A decimal column stored as a scaled long.

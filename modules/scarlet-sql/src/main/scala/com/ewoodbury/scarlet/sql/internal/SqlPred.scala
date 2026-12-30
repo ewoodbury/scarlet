@@ -27,7 +27,11 @@ private[sql] object SqlPred:
         // anti-join's null-key union branch then duplicates only the base frame, not the
         // semi-join chain that would otherwise already sit above it.
         val parts = SqlFrom.conjuncts(and)
-        val (anti, rest) = parts.partition(part => existsPolarity(part).contains(true))
+        // Cheap built-in conjuncts run before a user function conjunct, so a function that can
+        // throw sees only rows the cheaper filters keep.
+        val (withFunction, builtin) = parts.partition(SqlUserCall.contains)
+        val ordered = builtin ++ withFunction
+        val (anti, rest) = ordered.partition(part => existsPolarity(part).contains(true))
         val (plain, semi) = rest.partition(part => !existsPolarity(part).contains(false))
         (plain ++ anti ++ semi).foldLeft(frame)((current, part) => predicate(part, current))
       case or: OrExpression =>
@@ -280,7 +284,11 @@ private[sql] object SqlPred:
           case None => SqlConvert.unsupported(other)
 
   private def boolFunction(function: Function): Boolean =
-    SqlTextCall.boolean(function)
+    SqlTextCall.boolean(function) || SqlUserCall.mentioned(function)
+
+  /** `x is not null` and `x notnull` set different fields. */
+  private[sql] def notNull(isNull: IsNullExpression): Boolean =
+    isNull.isNot || isNull.isUseNotNull
 
   private[sql] def isNullOf(
       isNull: IsNullExpression,
@@ -290,7 +298,7 @@ private[sql] object SqlPred:
     if inner == null then SqlConvert.unsupported(isNull)
     val (placed, ordinal) = SqlExpr.side(inner, frame)
     val (flagged, flag) = placed.bind(ColumnExpr.IsNull(ordinal))
-    if isNull.isNot then flagged.bind(ColumnExpr.Not(flag)) else (flagged, flag)
+    if notNull(isNull) then flagged.bind(ColumnExpr.Not(flag)) else (flagged, flag)
 
   private def compareBool(
       op: CompareOp,
@@ -317,7 +325,7 @@ private[sql] object SqlPred:
   ): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case parameter: JdbcParameter => SqlParams.place(parameter, peer, frame)
-      case value: StringValue if textPeer(peer, frame) =>
+      case value: StringValue if textPeer(peer, frame) || stringPeer(peer) =>
         val text = value.getValue
         if text == null then SqlConvert.unsupported(value)
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
@@ -366,3 +374,8 @@ private[sql] object SqlPred:
     SqlConvert.plainColumn(peer, frame).exists { ordinal =>
       SqlConvert.kindAt(frame, ordinal) == ColumnKind.Utf8
     }
+
+  private def stringPeer(peer: Expression): Boolean =
+    SqlConvert.unwrap(peer) match
+      case _: StringValue => true
+      case _ => false

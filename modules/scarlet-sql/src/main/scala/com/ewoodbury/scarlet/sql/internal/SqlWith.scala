@@ -75,20 +75,13 @@ private[sql] object SqlWith:
       tables: Map[String, Dataset[Row]],
       node: WithItem[?],
   ): Dataset[Row] =
-    val inner = select.getPlainSelect
-    val nested = select.getSelect
-    if inner != null then
-      SqlShared.rowsOnly(inner, tables, node) {
-        SqlConvert.convert(inner, tables, explainOnly = SqlConvert.explaining.value)
-      }
-    else
-      nested match
-        case set: SetOperationList =>
-          SqlShared.rowsOnly(set, tables, node) {
-            SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
-          }
-        case plain: PlainSelect =>
-          SqlShared.rowsOnly(plain, tables, node) {
-            SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
-          }
-        case other => SqlConvert.unsupported(other)
+    select.getSelect match
+      case set: SetOperationList =>
+        SqlShared.rowsOnly(set, tables, node) {
+          SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
+        }
+      case plain: PlainSelect =>
+        SqlShared.rowsOnly(plain, tables, node) {
+          SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
+        }
+      case other => SqlConvert.unsupported(other)

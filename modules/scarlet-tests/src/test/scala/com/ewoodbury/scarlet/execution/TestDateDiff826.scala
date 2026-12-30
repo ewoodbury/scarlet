@@ -1,25 +1,19 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.LocalDate
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `DATE_DIFF` and `DATEDIFF` through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row
  * path, and the DuckDB oracle on the same DATE columns, including nulls and a second date before
  * the first. The result counts part boundaries crossed, not elapsed whole units.
  */
+import DifferentialFixtures.{day, input}
+
 final class TestDateDiff826 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private def tables: Map[String, Dataset[Row]] =
     Map(

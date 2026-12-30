@@ -60,13 +60,13 @@ function build_expect(   i, q) {
     load_expect(expect)
     return
   }
-  if (part == "all" || part == "tpch") {
+  if (part == "all" || part == "tpch" || part == "tpch-sf10") {
     for (i = 1; i <= 22; i++) {
       q = sprintf("Q%d", i)
       if (query_wanted(q)) add_exp("TPC-H", q)
     }
   }
-  if (part == "all" || part == "click") {
+  if (part == "all" || part == "click" || part == "click-10m") {
     for (i = 0; i <= 42; i++) {
       q = sprintf("Q%02d", i)
       if (query_wanted(q)) add_exp("ClickBench", q)
@@ -184,6 +184,26 @@ function all_unsupported(k,   i, n, p, st) {
   return 1
 }
 
+function is_sf10_q1(k,   name) {
+  split(k, name, SUBSEP)
+  return part == "tpch-sf10" && name[1] == "TPC-H" && name[2] == "Q1"
+}
+
+function is_expected_refusal(st) {
+  return st ~ /^refused decimal value does not fit precision 18/
+}
+
+function all_expected_refused(k,   i, n, p) {
+  n = pass_count()
+  for (i = 1; i <= n; i++) {
+    p = pass_name(i)
+    if (!seen_pass(k, p)) return 0
+    if (!is_expected_refusal(status[k SUBSEP p])) return 0
+    if ((k SUBSEP p) in numeric) return 0
+  }
+  return 1
+}
+
 # Same-SHA check has one pass, and that pass is the result under test.
 # A comparison fails when a head pass disagrees or cannot run.
 function result_is_bad(k) {
@@ -244,7 +264,7 @@ BEGIN {
   }
   if (crashed) fail("crash")
   if (parsed == 0 && !crashed) {
-    print "SUMMARY scored=0 faster=0 slower=0 noise=0 unstable=0 missing=0 known=0 mismatch=0 duplicate=0 extra=0 unsupported=0 ok=0"
+    print "SUMMARY scored=0 faster=0 slower=0 noise=0 unstable=0 missing=0 known=0 mismatch=0 duplicate=0 extra=0 unsupported=0 refused=0 ok=0"
     print "EMPTY no ranked query rows" > "/dev/stderr"
     exit 4
   }
@@ -266,6 +286,20 @@ BEGIN {
       emit("missing", k)
       split(k, name, SUBSEP)
       fail("missing " name[1] " " name[2])
+      continue
+    }
+    if (is_sf10_q1(k)) {
+      # Only the expected decimal-overflow refusal passes, as refused and
+      # untimed. Any other Q1 outcome at SF10, including an unexpected
+      # refusal reason, fails.
+      if (all_expected_refused(k)) {
+        refused_n++
+        emit("refused", k)
+        continue
+      }
+      mismatch++
+      emit("mismatch", k)
+      fail("unexpected TPC-H Q1 at tpch-sf10")
       continue
     }
     if (head_regressed(k)) {
@@ -342,9 +376,9 @@ BEGIN {
       fail("extra " name[1] " " name[2])
     }
   }
-  printf "SUMMARY scored=%d faster=%d slower=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d ok=%d\n", \
+  printf "SUMMARY scored=%d faster=%d slower=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d refused=%d ok=%d\n", \
     scored + 0, faster + 0, slower + 0, noise + 0, unstable + 0, missing + 0, \
-    known_n + 0, mismatch + 0, duplicate + 0, extra + 0, unsupported_n + 0, ok + 0
+    known_n + 0, mismatch + 0, duplicate + 0, extra + 0, unsupported_n + 0, refused_n + 0, ok + 0
   if (bad) exit 3
   exit 0
 }

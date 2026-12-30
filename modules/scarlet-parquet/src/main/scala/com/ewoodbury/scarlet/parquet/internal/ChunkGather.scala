@@ -75,7 +75,10 @@ private[scarlet] object ChunkGather:
    */
   @volatile private[scarlet] var scribble = false
 
-  /** One output column. Its arrays hold [[Size]] rows. */
+  /**
+   * One output column. Its arrays hold [[Size]] rows, or as many as a smaller row group has. The
+   * rows held are of one row group, so they fit.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[parquet] final class Gathered(field: ColumnField):
     private var ints = Array.emptyIntArray
@@ -84,7 +87,9 @@ private[scarlet] object ChunkGather:
     private var doubles = Array.emptyDoubleArray
     private var floats = Array.emptyFloatArray
     private var bools = Array.emptyBooleanArray
-    private var strings = Array.empty[String]
+    // The rows held, when each has its text in a page and not a code. Their codes are in `ints`.
+    private var gather = Option.empty[TextGather]
+    private var gatherRoom = 0
     private var binaries = Array.empty[BinaryBytes]
     private var present = Array.emptyBooleanArray
     private var allPresent = true
@@ -107,29 +112,28 @@ private[scarlet] object ChunkGather:
         case _ => false)
 
     def open(chunk: ReusableChunk): Unit =
+      val room = chunk.capacity
       coded = codesOf(chunk)
       allPresent = true
       validated = true
       if coded.isEmpty then chunk.materialize()
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Date =>
-          if ints.length < Size then ints = new Array[Int](Size)
+          if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Utf8 =>
-          if coded.isDefined then
-            if ints.length < Size then ints = new Array[Int](Size)
-          else if strings.length < Size then strings = new Array[String](Size)
+          if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
-          if longs.length < Size then longs = new Array[Long](Size)
+          if longs.length < room then longs = new Array[Long](room)
         case ColumnKind.Float64 =>
-          if doubles.length < Size then doubles = new Array[Double](Size)
+          if doubles.length < room then doubles = new Array[Double](room)
         case ColumnKind.Float32 =>
-          if floats.length < Size then floats = new Array[Float](Size)
-        case ColumnKind.Bool => if bools.length < Size then bools = new Array[Boolean](Size)
+          if floats.length < room then floats = new Array[Float](room)
+        case ColumnKind.Bool => if bools.length < room then bools = new Array[Boolean](room)
         case ColumnKind.Binary =>
-          if binaries.length < Size then binaries = new Array[BinaryBytes](Size)
+          if binaries.length < room then binaries = new Array[BinaryBytes](room)
         case ColumnKind.Uuid =>
-          if longs.length < Size then longs = new Array[Long](Size)
-          if lows.length < Size then lows = new Array[Long](Size)
+          if longs.length < room then longs = new Array[Long](room)
+          if lows.length < room then lows = new Array[Long](room)
         case ColumnKind.Time =>
           throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
 
@@ -137,7 +141,7 @@ private[scarlet] object ChunkGather:
       if coded.isEmpty then chunk.materialize()
       validated = validated && chunk.decimalValidated
       if !chunk.allPresent then
-        if present.length < Size then present = new Array[Boolean](Size)
+        if present.length < chunk.capacity then present = new Array[Boolean](chunk.capacity)
         copyBools(chunk.present, sel, from, rows, present, at)
         if allPresent && !allSet(present, at, at + rows) then
           java.util.Arrays.fill(present, 0, at, true)
@@ -147,7 +151,7 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Int32 | ColumnKind.Date =>
           copyInts(chunk.ints, sel, from, rows, ints, at)
         case ColumnKind.Utf8 =>
-          if coded.isEmpty then copyRefs(chunk.strings, sel, from, rows, strings, at)
+          if coded.isEmpty then gatherTexts(chunk, sel, from, rows, at)
           else
             copyInts(chunk.codes, sel, from, rows, ints, at)
             // A null row's code is any number, so give it one that is in the dictionary.
@@ -162,6 +166,48 @@ private[scarlet] object ChunkGather:
           copyLongs(chunk.msbs, sel, from, rows, longs, at)
           copyLongs(chunk.lssbs, sel, from, rows, lows, at)
         case ColumnKind.Time => ()
+
+    private def opened(room: Int): TextGather = gather match
+      case Some(found) if gatherRoom >= room => found
+      case _ =>
+        val made = new TextGather(room)
+        gatherRoom = room
+        gather = Some(made)
+        made
+
+    /** Copies the selected texts out of the page. A null row is code zero. */
+    private def gatherTexts(
+        chunk: ReusableChunk,
+        sel: Array[Int],
+        from: Int,
+        rows: Int,
+        at: Int,
+    ): Unit =
+      val texts = opened(chunk.capacity)
+      val (all, has) = (chunk.allPresent, chunk.present)
+      if chunk.inPage then
+        val (page, starts, ends) = (chunk.textPage, chunk.textFrom, chunk.textUntil)
+        var i = 0
+        while i < rows do
+          val row = sel(from + i)
+          ints(at + i) = if all || has(row) then texts.add(page, starts(row), ends(row)) else 0
+          i += 1
+      else
+        val strings = chunk.strings
+        var i = 0
+        while i < rows do
+          val row = sel(from + i)
+          ints(at + i) = if all || has(row) then texts.add(strings(row)) else 0
+          i += 1
+
+    private def codedText(
+        codes: Array[Int],
+        dictionary: Texts,
+        hashes: DictHashes,
+        bits: Array[Boolean],
+    ): WideInput =
+      val view = new Utf8Codes(codes, dictionary, hashes)
+      WideInput.codedText(field.name, view, Array.empty[String], bits, allPresent)
 
     /** The first `rows` rows. A full column is the arrays themselves; a short one is a copy. */
     def input(rows: Int): WideInput =
@@ -182,19 +228,19 @@ private[scarlet] object ChunkGather:
           coded match
             case Some(found @ Dictionary.Strings(entries)) =>
               if Utf8Codes.indexes(entries.size, rows) then
-                WideInput.codedText(
-                  name,
-                  Utf8Codes(cutInts(ints), entries.all, found.textHashes),
-                  Array.empty[String],
-                  bits,
-                  allPresent,
-                )
+                codedText(cutInts(ints), entries.texts, found.textHashes, bits)
               else
-                val texts = textsAt(entries, ints, rows, bits)
-                WideInput.ownedCodedStrings(name, texts, bits, None, allPresent)
+                val texts = opened(rows)
+                val codes = new Array[Int](rows)
+                var i = 0
+                while i < rows do
+                  if bits(i) then codes(i) = entries.addTo(texts, ints(i))
+                  i += 1
+                val (dictionary, hashes) = texts.take()
+                codedText(codes, dictionary, hashes, bits)
             case _ =>
-              val texts = if whole then strings else java.util.Arrays.copyOf(strings, rows)
-              WideInput.ownedCodedStrings(name, texts, bits, None, allPresent)
+              val (dictionary, hashes) = opened(rows).take()
+              codedText(cutInts(ints), dictionary, hashes, bits)
         case ColumnKind.Int64 => WideInput.ownedLongs(name, cutLongs(longs), bits, allPresent)
         case ColumnKind.Timestamp =>
           WideInput.ownedNullableTimestamps(name, cutLongs(longs), bits, allPresent)
@@ -228,7 +274,6 @@ private[scarlet] object ChunkGather:
         doubles = Array.emptyDoubleArray
         floats = Array.emptyFloatArray
         bools = Array.emptyBooleanArray
-        strings = Array.empty[String]
         binaries = Array.empty[BinaryBytes]
         present = Array.emptyBooleanArray
       else if scribble then
@@ -238,23 +283,6 @@ private[scarlet] object ChunkGather:
         java.util.Arrays.fill(doubles, Double.NaN)
         java.util.Arrays.fill(floats, Float.NaN)
         java.util.Arrays.fill(present, false)
-        var i = 0
-        while i < strings.length do
-          strings(i) = "scribbled"
-          i += 1
-
-  private def textsAt(
-      entries: TextEntries,
-      codes: Array[Int],
-      rows: Int,
-      has: Array[Boolean],
-  ): Array[String] =
-    val out = new Array[String](rows)
-    var i = 0
-    while i < rows do
-      out(i) = if has(i) then entries(codes(i)) else ""
-      i += 1
-    out
 
   private def clearAbsent(has: Array[Boolean], codes: Array[Int], from: Int, until: Int): Unit =
     var i = from
