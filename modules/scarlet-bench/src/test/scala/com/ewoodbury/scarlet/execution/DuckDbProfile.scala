@@ -740,7 +740,7 @@ object DuckDbProfile:
   private def cellsAgree(left: String, right: String): Boolean =
     ProfileCompare.cellsAgree(left, right)
 
-  private def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
+  private[execution] def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
     val quoted = sqlPath(path.toAbsolutePath)
     val rich =
       "SELECT name, type, CASE WHEN COALESCE(converted_type, '') <> '' THEN converted_type " +
