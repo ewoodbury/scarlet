@@ -207,8 +207,8 @@ private[parquet] object ParquetPageEval:
                 compareLong(
                   op,
                   bound,
-                  ParquetMeta.statLong(leaf.physical, page.min),
-                  ParquetMeta.statLong(leaf.physical, page.max),
+                  statBound(leaf, page.min),
+                  statBound(leaf, page.max),
                   allNull,
                 )
               case None =>
@@ -257,6 +257,12 @@ private[parquet] object ParquetPageEval:
     val start = locations.lift(index).map(_.firstRow).getOrElse(0L)
     val end = locations.lift(index + 1).map(_.firstRow).getOrElse(numRows)
     end - start
+
+  /** A page-statistics bound in the wide kind's unit: timestamp leaves store millis. */
+  private def statBound(leaf: LeafSchema, bytes: Array[Byte]): Option[Long] =
+    ParquetMeta.statLong(leaf.physical, bytes).map { value =>
+      if leaf.kind == ColumnKind.Timestamp && leaf.timestampMillis then value * 1000L else value
+    }
 
   private def numericBound(kind: ColumnKind, value: Cell): Option[Long] = (kind, value) match
     case (ColumnKind.Int32, Cell.Int32(v)) => Some(v.toLong)
