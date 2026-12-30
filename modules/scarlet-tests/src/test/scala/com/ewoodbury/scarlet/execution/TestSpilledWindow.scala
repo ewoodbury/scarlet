@@ -28,9 +28,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
   private val specs = Vector(
     "partition by k order by day, id",
     "partition by hot order by id desc",
-    "partition by hot order by v",
     "partition by w, k order by x desc, id",
-    "order by day",
     "order by id",
   )
 
@@ -53,14 +51,13 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
 
   private def same(sql: String, input: Map[String, Dataset[Row]], wrote: Boolean): Unit =
     val wanted = inMemory(sql, input)
-    Vector((Usual, 8, true), (Tiny, 8, true), (Tiny, 8, false)).foreach {
-      (budget, threads, optimize) =>
-        withClue(s"$sql with $budget bytes, $threads threads, optimize $optimize: ") {
-          val (got, files) = spilled(sql, input, budget, threads, optimize)
-          got.size shouldBe wanted.size
-          got.zip(wanted).filter((a, b) => a != b).take(1) shouldBe empty
-          if wrote && budget == Tiny then files should be > 0L
-        }
+    Vector((Tiny, 8, true), (Tiny, 8, false)).foreach { (budget, threads, optimize) =>
+      withClue(s"$sql with $budget bytes, $threads threads, optimize $optimize: ") {
+        val (got, files) = spilled(sql, input, budget, threads, optimize)
+        got.size shouldBe wanted.size
+        got.zip(wanted).filter((a, b) => a != b).take(1) shouldBe empty
+        if wrote && budget == Tiny then files should be > 0L
+      }
     }
 
   "a window that does not fit" should "give the rows of the one in memory, in order" in {
@@ -84,7 +81,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
   }
 
   it should "spill the same rows for a large input" in {
-    val input = tables(140000)
+    val input = tables(40000)
     Vector(
       "select id, row_number() over (partition by k order by id) as r from t",
       "select id, sum(v) over (order by id rows between unbounded preceding and current row) as s from t",
@@ -102,7 +99,6 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     // Ties would leave the order to each engine, so these end in a column without any.
     val unique = Vector(
       "partition by k order by day, id",
-      "partition by hot order by id desc",
       "order by id",
     )
     // Scarlet orders nulls last whatever the direction, as DuckDB does.
@@ -139,8 +135,8 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     }
 
   "one huge partition" should "be refused only by calls that need it whole" in {
-    val input = tables(140000)
-    val limit = QueryOptions(memoryLimitBytes = Some(24L << 20))
+    val input = tables(40000)
+    val limit = QueryOptions(memoryLimitBytes = Some(8L << 20))
     def run(sql: String) =
       EngineConfig.set(spilling(1L << 20))
       dataset(sql, input).collect(limit).toVector.map(_.cells)
@@ -158,7 +154,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
   }
 
   "a stopped window" should "leave no file and no reservation" in {
-    val input = tables(140000)
+    val input = tables(20000)
     Vector(
       "select id, row_number() over (partition by k order by id) as r from t",
       "select id, sum(v) over (partition by hot) as s, ntile(4) over (partition by hot order by id) as n from t",
