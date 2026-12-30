@@ -2,7 +2,13 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.IdentityHashMap
 
-import com.ewoodbury.scarlet.columnar.internal.{Column, ColumnBatch, DictUtf8Column, WideBatch}
+import com.ewoodbury.scarlet.columnar.internal.{
+  Column,
+  ColumnBatch,
+  DictUtf8Column,
+  Validity,
+  WideBatch,
+}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -30,11 +36,17 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
       WideBatch.decode(batch, fields)
 
   /** The rows of a decoded scan batch, which needs no encoding first. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
   def of(table: WideColumns): Vector[Row] =
-    grow(
-      table.length * ResultRows.rowBytes(table.fields.size) +
-        table.read.iterator.flatten.map(cells).sum,
-    )
+    val read = table.read
+    var more = table.length * ResultRows.rowBytes(table.fields.size)
+    var at = 0
+    while at < read.length do
+      read(at) match
+        case Some(column) => more += cells(column)
+        case None =>
+      at += 1
+    grow(more)
     table.rows
 
   /** A small result is not worth the count. */
@@ -45,14 +57,14 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
       reserved = bytes
 
   private def cells(field: ColumnField, column: Column, rows: Int): Long =
-    val present = ResultRows.count(rows)(column.isValid)
+    val present = Validity.countSet(column.validity.words, rows).toLong
     val behind = column match
       case c: DictUtf8Column => strings(c.texts, present)
       case _ => 0L
     present * ResultRows.cellBytes(field.kind) + behind
 
   private def cells(column: WideColumn): Long =
-    val present = ResultRows.count(column.length)(column.isPresent)
+    val present = ResultRows.presentCount(column).toLong
     val behind = column match
       case c: WideUtf8 => c.coded.fold(0L)(view => strings(view.texts, present))
       case _ => 0L
@@ -67,13 +79,29 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ResultRows:
 
-  private inline def count(rows: Int)(inline present: Int => Boolean): Long =
-    var found = 0L
-    var row = 0
-    while row < rows do
-      if present(row) then found += 1L
-      row += 1
-    found
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def countPresent(length: Int, fully: Boolean, present: Array[Boolean]): Int =
+    if fully then length
+    else
+      var found = 0
+      var row = 0
+      while row < length do
+        if present(row) then found += 1
+        row += 1
+      found
+
+  private def presentCount(column: WideColumn): Int = column match
+    case c: WideInt32 => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideInt64 => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideFloat64 => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideFloat32 => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideBool => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideUtf8 => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideDate => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideTimestamp => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideTime => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideBinary => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideUuid => countPresent(c.length, c.fullyPresent, c.present)
 
   private val Uncounted = 64L << 10
 
