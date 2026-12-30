@@ -5,6 +5,7 @@ import scala.annotation.tailrec
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 import PlanNarrow.ElementStep
 
