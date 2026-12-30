@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.core.Row
  * lengths sit on the engine's chunk boundaries. The same seed builds the same case on every
  * machine. `java.util.Random` is the only source of choices.
  *
- * Not drawn yet, so a run cannot speak for them: a second table, joins, windows, set operations,
- * subqueries, `ORDER BY`, Parquet, text, dates, timestamps, times, decimals, floats, bools,
- * binary, uuid, and a memory limit. Rows above 1,000,000 are not drawn. Of the 300,000 to
- * 1,000,000 band, seven tenths stay at or below 400,000.
+ * Not drawn yet, so a run cannot speak for them: a second table, joins, set operations,
+ * subqueries, a top-level `ORDER BY`, Parquet, text, dates, timestamps, times, decimals, floats,
+ * bools, binary, uuid, and a memory limit. Rows above 1,000,000 are not drawn. Of the 300,000 to
+ * 1,000,000 band, seven tenths stay at or below 400,000. Windows are drawn.
  */
 @SuppressWarnings(
   Array(
@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group
+    case Project, Filter, Group, Window
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -115,6 +115,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Window => "window"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -142,10 +143,11 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
+  // The extra draw is only on the old group branch, so project and filter seeds stay the same.
   private def pickShape(rng: Random): Shape = rng.nextInt(5) match
     case 0 | 1 => Shape.Project
     case 2 | 3 => Shape.Filter
-    case _ => Shape.Group
+    case _ => if rng.nextBoolean() then Shape.Group else Shape.Window
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -219,6 +221,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Window =>
+        CorrectnessWindows.sql(rng, columns)
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()
