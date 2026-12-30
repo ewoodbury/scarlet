@@ -1,0 +1,564 @@
+#!/bin/sh
+# One memory-comparison pod: one engine, one container limit, one or more queries.
+# Each query is a new process. Its result is on /results before the next query starts.
+# sbt runs only when BENCH_BUILD=1 and the container is 24Gi.
+set -eu
+if (set -o pipefail) 2>/dev/null; then
+  set -o pipefail
+fi
+
+HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+# shellcheck disable=SC1091
+. "$HERE/memory-bytes.sh"
+
+ROOT="${BENCH_ROOT:-}"
+ENGINE="${BENCH_ENGINE:?set BENCH_ENGINE}"
+MEMORY="${BENCH_MEMORY:?set BENCH_MEMORY}"
+SETTINGS="${BENCH_SETTINGS:?set BENCH_SETTINGS}"
+HEAD="${BENCH_HEAD:?set BENCH_HEAD}"
+BENCH_ID="${BENCH_ID:?set BENCH_ID}"
+QUERY="${PROFILE_QUERY:-}"
+RUN_N="${BENCH_RUN:-1}"
+WARM="${BENCH_WARM:-0}"
+BUILD="${BENCH_BUILD:-0}"
+CAP="${BENCH_SPILL_CAP:-64Gi}"
+CPUS="${BENCH_CPUS:-8-15}"
+DEADLINE="${BENCH_DEADLINE_S:-4200}"
+CGROUP="${BENCH_CGROUP:-/sys/fs/cgroup}"
+DATA="$ROOT/data/tpch-sf-10.0"
+CACHE="$ROOT/cache"
+SPILL="$ROOT/spill/work"
+TMPDIR_SPILL="$ROOT/spill/tmp"
+TOOLS="${BENCH_TOOLS:-$ROOT/opt/memory-tools}"
+OUT="$ROOT/results/${BENCH_ID}"
+DUCKDB="${BENCH_DUCKDB:-$TOOLS/duckdb}"
+SPARK_SUBMIT="${BENCH_SPARK_SUBMIT:-$TOOLS/spark/bin/spark-submit}"
+SPARK_JAR="${BENCH_SPARK_JAR:-$TOOLS/spark-query.jar}"
+TIMEOUT_S="${BENCH_TIMEOUT:-600}"
+STARTED_AT=$(date +%s)
+
+mkdir -p "$OUT" "$SPILL" "$TMPDIR_SPILL" "$ROOT/work" "$CACHE"
+export HOME="$ROOT/work"
+
+die() { echo "memory-run: $*" | tee -a "$OUT/meta.txt" >&2; exit 1; }
+
+fstype() {
+  findmnt -T "$1" -o FSTYPE -n 2>/dev/null | awk '{ print $1; exit }'
+}
+
+oom_now() {
+  if [ -f "$CGROUP/memory.events" ]; then
+    awk '$1 == "oom_kill" { print $2; found = 1 } END { if (!found) print 0 }' "$CGROUP/memory.events"
+  else
+    echo 0
+  fi
+}
+
+now_s() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import time; print("%.3f" % time.time())'
+  else
+    date +%s
+  fi
+}
+
+{
+  echo "id=$BENCH_ID"
+  echo "engine=$ENGINE"
+  echo "memory=$MEMORY"
+  echo "settings=$SETTINGS"
+  echo "head=$HEAD"
+  echo "run=$RUN_N"
+  echo "warm=$WARM"
+  echo "build=$BUILD"
+  echo "spill_cap=$CAP"
+  echo "cpus=$CPUS"
+} > "$OUT/meta.txt"
+
+command -v findmnt >/dev/null 2>&1 || die "findmnt is not installed"
+command -v timeout >/dev/null 2>&1 || die "timeout is not installed"
+case $SETTINGS in
+  tuned|default) ;;
+  *) die "settings must be tuned or default" ;;
+esac
+
+spill_fs=$(fstype "$ROOT/spill")
+tmp_fs=$(fstype "$ROOT/tmp")
+spill_src=$(findmnt -T "$ROOT/spill" -o SOURCE -n 2>/dev/null | awk '{ print $1; exit }')
+echo "spill_fs=${spill_fs:-missing}" >> "$OUT/meta.txt"
+echo "spill_source=${spill_src:-missing}" >> "$OUT/meta.txt"
+echo "tmp_fs=${tmp_fs:-missing}" >> "$OUT/meta.txt"
+case $spill_fs in
+  tmpfs|devtmpfs) die "spill is $spill_fs; it must be a disk" ;;
+  "") die "could not read the spill filesystem" ;;
+esac
+# java.io.tmpdir and the engine spill directory are both under /spill.
+# /tmp stays the pod emptyDir. Record it, and keep measuring if it is tmpfs.
+case $tmp_fs in
+  tmpfs|devtmpfs)
+    echo "tmp_note=/tmp is $tmp_fs and is not the spill directory" >> "$OUT/meta.txt"
+    ;;
+esac
+
+if [ -f "$CGROUP/memory.swap.max" ]; then
+  swap=$(cat "$CGROUP/memory.swap.max")
+  echo "memory.swap.max=$swap" >> "$OUT/meta.txt"
+  case $swap in
+    0) ;;
+    *) die "swap is enabled ($swap)" ;;
+  esac
+else
+  echo "memory.swap.max=missing" >> "$OUT/meta.txt"
+fi
+if command -v swapon >/dev/null 2>&1; then
+  swapon --show >> "$OUT/meta.txt" 2>&1 || true
+fi
+
+want=$(memory_bytes "$MEMORY")
+if [ ! -f "$CGROUP/memory.max" ]; then
+  die "no memory.max under $CGROUP"
+fi
+got=$(cat "$CGROUP/memory.max")
+echo "memory.max=$got want=$want" >> "$OUT/meta.txt"
+[ "$got" = "$want" ] || die "container limit is $got bytes, wanted $want for $MEMORY"
+[ -f "$CGROUP/memory.peak" ] || die "no memory.peak under $CGROUP"
+[ -f "$CGROUP/memory.stat" ] || die "no memory.stat under $CGROUP"
+
+if [ "$CAP" != 64Gi ]; then
+  die "spill cap must be 64Gi"
+fi
+CAP_BYTES=$(memory_bytes "$CAP")
+
+# --- build (24Gi only) -------------------------------------------------------
+
+build_scarlet() {
+  [ "$MEMORY" = 24Gi ] || die "refusing to run sbt in a $MEMORY container"
+  marker="$CACHE/builds/$HEAD"
+  mkdir -p "$marker" "$CACHE/coursier" "$CACHE/src"
+  export COURSIER_CACHE="$CACHE/coursier"
+  if [ -f "$marker/classpath.txt" ] && [ "$(cat "$marker/ran_sha" 2>/dev/null || true)" = "$HEAD" ]; then
+    echo "build cache hit" | tee -a "$OUT/meta.txt"
+    return 0
+  fi
+  if [ -z "${BENCH_SKIP_FETCH:-}" ]; then
+    mirror="$CACHE/scarlet.git"
+    if [ ! -d "$mirror" ]; then
+      git init --quiet --bare "$mirror"
+    fi
+    git -C "$mirror" fetch --quiet --prune --no-tags "${BENCH_REPO:-https://github.com/ewoodbury/scarlet.git}" \
+      '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/remotes/pull/*' \
+      || die "git fetch failed"
+    sha=$(git -C "$mirror" rev-parse --quiet --verify "$HEAD^{commit}") || die "commit $HEAD is not in the mirror"
+    dest="$CACHE/src/$sha"
+    if [ ! -d "$dest/.git" ]; then
+      git -C "$mirror" worktree add --detach "$dest" "$sha"
+    fi
+    got=$(git -C "$dest" rev-parse HEAD)
+    [ "$got" = "$sha" ] || die "worktree is $got"
+    HEAD=$sha
+    marker="$CACHE/builds/$sha"
+    mkdir -p "$marker"
+  else
+    dest="$CACHE/src/$HEAD"
+    [ -d "$dest" ] || die "no source at $dest"
+  fi
+  sbt=${SBT:-/usr/local/bin/sbt}
+  set +e
+  (
+    cd "$dest"
+    taskset -c "$CPUS" "$sbt" -batch -Dsbt.supershell=false -error \
+      "export scarlet-bench/Test/fullClasspath"
+  ) > "$marker/export.out" 2> "$marker/sbt.err"
+  sbt_rc=$?
+  set -e
+  [ "$sbt_rc" -eq 0 ] || die "sbt export failed"
+  cp_text=$(awk '
+    {
+      s = $0
+      while (match(s, /\/[^ ,)\]]+/)) {
+        p = substr(s, RSTART, RLENGTH)
+        if (p ~ /\.jar$/ || p ~ /classes$/) items[++n] = p
+        s = substr(s, RSTART + RLENGTH)
+      }
+    }
+    END {
+      if (n == 0) exit 1
+      for (i = 1; i <= n; i++) printf "%s%s", items[i], (i < n ? ":" : "\n")
+    }
+  ' "$marker/export.out") || die "classpath export was empty"
+  printf '%s\n' "$cp_text" > "$marker/classpath.txt"
+  printf '%s\n' "$HEAD" > "$marker/ran_sha"
+  echo "build wrote $marker" | tee -a "$OUT/meta.txt"
+}
+
+if [ "$BUILD" = 1 ]; then
+  [ "$ENGINE" = build ] || die "BENCH_BUILD=1 requires engine=build"
+  build_scarlet
+  echo 0 > "$OUT/exit_code"
+  exit 0
+fi
+
+[ -n "$QUERY" ] || die "no queries"
+
+if [ "$ENGINE" = scarlet ]; then
+  marker="$CACHE/builds/$HEAD"
+  [ -f "$marker/classpath.txt" ] || die "no cached classpath for $HEAD; build in the 24Gi pod first"
+  [ "$(cat "$marker/ran_sha")" = "$HEAD" ] || die "classpath sha does not match $HEAD"
+fi
+
+# --- one query ---------------------------------------------------------------
+
+time_left() {
+  echo $(( DEADLINE - ($(date +%s) - STARTED_AT) ))
+}
+
+query_seconds() {
+  log=$1
+  awk '
+    /^QUERY_S / { q[++n] = $2 }
+    /Run Time/ {
+      for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]/) {
+        t = $i
+        gsub(/[^0-9.]/, "", t)
+        if (t != "") q[++n] = t
+      }
+    }
+    END {
+      if (n == 0) { print ""; exit }
+      print q[1]
+    }
+  ' "$log"
+}
+
+warm_median() {
+  log=$1
+  awk '
+    /^QUERY_S / { q[++n] = $2 }
+    /Run Time/ {
+      for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]/) {
+        t = $i
+        gsub(/[^0-9.]/, "", t)
+        if (t != "") q[++n] = t
+      }
+    }
+    END {
+      if (n < 5) exit
+      # Median of the last three (indexes n-2, n-1, n).
+      a = q[n - 2]; b = q[n - 1]; c = q[n]
+      if (a > b) { t = a; a = b; b = t }
+      if (b > c) { t = b; b = c; c = t }
+      if (a > b) { t = a; a = b; b = t }
+      print b
+    }
+  ' "$log"
+}
+
+sample_max() {
+  file=$1
+  key=$2
+  awk -v key="$key" '
+    $1 == key && $2 != "na" && $2 + 0 == $2 { if ($2 > max) max = $2; seen = 1 }
+    END { if (seen) print max; else print "na" }
+  ' "$file"
+}
+
+write_done() {
+  q=$1
+  outcome=$2
+  process=$3
+  qsec=$4
+  code=$5
+  peak=$6
+  anon=$7
+  du=$8
+  wbytes=$9
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$ENGINE" "$MEMORY" "$RUN_N" "$q" "$outcome" "$process" "$qsec" \
+    "$peak" "$anon" "$du" "$wbytes" "$code" > "$OUT/$q.done"
+  cat "$OUT/$q.done" >> "$OUT/runs.tsv"
+  sync || true
+}
+
+close_killed() {
+  q=$1
+  write_done "$q" killed "" "" 137 "" "" "" ""
+  echo "closed $q as killed" >> "$OUT/meta.txt"
+}
+
+prepare_spill() {
+  rm -rf "$SPILL"
+  mkdir -p "$SPILL" "$TMPDIR_SPILL"
+}
+
+command_to() {
+  dest=$1
+  shift
+  {
+    env | awk -F= '$1 ~ /^(SCARLET_|SPARK_|MEMORY_)/ || $1 == "PROFILE_DIR" { print }' | sort
+    echo "--"
+    printf '%s\n' "$*"
+  } > "$dest"
+}
+
+# Best-effort argv of the engine process. A missing /proc does not fail the run.
+capture_cmdlines() {
+  root=$1
+  dest=$2
+  [ -d "/proc/$root" ] || return 0
+  : > "$dest"
+  for d in /proc/[0-9]*; do
+    pid=${d##*/}
+    cur=$pid
+    seen=0
+    i=0
+    while [ "$i" -lt 8 ] && [ -n "$cur" ] && [ "$cur" != 0 ]; do
+      if [ "$cur" = "$root" ]; then
+        seen=1
+        break
+      fi
+      cur=$(awk '/^PPid:/ { print $2; exit }' "/proc/$cur/status" 2>/dev/null || echo 0)
+      i=$(( i + 1 ))
+    done
+    if [ "$seen" = 1 ]; then
+      tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true
+      echo
+    fi
+  done >> "$dest" 2>/dev/null || true
+}
+
+run_child() {
+  q=$1
+  shift
+  log="$OUT/$q.log"
+  rows="$OUT/$q.rows"
+  sample="$OUT/$q.sample"
+  cmdf="$OUT/$q.cmd"
+  command_to "$cmdf" "$@"
+  prepare_spill
+  : > "$log"
+  echo "$q $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$OUT/$q.started"
+  sync || true
+  before=$(oom_now)
+  sh "$HERE/memory-sample.sh" "$CGROUP" "$SPILL" "$sample" >/dev/null 2>&1 &
+  spid=$!
+  start=$(now_s)
+  set +e
+  timeout "$TIMEOUT_S" sh -c 'if [ -w /proc/self/oom_score_adj ]; then echo 1000 > /proc/self/oom_score_adj || true; fi; exec "$@"' _ "$@" >> "$log" 2>&1 < /dev/null &
+  cpid=$!
+  (
+    sleep "${BENCH_CMDLINE_DELAY:-0.4}"
+    capture_cmdlines "$cpid" "$OUT/$q.cmdline"
+  ) >/dev/null 2>&1 &
+  capid=$!
+  wait "$cpid"
+  code=$?
+  set -e
+  end=$(now_s)
+  kill "$spid" 2>/dev/null || true
+  wait "$spid" 2>/dev/null || true
+  wait "$capid" 2>/dev/null || true
+  after=$(oom_now)
+  delta=$(( after - before ))
+  if [ "$delta" -lt 0 ]; then delta=0; fi
+  outcome=$(sh "$HERE/memory-classify.sh" "$code" "$log" "$delta")
+  # An engine that names a positive row count and leaves an empty file did not
+  # finish the write. DuckDB writes the file itself and prints no ROWS line.
+  if [ "$outcome" = ok ] && [ ! -s "$rows" ]; then
+    rows_n=$(awk '/^ROWS / { print $2; exit }' "$log")
+    if [ -n "${rows_n:-}" ] && [ "$rows_n" != 0 ]; then
+      outcome=error
+    fi
+  fi
+  process=$(awk -v a="$start" -v b="$end" 'BEGIN { printf "%.3f", b - a }')
+  qsec=$(query_seconds "$log")
+  if [ "$WARM" = 1 ]; then
+    median=$(warm_median "$log" || true)
+    {
+      echo "median_last3=${median:-}"
+      awk '/^QUERY_S / { print } /Run Time/ { print }' "$log"
+    } > "$OUT/$q.warm"
+  fi
+  find "$SPILL" -type f -exec wc -c {} + > "$OUT/$q.files" 2>/dev/null || true
+  peak=$(sample_max "$sample" peak)
+  anon=$(sample_max "$sample" anon)
+  du=$(sample_max "$sample" du)
+  w0=$(awk '$1 == "wbytes" && $2 != "na" { print $2; exit }' "$sample")
+  w1=$(awk '$1 == "wbytes" && $2 != "na" { v = $2 } END { print v }' "$sample")
+  if [ -n "${w0:-}" ] && [ -n "${w1:-}" ]; then
+    wbytes=$(( w1 - w0 ))
+    if [ "$wbytes" -lt 0 ]; then wbytes=0; fi
+  else
+    wbytes=na
+  fi
+  write_done "$q" "$outcome" "$process" "$qsec" "$code" "$peak" "$anon" "$du" "$wbytes"
+  samples=$(grep -c '^peak ' "$sample" || true)
+  echo "samples $q ${samples:-0}" >> "$OUT/meta.txt"
+  echo "query $q outcome=$outcome exit=$code" | tee -a "$OUT/meta.txt"
+}
+
+java_bin() {
+  if [ -n "${BENCH_JAVA:-}" ]; then
+    echo "$BENCH_JAVA"
+  elif [ -x /usr/bin/java ]; then
+    echo /usr/bin/java
+  elif command -v java >/dev/null 2>&1; then
+    command -v java
+  else
+    die "java not found"
+  fi
+}
+
+warm_runs() {
+  if [ "$WARM" = 1 ]; then
+    echo 5
+  else
+    echo 1
+  fi
+}
+
+launch_scarlet() {
+  q=$1
+  sql="$DATA/queries/$q.sql"
+  [ -f "$sql" ] || die "missing $sql"
+  [ -f "$DATA/schema.tsv" ] || die "missing schema.tsv"
+  mib=""
+  pool=""
+  spill=0
+  if [ "$SETTINGS" = tuned ]; then
+    case ${BENCH_XMX_PCT:-} in 60|75) ;; *) die "scarlet needs BENCH_XMX_PCT 60 or 75" ;; esac
+    case ${BENCH_POOL_PCT:-} in 50|70) ;; *) die "scarlet needs BENCH_POOL_PCT 50 or 70" ;; esac
+    mib=$(memory_mib "$want" "$BENCH_XMX_PCT")
+    pool=$BENCH_POOL_PCT
+    spill=1
+  fi
+  rows="$OUT/$q.rows"
+  mkdir -p "$(dirname "$rows")"
+  java=$(java_bin)
+  cp_text=$(cat "$CACHE/builds/$HEAD/classpath.txt")
+  # No -Xms and no AlwaysPreTouch. G1 on both JVM engines, tuned and default.
+  set -- "$java" -XX:+UseG1GC -Djava.io.tmpdir="$TMPDIR_SPILL"
+  if [ -n "$mib" ]; then
+    set -- "$@" -Xmx"${mib}m" -Dscarlet.memory.limit="${pool}%"
+  fi
+  set -- "$@" -cp "$cp_text" com.ewoodbury.scarlet.execution.MemoryQuery
+  SCARLET_SPILL=$spill \
+    SCARLET_SPILL_DIR="$SPILL" \
+    SCARLET_SPILL_CAP="$CAP_BYTES" \
+    SCARLET_POOL_PCT="${pool:-0}" \
+    SCARLET_THREADS=8 \
+    SCARLET_WARM_RUNS=$(warm_runs) \
+    MEMORY_SQL="$sql" \
+    MEMORY_ROWS="$rows" \
+    MEMORY_SCHEMA="$DATA/schema.tsv" \
+    PROFILE_DIR="$DATA" \
+    run_child "$q" "$@"
+}
+
+launch_duck() {
+  q=$1
+  sqlfile="$DATA/queries/$q.sql"
+  [ -f "$sqlfile" ] || die "missing $sqlfile"
+  [ -x "$DUCKDB" ] || die "duckdb CLI not executable at $DUCKDB"
+  threads=8
+  share=""
+  if [ "$SETTINGS" = tuned ]; then
+    case ${BENCH_DUCK_MEM_PCT:-} in 60|80) ;; *) die "duckdb needs BENCH_DUCK_MEM_PCT 60 or 80" ;; esac
+    case ${BENCH_DUCK_THREADS:-} in 8|4) ;; *) die "duckdb needs BENCH_DUCK_THREADS 8 or 4" ;; esac
+    threads=$BENCH_DUCK_THREADS
+    share=$(memory_share "$want" "$BENCH_DUCK_MEM_PCT")
+  fi
+  sql=$(sed 's/[[:space:]]*;[[:space:]]*$//' "$sqlfile")
+  script="$OUT/$q.duck.sql"
+  rows="$OUT/$q.rows"
+  {
+    echo "SET threads = $threads;"
+    echo "SET temp_directory = '$SPILL';"
+    # DuckDB 2.0.1 rejects a bare integer. A trailing B is that many bytes.
+    echo "SET max_temp_directory_size = '${CAP_BYTES}B';"
+    echo "SET enable_progress_bar = false;"
+    if [ "$SETTINGS" = tuned ]; then
+      echo "SET memory_limit = '${share}B';"
+      echo "SET preserve_insertion_order = false;"
+    fi
+    echo "SELECT current_setting('memory_limit') AS memory_limit;"
+    echo "SELECT current_setting('threads') AS threads;"
+    echo "SELECT current_setting('max_temp_directory_size') AS max_temp_directory_size;"
+    echo "SELECT current_setting('preserve_insertion_order') AS preserve_insertion_order;"
+    echo ".timer on"
+    times=$(warm_runs)
+    n=0
+    while [ "$n" -lt "$times" ]; do
+      echo "COPY ("
+      printf '%s\n' "$sql"
+      echo ") TO '$rows' (FORMAT CSV, HEADER false, DELIMITER ',', QUOTE '\"', ESCAPE '\"', NULL '\\N', FORCE_QUOTE *);"
+      n=$(( n + 1 ))
+    done
+  } > "$script"
+  run_child "$q" "$DUCKDB" -batch -bail -no-stdin -init "$script"
+}
+
+launch_spark() {
+  q=$1
+  sql="$DATA/queries/$q.sql"
+  [ -f "$sql" ] || die "missing $sql"
+  [ -x "$SPARK_SUBMIT" ] || die "spark-submit not executable at $SPARK_SUBMIT"
+  [ -f "$SPARK_JAR" ] || die "missing $SPARK_JAR"
+  rows="$OUT/$q.rows"
+  set -- "$SPARK_SUBMIT" --master "local[8]" --class SparkQuery
+  set -- "$@" --conf spark.driver.extraJavaOptions=-XX:+UseG1GC
+  if [ "$SETTINGS" = tuned ]; then
+    case ${BENCH_XMX_PCT:-} in 60|75) ;; *) die "spark needs BENCH_XMX_PCT 60 or 75" ;; esac
+    case ${BENCH_SPARK_PARTITIONS:-} in 8|64) ;; *) die "spark needs BENCH_SPARK_PARTITIONS 8 or 64" ;; esac
+    mib=$(memory_mib "$want" "$BENCH_XMX_PCT")
+    set -- "$@" --driver-memory "${mib}m"
+    SPARK_AQE=true
+    SPARK_VECTORIZED=true
+    SPARK_UI=false
+    SPARK_PARTITIONS=$BENCH_SPARK_PARTITIONS
+  else
+    SPARK_AQE=""
+    SPARK_VECTORIZED=""
+    SPARK_UI=""
+    SPARK_PARTITIONS=""
+  fi
+  set -- "$@" "$SPARK_JAR"
+  SPARK_SQL="$sql" \
+    SPARK_ROWS="$rows" \
+    SPARK_SPILL="$SPILL" \
+    PROFILE_DIR="$DATA" \
+    SPARK_PARTITIONS="$SPARK_PARTITIONS" \
+    SPARK_AQE="$SPARK_AQE" \
+    SPARK_VECTORIZED="$SPARK_VECTORIZED" \
+    SPARK_UI="$SPARK_UI" \
+    SPARK_WARM_RUNS=$(warm_runs) \
+    run_child "$q" "$@"
+}
+
+old_ifs=$IFS
+IFS=,
+for q in $QUERY; do
+  IFS=$old_ifs
+  [ -n "$q" ] || continue
+  if [ -f "$OUT/$q.done" ]; then
+    echo "skip $q already done" >> "$OUT/meta.txt"
+    continue
+  fi
+  if [ -f "$OUT/$q.started" ]; then
+    close_killed "$q"
+    continue
+  fi
+  left=$(time_left)
+  if [ "$left" -lt 700 ]; then
+    echo "stop before $q with ${left}s left" | tee -a "$OUT/meta.txt"
+    break
+  fi
+  case $ENGINE in
+    scarlet) launch_scarlet "$q" ;;
+    duckdb) launch_duck "$q" ;;
+    spark) launch_spark "$q" ;;
+    *) die "bad engine $ENGINE" ;;
+  esac
+done
+IFS=$old_ifs
+
+echo 0 > "$OUT/exit_code"
