@@ -9,15 +9,15 @@ import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1040: searched and simple `CASE` inside `SUM`/`COUNT`/`AVG`/`MIN`/`MAX`, as
- * GROUP BY keys and in HAVING, after joins, with NULL branches and missing ELSE, compared
- * against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path,
- * and the DuckDB oracle). An empty input and duplicate group keys are included.
+ * Assignment 1040: searched and simple `CASE` inside `SUM`/`COUNT`/`AVG`/`MIN`/`MAX`, as GROUP BY
+ * keys and in HAVING, after joins, with NULL branches and missing ELSE, compared against DuckDB
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
+ * An empty input and duplicate group keys are included.
  *
- * Every probe query agrees with DuckDB except CASE inside an aggregate in HAVING, which is
- * refused by name (`that function is not supported`) and pinned with `refused`; the admitting
- * file `SqlGroup` is reserved until `fix/lead-launch-answers` is merged. DuckDB's expected
- * rows for the refusals are recorded in the assignment's Results.
+ * Every probe query agrees with DuckDB except CASE inside an aggregate in HAVING, which is refused
+ * by name (`that function is not supported`) and pinned with `refused`; the admitting file
+ * `SqlGroup` is reserved until `fix/lead-launch-answers` is merged. DuckDB's expected rows for the
+ * refusals are recorded in the assignment's Results.
  */
 final class TestCaseInAggregates1040 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -65,8 +65,10 @@ final class TestCaseInAggregates1040 extends AnyFlatSpec with SqlBatch with SqlQ
   private def agree(sql: String, expected: List[Vector[Cell]]): Unit =
     val _ = agreePaths(sql, expected, tables)
 
-  /** Ungrouped `sum` returns [[QueryResult.Value]] (a `Long`), not rows, so compare the
-    * columnar and row paths against the DuckDB oracle directly. */
+  /**
+   * Ungrouped `sum` returns [[QueryResult.Value]] (a `Long`), not rows, so compare the columnar
+   * and row paths against the DuckDB oracle directly.
+   */
   private def longScalar(sql: String, expected: Long): Unit =
     def run(columnar: Boolean): Option[Long] =
       EngineConfig.set(EngineConfig.get.copy(optimize = true, columnarExecution = columnar))
@@ -144,7 +146,10 @@ final class TestCaseInAggregates1040 extends AnyFlatSpec with SqlBatch with SqlQ
     agree(
       "select case when qty > 4 then 'big' else 'small' end as k, avg(qty) from s " +
         "group by k order by k",
-      List(Vector(Cell.Utf8("big"), Cell.Float64(6.5)), Vector(Cell.Utf8("small"), Cell.Float64(2.5))),
+      List(
+        Vector(Cell.Utf8("big"), Cell.Float64(6.5)),
+        Vector(Cell.Utf8("small"), Cell.Float64(2.5)),
+      ),
     )
   }
 

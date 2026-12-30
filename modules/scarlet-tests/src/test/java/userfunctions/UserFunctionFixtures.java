@@ -105,6 +105,14 @@ public final class UserFunctionFixtures {
         return value == null ? null : value.plusDays(1);
     }
 
+    public static LocalDate strictNextDate(LocalDate value) {
+        return value.plusDays(1);
+    }
+
+    public static LocalDate nullableNextDate(LocalDate value) {
+        return value == null ? LocalDate.ofEpochDay(0) : value.plusDays(1);
+    }
+
     public static Instant nextInstant(Instant value) {
         return value == null ? null : value.plusSeconds(1);
     }

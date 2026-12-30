@@ -9,12 +9,12 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 1082: ordering and `MIN`/`MAX` on strings that differ only in case, are prefixes of
- * each other, are empty, or hold non-ASCII multi-byte characters, in `GROUP BY`, window
- * `ORDER BY` and `DISTINCT`, with `NULL`s, duplicates and an empty input. Ordering is byte order
- * (uppercase before lowercase, a prefix before its extensions, `Ä` before `é`), so `MIN` is the
- * empty string and `MAX` is `éclair`. Case-folding groupings were pinned in 962; this suite takes
- * the raw strings. Every query runs through [[SqlQueryCheck.agreePaths]]: optimize on and off,
- * the row path, and the DuckDB oracle, with pinned expected rows.
+ * each other, are empty, or hold non-ASCII multi-byte characters, in `GROUP BY`, window `ORDER BY`
+ * and `DISTINCT`, with `NULL`s, duplicates and an empty input. Ordering is byte order (uppercase
+ * before lowercase, a prefix before its extensions, `Ä` before `é`), so `MIN` is the empty string
+ * and `MAX` is `éclair`. Case-folding groupings were pinned in 962; this suite takes the raw
+ * strings. Every query runs through [[SqlQueryCheck.agreePaths]]: optimize on and off, the row
+ * path, and the DuckDB oracle, with pinned expected rows.
  */
 final class TestStringOrdering1082 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -51,7 +51,10 @@ final class TestStringOrdering1082 extends AnyFlatSpec with SqlBatch with SqlQue
   )
 
   private val empty: Dataset[Row] = DatasetPlans.ofColumns(
-    Vector(WideInput.ints("id", Array.empty), WideInput.nullableStrings("s", Array.empty, Array.empty)),
+    Vector(
+      WideInput.ints("id", Array.empty),
+      WideInput.nullableStrings("s", Array.empty, Array.empty),
+    ),
     1,
   )
 
@@ -198,7 +201,12 @@ final class TestStringOrdering1082 extends AnyFlatSpec with SqlBatch with SqlQue
   "strings below 'a'" should "find the empty and uppercase strings" in {
     agreePaths(
       "select id from w where s < 'a' order by id",
-      List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)), Vector(Cell.Int32(6)), Vector(Cell.Int32(13))),
+      List(
+        Vector(Cell.Int32(2)),
+        Vector(Cell.Int32(3)),
+        Vector(Cell.Int32(6)),
+        Vector(Cell.Int32(13)),
+      ),
       tables,
     )
   }
@@ -235,7 +243,11 @@ final class TestStringOrdering1082 extends AnyFlatSpec with SqlBatch with SqlQue
   }
 
   "the null test" should "find only the null row" in {
-    agreePaths("select id from w where s is null order by id", List(Vector(Cell.Int32(14))), tables)
+    agreePaths(
+      "select id from w where s is null order by id",
+      List(Vector(Cell.Int32(14))),
+      tables,
+    )
   }
 
   "rank over the string order" should "share a rank for the duplicate" in {

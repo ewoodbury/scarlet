@@ -8,10 +8,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
- * `DATE_DIFF` at boundaries (month end, leap day, year end, before 1970), across joins,
- * reversed and equal dates, inside `CASE`, in `WHERE`/`HAVING`, combined with `LAST_DAY` and
- * `MAKE_DATE`, and with nulls, verified with [[SqlQueryCheck.agreePaths]] against DuckDB.
- * The result counts part boundaries crossed, not elapsed whole units.
+ * `DATE_DIFF` at boundaries (month end, leap day, year end, before 1970), across joins, reversed
+ * and equal dates, inside `CASE`, in `WHERE`/`HAVING`, combined with `LAST_DAY` and `MAKE_DATE`,
+ * and with nulls, verified with [[SqlQueryCheck.agreePaths]] against DuckDB. The result counts
+ * part boundaries crossed, not elapsed whole units.
  */
 import DifferentialFixtures.{day, input}
 
@@ -80,7 +80,8 @@ final class TestDateDiffBoundaries1019 extends AnyFlatSpec with SqlBatch with Sq
     1,
   )
 
-  private val tables: Map[String, Dataset[Row]] = Map("a" -> a, "b" -> b, "empty" -> empty, "t" -> t)
+  private val tables: Map[String, Dataset[Row]] =
+    Map("a" -> a, "b" -> b, "empty" -> empty, "t" -> t)
 
   private def i64(value: Long): Cell = Cell.Int64(value)
 

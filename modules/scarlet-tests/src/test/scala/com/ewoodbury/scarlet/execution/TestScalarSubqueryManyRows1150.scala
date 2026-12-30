@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1150: scalar subqueries returning zero or several rows. Zero rows give `NULL`,
- * one row gives its value, and several rows refuse by name. Every agreeing query runs through
+ * Assignment 1150: scalar subqueries returning zero or several rows. Zero rows give `NULL`, one
+ * row gives its value, and several rows refuse by name. Every agreeing query runs through
  * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
  *
  * Fixture: outer `o(id, k)`: (1,1),(2,2),(3,3),(4,NULL),(5,1); inner `d(k, x)`: (1,10),

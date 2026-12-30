@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
- * `EXTRACT` and `date_trunc` as `GROUP BY` keys, join keys, and filters, across month, year,
- * and leap-day boundaries, with null dates, duplicate join keys, and an empty input, verified
- * with [[SqlQueryCheck.agreePaths]] against DuckDB. `date_trunc` supports only `'minute'` on a
+ * `EXTRACT` and `date_trunc` as `GROUP BY` keys, join keys, and filters, across month, year, and
+ * leap-day boundaries, with null dates, duplicate join keys, and an empty input, verified with
+ * [[SqlQueryCheck.agreePaths]] against DuckDB. `date_trunc` supports only `'minute'` on a
  * timestamp (or int64 epoch), so other units stay refused by name.
  */
 final class TestExtractDateTruncGrouping1054 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:

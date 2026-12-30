@@ -9,18 +9,26 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 913: COUNT(DISTINCT) against the DuckDB oracle. Nulls are ignored. Grouped and
- * ungrouped cases cover int, bigint, decimal, text, and date columns, and empty input. Every
- * query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the
- * DuckDB oracle). Two DuckDB-supported shapes are not covered, and are recorded in the
- * assignment Results instead: COUNT(DISTINCT) on a float column, and several distinct counts
- * in one grouped select. Both need columnar changes.
+ * ungrouped cases cover int, bigint, decimal, text, and date columns, and empty input. Every query
+ * runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
+ * oracle). Two DuckDB-supported shapes are not covered, and are recorded in the assignment Results
+ * instead: COUNT(DISTINCT) on a float column, and several distinct counts in one grouped select.
+ * Both need columnar changes.
  */
 final class TestCountDistinctDifferential913 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   // 2026-01-01 is epoch day 20454.
   private val input: Map[String, Dataset[Row]] = table(2)(
-    WideInput.nullableInts("i", Array(1, 1, 2, 0, 1, 3, 0), Array(true, true, true, false, true, true, false)),
-    WideInput.nullableLongs("l", Array(1L, 1L, 2L, 0L, 2L, 0L, 0L), Array(true, true, true, false, true, false, false)),
+    WideInput.nullableInts(
+      "i",
+      Array(1, 1, 2, 0, 1, 3, 0),
+      Array(true, true, true, false, true, true, false),
+    ),
+    WideInput.nullableLongs(
+      "l",
+      Array(1L, 1L, 2L, 0L, 2L, 0L, 0L),
+      Array(true, true, true, false, true, false, false),
+    ),
     WideInput.nullableDecimals(
       "d",
       10,

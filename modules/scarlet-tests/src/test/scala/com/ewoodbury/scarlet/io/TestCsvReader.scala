@@ -77,16 +77,21 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "keep a delimiter, CR, LF, or end of input valid after a closing quote" in {
-    IoTestSupport.cellsOf(read("id,score,name,active\n1,1.5,\"ada\",true\n", schema)).size shouldBe 1
-    IoTestSupport.cellsOf(
-      read("id,score,name,active\n1,1.5,ada,\"true\"\r\n2,2.5,bob,\"false\"\n", schema),
-    ).size shouldBe 2
+    IoTestSupport
+      .cellsOf(read("id,score,name,active\n1,1.5,\"ada\",true\n", schema))
+      .size shouldBe 1
+    IoTestSupport
+      .cellsOf(
+        read("id,score,name,active\n1,1.5,ada,\"true\"\r\n2,2.5,bob,\"false\"\n", schema),
+      )
+      .size shouldBe 2
     IoTestSupport.cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"", schema)).size shouldBe 1
   }
 
   it should "read an empty file and a header-only file as empty collections" in {
     IoTestSupport.cellsOf(read("", schema)) shouldBe Vector.empty[Vector[Cell]]
-    IoTestSupport.cellsOf(read("id,score,name,active\n", schema)) shouldBe Vector.empty[Vector[Cell]]
+    IoTestSupport.cellsOf(read("id,score,name,active\n", schema)) shouldBe Vector
+      .empty[Vector[Cell]]
   }
 
   it should "skip blank records and read a record without a trailing newline" in {

@@ -277,11 +277,17 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     withTempDir { dir =>
       val headerCsv = dir.resolve("header.csv")
       CsvWriter.write(table, headerCsv, ',', includeHeader = true)
-      sameRows(IoTestSupport.cellsOf(CsvReader.read(headerCsv, schema, hasHeader = true)), expected)
+      sameRows(
+        IoTestSupport.cellsOf(CsvReader.read(headerCsv, schema, hasHeader = true)),
+        expected,
+      )
 
       val noHeaderCsv = dir.resolve("no-header.csv")
       CsvWriter.write(table, noHeaderCsv, ',', includeHeader = false)
-      sameRows(IoTestSupport.cellsOf(CsvReader.read(noHeaderCsv, schema, hasHeader = false)), expected)
+      sameRows(
+        IoTestSupport.cellsOf(CsvReader.read(noHeaderCsv, schema, hasHeader = false)),
+        expected,
+      )
 
       val semiCsv = dir.resolve("semi.csv")
       CsvWriter.write(table, semiCsv, ';', includeHeader = true)

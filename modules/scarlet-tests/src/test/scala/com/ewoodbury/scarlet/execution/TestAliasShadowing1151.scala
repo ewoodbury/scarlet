@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1151: select-list aliases that shadow a source column name, with the shadowed
- * name used in `WHERE`, `GROUP BY`, `HAVING` and `ORDER BY`. DuckDB resolves `WHERE` and
- * `GROUP BY` names against the source columns, and `HAVING` and `ORDER BY` against the alias.
- * Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and
- * the DuckDB oracle).
+ * Assignment 1151: select-list aliases that shadow a source column name, with the shadowed name
+ * used in `WHERE`, `GROUP BY`, `HAVING` and `ORDER BY`. DuckDB resolves `WHERE` and `GROUP BY`
+ * names against the source columns, and `HAVING` and `ORDER BY` against the alias. Every query
+ * runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
+ * oracle).
  *
  * Fixture `t(id, v, w)`: (1,10,100),(2,20,200),(3,10,300),(4,30,400),(5,20,500).
  */

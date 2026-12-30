@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 1110: `SUBSTRING` (both syntaxes), `POSITION`/`STRPOS` and `LENGTH` with zero,
- * negative and out-of-range arguments, empty strings, `NULL`s and non-ASCII text, with the
- * results in `WHERE` and `GROUP BY`. Negative and zero starts and plain `strpos` were covered in
+ * negative and out-of-range arguments, empty strings, `NULL`s and non-ASCII text, with the results
+ * in `WHERE` and `GROUP BY`. Negative and zero starts and plain `strpos` were covered in
  * 801/894/882; this suite takes the out-of-range, `POSITION`-syntax, `length` and grouping forms.
  * Every query runs through [[SqlQueryCheck.agreePaths]] except non-literal bounds, pinned with
  * [[SqlQueryCheck.refused]].
@@ -33,10 +33,14 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
   private val tables: Map[String, Dataset[Row]] = Map("w" -> w)
 
   private def texts(values: (Int, Option[String])*): List[Vector[Cell]] =
-    values.toList.map { case (id, value) => Vector(Cell.Int32(id), value.fold(Cell.Null: Cell)(Cell.Utf8.apply)) }
+    values.toList.map { case (id, value) =>
+      Vector(Cell.Int32(id), value.fold(Cell.Null: Cell)(Cell.Utf8.apply))
+    }
 
   private def positions(values: (Int, Option[Int])*): List[Vector[Cell]] =
-    values.toList.map { case (id, value) => Vector(Cell.Int32(id), value.fold(Cell.Null: Cell)(Cell.Int32.apply)) }
+    values.toList.map { case (id, value) =>
+      Vector(Cell.Int32(id), value.fold(Cell.Null: Cell)(Cell.Int32.apply))
+    }
 
   "a middle slice" should "agree in both syntaxes" in {
     // Scarlet slices by UTF-8 byte, not character: "éclair" gives "cla" where DuckDB gives "écl"
@@ -126,7 +130,16 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
   "a strpos lookup" should "agree with POSITION" in {
     agreePaths(
       "select id, strpos(s, 'l') from w order by id",
-      positions((1, Some(3)), (2, Some(4)), (3, Some(0)), (4, Some(3)), (5, Some(0)), (6, Some(0)), (7, Some(3)), (8, None)),
+      positions(
+        (1, Some(3)),
+        (2, Some(4)),
+        (3, Some(0)),
+        (4, Some(3)),
+        (5, Some(0)),
+        (6, Some(0)),
+        (7, Some(3)),
+        (8, None),
+      ),
       tables,
     )
   }
@@ -134,7 +147,16 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
   "a length" should "count characters, including the empty string" in {
     agreePaths(
       "select id, length(s) from w order by id",
-      positions((1, Some(5)), (2, Some(5)), (3, Some(0)), (4, Some(6)), (5, Some(6)), (6, Some(2)), (7, Some(5)), (8, None)),
+      positions(
+        (1, Some(5)),
+        (2, Some(5)),
+        (3, Some(0)),
+        (4, Some(6)),
+        (5, Some(6)),
+        (6, Some(2)),
+        (7, Some(5)),
+        (8, None),
+      ),
       tables,
     )
   }

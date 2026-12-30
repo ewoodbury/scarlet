@@ -162,7 +162,9 @@ class TestSqlLeftJoinRightKey extends AnyFlatSpec with SqlBatch with SqlDuckAnsw
 
   "a join that does not name the right key" should "not carry a copy of it" in {
     plan("select t.id, u.v from t left join u on t.k = u.k") should not include "IsNull("
-    plan("select t.id, u.v from t left join u on t.k = u.k and u.k > 1") should not include "IsNull("
+    plan(
+      "select t.id, u.v from t left join u on t.k = u.k and u.k > 1",
+    ) should not include "IsNull("
     plan("select t.id, u.k from t left join u on t.k = u.k") should include("IsNull(")
   }
 

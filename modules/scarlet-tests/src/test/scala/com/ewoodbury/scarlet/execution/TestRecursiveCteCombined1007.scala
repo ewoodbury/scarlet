@@ -10,12 +10,12 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Recursive CTEs combined with joins, `UNION`, NULLs and duplicates, compared against DuckDB
  * through [[SqlQueryCheck.duckPaths]] (optimize on/off, row path, DuckDB oracle). Covers a
- * recursive step joining a second table, a tree with multiple parents, `UNION` versus
- * `UNION ALL`, NULL and duplicate anchors, an empty anchor, filters and CASE in the recursive
- * step, aggregates over the recursive result, and a column list on the recursive name.
+ * recursive step joining a second table, a tree with multiple parents, `UNION` versus `UNION ALL`,
+ * NULL and duplicate anchors, an empty anchor, filters and CASE in the recursive step, aggregates
+ * over the recursive result, and a column list on the recursive name.
  *
- * Four shapes are refused by name instead of answered: a scalar (no-FROM) seed, distinct
- * `UNION`, a CASE in the recursive step's filter, and a second CTE naming the recursive one.
+ * Four shapes are refused by name instead of answered: a scalar (no-FROM) seed, distinct `UNION`,
+ * a CASE in the recursive step's filter, and a second CTE naming the recursive one.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestRecursiveCteCombined1007 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:

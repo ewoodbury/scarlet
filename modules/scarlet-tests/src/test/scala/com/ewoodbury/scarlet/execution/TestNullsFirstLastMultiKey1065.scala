@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
  * Multi-key `ORDER BY` mixing `ASC`/`DESC` with `NULLS LAST` on every key, after `GROUP BY`,
- * joins, and in window `ORDER BY`. `NULLS LAST` asks for the order Scarlet already produces, so
- * it matches DuckDB through all paths. `NULLS FIRST` asks for a different order and stays refused
- * by name in `SqlFinish`/`SqlWindow` (via `SqlOrder.refuseTail`).
+ * joins, and in window `ORDER BY`. `NULLS LAST` asks for the order Scarlet already produces, so it
+ * matches DuckDB through all paths. `NULLS FIRST` asks for a different order and stays refused by
+ * name in `SqlFinish`/`SqlWindow` (via `SqlOrder.refuseTail`).
  */
 final class TestNullsFirstLastMultiKey1065 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

@@ -5,12 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  SortKey,
-  WindowCall,
-  WindowFn,
-  WindowFrame,
-}
+import com.ewoodbury.scarlet.core.internal.{SortKey, WindowCall, WindowFn, WindowFrame}
 
 /** Partitioned window ranking matches the driver ranking, row for row (595). */
 final class TestColumnWindowParallel595 extends AnyFlatSpec with Matchers:

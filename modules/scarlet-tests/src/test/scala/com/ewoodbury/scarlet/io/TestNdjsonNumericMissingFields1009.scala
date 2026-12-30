@@ -37,7 +37,11 @@ class TestNdjsonNumericMissingFields1009 extends AnyFlatSpec with Matchers with 
       table: Vector[ColumnField],
       projection: Option[Vector[String]] = None,
   ): Dataset[Row] =
-    NdjsonReader.read(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), table, projection)
+    NdjsonReader.read(
+      new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
+      table,
+      projection,
+    )
 
   private def cells(text: String, table: Vector[ColumnField] = schema): Vector[Vector[Cell]] =
     IoTestSupport.cellsOf(read(text, table))
@@ -82,8 +86,18 @@ class TestNdjsonNumericMissingFields1009 extends AnyFlatSpec with Matchers with 
         |{"i":2147483647,"l":9223372036854775807,"f":-1.5,"d":-12.34}
         |""".stripMargin
     cells(text) shouldBe Vector(
-      Vector(Cell.Int32(Int.MinValue), Cell.Int64(Long.MinValue), Cell.Float64(1.5), Cell.Decimal(8, 2, 1234L)),
-      Vector(Cell.Int32(Int.MaxValue), Cell.Int64(Long.MaxValue), Cell.Float64(-1.5), Cell.Decimal(8, 2, -1234L)),
+      Vector(
+        Cell.Int32(Int.MinValue),
+        Cell.Int64(Long.MinValue),
+        Cell.Float64(1.5),
+        Cell.Decimal(8, 2, 1234L),
+      ),
+      Vector(
+        Cell.Int32(Int.MaxValue),
+        Cell.Int64(Long.MaxValue),
+        Cell.Float64(-1.5),
+        Cell.Decimal(8, 2, -1234L),
+      ),
     )
     cells(text) shouldBe duck(text)
     refused("{\"i\":2147483648}\n", "outside the Int32 range")
@@ -155,7 +169,11 @@ class TestNdjsonNumericMissingFields1009 extends AnyFlatSpec with Matchers with 
       1,
       None,
     )
-    val sizes = Iterator.continually(chunks.hasNext).takeWhile(identity).map(_ => chunks.next().size).toVector
+    val sizes = Iterator
+      .continually(chunks.hasNext)
+      .takeWhile(identity)
+      .map(_ => chunks.next().size)
+      .toVector
     sizes shouldBe Vector(schema.size, schema.size, schema.size)
     chunks.hasNext shouldBe false
   }
@@ -174,7 +192,8 @@ class TestNdjsonNumericMissingFields1009 extends AnyFlatSpec with Matchers with 
   }
 
   "malformed values in a projected column" should "stay refused, in read and batches" in {
-    val table = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
+    val table =
+      Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
     refused("{\"id\":1,\"score\":\"x\"}\n", "column 'score' is Float64, found a string", table)
     val chunks = NdjsonReader.batches(
       new ByteArrayInputStream("{\"id\":1,\"score\":\"x\"}\n".getBytes(StandardCharsets.UTF_8)),
@@ -187,7 +206,8 @@ class TestNdjsonNumericMissingFields1009 extends AnyFlatSpec with Matchers with 
   }
 
   "malformed values in an unprojected column" should "be skipped with the column" in {
-    val table = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
+    val table =
+      Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
     val projected = read("{\"id\":1,\"score\":\"x\"}\n", table, Some(Vector("id")))
     IoTestSupport.cellsOf(projected) shouldBe Vector(Vector(Cell.Int32(1)))
     // The skip scans the value without validating its number shape.

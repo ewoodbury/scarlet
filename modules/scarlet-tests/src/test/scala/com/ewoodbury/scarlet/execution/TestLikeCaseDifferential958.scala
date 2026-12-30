@@ -8,10 +8,10 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 958: LIKE/ILIKE with escapes inside CASE and filters, against the DuckDB oracle.
- * `%`, `_`, empty patterns and NULL operands, in WHERE with AND/OR/NOT, in CASE arms, and as a
- * GROUP BY key expression. Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on
- * and off, the row path, and the DuckDB oracle). ESCAPE is refused by name, as before.
+ * Assignment 958: LIKE/ILIKE with escapes inside CASE and filters, against the DuckDB oracle. `%`,
+ * `_`, empty patterns and NULL operands, in WHERE with AND/OR/NOT, in CASE arms, and as a GROUP BY
+ * key expression. Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the
+ * row path, and the DuckDB oracle). ESCAPE is refused by name, as before.
  */
 final class TestLikeCaseDifferential958 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

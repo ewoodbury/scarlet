@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * DuckDB differential for the int-triple join kernels consolidated in 1015 (`PairKernel` and
- * `TripleToIntLong` share one `tripleColumns`, presence check, and `int32At`). Joins over int
- * keys with duplicate and null keys, aggregated over the joined rows, agree on the optimize
- * on/off and row paths and against DuckDB.
+ * `TripleToIntLong` share one `tripleColumns`, presence check, and `int32At`). Joins over int keys
+ * with duplicate and null keys, aggregated over the joined rows, agree on the optimize on/off and
+ * row paths and against DuckDB.
  */
 class TestTripleKernelDifferential1015 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

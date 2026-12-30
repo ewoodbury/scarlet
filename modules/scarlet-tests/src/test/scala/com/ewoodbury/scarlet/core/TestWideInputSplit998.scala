@@ -13,7 +13,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 class TestWideInputSplit998 extends AnyFlatSpec with Matchers:
 
   "the decimal validation" should "accept values at the precision boundary" in {
-    WideInput.nullableDecimals("d", 4, 2, Array(9999L, -9999L), Array(true, true)).length shouldBe 2
+    WideInput
+      .nullableDecimals("d", 4, 2, Array(9999L, -9999L), Array(true, true))
+      .length shouldBe 2
     WideInput.decimalsFitDense(Array(9999L, -9999L, 0L), 4) shouldBe true
   }
 

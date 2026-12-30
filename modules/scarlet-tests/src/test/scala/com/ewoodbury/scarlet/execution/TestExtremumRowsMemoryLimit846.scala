@@ -59,6 +59,10 @@ class TestExtremumRowsMemoryLimit846 extends AnyFlatSpec with Matchers:
   }
 
   "an empty input" should "succeed under a 1-byte limit for min and max" in {
-    QueryOptions.using(tiny)(ExtremumRows.of(Vector.empty[(Any, Any)], minimum = true)) shouldBe Seq.empty[(Int, Int)]
-    QueryOptions.using(tiny)(ExtremumRows.of(Vector.empty[(Any, Any)], minimum = false)) shouldBe Seq.empty[(Int, Int)]
+    QueryOptions.using(tiny)(
+      ExtremumRows.of(Vector.empty[(Any, Any)], minimum = true),
+    ) shouldBe Seq.empty[(Int, Int)]
+    QueryOptions.using(tiny)(
+      ExtremumRows.of(Vector.empty[(Any, Any)], minimum = false),
+    ) shouldBe Seq.empty[(Int, Int)]
   }

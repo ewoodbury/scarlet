@@ -10,15 +10,12 @@ import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 import com.ewoodbury.scarlet.sql.internal.SqlShared
 
 /**
- * `SqlShared.materialize` on a bare column source takes the fallback rebuild (there is no
- * `RelOp` for `executeWideInputs` to lower). Strings, decimals, and nulls must survive the
- * rebuild, including across partitions and on empty input, and a shared CTE used twice must
- * agree on the optimize on/off, columnar, row, and DuckDB paths.
+ * `SqlShared.materialize` on a bare column source takes the fallback rebuild (there is no `RelOp`
+ * for `executeWideInputs` to lower). Strings, decimals, and nulls must survive the rebuild,
+ * including across partitions and on empty input, and a shared CTE used twice must agree on the
+ * optimize on/off, columnar, row, and DuckDB paths.
  */
-final class TestSharedMaterializeFallback_732
-    extends AnyFlatSpec
-    with SqlBatch
-    with SqlQueryCheck:
+final class TestSharedMaterializeFallback_732 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val inputs = Vector(
     WideInput.nullableStrings(

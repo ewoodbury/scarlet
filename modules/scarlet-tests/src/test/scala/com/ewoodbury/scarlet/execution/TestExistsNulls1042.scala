@@ -8,17 +8,16 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1042: correlated `EXISTS` and `NOT EXISTS` with NULL correlation keys, extra
- * residual predicates, inside OR, combined with GROUP BY and in derived tables, compared
- * against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path,
- * and the DuckDB oracle). NULLs in the inner key, an empty inner input and duplicate inner
- * rows are included.
+ * Assignment 1042: correlated `EXISTS` and `NOT EXISTS` with NULL correlation keys, extra residual
+ * predicates, inside OR, combined with GROUP BY and in derived tables, compared against DuckDB
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
+ * NULLs in the inner key, an empty inner input and duplicate inner rows are included.
  *
  * No probe query returns a wrong answer. Eight shapes are refused by name and pinned with
- * `refused`: string correlation keys, `EXISTS` outside a plain WHERE predicate (select list,
- * OR, HAVING), derived tables, and EXISTS without exactly one outer column. Their DuckDB
- * answers are recorded in the assignment's Results; the admitting files (`SqlExists`,
- * `SqlFrom`, `SqlSubquery`) are reserved until `fix/lead-launch-answers` is merged.
+ * `refused`: string correlation keys, `EXISTS` outside a plain WHERE predicate (select list, OR,
+ * HAVING), derived tables, and EXISTS without exactly one outer column. Their DuckDB answers are
+ * recorded in the assignment's Results; the admitting files (`SqlExists`, `SqlFrom`,
+ * `SqlSubquery`) are reserved until `fix/lead-launch-answers` is merged.
  */
 final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -78,7 +77,10 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     List(1, 2, 4, 5, 7, 8).map(id => Vector(Cell.Int32(id)))
 
   "exists on a nullable key" should "match only present keys" in {
-    agree("select s.id from s where exists (select 1 from t where t.k = s.id) order by s.id", matched)
+    agree(
+      "select s.id from s where exists (select 1 from t where t.k = s.id) order by s.id",
+      matched,
+    )
   }
 
   "not exists on a nullable key" should "match only the NULL-keyed rows" in {

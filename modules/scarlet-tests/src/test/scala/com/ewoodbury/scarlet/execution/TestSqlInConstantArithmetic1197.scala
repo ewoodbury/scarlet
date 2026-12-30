@@ -9,11 +9,11 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * Assignment 1197: constant arithmetic in an `IN` list over decimal and date columns. Integer
- * and bigint lists were covered by `TestInConstantArithmetic1004`; here a decimal list member
- * folded from `1.0 + 1.0` rescales to the column's `Decimal(9, 2)`, and a numeric constant in a
- * date list is refused by name, matching DuckDB, which errors on INTEGER to DATE casts in an
- * `IN` list. One case runs over more than 131,072 rows.
+ * Assignment 1197: constant arithmetic in an `IN` list over decimal and date columns. Integer and
+ * bigint lists were covered by `TestInConstantArithmetic1004`; here a decimal list member folded
+ * from `1.0 + 1.0` rescales to the column's `Decimal(9, 2)`, and a numeric constant in a date list
+ * is refused by name, matching DuckDB, which errors on INTEGER to DATE casts in an `IN` list. One
+ * case runs over more than 131,072 rows.
  */
 final class TestSqlInConstantArithmetic1197 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -75,7 +75,10 @@ final class TestSqlInConstantArithmetic1197 extends AnyFlatSpec with SqlBatch wi
   }
 
   "integer arithmetic over a date column" should "be refused by name" in {
-    refused("select id from d where d in (19737 + 0, 19738 + 1) order by id", "a number is not a date")
+    refused(
+      "select id from d where d in (19737 + 0, 19738 + 1) order by id",
+      "a number is not a date",
+    )
   }
 
   "a plain integer in a date IN list" should "be refused by name" in {

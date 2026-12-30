@@ -15,7 +15,11 @@ class TestSqlGroupNullKeys650 extends AnyFlatSpec with Matchers with SqlBatch:
   "an int key" should "keep the null group" in {
     val sql = "select k, count(*) as c from t group by k order by c desc"
     val tables = table(1)(
-      WideInput.nullableInts("k", Array(1, 1, 0, 0, 0, 2), Array(true, true, false, false, false, true)),
+      WideInput.nullableInts(
+        "k",
+        Array(1, 1, 0, 0, 0, 2),
+        Array(true, true, false, false, false, true),
+      ),
     )
     same(sql, tables) shouldBe List(
       Vector(Cell.Null, Cell.Int64(3L)),

@@ -9,7 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
-/** Scalar sum/min/max through `SqlRel.group` keep `main`'s empty and all-null NULL behavior (617). */
+/**
+ * Scalar sum/min/max through `SqlRel.group` keep `main`'s empty and all-null NULL behavior (617).
+ */
 final class TestSqlBindRelOnce617 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a lone sum, min, and max over empty input" should "be null, as on main" in {
@@ -50,7 +52,11 @@ final class TestSqlBindRelOnce617 extends AnyFlatSpec with Matchers with SqlBatc
     columnar shouldBe rows
     columnar
 
-  private def once(sql: String, input: Map[String, Dataset[Row]], columnar: Boolean): Option[Long] =
+  private def once(
+      sql: String,
+      input: Map[String, Dataset[Row]],
+      columnar: Boolean,
+  ): Option[Long] =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, input) match
       case QueryResult.Value(result, _) => result

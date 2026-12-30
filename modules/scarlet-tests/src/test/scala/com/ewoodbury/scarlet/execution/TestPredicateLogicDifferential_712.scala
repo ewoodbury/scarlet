@@ -14,13 +14,27 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
  */
 import DifferentialFixtures.input
 
-final class TestPredicateLogicDifferential_712 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+final class TestPredicateLogicDifferential_712
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(
       "words" -> DatasetPlans.ofColumns(
         Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5), Cell.Int32(6))),
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(4),
+              Cell.Int32(5),
+              Cell.Int32(6),
+            ),
+          ),
           input(
             "w",
             ColumnKind.Utf8,
@@ -38,7 +52,11 @@ final class TestPredicateLogicDifferential_712 extends AnyFlatSpec with SqlBatch
       ),
       "nums" -> DatasetPlans.ofColumns(
         Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5))),
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5)),
+          ),
           input(
             "a",
             ColumnKind.Int32,
@@ -52,7 +70,13 @@ final class TestPredicateLogicDifferential_712 extends AnyFlatSpec with SqlBatch
           input(
             "d",
             ColumnKind.Decimal(6, 2),
-            Vector(Cell.Decimal(6, 2, 125L), Cell.Decimal(6, 2, 250L), Cell.Null, Cell.Decimal(6, 2, 250L), Cell.Null),
+            Vector(
+              Cell.Decimal(6, 2, 125L),
+              Cell.Decimal(6, 2, 250L),
+              Cell.Null,
+              Cell.Decimal(6, 2, 250L),
+              Cell.Null,
+            ),
           ),
         ),
         2,

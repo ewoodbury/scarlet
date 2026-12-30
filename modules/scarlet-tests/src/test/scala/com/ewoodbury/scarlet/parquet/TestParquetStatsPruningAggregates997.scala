@@ -15,8 +15,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Parquet statistics pruning and footer aggregates against the DuckDB oracle: a DuckDB-written
  * file with several row groups, all-NULL columns and row groups, negative integers, empty and
- * Unicode strings, and floating-point values. Footer aggregates (`count`, `min`, `max`) and
- * pushed predicates (equality, ranges, AND/OR, NOT, IS NULL / IS NOT NULL, BETWEEN) run through
+ * Unicode strings, and floating-point values. Footer aggregates (`count`, `min`, `max`) and pushed
+ * predicates (equality, ranges, AND/OR, NOT, IS NULL / IS NOT NULL, BETWEEN) run through
  * [[Sql.run]] over [[ParquetReader.source]], and the pinned results are DuckDB's own answers on
  * the same file. Single `min`/`max` of a string column is refused by name in `SqlGroup`.
  */
@@ -66,7 +66,8 @@ final class TestParquetStatsPruningAggregates997
     try
       val statement = connection.createStatement()
       try
-        val rs = statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
+        val rs =
+          statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
         try
           val cols = rs.getMetaData.getColumnCount
           def loop(acc: List[Vector[Cell]]): List[Vector[Cell]] =

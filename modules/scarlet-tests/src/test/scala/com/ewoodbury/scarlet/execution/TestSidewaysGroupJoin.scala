@@ -17,9 +17,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * A join whose right side groups a Parquet scan on the join key evaluates the left first and
- * pushes its keys into the right scan, so the group reads only matching row groups. Results
- * must match the row path, including null keys, empty outer sides, left joins, and right
- * outer joins (which never take this path).
+ * pushes its keys into the right scan, so the group reads only matching row groups. Results must
+ * match the row path, including null keys, empty outer sides, left joins, and right outer joins
+ * (which never take this path).
  */
 final class TestSidewaysGroupJoin
     extends AnyFlatSpec

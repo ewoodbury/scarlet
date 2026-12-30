@@ -69,7 +69,8 @@ class TestLargeJoinFilter extends AnyFlatSpec with Matchers with BeforeAndAfterE
       ColumnKind.Int64,
       many,
     ) shouldBe empty
-    val ends = longs(Rows, _ => true)(row => if row == 0 then Long.MinValue else Long.MaxValue - row)
+    val ends =
+      longs(Rows, _ => true)(row => if row == 0 then Long.MinValue else Long.MaxValue - row)
     RuntimeFilter.build(Seq(ends), 0, ColumnKind.Int64, many) shouldBe empty
     RuntimeFilter.build(Seq(longs(Rows, _ => false)(_.toLong)), 0, ColumnKind.Int64, many) shouldBe
       empty

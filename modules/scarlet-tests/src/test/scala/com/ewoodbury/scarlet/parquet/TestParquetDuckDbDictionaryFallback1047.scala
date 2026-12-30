@@ -13,14 +13,13 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Parquet coverage for DuckDB-written columns that fall back from dictionary to plain
- * pages: a high-cardinality string column (`val_<i>`), an int column, and a low-cardinality
- * nullable string column, written with `ROW_GROUP_SIZE 40` so each row group starts
- * dictionary-encoded and falls back as the dictionary grows. Filters, projections, GROUP BY
- * and footer aggregates run through [[Sql.run]] over [[ParquetReader.source]] and are
- * compared against DuckDB's own answers on the same file. NULLs, duplicates (the `g`
- * groups) and an empty result are included; every probe query agreed, so no production
- * code changed.
+ * Parquet coverage for DuckDB-written columns that fall back from dictionary to plain pages: a
+ * high-cardinality string column (`val_<i>`), an int column, and a low-cardinality nullable string
+ * column, written with `ROW_GROUP_SIZE 40` so each row group starts dictionary-encoded and falls
+ * back as the dictionary grows. Filters, projections, GROUP BY and footer aggregates run through
+ * [[Sql.run]] over [[ParquetReader.source]] and are compared against DuckDB's own answers on the
+ * same file. NULLs, duplicates (the `g` groups) and an empty result are included; every probe
+ * query agreed, so no production code changed.
  */
 final class TestParquetDuckDbDictionaryFallback1047
     extends AnyFlatSpec
@@ -59,7 +58,8 @@ final class TestParquetDuckDbDictionaryFallback1047
     try
       val statement = connection.createStatement()
       try
-        val rs = statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
+        val rs =
+          statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
         try
           val cols = rs.getMetaData.getColumnCount
           def loop(acc: List[Vector[Cell]]): List[Vector[Cell]] =

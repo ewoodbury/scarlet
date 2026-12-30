@@ -8,14 +8,14 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
- * Assignment 1068: `LIKE`, `NOT LIKE` and `ILIKE` with `%` and `_` at the start, end and
- * middle, patterns matching the empty string, NULL values and patterns, an empty input, and
- * non-ASCII text. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on
- * and off, the row path, and the DuckDB oracle.
+ * Assignment 1068: `LIKE`, `NOT LIKE` and `ILIKE` with `%` and `_` at the start, end and middle,
+ * patterns matching the empty string, NULL values and patterns, an empty input, and non-ASCII
+ * text. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the
+ * row path, and the DuckDB oracle.
  *
  * Eight `ESCAPE` shapes are pinned as named refusals (`LIKE is not supported`, raised by
- * `SqlPred.refuseLike`): the escape character is not yet threaded through the core
- * `LikeMatch` matcher. Their DuckDB answers are recorded in the assignment's `## Results`.
+ * `SqlPred.refuseLike`): the escape character is not yet threaded through the core `LikeMatch`
+ * matcher. Their DuckDB answers are recorded in the assignment's `## Results`.
  */
 final class TestLikePatterns1068 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -25,7 +25,11 @@ final class TestLikePatterns1068 extends AnyFlatSpec with SqlBatch with SqlQuery
   private val tables: Map[String, Dataset[Row]] = Map(
     "words" -> DatasetPlans.ofColumns(
       Vector(
-        input("k", ColumnKind.Int32, Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).map(Cell.Int32.apply)),
+        input(
+          "k",
+          ColumnKind.Int32,
+          Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).map(Cell.Int32.apply),
+        ),
         input(
           "w",
           ColumnKind.Utf8,
@@ -48,7 +52,10 @@ final class TestLikePatterns1068 extends AnyFlatSpec with SqlBatch with SqlQuery
       1,
     ),
     "empty" -> DatasetPlans.ofColumns(
-      Vector(input("k", ColumnKind.Int32, Vector.empty), input("w", ColumnKind.Utf8, Vector.empty)),
+      Vector(
+        input("k", ColumnKind.Int32, Vector.empty),
+        input("w", ColumnKind.Utf8, Vector.empty),
+      ),
       1,
     ),
   )
@@ -151,7 +158,8 @@ final class TestLikePatterns1068 extends AnyFlatSpec with SqlBatch with SqlQuery
   }
 
   "an escaped LIKE as a boolean column" should "be refused by name" in {
-    // DuckDB returns (false, false, false, false, false, false, null, true, false, false, false, false).
+    /* DuckDB returns (false, false, false, false, false, false, null, true, false, false, false,
+     * false). */
     refused("select k, w like '100!%' escape '!' as ok from words order by k")
   }
 
