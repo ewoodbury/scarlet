@@ -6,8 +6,9 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.core.Cell
 
 /**
- * Fixed seeds for CI. Eight small cases and four projects on tables past 131,072 rows. Any wrong
- * answer, kind or name mismatch, non-allowlisted refusal, Scarlet error, or DuckDB error fails.
+ * Fixed seeds for CI. Eight small cases, four projects on tables past 131,072 rows, and two small
+ * `types` cases. Any wrong answer, kind or name mismatch, non-allowlisted refusal, Scarlet error,
+ * or DuckDB error fails.
  */
 class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
 

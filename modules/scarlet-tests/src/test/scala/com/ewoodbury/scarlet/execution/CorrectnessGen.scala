@@ -28,18 +28,28 @@ import com.ewoodbury.scarlet.core.Row
 object CorrectnessGen:
 
   enum GenKind:
-    case Int32, Int64
+    case Int32, Int64, Utf8, Decimal, Date, Float64
 
   enum Shape:
-    case Project, Filter, Group
+    case Project, Filter, Group, Types
 
-  final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
+  final case class ColMeta(
+      index: Int,
+      name: String,
+      kind: GenKind,
+      pattern: Int,
+      precision: Int = 0,
+      scale: Int = 0,
+  )
 
   final case class ColumnData(
       name: String,
       kind: GenKind,
       values: Array[Long],
       present: Array[Boolean],
+      precision: Int = 0,
+      scale: Int = 0,
+      texts: Array[String] = Array.empty[String],
   )
 
   final case class Settings(
@@ -61,6 +71,7 @@ object CorrectnessGen:
       sql: String,
       columns: Vector[ColumnData],
       settings: Settings,
+      tolerantOrdinals: Vector[Int] = Vector.empty[Int],
   ):
     def table: Dataset[Row] =
       Dataset.fromColumns(columns.map(scarletColumn))
@@ -71,29 +82,41 @@ object CorrectnessGen:
   def preview(seed: Long): Preview =
     val rng = new Random(seed)
     val rows = pickRows(rng)
-    val _ = pickColumns(rng)
     val _ = rng.nextInt(6)
     Preview(rows, shapeName(pickShape(rng)))
 
   def generate(seed: Long): Generated =
     val rng = new Random(seed)
     val rows = pickRows(rng)
-    val meta = pickColumns(rng)
     val nullMode = rng.nextInt(6)
     val shape = pickShape(rng)
     val settings = pickSettings(rng)
-    val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
-    val sql = statement(rng, shape, columns)
-    Generated(seed, rows, shape, sql, columns.toVector, settings)
+    val (columns, sql, tolerant) =
+      if shape == Shape.Types then
+        val generated = CorrectnessTypes.columns(rng, rows, nullMode, settings.batch)
+        val (statement, tolerantOrdinals) =
+          CorrectnessTypes.statement(rng, generated)
+        (generated, statement, tolerantOrdinals)
+      else
+        val meta = pickColumns(rng)
+        val filled = meta.map(column => fill(column, rows, nullMode, settings.batch))
+        (filled, statement(rng, shape, filled), Vector.empty[Int])
+    Generated(seed, rows, shape, sql, columns.toVector, settings, tolerant)
 
   /**
-   * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search
-   * stops at seed 4000 if those counts are not met.
+   * Eight seeds of at most 1,024 rows, four project seeds in (131072, 262145], and two `types`
+   * seeds of at most 1,024 rows. The search stops at seed 4000 if those counts are not met.
    */
   def ciSeeds: Vector[Long] =
     @tailrec
-    def collect(seed: Long, small: Vector[Long], large: Vector[Long]): Vector[Long] =
-      if small.length >= 8 && large.length >= 4 then small ++ large
+    def collect(
+        seed: Long,
+        small: Vector[Long],
+        large: Vector[Long],
+        types: Vector[Long],
+    ): Vector[Long] =
+      if small.length >= 8 && large.length >= 4 && types.length >= 2 then
+        (small ++ large ++ types).distinct
       else if seed > 4000L then
         throw new IllegalStateException(
           s"ci seeds stopped at $seed with ${small.length} small and ${large.length} large",
@@ -108,13 +131,17 @@ object CorrectnessGen:
             seen.shape == "project"
           then large :+ seed
           else large
-        collect(seed + 1L, nextSmall, nextLarge)
-    collect(1L, Vector.empty[Long], Vector.empty[Long])
+        val nextTypes =
+          if types.length < 2 && seen.rows <= 1024 && seen.shape == "types" then types :+ seed
+          else types
+        collect(seed + 1L, nextSmall, nextLarge, nextTypes)
+    collect(1L, Vector.empty[Long], Vector.empty[Long], Vector.empty[Long])
 
   def shapeName(shape: Shape): String = shape match
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Types => "types"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -142,10 +169,11 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  private def pickShape(rng: Random): Shape = rng.nextInt(5) match
+  private def pickShape(rng: Random): Shape = rng.nextInt(6) match
     case 0 | 1 => Shape.Project
     case 2 | 3 => Shape.Filter
-    case _ => Shape.Group
+    case 4 => Shape.Group
+    case _ => Shape.Types
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -219,6 +247,9 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Types =>
+        // Unreachable: generate routes Types through CorrectnessTypes.
+        throw new IllegalStateException("Types statements are built by CorrectnessTypes")
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()
@@ -350,6 +381,22 @@ object CorrectnessGen:
       case GenKind.Int64 =>
         if filled then Column.int64(col.name, col.values)
         else Column.nullableInt64(col.name, col.values, col.present)
+      case GenKind.Utf8 =>
+        if filled then Column.utf8(col.name, col.texts)
+        else Column.nullableUtf8(col.name, col.texts, col.present)
+      case GenKind.Decimal =>
+        if filled then Column.decimal(col.name, col.precision, col.scale, col.values)
+        else Column.nullableDecimal(col.name, col.precision, col.scale, col.values, col.present)
+      case GenKind.Date =>
+        val days = Array.tabulate(col.values.length)(row => col.values(row).toInt)
+        if filled then Column.date(col.name, days)
+        else Column.nullableDate(col.name, days, col.present)
+      case GenKind.Float64 =>
+        val values = Array.tabulate(col.values.length)(row =>
+          java.lang.Double.longBitsToDouble(col.values(row)),
+        )
+        if filled then Column.float64(col.name, values)
+        else Column.nullableFloat64(col.name, values, col.present)
 
   private def allPresent(bits: Array[Boolean]): Boolean =
     var at = 0
