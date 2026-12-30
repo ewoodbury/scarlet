@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.Reservation
+
 /**
  * Inner hash join of `Int64` keys and `Int64` values.
  *
@@ -60,8 +62,11 @@ private[scarlet] object LongHashJoin:
     val headers = 256L
     rows.toLong * rowBytes + slots * slotBytes + rows.toLong * chainBytes + headers
 
-  private def indexed(buildKeys: Int64Column): BuildTable =
-    val table = new BuildTable(buildKeys)
+  private def indexed(
+      buildKeys: Int64Column,
+      held: Reservation = new Reservation(None),
+  ): BuildTable =
+    val table = new BuildTable(buildKeys, held)
     table.insert()
     table
 
@@ -87,7 +92,11 @@ private[scarlet] object LongHashJoin:
 
   def buildOnce(buildKeys: Int64Column): BuildOnce = BuildOnce(indexed(buildKeys))
 
-  private[scarlet] final class BuildTable(buildKeys: Int64Column):
+  /** `held` gets the bytes of each array of the table before the array is made. */
+  def buildOnce(buildKeys: Int64Column, held: Reservation): BuildOnce =
+    BuildOnce(indexed(buildKeys, held))
+
+  private[scarlet] final class BuildTable(buildKeys: Int64Column, held: Reservation):
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1
@@ -134,24 +143,32 @@ private[scarlet] object LongHashJoin:
       if (fits && any) then
         val span = hi.toLong - lo.toLong + 1L
         val limit = math.max(rows.toLong, 1024L) * 4L
-        if (span <= limit) then denseSlots = new Array[Int](span.toInt)
+        if (span <= limit) then
+          held.add(span * 4L)
+          denseSlots = new Array[Int](span.toInt)
         else if (KeyRanks.fits(span, rows)) then
+          // The marks take two words for 64 values. The table has a slot for each row at most.
+          held.add(span / 4L + rows * 4L)
           ranks = KeyRanks(buildKeys, buildAllPresent, lo.toLong, span)
           ranked = true
           denseSlots = new Array[Int](ranks.size)
         keyMin = lo
         Arrays.fill(denseSlots, -1)
       if (!fits) then
+        held.add(slotCapacity * 12L)
         slotKey = new Array[Long](slotCapacity)
         head = new Array[Int](slotCapacity)
         Arrays.fill(head, -1)
-      else if (denseSlots.length == 0) then packedSlots = new Array[Long](slotCapacity)
+      else if (denseSlots.length == 0) then
+        held.add(slotCapacity * 8L)
+        packedSlots = new Array[Long](slotCapacity)
 
     scanKeys()
 
     /** The chain, made for the first key that repeats. */
     private def chained(): Array[Int] =
       if next.length == 0 then
+        held.add(rows * 4L)
         next = new Array[Int](rows)
         Arrays.fill(next, -1)
       next
@@ -190,6 +207,7 @@ private[scarlet] object LongHashJoin:
      */
     private def buildDenseChains(): Unit =
       val span = denseSlots.length
+      held.add(span * 4L)
       val offsets = new Array[Int](span + 1)
       val values = buildKeyValues
       val slots = denseSlots

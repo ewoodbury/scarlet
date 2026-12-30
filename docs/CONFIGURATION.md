@@ -27,11 +27,11 @@ builds it with named arguments, and the process-wide active instance is what the
 | `columnarExecution` | `Boolean` | `true` | When true, `Int` and `(Int, Int)` plans run on the columnar kernels (`:40-41`) |
 | `optimize` | `Boolean` | `true` | When true, the bound `Rel` is simplified before the wide plan is rebuilt; SQL always rebuilds that plan from `Rel`, and the rewrite pushes a filter under a project and drops an unused inner project column (`:42-47`) |
 | `columnarBatchSize` | `Int` | `8192` | Rows per morsel on the columnar path (`:48-49`) |
-| `spillEnabled` | `Boolean` | `false` | When true, a grouped-sum bucket, an int/long/string `reduceByKey` bucket, an int/long/string `countByKey` bucket, an inner broadcast build, an int/long/string shuffle-hash build bucket, a sort-merge partition, or an int/long/string-pair sort whose estimate exceeds `spillBudgetBytes` is spilled; off by default, so each stays in memory; outer hash and broadcast joins do not read this flag, an int outer sort-merge does and writes runs, the long and string variants read the flag and throw when the estimate is over budget without writing, and spilled buckets and exchanges follow the per-kernel rules in the field's scaladoc (`:50-73`) |
+| `spillEnabled` | `Boolean` | `false` | When true, a grouped-sum bucket, an int/long/string `reduceByKey` bucket, an int/long/string `countByKey` bucket, an inner broadcast build, an int/long/string shuffle-hash build bucket, a sort-merge partition, or an int/long/string-pair sort whose estimate exceeds `spillBudgetBytes` is spilled; off by default, so each stays in memory; outer hash and broadcast joins do not read this flag, an int outer sort-merge does and writes runs, the long and string variants read the flag and throw when the estimate is over budget without writing, and spilled buckets and exchanges follow the per-kernel rules in the field's scaladoc (`:50-73`). SQL and DataFrame groups, sorts, inner and left joins, `DISTINCT`, set operations and windows spill too; see [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md) |
 | `spillBudgetBytes` | `Long` | `67108864` (64 MiB) | Byte budget for one grouped-sum bucket, one int/long/string `reduceByKey` bucket, one int/long/string `countByKey` bucket, one inner-join build table, one int/long/string shuffle-hash build bucket, the sorted sides of one sort-merge partition, and the sorted input of one int/long/string-pair sort; the per-kernel over-budget behavior (partition, sub-partition, throw, or write runs) is in the field's scaladoc (`:74-106`) |
-| `spillDirectory` | `String` | `""` | Directory for spill files; empty selects the spill store default, `java.io.tmpdir/scarlet-spill`, which is outside the repository (`:107-111`, `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/SpillStore.scala:262-264`) |
+| `spillDirectory` | `String` | `""` | Directory for spill files; empty selects the spill store default, `java.io.tmpdir/scarlet-spill`, which is outside the repository (`:107-111`, `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/SpillStore.scala:262-264`). Containers and machines must not share it: each deletes the files of the other |
 | `spillMaxFiles` | `Int` | `1024` | Exclusive cap on files one spill store may publish; the default is the same cap as the spill store, a store may publish at most one file fewer than this, and a spilled join caps its partition count at one less than this, one file per partition (`:112-117`) |
-| `spillMaxBytes` | `Long` | `8589934592` (8 GiB) | Exclusive cap on bytes one spill store may publish; the default is the same cap as the spill store (`:118-122`) |
+| `spillMaxBytes` | `Long` | `8589934592` (8 GiB) | Exclusive cap on bytes one spill store may publish; the default is the same cap as the spill store (`:118-122`). Not a cap for the query or the process |
 | `spillFanIn` | `Int` | `8` | Fan-in of a spilled sort-merge or spilled int/long/string-pair sort: at most this many sorted runs are merged at once, a side or sort with more runs is merged in passes until one run remains, and a value below 2 is rejected at construction because a pass would not shrink the runs (`:123-131`) |
 | `traceLowering` | `Boolean` | `false` | When true, a lowering that returns `None` prints one stderr line naming the plan node, its kind, and the lowering; off by default, and the process starts with this on only when `SCARLET_TRACE_LOWERING=1`; `lower` reads the flag once and does not build the line when it is false (`:132-138`) |
 
@@ -102,9 +102,23 @@ facade.
 never mutates `ScarletConf` for other queries
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:10-13`).
 
+## Memory for all queries of a process
+
+All queries of a JVM share one memory pool. It is half of the heap unless the system property
+`scarlet.memory.limit` says otherwise: a share of the heap such as `-Dscarlet.memory.limit=60%`,
+or a size such as `-Dscarlet.memory.limit=4g`. It is read once, when the first query starts.
+
+- A new query waits up to 10 seconds while the pool is full, then fails.
+- A running query that needs more than is left fails at once.
+- Both failures are a `MemoryLimitExceededException` whose message names the pool and the setting.
+- A scan starts fewer workers when the pool has no room for the pages of all of them.
+
+`QueryOptions` can limit one query further. The pool counts the arrays that Scarlet tracks, not
+the whole heap.
+
 ## Environment and defaults
 
-- `SCARLET_TRACE_LOWERING` is the only environment input that affects the configuration. The
+- `SCARLET_TRACE_LOWERING` is the only environment variable that affects the configuration. The
   process starts with `traceLowering` on exactly when
   `SCARLET_TRACE_LOWERING=1` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:184-188`):
   `traceEnabled` accepts only the string `"1"`, and the process-wide instance is built with

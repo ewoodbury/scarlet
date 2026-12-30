@@ -1,0 +1,102 @@
+package com.ewoodbury.scarlet.execution
+
+import org.scalatest.flatspec.AnyFlatSpec
+
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{Cell, Row}
+
+/**
+ * Assignment 1104: boolean columns in groups, aggregates and ordering. A plain projection agrees
+ * with DuckDB. Every boolean-specific use — GROUP BY, ORDER BY, COUNT, MIN/MAX, BOOL_AND/BOOL_OR,
+ * and comparisons with literals — is refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`;
+ * DuckDB's expected rows are recorded in the assignment Results.
+ */
+final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
+
+  private val t: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(
+      WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
+      WideInput.nullableBools(
+        "flag",
+        Array(true, false, true, false, true, false),
+        Array(true, true, true, true, false, true),
+      ),
+      WideInput.ints("v", Array(10, 20, 30, 40, 50, 60)),
+    ),
+    1,
+  )
+
+  private val input: Map[String, Dataset[Row]] = Map("t" -> t)
+
+  "a plain projection" should "agree with DuckDB" in {
+    agreePaths(
+      "select id, flag from t order by id",
+      List(
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(5), Cell.Null),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+      ),
+      input,
+    )
+  }
+
+  it should "refuse grouping and ordering by a boolean" in {
+    refused(
+      "select flag, count(*) from t group by flag order by flag",
+      "group key Bool is not supported",
+      input,
+    )
+    refused(
+      "select sum(v) from t group by flag order by flag",
+      "group key Bool is not supported",
+      input,
+    )
+    refused("select id, flag from t order by flag", "sort by Bool is not supported", input)
+    refused("select id, flag from t order by flag desc", "sort by Bool is not supported", input)
+    refused(
+      "select id, flag from t order by flag asc nulls last",
+      "sort by Bool is not supported",
+      input,
+    )
+    refused(
+      "select id, flag from t order by flag asc nulls first",
+      "ORDER BY is not supported",
+      input,
+    )
+    refused("select flag from t order by 1", "sort by Bool is not supported", input)
+  }
+
+  it should "refuse boolean aggregates" in {
+    refused("select count(flag) from t", "does not apply to", input)
+    refused("select min(flag), max(flag) from t", "min of Bool is not supported", input)
+    refused("select bool_and(flag) from t", "that function is not supported", input)
+    refused("select bool_or(flag) from t", "that function is not supported", input)
+  }
+
+  it should "refuse boolean comparisons with literals" in {
+    refused(
+      "select id from t where flag = true order by id",
+      "that SQL syntax is not supported",
+      input,
+    )
+    refused(
+      "select id from t where flag <> true order by id",
+      "that SQL syntax is not supported",
+      input,
+    )
+    refused(
+      "select id from t where flag is distinct from true order by id",
+      "that SQL syntax is not supported",
+      input,
+    )
+    refused(
+      "select id from t where flag is not distinct from true order by id",
+      "that SQL syntax is not supported",
+      input,
+    )
+  }

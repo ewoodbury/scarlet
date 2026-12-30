@@ -232,13 +232,19 @@ private[sql] object SqlSubquery:
     val ordering = plain.getOrderByElements
     if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    SqlClauses.refuseRowTail(plain)
     if plain.getFromItem == null then SqlConvert.unsupported(plain)
     plain
 
   private def open(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
     val bound =
       SqlWith.bind(plain, frame.tables, explainOnly = SqlConvert.explaining.value)
-    SqlConvert.bind(bound, plain.getFromItem)
+    plain.getFromItem match
+      case derived: ParenthesedSelect =>
+        val (name, rows) = SqlDerived.open(derived, bound)
+        val ordinals = SqlConvert.fieldsOf(rows).indices.toVector
+        SqlConvert.Frame(rows, 0, Set(name), bound, Vector((name, ordinals)))
+      case from => SqlConvert.bind(bound, from)
 
   /**
    * The one IN key. A column stays put. An uncorrelated scalar, or any other expression the binder

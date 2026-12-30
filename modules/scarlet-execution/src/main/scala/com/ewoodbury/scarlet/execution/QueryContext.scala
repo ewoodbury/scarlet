@@ -9,13 +9,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   SpillStore,
 }
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  EngineConfig,
-  JobScope,
-  MorselExecutor,
-  QueryWatchdog,
-  RetryPolicy,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -228,6 +222,18 @@ private[scarlet] final class QueryContext private (
           case None => None
       case None => None
 
+  /**
+   * Fires the timeout of a query that began at `began` when it has elapsed. The watchdog's thread
+   * may wake late on a busy machine, and a query past its deadline must not give a result.
+   */
+  private def fireElapsed(began: Long): Unit =
+    for
+      after <- options.timeout
+      fireToken <- token
+      if System.nanoTime() - began >= after.toNanos
+    do
+      val _ = fireToken.fireTimeout(after)
+
 private[scarlet] object QueryContext:
 
   private val jobs = new AtomicLong(0L)
@@ -326,11 +332,13 @@ private[scarlet] object QueryContext:
     "id=E235",
   ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
+    val nested = MemoryScope.current.isDefined
     val recordEnd = ScarletJfr.queryEndEnabled
     val started = if recordEnd then System.nanoTime() else 0L
     if ScarletJfr.queryStartEnabled then ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
     val result =
       try
+        val began = System.nanoTime()
         val watchdog = query.startWatchdog()
         try
           withOptions(query) {
@@ -338,13 +346,16 @@ private[scarlet] object QueryContext:
               withMetrics(query) {
                 checkToken(query)
                 val value =
-                  try body(query)
+                  try
+                    query.memory.attach(MemoryPool.shared, nested, () => checkToken(query))
+                    body(query)
                   catch
                     case failed: Throwable =>
                       try query.release()
                       catch case released: Throwable => failed.addSuppressed(released)
                       throw failed
                 query.release()
+                query.fireElapsed(began)
                 checkToken(query)
                 value
               }
@@ -375,11 +386,16 @@ private[scarlet] object QueryContext:
       )
     result
 
-  /** Binds the effective options unless the thread already holds that same instance. */
+  /**
+   * Binds the query's memory account, and its effective options unless the thread already holds
+   * that same instance.
+   */
   private def withOptions[A](query: QueryContext)(body: => A): A =
     val effective = query.effectiveOptions
-    if QueryOptions.current eq effective then body
-    else QueryOptions.using(effective)(body)
+    MemoryScope.using(Some(query.memory)) {
+      if QueryOptions.current eq effective then body
+      else QueryOptions.using(effective)(body)
+    }
 
   private def checkToken(query: QueryContext): Unit =
     query.token match
@@ -401,7 +417,7 @@ private[scarlet] object QueryContext:
       case None => body
 
   /** Runs each action; later exceptions are suppressed on the first failure. */
-  private def firstFailure(actions: (() => Unit)*): Option[Exception] =
+  private[execution] def firstFailure(actions: (() => Unit)*): Option[Exception] =
     actions.foldLeft(Option.empty[Exception]) { (seen, action) =>
       try
         action()

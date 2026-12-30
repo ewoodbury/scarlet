@@ -1,20 +1,24 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnHash, WideUnique}
+import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnHash, KeyHash, WideUnique}
 import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * First-seen distinct of already-encoded column batches, then one partition.
  *
- * Nulls in a column compare equal. A later duplicate is dropped. This does not spill.
+ * Nulls in a column compare equal. A later duplicate is dropped. Rows that do not fit in memory go
+ * through files when spilling is on, and then come in no order.
  *
  * A large input whose columns all hash-partition goes through the parallel grouped path
  * (`GroupList` over every column with no measures), which keeps one row per distinct key tuple.
- * Small inputs, and inputs with a kind the hash exchange cannot partition, keep the first-seen
- * `WideUnique` path, so their row order is unchanged.
+ * That path adds a row count after the keys, which is dropped here. Small inputs, and inputs with
+ * a kind the hash exchange cannot partition, keep the first-seen `WideUnique` path, so their row
+ * order is unchanged.
  */
 private[execution] object ColumnDistinct:
+  import Executor.{Piece, Tree}
 
   /** Below this many rows the hash exchange costs more than the first-seen scan saves. */
   private val ParallelThreshold: Int = 1024
@@ -31,7 +35,10 @@ private[execution] object ColumnDistinct:
         val input = ColumnSlices.batchesOrEmpty(parts, fields)
         // The grouped path does not keep null keys, so a hole anywhere keeps the first-seen path.
         if input.map(_.length).sum > ParallelThreshold && partitionable(fields) && dense(input)
-        then ColumnGroup.list(parts, (0 until fields.length).toVector, Vector.empty, query)
+        then
+          ColumnGroup
+            .list(parts, (0 until fields.length).toVector, Vector.empty, query)
+            .map(part => Partition(part.data.map(slice => keysOnly(slice, fields))))
         else
           // The grouped path above reserves through ColumnSpill.group; the first-seen path
           // builds a hash table and a kept-index array here, so reserve that working set once.
@@ -41,12 +48,43 @@ private[execution] object ColumnDistinct:
           else
             val estimate =
               WideOrderSpill.retainedBytes(total, fields.size) + 8L * ColumnHash.tableSize(total)
-            ColumnSlices.one(
-              fields,
-              PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
-                WideUnique(input)
-              },
-            )
+            SpilledRows.orSpill(estimate, query)(ColumnSlices.one(fields, WideUnique(input))) {
+              ColumnGroup.spread(
+                BagSpill.distinct(input.toVector, fields.size, query),
+                fields,
+                query,
+              )
+            }
+
+  /**
+   * The distinct rows of `input`, which `child` compiles to. Rows that are read from files are not
+   * collected first when spilling is on: a group on all columns runs in the scan and spills there.
+   */
+  def tree(child: PhysicalOp, input: Tree): Tree =
+    WideLowering
+      .fieldsOf(child)
+      .filter(fields =>
+        PhysicalPlanner.activeQueryContext.memory.enabled && RunColumns.containsStreamed(input) &&
+          fields.nonEmpty && fields.forall(field => KeyHash.supports(field.kind)),
+      )
+      .fold(Tree.Distinct(input)) { fields =>
+        val all = fields.indices.toVector
+        val keys = Step.Project(all.zip(fields.map(_.name)))
+        val pieces = Vector(Piece.GroupList(all, Vector.empty), Piece.Narrow(Vector(keys)))
+        input match
+          case Tree.Chain(from, before) => Tree.Chain(from, before ++ pieces)
+          case from => Tree.Chain(from, pieces)
+      }
+
+  private def keysOnly(
+      slice: WideColumnExchange.ColumnSlice,
+      fields: Vector[ColumnField],
+  ): WideColumnExchange.ColumnSlice =
+    val columns = slice.batch.columns.take(fields.size)
+    WideColumnExchange.ColumnSlice(
+      fields,
+      new ColumnBatch(columns.map(_.logicalType), columns, slice.batch.length),
+    )
 
   private def dense(input: Seq[ColumnBatch]): Boolean =
     input.forall { batch =>

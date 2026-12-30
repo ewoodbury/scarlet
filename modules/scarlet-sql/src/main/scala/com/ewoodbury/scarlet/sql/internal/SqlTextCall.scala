@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import java.util.Locale
+
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.*
@@ -54,10 +56,10 @@ private[sql] object SqlTextCall:
 
   /**
    * @param rawName
-   *   when true a refusal names the function as written; otherwise it uses the first name.
+   *   when true a refusal names the function as written; otherwise in lower case.
    */
   private final case class Call(
-      names: Vector[String],
+      name: String,
       args: Vector[Arg],
       refusal: Vector[Int],
       result: Result,
@@ -80,117 +82,160 @@ private[sql] object SqlTextCall:
   private def arity(ordinals: Vector[Int]): Nothing =
     throw new IllegalStateException(s"text call bound ${ordinals.length} arguments")
 
-  private val calls: Vector[Call] = Vector(
-    Call(
-      Vector("left"),
-      Vector(text, anyCount),
-      Vector(0, 1),
-      Result.Text,
-      rawName = true,
-      two(ColumnExpr.Left.apply),
-    ),
-    Call(
-      Vector("right"),
-      Vector(text, anyCount),
-      Vector(0, 1),
-      Result.Text,
-      rawName = true,
-      two(ColumnExpr.Right.apply),
-    ),
-    Call(
-      Vector("repeat"),
-      Vector(text, anyCount),
-      Vector(0, 1),
-      Result.Text,
-      rawName = false,
-      two(ColumnExpr.Repeat.apply),
-    ),
-    Call(
-      Vector("contains"),
-      Vector(text, text),
-      Vector(1, 0),
-      Result.Bool,
-      rawName = false,
-      two(ColumnExpr.Contains.apply),
-    ),
-    Call(
-      Vector("starts_with", "prefix"),
-      Vector(text, text),
-      Vector(1, 0),
-      Result.Bool,
-      rawName = true,
-      two(ColumnExpr.StartsWith.apply),
-    ),
-    Call(
-      Vector("ends_with", "suffix"),
-      Vector(text, text),
-      Vector(1, 0),
-      Result.Bool,
-      rawName = true,
-      two(ColumnExpr.EndsWith.apply),
-    ),
-    Call(
-      Vector("lpad"),
-      Vector(text, intCount, text),
-      Vector(2, 0, 1),
-      Result.Text,
-      rawName = true,
-      three(ColumnExpr.Lpad.apply),
-    ),
-    Call(
-      Vector("rpad"),
-      Vector(text, intCount, text),
-      Vector(2, 0, 1),
-      Result.Text,
-      rawName = true,
-      three(ColumnExpr.Rpad.apply),
-    ),
-    Call(
-      Vector("replace"),
-      Vector(text, text, text),
-      Vector(2, 1, 0),
-      Result.Text,
-      rawName = false,
-      three(ColumnExpr.Replace.apply),
-    ),
-    Call(
-      Vector("translate"),
-      Vector(text, text, text),
-      Vector(2, 1, 0),
-      Result.Text,
-      rawName = false,
-      three(ColumnExpr.Translate.apply),
-    ),
-    Call(
-      Vector("split_part"),
-      Vector(text, text, anyCount),
-      Vector(0, 1, 2),
-      Result.Text,
-      rawName = false,
-      three(ColumnExpr.SplitPart.apply),
-    ),
-    Call(
-      Vector("ascii"),
-      Vector(text),
-      Vector(0),
-      Result.Int32,
-      rawName = false,
-      one(ColumnExpr.Ascii.apply),
-    ),
-    Call(
-      Vector("chr"),
-      Vector(codePoint),
-      Vector(0),
-      Result.Text,
-      rawName = false,
-      one(ColumnExpr.Chr.apply),
-    ),
-  )
-
+  /**
+   * The call that `function` names. Each case builds its own, so that the first query does not
+   * load every function.
+   */
   private def callOf(function: Function): Option[Call] =
-    Option(function.getName).flatMap(present =>
-      calls.find(_.names.exists(SqlString.named(present, _))),
-    )
+    val name = function.getName
+    if name == null then None
+    else
+      val lower = name.toLowerCase(Locale.ROOT)
+      lower match
+        case "left" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, anyCount),
+              Vector(0, 1),
+              Result.Text,
+              rawName = true,
+              two(ColumnExpr.Left.apply),
+            ),
+          )
+        case "right" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, anyCount),
+              Vector(0, 1),
+              Result.Text,
+              rawName = true,
+              two(ColumnExpr.Right.apply),
+            ),
+          )
+        case "repeat" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, anyCount),
+              Vector(0, 1),
+              Result.Text,
+              rawName = false,
+              two(ColumnExpr.Repeat.apply),
+            ),
+          )
+        case "contains" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, text),
+              Vector(1, 0),
+              Result.Bool,
+              rawName = false,
+              two(ColumnExpr.Contains.apply),
+            ),
+          )
+        case "starts_with" | "prefix" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, text),
+              Vector(1, 0),
+              Result.Bool,
+              rawName = true,
+              two(ColumnExpr.StartsWith.apply),
+            ),
+          )
+        case "ends_with" | "suffix" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, text),
+              Vector(1, 0),
+              Result.Bool,
+              rawName = true,
+              two(ColumnExpr.EndsWith.apply),
+            ),
+          )
+        case "lpad" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, intCount, text),
+              Vector(2, 0, 1),
+              Result.Text,
+              rawName = true,
+              three(ColumnExpr.Lpad.apply),
+            ),
+          )
+        case "rpad" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, intCount, text),
+              Vector(2, 0, 1),
+              Result.Text,
+              rawName = true,
+              three(ColumnExpr.Rpad.apply),
+            ),
+          )
+        case "replace" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, text, text),
+              Vector(2, 1, 0),
+              Result.Text,
+              rawName = false,
+              three(ColumnExpr.Replace.apply),
+            ),
+          )
+        case "translate" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, text, text),
+              Vector(2, 1, 0),
+              Result.Text,
+              rawName = false,
+              three(ColumnExpr.Translate.apply),
+            ),
+          )
+        case "split_part" =>
+          Some(
+            Call(
+              lower,
+              Vector(text, text, anyCount),
+              Vector(0, 1, 2),
+              Result.Text,
+              rawName = false,
+              three(ColumnExpr.SplitPart.apply),
+            ),
+          )
+        case "ascii" =>
+          Some(
+            Call(
+              lower,
+              Vector(text),
+              Vector(0),
+              Result.Int32,
+              rawName = false,
+              one(ColumnExpr.Ascii.apply),
+            ),
+          )
+        case "chr" =>
+          Some(
+            Call(
+              lower,
+              Vector(codePoint),
+              Vector(0),
+              Result.Text,
+              rawName = false,
+              one(ColumnExpr.Chr.apply),
+            ),
+          )
+        case _ => None
 
   def mentioned(function: Function): Boolean =
     callOf(function).isDefined || special(function)
@@ -243,7 +288,7 @@ private[sql] object SqlTextCall:
               case Some((at, arg)) =>
                 val label =
                   if call.rawName then function.getName
-                  else call.names.headOption.getOrElse(function.getName)
+                  else call.name
                 val kind = SqlConvert.kindAt(bound, at)
                 throw ScarletFailure.unsupported(s"$label${arg.noun} of $kind is not supported")
               case None => bound.bind(call.build(ordinals))

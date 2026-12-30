@@ -4,6 +4,7 @@ import java.lang.ref.SoftReference
 import java.util.concurrent.atomic.AtomicReference
 
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * Lazily allocated zero value arrays and zero validity bitmap shared by all-absent columns of one

@@ -1,14 +1,14 @@
 # Keyed operations, joins, and partitioning
 
-Pair operations on `DistCollection`: grouping, joins, partitioning, and sorts. Checked on
+Pair operations on `Dataset`: grouping, joins, partitioning, and sorts. Checked on
 `origin/main` (`37f6d47a`). The method table is
-[DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Hash-exchange nulls and spill are
+[DATASET-API.md](DATASET-API.md). Hash-exchange nulls and spill are
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md). Join measurements are
 [JOIN-PARALLELISM.md](JOIN-PARALLELISM.md).
 
 ## Grouping and aggregation
 
-`groupByKey` (`DistCollection.scala:421-427`) shuffles pairs and returns
+`groupByKey` (`Dataset.scala:421-427`) shuffles pairs and returns
 `(K, Iterable[V])`. A null key is dropped and does not form a group. A null value stays
 in its group: the drop tests only the key (`NullKeys.scala:12-15`). The method does not
 document a key order. `collect` concatenates partition rows in partition order
@@ -17,13 +17,13 @@ key-partitioned partition, values follow input order (`Stage.scala:142-153`). Th
 group builds a hash map (`groupMap`), so key order inside a partition is hash order, not
 encounter order.
 
-`reduceByKey(op)` (`DistCollection.scala:505-515`) shuffles and returns one `(K, V)` per
+`reduceByKey(op)` (`Dataset.scala:505-515`) shuffles and returns one `(K, V)` per
 remaining key. `op` must be associative and commutative. Scarlet may combine values
 inside a mapper partition before the shuffle and again after. A null key is dropped. A
 key with one value is returned unchanged (`Stage.scala:204-213`). Key order inside a
 partition is that same hash order.
 
-`groupedSum` is an action on `(Int, Int)` pairs (`DistCollectionActions.scala:121-132`).
+`groupedSum` is an action on `(Int, Int)` pairs (`DatasetActions.scala:121-132`).
 It sums values by key as a `Long`, then folds those group sums into one `Long`. Empty
 input returns zero. The total does not wrap at `Int`. A null key or a null value drops
 that row (`DefaultExecutionService.scala:652-687`). A source of int pairs runs the wide
@@ -32,8 +32,8 @@ that scan. Any other shape sums on the row engine. `reduceByKey` still applies i
 `(Int, Int) => Int` operator.
 
 `groupByKey` and `reduceByKey` hash by the pair key into
-`ScarletConf.defaultShufflePartitions` (default 4; the value must be positive,
-`ScarletConf.scala:10-11`, `:143-144`). When the child is already hash-partitioned at
+`EngineConfig.defaultShufflePartitions` (default 4; the value must be positive,
+`EngineConfig.scala:10-11`, `:143-144`). When the child is already hash-partitioned at
 that width, the local group or reduce is appended and that shuffle is skipped
 (`StageBuilder.scala:821-850`, `Operation.scala:227-229`). Spill of the hash exchange,
 including count, reduce, and group, is in
@@ -49,11 +49,11 @@ including count, reduce, and group, is in
 | `JoinPlace.Wide` | Column join. `outer` still means left outer, and the hint is empty |
 | `JoinHint.ShuffleHash`, `SortMerge`, `Broadcast` | Strategy hint on a typed pair join |
 
-`join` (`DistCollectionJoins.scala:74-84`) is an inner pair join with no hint. A null key
+`join` (`DatasetJoins.scala:74-84`) is an inner pair join with no hint. A null key
 is dropped on both sides and does not match. Matching keys emit the cartesian product
 (`Task.scala:87-110`). With no hint, the row executor selects a strategy
 (`StageExecutor.scala:213-227`, `JoinExecutor.scala:28-42`): broadcast when either side
-has at most `broadcastJoinThreshold` rows (default 1000, `ScarletConf.scala:18-19`),
+has at most `broadcastJoinThreshold` rows (default 1000, `EngineConfig.scala:18-19`),
 otherwise sort-merge when `enableSortMergeJoin` is true (the default, `:27-31`),
 otherwise shuffle-hash. A tie broadcasts the left side (`JoinExecutor.scala:61-76`).
 The method does not document an output order.
@@ -74,21 +74,21 @@ three outer scaladocs).
 Each typed pair join and `cogroup` shuffles to `defaultShufflePartitions`
 (`StageBuilderParts.scala:122`, `StageBuilder.scala:712-729`).
 
-`cogroup` (`DistCollectionJoins.scala:245-253`) returns
+`cogroup` (`DatasetJoins.scala:245-253`) returns
 `(K, (Iterable[V], Iterable[W]))`. A null key is dropped on either side and does not
 form a group. A key on only one side has an empty sequence on the other
 (`Task.scala:62-85`).
 
-`joinColumns` (`DistCollectionJoins.scala:11-18`) is the wide inner join on one int or
+`joinColumns` (`DatasetJoins.scala:11-18`) is the wide inner join on one int or
 long column. The right side is the build. A known build count at or under the broadcast
 threshold broadcasts; any other build hashes. A null key is dropped. A null payload
 stays. Output is every left column, then every right column except the key. The hash
 and broadcast forms, and the left-outer column joins, follow at `:20-57`. The wide-join
-table is in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md).
+table is in [DATASET-API.md](DATASET-API.md).
 
 ## Partitioning
 
-`repartition(n)` (`DistCollection.scala:302-307`) and `coalesce(n)` (`:309-314`) both
+`repartition(n)` (`Dataset.scala:302-307`) and `coalesce(n)` (`:309-314`) both
 shuffle into `n` partitions. The writer hashes the whole element through the configured
 partitioner (`ShuffleHandler.scala:219-241`). The stage records that result as an
 unknown distribution of width `n`, so a later `groupByKey` or `reduceByKey` still
@@ -96,7 +96,7 @@ shuffles to `defaultShufflePartitions` (`StageBuilderParts.scala:179-191`).
 `repartition` skips its shuffle when the upstream already has that same non-hash width
 (`Operation.scala:239-241`). `coalesce` always shuffles (`:243-246`).
 
-`partitionBy(n)` (`DistCollection.scala:316-321`) hashes the pair key with the runtime's
+`partitionBy(n)` (`Dataset.scala:316-321`) hashes the pair key with the runtime's
 configured partitioner into exactly `n` partitions. The local runtime installs
 `HashPartitioner` (`ScarletRuntime.scala:32`), which uses `floorMod(hashCode, n)`. A
 null key hashes as 0 and lands in partition 0; the partitioner keeps the row
@@ -109,15 +109,17 @@ shuffle only when that hash width equals `defaultShufflePartitions`
 (`Operation.scala:227-234`, `StageBuilder.scala:821-838`). `partitionBy` at any other
 width still leaves a shuffle for `groupByKey` under the default of 4. `mapIntKey` drops
 the hash guarantee because the key changed, so `partitionBy`, then `mapIntKey`, then
-`countByKey` shuffles on the new key (`DistCollection.scala:347-351`).
+`countByKey` shuffles on the new key (`Dataset.scala:347-351`).
 
-Source factories such as `ofIntPairs` split input in order across exactly
-`numPartitions` partitions, including empty ones (`DistCollection.scala:548-552`). That
+Public source factories such as `Dataset.ofIntPairs` build one partition
+(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/Dataset.scala:273-274`). The
+internal `DatasetPlans`/`DatasetSource` factories still take a `numPartitions` and split input
+in order across exactly that many partitions, including empty ones. That
 split is not a key hash, so the first keyed operation still shuffles.
 
 ## Sorting pairs
 
-`sortBy(keyFunc)` (`DistCollectionSorts.scala:36-42`) stays a `Plan.SortByOp` on the row
+`sortBy(keyFunc)` (`DatasetSorts.scala:36-42`) stays a `Plan.SortByOp` on the row
 path. It range-partitions into `defaultShufflePartitions` (`SortStages.scala:59-89`) and
 sorts each partition with `sortBy` on the key (`Stage.scala:216-224`). Concatenating
 those partitions in index order is the global order (`StageExecutor.scala:247-256`).
@@ -149,19 +151,17 @@ reduced orders to prices, and repartitions the orders. The sink sorts keys becau
 Homebrew JDK 17 against `scarlet-tests/Test/fullClasspath` built from this commit.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 object KeyedOperationsExample:
   def main(args: Array[String]): Unit =
-    val orders = DistCollection.ofIntPairs(
+    val orders = Dataset.ofIntPairs(
       Array(1, 1, 2, 3),
-      Array(10, 20, 5, 7),
-      2,
+      Array(10, 20, 5, 7)
     )
-    val prices = DistCollection.ofIntPairs(
+    val prices = Dataset.ofIntPairs(
       Array(1, 2, 4),
-      Array(100, 200, 400),
-      2,
+      Array(100, 200, 400)
     )
     val groups = orders.groupByKey.collect().toSeq.sortBy(_._1).map { case (key, values) =>
       (key, values.toSeq)

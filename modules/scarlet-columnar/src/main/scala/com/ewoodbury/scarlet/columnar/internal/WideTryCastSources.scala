@@ -162,18 +162,18 @@ private[scarlet] object WideTryCastSources:
           else out(row) = spaced.substring(0, end)
 
   def roundedInt(value: Double): Int =
-    new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+    new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_EVEN).intValueExact()
 
   def roundedInt(value: java.math.BigDecimal): Int =
-    value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+    value.setScale(0, java.math.RoundingMode.HALF_EVEN).intValueExact()
 
   def roundedLong(value: Double): Long =
     new java.math.BigDecimal(value)
-      .setScale(0, java.math.RoundingMode.HALF_UP)
+      .setScale(0, java.math.RoundingMode.HALF_EVEN)
       .longValueExact()
 
   def roundedLong(value: java.math.BigDecimal): Long =
-    value.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+    value.setScale(0, java.math.RoundingMode.HALF_EVEN).longValueExact()
 
   def scaledDouble(value: Double, precision: Int, scale: Int): Long =
     if (java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value)) then

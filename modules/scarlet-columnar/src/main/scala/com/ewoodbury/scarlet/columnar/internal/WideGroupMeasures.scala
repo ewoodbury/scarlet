@@ -64,6 +64,10 @@ private[columnar] final class Measures(
   private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
     if (keep) then new Array[A](width) else Array.empty[A]
 
+  /** What one more group adds to the arrays: the count, the mark, and the values kept. */
+  def groupBytes: Long =
+    9L + (if keepPresent then 8L else 0L) + (if sumWanted then 8L else 0L) + 16L
+
   /** Drops the count of present values, which no output column reads. */
   def skipPresent(): Unit =
     keepPresent = false
@@ -120,6 +124,39 @@ private[columnar] final class Measures(
     textMin = Array.empty[String]
     textMax = Array.empty[String]
 
+  // While every row had a value, `counts` tells all that `seen` and `presents` would, and both are
+  // empty. While `lead` is set, `counts` is empty too, and the lead's counts are read instead.
+  private var plain = false
+  private var lead = Option.empty[Measures]
+
+  /**
+   * Starts to keep one count for this side and, when `first` is given, to leave even that to
+   * `first`. Only for a new side of a table that finds a slot for every row and gives them to
+   * [[takeFound]], to `first` after all others.
+   */
+  private def share(first: Option[Measures]): Unit =
+    if countOnly || !wantMin && !wantMax && (keepPresent || longSum && sumWanted) then
+      plain = true
+      lead = first
+      seen = Array.emptyBooleanArray
+      presents = Array.emptyLongArray
+      if lead.isDefined then counts = Array.emptyLongArray
+
+  private def rowCounts: Array[Long] = lead.fold(counts)(_.counts)
+
+  /** Goes back to counts of its own, before a row without a value or a loop that needs them. */
+  private def settle(): Unit =
+    if plain then
+      if lead.isDefined then counts = rowCounts.clone()
+      lead = None
+      plain = false
+      seen = new Array[Boolean](cap)
+      var slot = 0
+      while slot < cap do
+        seen(slot) = counts(slot) > 0L
+        slot += 1
+      if keepPresent then presents = counts.clone()
+
   // No long sum is further from zero than this. Negative when another path has added since.
   private var sumBound = 0L
 
@@ -132,10 +169,11 @@ private[columnar] final class Measures(
    */
   def takeFound(batch: ColumnBatch, ordinal: Int, found: Array[Int], tally: SlotTally): Unit =
     val rows = batch.length
-    if countOnly && tally.usable then countFound(tally, notes = false)
+    if countOnly && plain then countPlain(found, rows, tally)
+    else if countOnly && tally.usable then countFound(tally, notes = false)
     else if countOnly then DecimalGroup.countAll(found, rows, counts)
     else if !sumWanted && !wantMin && !wantMax && keepPresent then
-      notePresent(WideGroup.columnAt(batch, ordinal).validity, found, rows)
+      notePresent(WideGroup.columnAt(batch, ordinal).validity, found, rows, tally)
     else if !longSum || !sumWanted || wantMin || wantMax then takeEach(batch, ordinal, found)
     else
       val added = WideGroup.columnAt(batch, ordinal) match
@@ -148,7 +186,11 @@ private[columnar] final class Measures(
         case column: Int32Column if keepInt =>
           val next = DecimalGroup.reach(held, 1L << 31, rows, Long.MaxValue)
           if next >= 0L then
-            if tally.usable then
+            if plain then
+              if tally.usable then tally.addInts(column.values, longSums)
+              else DecimalGroup.sumInts(column.values, found, rows, longSums)
+              countPlain(found, rows, tally)
+            else if tally.usable then
               tally.addInts(column.values, longSums)
               countFound(tally, notes = true)
             else
@@ -160,13 +202,27 @@ private[columnar] final class Measures(
       if !added then takeEach(batch, ordinal, found)
 
   /** Counts the rows and the present values, for a column whose values are not read. */
-  private def notePresent(validity: Validity, found: Array[Int], rows: Int): Unit =
-    if Validity.livePresent(validity, rows) then
+  private def notePresent(
+      validity: Validity,
+      found: Array[Int],
+      rows: Int,
+      tally: SlotTally,
+  ): Unit =
+    if !Validity.livePresent(validity, rows) then
+      settle()
+      DecimalGroup.notePresent(validity.words, found, rows, counts, seen, presents)
+    else if plain then countPlain(found, rows, tally)
+    else
       DecimalGroup.noteAll(found, rows, counts, seen)
       DecimalGroup.countAll(found, rows, presents)
-    else DecimalGroup.notePresent(validity.words, found, rows, counts, seen, presents)
+
+  /** Counts rows that all had a value, unless the lead does. */
+  private def countPlain(found: Array[Int], rows: Int, tally: SlotTally): Unit =
+    if lead.isEmpty then
+      if tally.usable then tally.addCounts(counts) else DecimalGroup.countAll(found, rows, counts)
 
   private def takeEach(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
+    settle()
     take(batch, ordinal)(found(_))
 
   private def held: Long =
@@ -185,7 +241,12 @@ private[columnar] final class Measures(
     if next >= 0L then
       // The high half of a small long is zero in every row, so there is nothing to add.
       val zeros = magnitude == 1L
-      if tally.usable then
+      if plain then
+        if !zeros then
+          if tally.usable then tally.add(values, longSums)
+          else DecimalGroup.sumAll(values, found, rows, longSums)
+        countPlain(found, rows, tally)
+      else if tally.usable then
         if !zeros then tally.add(values, longSums)
         countFound(tally, notes = true)
       else
@@ -573,9 +634,10 @@ private[columnar] final class Measures(
 
   /** The same columns as [[columns]] when live slots are `0` until `rows`. */
   def columnsPrefix(rows: Int): IndexedSeq[Column] =
-    val outCounts = java.util.Arrays.copyOf(counts, rows)
-    val present = java.util.Arrays.copyOf(seen, rows)
-    val validity = Validity.packed(present)
+    val outCounts = java.util.Arrays.copyOf(rowCounts, rows)
+    val validity =
+      if plain then Validity.allValid(rows)
+      else Validity.packed(java.util.Arrays.copyOf(seen, rows))
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
     if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
     else
@@ -585,7 +647,9 @@ private[columnar] final class Measures(
         if (wantMin) then densePrefix(rows, validity, minimum = true) else countColumn,
         if (wantMax) then densePrefix(rows, validity, false) else countColumn,
       ) ++
-        (if (keepPresent) then Vector(presentColumnPrefix(rows)) else Vector.empty)
+        (if !keepPresent then Vector.empty
+         else if plain then Vector(countColumn)
+         else Vector(presentColumnPrefix(rows)))
 
   private def presentColumnPrefix(rows: Int): Column =
     Int64Column.of(
@@ -688,3 +752,27 @@ private[columnar] final class Measures(
           row += 1
         }
         DictUtf8Column.fromIterable(out)
+
+private[columnar] object Measures:
+
+  /**
+   * Lets `sides` keep one count of the rows together where they can. The table must be new, find a
+   * slot for every row, and call only [[takeFound]], [[Measures.resizeTo]] and
+   * [[Measures.columnsPrefix]] of them.
+   */
+  def share(sides: Vector[Measures]): Unit =
+    val first = sides.headOption
+    first.foreach(_.share(None))
+    sides.drop(1).foreach(_.share(first))
+
+  /** Gives each side its column of a batch, and the one that counts for the others last. */
+  def takeFound(
+      sides: Vector[Measures],
+      ordinals: Vector[Int],
+      batch: ColumnBatch,
+      found: Array[Int],
+  ): Unit =
+    val tally = new SlotTally(found, batch.length, sides.headOption.fold(0)(_.capacity))
+    sides.zip(ordinals).reverseIterator.foreach { (side, ordinal) =>
+      side.takeFound(batch, ordinal, found, tally)
+    }
