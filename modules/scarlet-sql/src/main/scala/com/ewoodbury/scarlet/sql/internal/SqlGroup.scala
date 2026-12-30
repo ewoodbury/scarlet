@@ -28,7 +28,6 @@ import com.ewoodbury.scarlet.core.internal.*
  * dividing that product by another sum, is a float. `sum / sum` stays the float ratio.
  */
 private[sql] object SqlGroup:
-
   /** `omitted` holds key indices a grouping set leaves out; they read NULL. */
   def prepare(
       plain: PlainSelect,
@@ -37,6 +36,8 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
       omitted: Set[Int] = Set.empty,
   ): SqlConvert.Prepared =
+    val fallback = SqlGroupedSelect.prepare(plain, keyOrdinals, keyExprs, frame, omitted)
+    if fallback.isDefined then return fallback.get
     val items = SqlConvert.itemsOf(plain)
     val classified = classify(items, keyOrdinals, keyExprs, frame)
     // A constant key hashes the same value for every group, so it need not ride the grouping
