@@ -35,24 +35,24 @@ object UserFunctionBench:
   def textScore(s: String): Double = s.length() * 0.5
 
   private def columnsFor(fields: Vector[ColumnField]): Columns =
-    val builder = Columns.builder()
-    fields.foreach { field =>
-      val name = field.name
-      field.kind match
-        case ColumnKind.Int32 => builder.int32(name)
-        case ColumnKind.Int64 => builder.int64(name)
-        case ColumnKind.Float32 => builder.float32(name)
-        case ColumnKind.Float64 => builder.float64(name)
-        case ColumnKind.Bool => builder.bool(name)
-        case ColumnKind.Utf8 => builder.utf8(name)
-        case ColumnKind.Decimal(precision, scale) => builder.decimal(name, precision, scale)
-        case ColumnKind.Date => builder.date(name)
-        case ColumnKind.Timestamp => builder.timestamp(name)
-        case ColumnKind.Time => builder.time(name)
-        case ColumnKind.Binary => builder.binary(name)
-        case ColumnKind.Uuid => builder.uuid(name)
-    }
-    builder.build()
+    fields
+      .foldLeft(Columns.builder()) { (builder, field) =>
+        val name = field.name
+        field.kind match
+          case ColumnKind.Int32 => builder.int32(name)
+          case ColumnKind.Int64 => builder.int64(name)
+          case ColumnKind.Float32 => builder.float32(name)
+          case ColumnKind.Float64 => builder.float64(name)
+          case ColumnKind.Bool => builder.bool(name)
+          case ColumnKind.Utf8 => builder.utf8(name)
+          case ColumnKind.Decimal(precision, scale) => builder.decimal(name, precision, scale)
+          case ColumnKind.Date => builder.date(name)
+          case ColumnKind.Timestamp => builder.timestamp(name)
+          case ColumnKind.Time => builder.time(name)
+          case ColumnKind.Binary => builder.binary(name)
+          case ColumnKind.Uuid => builder.uuid(name)
+      }
+      .build()
 
   def wanted(settings: DuckDbProfile.Settings): Boolean =
     settings.query.split(',').iterator.map(_.trim).exists(_ == "UF1")
