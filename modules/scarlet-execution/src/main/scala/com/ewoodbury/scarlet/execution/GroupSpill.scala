@@ -156,7 +156,7 @@ private[execution] final class GroupSpill(
      */
     private def fits(want: Long): Boolean =
       reserved.fits(want) || {
-        val whole = level + 1 >= SpillParts.Levels || want <= query.memory.leastSpill
+        val whole = level + 1 >= SpillParts.Levels || want <= query.memory.leastPart
         if whole then reserved.set(want)
         whole
       }

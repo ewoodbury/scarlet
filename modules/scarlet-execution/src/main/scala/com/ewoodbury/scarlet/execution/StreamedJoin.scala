@@ -48,33 +48,51 @@ private[execution] object StreamedJoin:
       pieces: Vector[Piece],
       query: QueryContext,
   ): Option[(Int, Seq[Partition[ColumnSlice]])] =
-    val (steps, rest) = pieces match
-      case Piece.Narrow(found) +: after => (found, after)
-      case all => (Vector.empty[Step], all)
-    val narrow = if steps.isEmpty then 0 else 1
-    val group = rest.headOption.filter {
+    if query.memory.enabled then SpilledJoin.fold(tree, pieces, query)
+    else
+      for
+        _ <- groupOf(pieces)
+        plan <- joinsOf(tree)
+      yield piped(plan, query)(finished(plan.scan, plan.parts, _, pieces, query))
+
+  private def groupOf(pieces: Vector[Piece]): Option[Piece] =
+    split(pieces)._2.headOption.filter {
       case Piece.GroupList(_, _) | Piece.Group(_, _, _, None, _) => true
       case _ => false
     }
-    for
-      wanted <- group
-      plan <- joinsOf(tree)
-    yield piped(plan, query) { joined =>
-      val pipe = joined.narrow(steps)
-      val having = Executor.leadingFilters(rest.drop(1))
-      val grouped = wanted match
-        case Piece.GroupList(keys, measures) =>
-          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, query)
-        case Piece.Group(key, measure, key2, _, textMin) =>
-          FusedScanGroup
-            .foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, having, query)
-        case _ => None
-      grouped match
-        case Some(parts) =>
-          val _ = runs.incrementAndGet()
-          (narrow + 1, parts)
-        case None => (narrow, collected(plan, pipe, query))
-    }
+
+  /** The narrow steps that `pieces` start with, and the other pieces. */
+  private[execution] def split(pieces: Vector[Piece]): (Vector[Step], Vector[Piece]) =
+    pieces match
+      case Piece.Narrow(found) +: after => (found, after)
+      case all => (Vector.empty[Step], all)
+
+  /**
+   * Reads the scan through `joined`, and runs the narrow and group pieces that `pieces` start with
+   * on the way. Gives how many it ran.
+   */
+  private[execution] def finished(
+      scan: PhysicalOp.Scan,
+      parts: TableScanStream.ScanPartitions,
+      joined: ChunkPipe,
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): (Int, Seq[Partition[ColumnSlice]]) =
+    val (steps, rest) = split(pieces)
+    val narrow = pieces.size - rest.size
+    val pipe = joined.narrow(steps)
+    val having = Executor.leadingFilters(rest.drop(1))
+    val grouped = groupOf(pieces) match
+      case Some(Piece.GroupList(keys, measures)) =>
+        FusedScanGroup.foldPiped(scan, pipe, keys, measures, having, query)
+      case Some(Piece.Group(key, measure, key2, _, textMin)) =>
+        FusedScanGroup.foldPipedClassic(scan, pipe, key, measure, key2, textMin, having, query)
+      case _ => None
+    grouped match
+      case Some(groups) =>
+        val _ = runs.incrementAndGet()
+        (narrow + 1, groups)
+      case None => (narrow, collected(parts, pipe, query))
 
   private def planOf(tree: Tree): Option[Plan] = tree match
     case Tree.Scan(scan) =>
@@ -151,7 +169,7 @@ private[execution] object StreamedJoin:
       hashed.close()
 
   /** Adds one probe that gives the columns `join.keep` names, in ascending order. */
-  private def probed(
+  private[execution] def probed(
       pipe: ChunkPipe,
       join: Tree.Join,
       build: Seq[Partition[ColumnSlice]],
@@ -159,13 +177,7 @@ private[execution] object StreamedJoin:
   ): ChunkPipe =
     val left = pipe.fields
     val right = ColumnSlices.fields(build, "wide join right has no schema")
-    val all = WideJoin.outputFields(left, right, join.rightKey)
-    val kept = join.keep.filter(_.nonEmpty).fold(all.indices.toVector)(_.toVector.sorted)
-    val (fromLeft, fromRight) = kept.partition(_ < left.size)
-    val rightOut = fromRight.map { output =>
-      val at = output - left.size
-      if at >= join.rightKey then at + 1 else at
-    }
+    val (fromLeft, rightOut) = kept(join, left.size, right.size)
     val probe = JoinProbe.of(
       ColumnSlices.batches(build),
       left,
@@ -176,24 +188,44 @@ private[execution] object StreamedJoin:
       fromLeft,
       rightOut,
       hashed,
+      join.outer,
     )
-    pipe.probe(probe, kept.flatMap(all.lift))
+    pipe.probe(probe, fromLeft.flatMap(left.lift) ++ rightOut.flatMap(right.lift))
+
+  /**
+   * The columns of the left and of the right side that `join` gives, by their ordinals there. The
+   * result has them in this order.
+   */
+  private[execution] def kept(
+      join: Tree.Join,
+      left: Int,
+      right: Int,
+  ): (Vector[Int], Vector[Int]) =
+    val outputs =
+      join.keep.filter(_.nonEmpty).fold(Vector.range(0, left + right - 1))(_.toVector.sorted)
+    val (fromLeft, fromRight) = outputs.partition(_ < left)
+    val fromInput = fromRight.map { output =>
+      val at = output - left
+      if at >= join.rightKey then at + 1 else at
+    }
+    (fromLeft, fromInput)
 
   /** The rows of a whole tree of joins over a scan, or None when `tree` is not one. */
   def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
-    joinsOf(tree).map(plan => piped(plan, query)(collected(plan, _, query)))
+    if query.memory.enabled then SpilledJoin.collect(tree, query)
+    else joinsOf(tree).map(plan => piped(plan, query)(collected(plan.parts, _, query)))
 
   private def joinsOf(tree: Tree): Option[Plan] =
     planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))
 
   /** The rows `pipe` gives, a partition for each row group that has any, in the file's order. */
-  private def collected(
-      plan: Plan,
+  private[execution] def collected(
+      parts: TableScanStream.ScanPartitions,
       pipe: ChunkPipe,
       query: QueryContext,
   ): Seq[Partition[ColumnSlice]] =
-    val align = new ScanAlign(pipe.from, plan.parts)
-    val workers = plan.parts
+    val align = new ScanAlign(pipe.from, parts)
+    val workers = parts
       .foldChunks(
         align.names,
         math.max(query.conf.threadPoolSize, 1),

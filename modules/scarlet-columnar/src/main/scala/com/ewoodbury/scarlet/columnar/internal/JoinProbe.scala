@@ -4,8 +4,9 @@ import com.ewoodbury.scarlet.core.internal.Reservation
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
- * The right side of an inner join, hashed once, for left batches that come one at a time. It is
- * only read after it is built, so several workers can probe it.
+ * The right side of a join, hashed once, for left batches that come one at a time. It is only read
+ * after it is built, so several workers can probe it. The join is inner unless `outer`, which also
+ * keeps the left rows that match nothing.
  *
  * A result has the left columns `leftOut` and then the right columns `rightOut`, by their ordinals
  * in the two inputs. Its rows are those of [[WideJoin.broadcastBatches]].
@@ -18,6 +19,7 @@ private[scarlet] final class JoinProbe private (
     leftKey: Int,
     rightKey: Int,
     leftOut: Vector[Int],
+    outer: Boolean,
 ):
 
   import JoinProbe.pick
@@ -27,11 +29,26 @@ private[scarlet] final class JoinProbe private (
 
   /** The joined rows of `probe`, which has at least one row. */
   def run(probe: ColumnBatch): ColumnBatch =
+    if !outer then matched(probe, None)
+    else
+      val hit = new Array[Boolean](probe.length)
+      val found = matched(probe, Some(hit))
+      val lost = unmatched(probe, hit)
+      if lost.length == 0 then found
+      else if found.length == 0 then lost
+      else ColumnBatches.concat(Vector(found, lost))
+
+  /** The rows of `probe` that match, each with its partner. Sets `hit` for them. */
+  def matched(probe: ColumnBatch, hit: Option[Array[Boolean]]): ColumnBatch =
     val (buildAt, probeAt, rows) =
       if build.length == 0 then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else JoinIndex.matches(probe, index, build, leftKey, rightKey, kind)
     WideJoin
-      .gather(pick(probe, leftOut), kept, buildAt, probeAt, rows, buildKey = -1, None)
+      .gather(pick(probe, leftOut), kept, buildAt, probeAt, rows, buildKey = -1, hit)
+
+  /** The rows of `probe` that `hit` does not name, without a partner. */
+  def unmatched(probe: ColumnBatch, hit: Array[Boolean]): ColumnBatch =
+    WideJoin.preserve(pick(probe, leftOut), kept, -1, hit)
 
   /** False when `result` has columns of `probe` as they were, because every row matched once. */
   def copied(probe: ColumnBatch, result: ColumnBatch): Boolean =
@@ -95,6 +112,7 @@ private[scarlet] object JoinProbe:
       leftOut: Vector[Int],
       rightOut: Vector[Int],
       held: Reservation,
+      outer: Boolean = false,
   ): JoinProbe =
     val kind = WideJoin.keyKind(leftFields, rightFields, leftKey, rightKey)
     // The other columns are not read, so they are not copied.
@@ -108,4 +126,13 @@ private[scarlet] object JoinProbe:
       leftKey,
       0,
       leftOut,
+      outer,
     )
+
+  /** About what [[of]] takes for `rows` rows on top of their own columns. */
+  def indexBytes(kind: ColumnKind, paired: Boolean, rows: Int): Long =
+    if paired then LongHashJoin.retainedBuildBytes(rows) + rows * 8L
+    else
+      kind match
+        case ColumnKind.Int32 | ColumnKind.Date => HashJoin.retainedBuildBytes(rows)
+        case _ => LongHashJoin.retainedBuildBytes(rows)

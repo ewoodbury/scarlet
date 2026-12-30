@@ -81,6 +81,8 @@ class TestScanThreadDeath extends AnyFlatSpec with Matchers:
           query.start()
           entered.await()
           query.interrupt()
+          // The flag goes when the reader hears of it. A scan that ends before that has all rows.
+          while query.isInterrupted do Thread.onSpinWait()
           leave.countDown()
           query.join()
           end.get().map(_.getClass.getSimpleName) shouldBe Some("ScarletCancellationException")

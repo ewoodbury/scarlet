@@ -10,7 +10,7 @@ import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput, WorkerLocals}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The parallel chunked Parquet read: row groups decoded by worker threads, each with its own file
@@ -53,8 +53,10 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val limit = new AtomicReference[Option[Long]](None)
   private val dones = new AtomicInteger(0)
   private val exhausted = new AtomicBoolean(false)
-  private val window = 2 * workers
   private val room = new AtomicReference[Option[ScanRoom]](None)
+  // The groups in [[arrived]], which are reserved until the reader of this takes them.
+  private val sizes = new HashMap[Int, Long]()
+  private val waiting = new AtomicReference(new Reservation(None))
 
   private def running: Int = room.get().fold(workers)(_.workers)
 
@@ -135,6 +137,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       val expected = nextExpected.get()
       arrived.remove(expected) match
         case Some(batch) =>
+          waiting.get().add(-Option(sizes.remove(expected)).getOrElse(0L))
           release(expected)
           batch
         case None => throw new NoSuchElementException("no more batches")
@@ -150,7 +153,10 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         catch case _: InterruptedException => Thread.currentThread().interrupt()
       }
       lock.lock()
-      try arrived.clear()
+      try
+        arrived.clear()
+        sizes.clear()
+        waiting.get().close()
       finally lock.unlock()
 
   private def stop(): Unit =
@@ -164,6 +170,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       // Capture the limit on the consumer thread: workers are new threads, where
       // QueryOptions.current is not bound.
       limit.set(QueryOptions.current.memoryLimitBytes)
+      waiting.set(new Reservation(MemoryScope.current))
       val probe = new RandomAccessFile(path.toFile, "r")
       try
         val meta = ParquetMeta.readFooter(probe)
@@ -235,7 +242,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       @tailrec
       def waitInside(): Boolean =
         if abandoned(group) || Thread.currentThread().isInterrupted then false
-        else if group < nextExpected.get() + window then true
+        else if group < nextExpected.get() + 2 * running then true
         else
           try changed.await()
           catch
@@ -269,8 +276,13 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
             case Some(max) if estimate > max =>
               Some(new MemoryLimitExceededException(max, estimate))
             case _ =>
-              arrived.put(group, batch)
-              changed.signalAll()
+              // After a close nobody takes the group.
+              if !closedFlag.get() then
+                val size = batch.fold(0L)(WideArrays.bytes)
+                waiting.get().add(size)
+                sizes.put(group, size)
+                arrived.put(group, batch)
+                changed.signalAll()
               None
         finally lock.unlock()
       overLimit.foreach(error => recordFailure(group, error))

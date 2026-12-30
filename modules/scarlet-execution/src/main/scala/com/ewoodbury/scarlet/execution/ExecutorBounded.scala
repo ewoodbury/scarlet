@@ -160,6 +160,11 @@ private[execution] object ExecutorBounded:
         WideColumnExchange.ColumnSlice(columns.fields, WideBatch.encode(columns))
       case _ => throw new IllegalStateException("a streamed scan batch must be wide columns")
 
+  /** The decoded table of a scan's partition, which is what its memory is. */
+  private[execution] def tableOf(part: Partition[?]): Option[WideColumns] = part.data match
+    case table: WideColumns => Some(table)
+    case _ => None
+
   private def emptySlice(schema: Vector[ColumnField]): WideColumnExchange.ColumnSlice =
     WideColumnExchange.ColumnSlice(schema, ColumnSlices.empty(schema))
 
@@ -207,23 +212,30 @@ private[execution] object ExecutorBounded:
       @SuppressWarnings(Array("org.wartremover.warts.Var"))
       final class Slot(var part: Option[Partition[?]])
 
-      val slots = stream.iterator.map(part => new Slot(Some(part))).toVector
-      if slots.isEmpty then
-        Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
-      else
-        // The scheduler reads each holder once at dispatch, so clearing the holder after its
-        // output exists lets the input batch be collected while later morsels still run.
-        query.mapMorsels(
-          slots,
-          math.max(query.conf.threadPoolSize, 1),
-        ) { (_, slot) =>
-          slot.part match
-            case Some(part) =>
-              val output = Partition(Seq(applyNarrowPieces(sliceOf(part), pieces)))
-              slot.part = None
-              output
-            case None => throw new IllegalStateException("streaming chain slot already consumed")
-        }
+      query.memory.holder { held =>
+        val slots = stream.iterator.map { part =>
+          tableOf(part).foreach(held.add)
+          new Slot(Some(part))
+        }.toVector
+        if slots.isEmpty then
+          Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
+        else
+          // The scheduler reads each holder once at dispatch, so clearing the holder after its
+          // output exists lets the input batch be collected while later morsels still run.
+          query.mapMorsels(
+            slots,
+            math.max(query.conf.threadPoolSize, 1),
+          ) { (_, slot) =>
+            slot.part match
+              case Some(part) =>
+                val slice = applyNarrowPieces(sliceOf(part), pieces)
+                held.add(slice.batch)
+                slot.part = None
+                tableOf(part).foreach(held.drop)
+                Partition(Seq(slice))
+              case None => throw new IllegalStateException("streaming chain slot already consumed")
+          }
+      }
     else
       val limitPiece =
         pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))
@@ -236,10 +248,13 @@ private[execution] object ExecutorBounded:
       val pulled = new AtomicLong(0L)
       val acc = new java.util.ArrayList[Partition[WideColumnExchange.ColumnSlice]]()
       val it = stream.iterator
-      while pulled.get() < cap && it.hasNext do
-        val slice = applyNarrowPieces(sliceOf(it.next()), before)
-        val _ = acc.add(Partition(Seq(slice)))
-        val _ = pulled.addAndGet(slice.batch.length.toLong)
+      query.memory.holder { held =>
+        while pulled.get() < cap && it.hasNext do
+          val slice = applyNarrowPieces(sliceOf(it.next()), before)
+          held.add(slice.batch)
+          val _ = acc.add(Partition(Seq(slice)))
+          val _ = pulled.addAndGet(slice.batch.length.toLong)
+      }
       stream.close()
       val collected = (0 until acc.size).map(index => acc.get(index)).toVector
       val bounded = limitSlices(
@@ -274,10 +289,13 @@ private[execution] object ExecutorBounded:
       steps: Vector[Executor.Step],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val parts = inPieces(inputs, query) { (slice, from, until) =>
-      val (fields, batch) = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)
-      WideColumnExchange.ColumnSlice(fields, batch)
-    }.map(Partition(_))
+    val parts = query.memory.holder { held =>
+      inPieces(inputs, query) { (slice, from, until) =>
+        val (fields, batch) = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)
+        held.add(batch)
+        WideColumnExchange.ColumnSlice(fields, batch)
+      }.map(Partition(_))
+    }
     if parts.nonEmpty then parts
     else
       inputs match
@@ -300,7 +318,14 @@ private[execution] object ExecutorBounded:
       // A streamed scan is drained once into partitions, then folded on the scheduler exactly
       // like staged inputs: the fold itself is the parallel work, so folding each decoded batch
       // serially on the calling thread regressed SF1 against the staged path.
-      case stream: StreamedPartitions => inPiecesBatch(stream.iterator.toVector, query)(f)
+      case stream: StreamedPartitions =>
+        query.memory.holder { held =>
+          val parts = stream.iterator.map { part =>
+            tableOf(part).foreach(held.add)
+            part
+          }.toVector
+          inPiecesBatch(parts, query)(f)
+        }
       case _ => inPiecesBatch(inputs, query)(f)
 
   private def inPiecesBatch[B](inputs: Seq[Partition[?]], query: QueryContext)(

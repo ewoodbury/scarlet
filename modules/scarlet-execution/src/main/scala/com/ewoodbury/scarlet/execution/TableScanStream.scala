@@ -184,10 +184,15 @@ private[execution] object TableScanStream:
               case Some(part) => part
               case None => throw new NoSuchElementException("table scan has no more batches")
 
-    private def cacheable: Boolean = limit.isEmpty && runtime.get().isEmpty
+    private def cacheable: Boolean =
+      limit.isEmpty && runtime.get().isEmpty && input.shared(source, decodeKey)
 
-    private def decodeKey: TableScanRun.DecodeKey =
+    private lazy val decodeKey: TableScanRun.DecodeKey =
       TableScanRun.DecodeKey(schema, projection, basePredicate, compares)
+
+    /** Whether this gives the batches of `other` for `key`. */
+    private[execution] def reads(other: TableSource, key: TableScanRun.DecodeKey): Boolean =
+      (source eq other) && limit.isEmpty && decodeKey == key
 
     private def pull(): Option[Partition[Row]] =
       if finished.get() || closed.get() then None
@@ -230,7 +235,10 @@ private[execution] object TableScanStream:
               case Some((batches, _)) =>
                 replay.set(Some((batches, 0)))
                 pull()
-              case None => None
+              case None =>
+                // The cache was dropped since the check above, so this scan reads all itself.
+                fallback.set(true)
+                pull()
       else
         try
           CancellationToken.checkCurrent()

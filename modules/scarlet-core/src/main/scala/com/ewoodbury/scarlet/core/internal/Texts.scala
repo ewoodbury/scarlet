@@ -125,11 +125,19 @@ private[scarlet] final class Texts private (
       refs.iterator.take(length).map(ref => leaves((ref >>> 32).toInt).size(ref.toInt).toLong).sum
     else (starts(length) - starts(0)).toLong
 
+  /** What the strings take that reading `reads` entries can still make. */
+  def unmade(reads: Int): Long =
+    if !encoded || complete || length == 0 then 0L
+    else
+      val most = math.min(reads, length)
+      val slots = if made eq null then HeapArrays.bytes(length, HeapArrays.Reference) else 0L
+      slots + most * HeapArrays.EmptyString + (textBytes.toDouble / length * most).toLong
+
   /** Names the arrays the entries take. Strings made from bytes are counted once all are made. */
   def visit(out: HeapArrays): Unit =
     if picked then
       out.held(refs, HeapArrays.bytes(refs.length, 8))
-      leaves.foreach(_.visit(out))
+      leaves.foreach(leaf => out.within(leaf)(leaf.visit))
     else if encoded then
       out.held(bytes, HeapArrays.bytes(bytes.length, 1))
       out.held(starts, HeapArrays.bytes(starts.length, 4))
