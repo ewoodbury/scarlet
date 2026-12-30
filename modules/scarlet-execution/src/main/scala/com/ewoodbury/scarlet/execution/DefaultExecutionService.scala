@@ -176,7 +176,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     TableScanRun.withBound(plan) { bound =>
       bound match
         case s: Plan.Source[A] if s.partitions.isInstanceOf[StreamedPartitions] =>
-          collectStream[A](s.partitions.asInstanceOf[StreamedPartitions])
+          collectStream[A](s.partitions.asInstanceOf[StreamedPartitions], query)
         case _ =>
           collectParts(executePartitionsBound(bound, query))
     }
@@ -207,15 +207,25 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   /** Reads every row of a streaming bare source into the result, releasing batches as it goes. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def collectStream[A](stream: StreamedPartitions): Seq[A] =
-    stream.iterator.flatMap(_.data.iterator).map(row => row.asInstanceOf[A]).toVector
+  private def collectStream[A](stream: StreamedPartitions, query: QueryContext): Seq[A] =
+    ResultRows.scoped(query.memory) { rows =>
+      stream.iterator
+        .flatMap(part => ExecutorBounded.tableOf(part).fold(part.data.toVector)(rows.of))
+        .map(row => row.asInstanceOf[A])
+        .toVector
+    }
 
   private def collectParts[A](parts: Seq[Partition[A]]): Seq[A] =
     parts.iterator.flatMap(_.data.iterator).toVector
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def drainStream[A](stream: StreamedPartitions): Seq[Partition[A]] =
-    stream.iterator.map(part => part.asInstanceOf[Partition[A]]).toVector
+  private def drainStream[A](stream: StreamedPartitions, query: QueryContext): Seq[Partition[A]] =
+    query.memory.holder { held =>
+      stream.iterator.map { part =>
+        ExecutorBounded.tableOf(part).foreach(held.add)
+        part.asInstanceOf[Partition[A]]
+      }.toVector
+    }
 
   private[execution] def executePartitions[A](
       plan: Plan[A],
@@ -224,7 +234,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     TableScanRun.withBound(plan) { bound =>
       val parts = executePartitionsBound(bound, query)
       parts match
-        case stream: StreamedPartitions => drainStream[A](stream)
+        case stream: StreamedPartitions => drainStream[A](stream, query)
         case other => other
     }
 
@@ -791,7 +801,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   ): Seq[Partition[A]] =
     TableScanRun.withBound(plan, neededOutput = neededOutput) { bound =>
       rowPartitionsBound(bound, query) match
-        case stream: StreamedPartitions => drainStream[A](stream)
+        case stream: StreamedPartitions => drainStream[A](stream, query)
         case parts => parts
     }
 

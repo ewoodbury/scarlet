@@ -697,7 +697,7 @@ private[execution] object FusedScanGroup:
           }
       case _ => None
 
-  private def emptyKeyed(
+  private[execution] def emptyKeyed(
       postFields: Vector[ColumnField],
       query: QueryContext,
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
@@ -720,7 +720,10 @@ private[execution] object FusedScanGroup:
       else measures.forall(m => LocalGroup.mergeable(fields, m))
     keysOk && measuresOk
 
-  private def ungroupedMergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
+  private[execution] def ungroupedMergeable(
+      fields: Vector[ColumnField],
+      measure: Measure,
+  ): Boolean =
     LocalGroup.mergeable(fields, measure) || {
       val kind = fields.lift(measure.source).map(_.kind)
       val floating = kind.exists {
@@ -747,7 +750,7 @@ private[execution] object FusedScanGroup:
         }
       case _ => false
 
-  private def mergePartialBatches(
+  private[execution] def mergePartialBatches(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
       merge: LocalGroup.Merge,

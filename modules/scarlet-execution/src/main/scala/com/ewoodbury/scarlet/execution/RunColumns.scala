@@ -226,7 +226,6 @@ private[execution] object RunColumns:
   )(
       f: (Vector[ColumnField], ColumnBatch, Vector[Step], Int, Int) => Option[Long],
   ): Option[Long] =
-    val _ = query
     val fields = stream.schema
     val total = new AtomicLong(0L)
     val failed = new AtomicBoolean(false)
@@ -236,9 +235,10 @@ private[execution] object RunColumns:
       val batch = part.data match
         case columns: WideColumns => WideBatch.encode(columns)
         case _ => throw new IllegalStateException("a streamed scan batch must be wide columns")
-      val counted =
+      val counted = query.memory.holding(Iterator.single(batch)) {
         if steps.isEmpty then Some(batch.length.toLong)
         else f(fields, batch, steps, 0, batch.length)
+      }
       counted match
         case Some(value) => val _ = total.addAndGet(value)
         case None => val _ = failed.set(true)
