@@ -8,9 +8,11 @@ import com.ewoodbury.scarlet.core.*
 
 import DistinctKernel.LongSet
 
-/** The per-key group table of [[WideGroup]]: probing, sorted-runs and distinct-count folds over
- * one int or long key, emitting through [[WideGroup.laid]]. Moved verbatim from `WideGroup`;
- * the alias `WideGroup.Keys` keeps existing call sites unchanged. */
+/**
+ * The per-key group table of [[WideGroup]]: probing, sorted-runs and distinct-count folds over one
+ * int or long key, emitting through [[WideGroup.laid]]. Moved verbatim from `WideGroup`; the alias
+ * `WideGroup.Keys` keeps existing call sites unchanged.
+ */
 private[scarlet] object WideGroupKeys:
 
   /**
