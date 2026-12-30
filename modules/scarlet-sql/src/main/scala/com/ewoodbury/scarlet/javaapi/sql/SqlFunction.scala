@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
 import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
+import java.util.concurrent.ConcurrentHashMap
 
 import com.ewoodbury.scarlet.core.internal.UserFunction
 
@@ -29,6 +30,9 @@ import com.ewoodbury.scarlet.core.internal.UserFunction
  * primitive makes `acceptNulls()` meaningless, and the set refuses it when built.
  */
 final class SqlFunction private[javaapi] (private[javaapi] val raw: SqlFunction.Raw):
+
+  private[javaapi] val resolved =
+    new ConcurrentHashMap[String, com.ewoodbury.scarlet.core.internal.UserFunction]()
 
   /** Pass Java null to object-typed parameters instead of skipping the call. */
   def acceptNulls(): SqlFunction =
@@ -94,7 +98,11 @@ object SqlFunction:
 
   /** Resolves this value to the compiled internal function used by SQL and dataset plans. */
   private[scarlet] def resolve(name: String, function: SqlFunction): UserFunction =
-    SqlFunctions.compile(name, function.raw)
+    Option(function.resolved.get(name)) match
+      case Some(found) => found
+      case None =>
+        val compiled = SqlFunctions.compile(name, function.raw)
+        Option(function.resolved.putIfAbsent(name, compiled)).getOrElse(compiled)
 
   /** Any method handle, including a bound instance method or a Scala object method. */
   def of(handle: MethodHandle): SqlFunction =
