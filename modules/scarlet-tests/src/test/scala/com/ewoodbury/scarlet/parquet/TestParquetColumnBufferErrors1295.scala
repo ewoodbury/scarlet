@@ -19,10 +19,7 @@ import com.ewoodbury.scarlet.parquet.internal.*
 class TestParquetColumnBufferErrors1295 extends AnyFlatSpec with Matchers:
 
   private def caughtBy(body: => Any): Throwable =
-    try
-      body
-      fail("expected an exception")
-    catch case error: Throwable => error
+    intercept[Exception](body)
 
   "addIndexedInts" should "reject a negative dictionary index as a user failure" in {
     val error =
