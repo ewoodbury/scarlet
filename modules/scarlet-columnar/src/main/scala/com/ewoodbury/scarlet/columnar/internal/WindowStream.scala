@@ -108,8 +108,7 @@ private[scarlet] final class WindowStream(
     if batch.length > 0 then
       waiting += batch
       waitingRows += batch.length
-      while waiting.headOption.exists(first => waitingRows - first.length >= ahead) do
-        emit(out)
+      while waiting.headOption.exists(first => waitingRows - first.length >= ahead) do emit(out)
 
   def finish(out: ColumnBatch => Unit): Unit = while waiting.nonEmpty do emit(out)
 
@@ -128,9 +127,11 @@ private[scarlet] final class WindowStream(
         case WindowFn.Rank => longs(places.rank)
         case WindowFn.DenseRank => longs(places.dense)
         case WindowFn.Ntile(buckets) =>
-          longs(Array.tabulate(rows)(row =>
-            WideWindow.tileBucket(places.number(row), sizes(row), buckets),
-          ))
+          longs(
+            Array.tabulate(rows)(row =>
+              WideWindow.tileBucket(places.number(row), sizes(row), buckets),
+            ),
+          )
         case WindowFn.PercentRank =>
           doubles(Array.tabulate(rows) { row =>
             if sizes(row) <= 1L then 0.0

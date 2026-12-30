@@ -100,7 +100,11 @@ private[execution] object WindowSpill:
     }
 
   /** Collects sorted rows until they end with a whole partition, and ranks them together. */
-  private final class WholePartitions(partitions: Vector[Int], reason: String, query: QueryContext)(
+  private final class WholePartitions(
+      partitions: Vector[Int],
+      reason: String,
+      query: QueryContext,
+  )(
       rank: Vector[ColumnBatch] => ColumnBatch,
       out: ColumnBatch => Unit,
   ) extends AutoCloseable:

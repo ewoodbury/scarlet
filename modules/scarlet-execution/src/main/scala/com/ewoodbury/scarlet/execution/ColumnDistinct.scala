@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 /**
  * First-seen distinct of already-encoded column batches, then one partition.
  *
- * Nulls in a column compare equal. A later duplicate is dropped. Rows that do not fit in memory
- * go through files when spilling is on, and then come in no order.
+ * Nulls in a column compare equal. A later duplicate is dropped. Rows that do not fit in memory go
+ * through files when spilling is on, and then come in no order.
  *
  * A large input whose columns all hash-partition goes through the parallel grouped path
  * (`GroupList` over every column with no measures), which keeps one row per distinct key tuple.

@@ -5,12 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  SortKey,
-  WindowCall,
-  WindowFn,
-  WindowFrame,
-}
+import com.ewoodbury.scarlet.core.internal.{SortKey, WindowCall, WindowFn, WindowFrame}
 
 /** Partitioned window ranking matches the driver ranking, row for row (595). */
 final class TestColumnWindowParallel595 extends AnyFlatSpec with Matchers:
@@ -40,7 +35,14 @@ final class TestColumnWindowParallel595 extends AnyFlatSpec with Matchers:
   ): ColumnBatch =
     val parts = batches.map(batch => ColumnSlices.slice(fields, batch))
     ColumnWindow
-      .rank(parts, partitions, keys, calls, WindowFrame.wholePartition, PhysicalPlanner.activeQueryContext)
+      .rank(
+        parts,
+        partitions,
+        keys,
+        calls,
+        WindowFrame.wholePartition,
+        PhysicalPlanner.activeQueryContext,
+      )
       .headOption
       .flatMap(_.data.headOption)
       .map(_.batch)
