@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.core.internal
-import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Process-wide compatibility morsel executor and a factory for owned instances. The columnar

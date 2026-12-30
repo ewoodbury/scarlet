@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind}
 import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind}
 
 /**
  * Exact arithmetic on a decimal stored as a scaled long.
