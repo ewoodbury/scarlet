@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 /**
  * Assignment 1123: WHERE predicates spanning both sides of a join. Cross-side comparisons,
  * expressions, ORs, and right-side filters on LEFT joins agree with DuckDB, as do multi-way joins
- * whose later `ON` references the first table. A later `ON` referencing the middle table's key
- * fails in lead-owned join binding (`column k is not in the table`); DuckDB's expected rows are
- * recorded in the assignment Results.
+ * whose later `ON` references the first table, and later `ON`s referencing the middle table's key
+ * on left joins. An inner join on the middle table's key is still refused, naming the duplicate
+ * column names.
  */
 final class TestFiltersAcrossJoinSides1123 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -207,20 +207,34 @@ final class TestFiltersAcrossJoinSides1123 extends AnyFlatSpec with SqlQueryChec
     )
   }
 
-  it should "fail when a later ON references the middle table's key" in {
-    refused(
+  it should "agree when a later ON references the middle table's key on left joins" in {
+    agreePaths(
       "select l.id, v, w, x from l left join r on l.k = r.k left join m on r.k = m.k where r.w is null or m.x > 2500 order by l.id, w",
-      "column k is not in the table",
+      List(
+        Vector(Cell.Int32(3), Cell.Int32(30), Cell.Int32(300), Cell.Int32(3000)),
+        Vector(Cell.Int32(4), Cell.Int32(40), Cell.Null, Cell.Null),
+      ),
       input,
     )
-    refused(
-      "select l.id, v, w, x from l left join r on l.k = r.k join m on r.k = m.k where l.v < r.w order by l.id, w",
-      "column k is not in the table",
-      input,
-    )
-    refused(
+    agreePaths(
       "select l.id, v, w, x from l left join r on l.k = r.k left join m on r.k = m.k order by l.id, w",
-      "column k is not in the table",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(100), Cell.Int32(1000)),
+        Vector(Cell.Int32(2), Cell.Int32(20), Cell.Int32(200), Cell.Int32(2000)),
+        Vector(Cell.Int32(2), Cell.Int32(20), Cell.Int32(210), Cell.Int32(2000)),
+        Vector(Cell.Int32(3), Cell.Int32(30), Cell.Int32(300), Cell.Int32(3000)),
+        Vector(Cell.Int32(4), Cell.Int32(40), Cell.Null, Cell.Null),
+        Vector(Cell.Int32(5), Cell.Int32(50), Cell.Int32(200), Cell.Int32(2000)),
+        Vector(Cell.Int32(5), Cell.Int32(50), Cell.Int32(210), Cell.Int32(2000)),
+      ),
+      input,
+    )
+  }
+
+  it should "refuse an inner join on the middle table's key" in {
+    refusedAtCollect(
+      "select l.id, v, w, x from l left join r on l.k = r.k join m on r.k = m.k where l.v < r.w order by l.id, w",
+      "column names must be unique",
       input,
     )
   }
