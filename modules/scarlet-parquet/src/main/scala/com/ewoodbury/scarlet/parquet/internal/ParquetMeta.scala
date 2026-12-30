@@ -97,21 +97,35 @@ private[parquet] object ParquetMeta:
   /**
    * Reads the footer at the end of `file` and decodes the metadata. The file is `PAR1`, the row
    * groups, the serialized footer, the footer's little-endian length, and `PAR1`; the footer
-   * itself is a bare FileMetaData struct with no magic of its own.
+   * itself is a bare FileMetaData struct with no magic of its own. One read of the end of the file
+   * brings all of a small footer, and all of a small file.
    */
   def readFooter(file: RandomAccessFile): FileMeta =
     val length = file.length()
     if length < 12 then throw new IllegalArgumentException("the file is too short to be Parquet")
-    file.seek(length - 8)
-    val tail = readFully(file, 8)
+    val end = math.min(length, EndBytes.toLong).toInt
+    file.seek(length - end)
+    val tail = readFully(file, end)
     requireMagic(tail.takeRight(4), "the file does not end with the Parquet magic")
-    val footerLength = Cursor(tail, 0).littleEndian(4).toInt
+    val footerLength = Cursor(tail, end - 8).littleEndian(4).toInt
     if footerLength <= 0 || footerLength > length - 12 then
       throw new IllegalArgumentException(s"the Parquet footer length $footerLength is implausible")
-    file.seek(0)
-    requireMagic(readFully(file, 4), "the file does not start with the Parquet magic")
-    file.seek(length - 8 - footerLength)
-    FooterCache.parsed(readFully(file, footerLength))(parse)
+    val head =
+      if end == length then tail.take(4)
+      else
+        file.seek(0)
+        readFully(file, 4)
+    requireMagic(head, "the file does not start with the Parquet magic")
+    val from = end - 8 - footerLength
+    val footer =
+      if from >= 0 then java.util.Arrays.copyOfRange(tail, from, end - 8)
+      else
+        file.seek(length - 8 - footerLength)
+        readFully(file, footerLength)
+    FooterCache.parsed(footer)(parse)
+
+  /** How much [[readFooter]] first reads of the end of a file. */
+  private val EndBytes = 8192
 
   private def readFully(file: RandomAccessFile, count: Int): Array[Byte] =
     val bytes = new Array[Byte](count)
@@ -169,6 +183,20 @@ private[parquet] object ParquetMeta:
         throw new IllegalArgumentException(
           s"nested schema group '${element.name}' is not supported; this reader reads flat schemas",
         )
+    }
+    elements.filter(_.physical >= 0).foreach { element =>
+      element.converted match
+        case Some(11 | 12 | 13 | 14) =>
+          val name = element.converted.get match
+            case 11 => "UINT_8"
+            case 12 => "UINT_16"
+            case 13 => "UINT_32"
+            case _ => "UINT_64"
+          throw new IllegalArgumentException(
+            s"column '${element.name}' is an unsigned integer ($name), which this reader does not map; " +
+              "unsigned values above the signed range cannot be represented",
+          )
+        case _ => ()
     }
     elements.filter(_.physical >= 0).map { element =>
       LeafSchema(

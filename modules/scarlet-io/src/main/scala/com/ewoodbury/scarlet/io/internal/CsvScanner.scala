@@ -4,6 +4,8 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * The RFC 4180 byte scanner behind [[CsvReader]]. It reads the stream in fixed-size buffers, so
  * memory is bounded by the buffer and the longest field, never by the file. Records end at LF or
@@ -49,7 +51,7 @@ private[io] final class CsvScanner(
     fieldIndex = 0
     val found = parseRecord(emitField)
     if found && fieldIndex != converters.length then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"line $line: record has $fieldIndex fields, the schema has " + converters.length,
       )
     found
@@ -70,7 +72,7 @@ private[io] final class CsvScanner(
   /** The typed record path: one converter per field, in order, with the schema width checked. */
   private def emitField(length: Int, quoted: Boolean): Unit =
     if fieldIndex >= converters.length then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"line $currentLine: record has more than ${converters.length} fields",
       )
     converters(fieldIndex).convert(field, length, currentLine, quoted)
@@ -95,8 +97,7 @@ private[io] final class CsvScanner(
     while !recordDone do
       if eof then
         if anyContent then
-          if quoted then
-            throw new IllegalArgumentException(s"line $currentLine: unterminated quoted field")
+          if quoted then throw ScarletFailure.user(s"line $currentLine: unterminated quoted field")
           // A record that ends at a delimiter still owes its final empty field.
           endField(sink)
           fieldPending = false
@@ -140,7 +141,7 @@ private[io] final class CsvScanner(
         else if afterQuote then
           // Only a delimiter, CR, LF, or end of input may follow a closing quote; anything
           // else — text, whitespace, another quote — is a parse error, not field content.
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"line $currentLine: unexpected text after the closing quote",
           )
         else if b == '"' && !fieldPending ||

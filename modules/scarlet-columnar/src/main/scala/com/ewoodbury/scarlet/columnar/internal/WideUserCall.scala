@@ -179,7 +179,7 @@ private[scarlet] object WideUserCall:
       columns.forall { (column, expected) =>
         if column.isValid(row) then true
         else if expected.primitive then false
-        else !function.acceptNulls
+        else function.acceptNulls
       }
 
   private def argumentValue(
@@ -593,7 +593,7 @@ private[scarlet] object WideUserCall:
           val bytes = value match
             case found: Array[Byte] => found.clone()
             case other => wrongResult(function, other)
-          if total + bytes.length > Int.MaxValue then
+          if total.toLong + bytes.length.toLong > Int.MaxValue.toLong then
             throw function.failure(new IllegalArgumentException("binary result is too large"))
           present(row) = true
           values(row) = bytes
