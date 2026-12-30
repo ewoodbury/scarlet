@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.internal.*
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindowPicked:
 
-  private[scarlet] def copyPicked(
+  private[columnar] def copyPicked(
       source: Column,
       picked: Array[Int],
       default: Option[ColumnLiteral],
@@ -157,7 +157,7 @@ private[scarlet] object WideWindowPicked:
       case other =>
         throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
-  private[scarlet] def scalarDefault[T](
+  private def scalarDefault[T](
       default: Option[ColumnLiteral],
       kind: String,
   )(extract: PartialFunction[ColumnLiteral, T]): Option[T] = default match
@@ -167,25 +167,25 @@ private[scarlet] object WideWindowPicked:
         case None => throw new IllegalArgumentException(s"lag default $literal is not a $kind")
     case None => None
 
-  private[scarlet] def intDefault(default: Option[ColumnLiteral]): Option[Int] =
+  private def intDefault(default: Option[ColumnLiteral]): Option[Int] =
     scalarDefault(default, "int") { case ColumnLiteral.Int32(value) => value }
 
-  private[scarlet] def longDefault(default: Option[ColumnLiteral]): Option[Long] =
+  private def longDefault(default: Option[ColumnLiteral]): Option[Long] =
     scalarDefault(default, "long") { case ColumnLiteral.Int64(value) => value }
 
-  private[scarlet] def doubleDefault(default: Option[ColumnLiteral]): Option[Double] =
+  private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] =
     scalarDefault(default, "double") { case ColumnLiteral.Float64(value) => value }
 
-  private[scarlet] def floatDefault(default: Option[ColumnLiteral]): Option[Float] =
+  private def floatDefault(default: Option[ColumnLiteral]): Option[Float] =
     scalarDefault(default, "float") { case ColumnLiteral.Float32(value) => value }
 
-  private[scarlet] def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] =
+  private def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] =
     scalarDefault(default, "bool") { case ColumnLiteral.Bool(value) => value }
 
-  private[scarlet] def utf8Default(default: Option[ColumnLiteral]): Option[String] =
+  private def utf8Default(default: Option[ColumnLiteral]): Option[String] =
     scalarDefault(default, "string") { case ColumnLiteral.Utf8(value) => value }
 
-  private[scarlet] def copyBinary(
+  private def copyBinary(
       source: BinaryColumn,
       picked: Array[Int],
       fallback: Option[BinaryBytes],
@@ -224,7 +224,7 @@ private[scarlet] object WideWindowPicked:
       row += 1
     BinaryColumn.of(offsets, bytes, Validity.pack(length, row => present(row)), length)
 
-  private[scarlet] def copyUuid(
+  private def copyUuid(
       source: UuidColumn,
       picked: Array[Int],
       fallback: Option[(Long, Long)],
@@ -251,13 +251,13 @@ private[scarlet] object WideWindowPicked:
       row += 1
     UuidColumn.of(msbs, lssbs, Validity.pack(length, row => present(row)), length)
 
-  private[scarlet] def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] =
+  private def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] =
     scalarDefault(default, "binary") { case ColumnLiteral.Binary(value) => value }
 
-  private[scarlet] def uuidDefault(default: Option[ColumnLiteral]): Option[(Long, Long)] =
+  private def uuidDefault(default: Option[ColumnLiteral]): Option[(Long, Long)] =
     scalarDefault(default, "uuid") { case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb) }
 
-  private[scarlet] def decimalDefault(
+  private def decimalDefault(
       default: Option[ColumnLiteral],
       precision: Int,
       scale: Int,

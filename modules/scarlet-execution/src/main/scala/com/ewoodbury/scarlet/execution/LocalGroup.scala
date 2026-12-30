@@ -56,6 +56,9 @@ private[execution] object LocalGroup:
    * input. Holds both the full-key hashes and the first-key hashes from the same walk, so a
    * multi-key decision samples once. Keyed by batch identity: partial batches from a local fold
    * are a different vector and are sampled afresh.
+   *
+   * Held through a `WeakReference`, so a finished query's batches stay reachable only while
+   * something else holds them; pool threads do not keep the last query's data alive.
    */
   private final case class Sampled(
       batches: Vector[ColumnBatch],
@@ -64,9 +67,13 @@ private[execution] object LocalGroup:
       firstHashes: Array[Int],
   )
 
-  private val sampleCache = new ThreadLocal[Option[Sampled]] {
-    override def initialValue(): Option[Sampled] = None
+  private val sampleCache = new ThreadLocal[Option[java.lang.ref.WeakReference[Sampled]]] {
+    override def initialValue(): Option[java.lang.ref.WeakReference[Sampled]] = None
   }
+
+  /** The cached sample, when the weak entry still holds one. */
+  private def cachedSample(): Option[Sampled] =
+    sampleCache.get().flatMap(ref => Option(ref.get()))
 
   /** How a list of partial tables becomes final groups. */
   final case class Merge(keys: Vector[Int], measures: Vector[Measure])
@@ -108,9 +115,8 @@ private[execution] object LocalGroup:
     val par = math.max(query.conf.threadPoolSize, 1)
     Option.when(eligible && shrinks(batches, keys, rows, par)) {
       val runs = split(batches, rows, par)
-      val folded = query.memory.withReservation(estimate) {
-        query.mapMorsels(runs, par)((_, run) => fold(run, fields))
-      }
+      // The fold reserves what its table takes.
+      val folded = query.mapMorsels(runs, par)((_, run) => fold(run, fields))
       val outFields = folded.headOption
         .map(_._1)
         .getOrElse(throw new IllegalStateException("a local group has no run"))
@@ -163,7 +169,7 @@ private[execution] object LocalGroup:
 
   /** The first-key hashes from the cached walk when it judged this input, else a fresh walk. */
   private def firstSample(batches: Vector[ColumnBatch], key: Int, rows: Int): Array[Int] =
-    sampleCache.get() match
+    cachedSample() match
       case Some(cached) if (cached.batches eq batches) && cached.keys.headOption.contains(key) =>
         cached.firstHashes
       case _ => sample(batches, Vector(key), rows)._1
@@ -200,12 +206,14 @@ private[execution] object LocalGroup:
       keys: Vector[Int],
       rows: Int,
   ): (Array[Int], Array[Int]) =
-    sampleCache.get() match
+    cachedSample() match
       case Some(cached) if (cached.batches eq batches) && cached.keys == keys =>
         (cached.hashes, cached.firstHashes)
       case _ =>
         val (hashes, firstHashes) = gather(batches, keys, rows)
-        sampleCache.set(Some(Sampled(batches, keys, hashes, firstHashes)))
+        sampleCache.set(
+          Some(new java.lang.ref.WeakReference(Sampled(batches, keys, hashes, firstHashes))),
+        )
         (hashes, firstHashes)
 
   private def gather(
@@ -323,10 +331,7 @@ private[execution] object LocalGroup:
     }
 
   private[execution] def groups(fields: Vector[ColumnField], key: Int): Boolean =
-    fields.lift(key).map(_.kind).exists {
-      case ColumnKind.Decimal(_, _) => false
-      case kind => KeyHash.supports(kind)
-    }
+    fields.lift(key).map(_.kind).exists(KeyHash.supports)
 
   /** Float sums depend on addition order, so they keep the order the exchange gives them. */
   private[execution] def mergeable(fields: Vector[ColumnField], measure: Measure): Boolean =

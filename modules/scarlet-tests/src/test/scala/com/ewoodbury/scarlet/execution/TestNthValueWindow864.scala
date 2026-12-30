@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `NTH_VALUE(x, n)` with a literal positive `n`, under the default frame and explicit frames.
@@ -14,10 +13,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * fewer than `n` rows. The default frame is RANGE unbounded preceding to the current row, peers
  * included, so peer rows share one result.
  */
-final class TestNthValueWindow864 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestNthValueWindow864 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(

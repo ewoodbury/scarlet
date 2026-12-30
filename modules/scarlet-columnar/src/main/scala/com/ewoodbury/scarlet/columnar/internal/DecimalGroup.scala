@@ -114,6 +114,22 @@ private[columnar] object DecimalGroup:
       row += 1
     }
 
+  /** The sums of [[addAll]] alone, for rows that all have a slot. */
+  def sumAll(values: Array[Long], slots: Array[Int], rows: Int, sums: Array[Long]): Unit =
+    var row = 0
+    while (row < rows) {
+      sums(slots(row)) += values(row)
+      row += 1
+    }
+
+  /** [[sumAll]] for an int column. */
+  def sumInts(values: Array[Int], slots: Array[Int], rows: Int, sums: Array[Long]): Unit =
+    var row = 0
+    while (row < rows) {
+      sums(slots(row)) += values(row)
+      row += 1
+    }
+
   /** [[addAll]] for an int column. */
   def addInts(
       values: Array[Int],

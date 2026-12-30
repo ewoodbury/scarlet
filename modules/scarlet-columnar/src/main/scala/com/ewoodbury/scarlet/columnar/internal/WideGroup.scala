@@ -94,7 +94,7 @@ private[scarlet] object WideGroup:
     fields.lift(ordinal).exists(_.kind == ColumnKind.Utf8)
 
   private def wideKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid => true
+    case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Decimal(_, _) => true
     case _ => false
 
   private def dateOrTimestamp(fields: Vector[ColumnField], ordinal: Int): Boolean =
@@ -212,7 +212,7 @@ private[scarlet] object WideGroup:
    * A list of sums, mins, maxes, and present counts of int, long, or decimal columns, on the same
    * table as the one-measure kernel: one accumulator per measure column. With no key the list is
    * one group without the table. A decimal sum keeps the source scale, skips nulls, and refuses a
-   * 19th digit. None for a decimal key, a distinct beside a decimal measure, or any other list.
+   * 19th digit. None for a lone decimal key, a distinct beside a decimal, or any other list.
    */
   def listed(
       batches: Seq[ColumnBatch],
@@ -237,6 +237,7 @@ private[scarlet] object WideGroup:
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
             ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           true
+        case ColumnKind.Decimal(_, _) => keys.sizeIs > 1 && distinct.isEmpty
         case _ => false
       }
     val countedKinds =
@@ -430,6 +431,9 @@ private[scarlet] object WideGroup:
         row += 1
       }
       sides.foreach(_.reindex(mapping, oldCap, next))
+
+  /** Any odd number other than the one of [[ColumnHash.mixLong]]. */
+  private inline val SampleMix = 0xd6e8feb86659fd93L
 
   /**
    * One int or long key with its measures. A stride-64 sample picks a direct window when the span
@@ -957,7 +961,9 @@ private[scarlet] object WideGroup:
                 case c: TimeColumn => c.values(row)
                 case other => throw new IllegalStateException(s"key ${other.logicalType}")
               low = math.min(low, value); high = math.max(high, value)
-              val _ = sample.add(value); sampled += 1
+              // Finished groups come in the order of the sample's own hash. Without the turn
+              // they would all probe the same few slots.
+              val _ = sample.add(java.lang.Long.rotateLeft(value * SampleMix, 32)); sampled += 1
             row += 1
           block += 4096
         rows += until - from

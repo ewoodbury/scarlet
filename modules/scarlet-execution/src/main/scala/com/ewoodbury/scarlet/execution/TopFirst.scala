@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.core.internal.SortKey
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Step}
 
 /**
@@ -19,14 +20,18 @@ private[execution] object TopFirst:
       // A filter decides which rows there are, so it and the steps before it stay in front.
       val stay = steps.lastIndexWhere(drops) + 1
       val (first, last) = steps.splitAt(stay)
-      val before = widthAfter(first, width)
-      val sources = keys.map(key => source(last.toArray, key.ordinal, before))
-      Option.when(last.exists(computes) && sources.forall(_.isDefined)) {
-        val moved = keys.zip(sources.flatten).map((key, at) => key.copy(ordinal = at))
+      val from = sources(last, keys, widthAfter(first, width))
+      Option.when(last.exists(computes) && from.forall(_.isDefined)) {
+        val moved = keys.zip(from.flatten).map((key, at) => key.copy(ordinal = at))
         (if first.isEmpty then Vector.empty else Vector(Piece.Narrow(first))) ++
           (Piece.Top(moved, count) +: Piece.Narrow(last) +: after)
       }
     case _ => None
+
+  /** The column of rows of `width` columns that each key after `steps` copies. */
+  def sources(steps: Vector[Step], keys: Vector[SortKey], width: Int): Vector[Option[Int]] =
+    val before = steps.toArray
+    keys.map(key => source(before, key.ordinal, width))
 
   private def drops(step: Step): Boolean = step match
     case Step.Filter(_, _) => true

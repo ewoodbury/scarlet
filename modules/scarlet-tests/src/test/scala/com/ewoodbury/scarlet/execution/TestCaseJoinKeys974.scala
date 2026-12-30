@@ -225,10 +225,9 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "ORDER BY on the dropped right key" should "be refused by name" in {
-    refused(
+  "ORDER BY on the dropped right key" should "sort by the surviving left key" in {
+    val _ = duckPaths(
       "select b.rid, a.tag, b.rtag from l as a join r as b on a.id = b.rid order by b.rid, a.tag, b.rtag",
-      "ORDER BY",
       tables,
     )
   }

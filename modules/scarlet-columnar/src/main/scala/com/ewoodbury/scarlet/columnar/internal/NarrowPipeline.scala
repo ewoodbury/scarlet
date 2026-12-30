@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{
   ColumnCompare,
   ColumnExpr,
@@ -77,7 +78,9 @@ private[scarlet] object NarrowPipeline:
       val plan =
         if whole && (!opens(names, steps(at)) || picksOnly(steps, at)) then null
         else Plan(names, rows, start, end)
-      val taken = if plan == null then 0 else plan.take(steps, at)
+      // A piece is copied out in any case, so its plan also takes steps that only choose columns.
+      val taken =
+        if plan == null then 0 else if whole then plan.take(steps, at) else plan.takeAny(steps, at)
       val next =
         if taken > 0 then
           at += taken
@@ -364,6 +367,7 @@ private[scarlet] object NarrowPipeline:
       case ColumnExpr.IsNull(input) => kinds.lift(input).exists(_ != Other)
       case ColumnExpr.IsTrue(input) => at(input) == B
       case ColumnExpr.Half(input, _) => at(input) == L
+      case ColumnExpr.UserCall(_, _, _) => false
       case _ => false
 
   /** A scalar literal as (kind, bits). A double keeps its raw bits. */
@@ -437,17 +441,19 @@ private[scarlet] object NarrowPipeline:
     private var fields = start
     private var filters = 0
 
-    /** Plans steps from `from`. Returns how many it took; 0 when the first is not fused. */
+    /**
+     * [[takeAny]], but 0 when the steps it took only choose columns. The plan has those steps all
+     * the same, so a caller that gets 0 must not execute it.
+     */
     def take(steps: Vector[Step], from: Int): Int =
+      val taken = takeAny(steps, from)
+      if picksOnly(steps.slice(from, from + taken), 0) then 0 else taken
+
+    /** Plans steps from `from`. Returns how many it took; 0 when the first is not fused. */
+    def takeAny(steps: Vector[Step], from: Int): Int =
       var at = from
-      var work = 0
-      var open = true
-      while open && at < steps.length do
-        if plan(steps(at)) then
-          if !steps(at).isInstanceOf[Step.Project] then work += 1
-          at += 1
-        else open = false
-      if work == 0 then 0 else at - from
+      while at < steps.length && plan(steps(at)) do at += 1
+      at - from
 
     private def kindAt(slot: Int): Int = slots.lift(slot).map(regs(_).kind).getOrElse(Other)
 

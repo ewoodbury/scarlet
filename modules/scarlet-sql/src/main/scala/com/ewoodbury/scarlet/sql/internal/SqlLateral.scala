@@ -31,6 +31,7 @@ private[sql] object SqlLateral:
   /** The joined rows. The caller has already seen an outer column. */
   def rewrite(outer: SqlConvert.Frame, lateral: LateralSubSelect): Joined =
     val (plain, inner) = body(outer, lateral).getOrElse(SqlCorrelate.refuse())
+    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
     val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, outer, inner)
     if !SqlCorrelate.sameKind(
         SqlConvert.kindAt(outer, outerKey),
@@ -39,6 +40,7 @@ private[sql] object SqlLateral:
     then throw ScarletFailure.user("correlation needs the same int, long, or decimal")
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val (rows, keyAt, keyName, selectedKey) = project(filtered, plain, innerKey, outer, inner)
+    SqlClauses.refuseGroupedTail(plain)
     val name = aliasOf(lateral)
     val width = SqlConvert.schema(outer).size
     val joined = outer.rows.joinColumns(rows, outerKey, keyAt)

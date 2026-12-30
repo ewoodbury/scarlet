@@ -10,6 +10,11 @@ hygiene recommendations, the suppression inventory, and the file-length position
 with `docs/BINARY-COMPATIBILITY.md` (which records 78 public top-level type names) and with the
 audit's counts (489 `@SuppressWarnings` in main; 131 / 126 for the two largest warts).
 
+Names since the baseline: `DistCollection` is now `Dataset`, the wide-row type is `Row`,
+`SqlResult` is `QueryResult`, and the `DistCollection*.scala` files are the `Dataset*.scala`
+files; `ScarletConf` was removed in favour of the internal `EngineConfig`. Line citations
+below are as recorded at the baseline.
+
 ## 1. Method and counting units
 
 Three counts exist for "the public surface", and they differ because they count different units.
@@ -39,14 +44,14 @@ All three are recorded here so a reader can reconcile any pair.
    nested types are counted differently again. The difference between 91 (#976, declarations) and
    78 (this scan, names) is mostly that unit difference plus the types #976's scan window covered.
 
-The per-module name lists: api — `DistCollection`; core — the 60 of §2; runtime — `BroadcastService`,
+The per-module name lists: api — `Dataset`; core — the 60 of §2; runtime — `BroadcastService`,
 `Partitioner`, `RunnableTask`, `ScarletRuntime`, `ShuffleService`, `TaskScheduler`; execution —
 `ExecutionModuleInit`; io — `CsvReader`, `CsvWriter`, `NdjsonReader`, `NdjsonWriter`; parquet —
-`ColumnStatistics`, `ParquetReader`, `ParquetWriter`, `RowGroupFilter`; sql — `Sql`, `SqlResult`.
+`ColumnStatistics`, `ParquetReader`, `ParquetWriter`, `RowGroupFilter`; sql — `Sql`, `QueryResult`.
 
 ## 2. Classification of the 60 public `scarlet-core` types
 
-Categories per `docs/BINARY-COMPATIBILITY.md`: **(a)** needed by a public `DistCollection`, SQL,
+Categories per `docs/BINARY-COMPATIBILITY.md`: **(a)** needed by a public `Dataset`, SQL,
 io, or parquet signature (the signature is named); **(b)** SPI meant for outside implementation;
 **(c)** implementation-facing and not needed by any public signature. Two evidence notes: some (a)
 types are *transitively* in a public signature (a public case class carries them as a field); a few
@@ -56,47 +61,47 @@ through public actions) — those are classified (a) with the throw site named. 
 
 ### 2.1 Category (a) — needed by a public signature or the observable contract (45)
 
-Via the `DistCollection` class surface and its mixed-in traits
-(`modules/scarlet-api/.../DistCollection.scala` and the trait files beside it):
+Via the `Dataset` class surface and its mixed-in traits
+(`modules/scarlet-api/.../Dataset.scala` and the trait files beside it):
 
 | Type | Evidence (public signature or construction site) |
 | --- | --- |
-| `Cell` | writer signatures: `CsvWriter.scala`, `NdjsonWriter.scala`, `ParquetWriter.scala` take cells/`WideRow`; `DistCollection.scala` surface via `WideRow` |
-| `ColumnarBatch` | `DistCollectionActions.scala` (`collectColumns`), `DistCollectionColumnar.scala` |
-| `ColumnarCursor` | `DistCollectionActions.scala` (`openColumns`, `AutoCloseable` cursor) |
-| `ColumnCompare` | `DistCollection.scala` filter/compare signatures (constructs `ColumnCompare(op, literal)`) |
-| `ColumnExpr` | `DistCollection.scala` expression API |
-| `ColumnField` | io/parquet readers and writers (`CsvReader.scala`, `NdjsonReader.scala`, `ParquetReader.scala`, `ParquetWriter.scala`), `DistCollectionJoins.scala`, `DistCollectionSorts.scala`, `GroupPlan.scala`, `DistCollectionColumnar.scala` |
-| `ColumnKind` | io/parquet signatures (`CsvReader.scala`, `ParquetReader.scala`, `ParquetWriter.scala`), `DistCollectionJoins.scala`, `DistCollectionSorts.scala`, `GroupPlan.scala` |
+| `Cell` | writer signatures: `CsvWriter.scala`, `NdjsonWriter.scala`, `ParquetWriter.scala` take cells/`Row`; `Dataset.scala` surface via `Row` |
+| `ColumnarBatch` | `DatasetActions.scala` (`collectColumns`), `DatasetColumnar.scala` |
+| `ColumnarCursor` | `DatasetActions.scala` (`openColumns`, `AutoCloseable` cursor) |
+| `ColumnCompare` | `Dataset.scala` filter/compare signatures (constructs `ColumnCompare(op, literal)`) |
+| `ColumnExpr` | `Dataset.scala` expression API |
+| `ColumnField` | io/parquet readers and writers (`CsvReader.scala`, `NdjsonReader.scala`, `ParquetReader.scala`, `ParquetWriter.scala`), `DatasetJoins.scala`, `DatasetSorts.scala`, `GroupPlan.scala`, `DatasetColumnar.scala` |
+| `ColumnKind` | io/parquet signatures (`CsvReader.scala`, `ParquetReader.scala`, `ParquetWriter.scala`), `DatasetJoins.scala`, `DatasetSorts.scala`, `GroupPlan.scala` |
 | `ColumnLiteral` | transitive: field of the public `ColumnCompare` (`WideSchema.scala:91`), which embedders construct |
 | `CompareOp` | transitive: field of the public `ColumnCompare` (`WideSchema.scala:91`) |
-| `ColumnPick` | `DistCollection.scala:361`, `:369` (`ColumnPick.Key`/`ColumnPick.Value` in key/value filter slots) |
-| `ElemKind` | implicit parameter of `map`/`filter`: `DistCollection.scala:31`, `:38` |
-| `Expr` | `DistCollection.scala` expression ADT |
-| `Measure` | `DistCollection.scala`, `DistCollectionJoins.scala`, `GroupPlan.scala` measure API |
-| `Measured` | `DistCollectionActions.scala` — return type of measured actions; `Measured[+A](result: A, metrics: ExecutionMetrics)` (`Measured.scala:8`) |
+| `ColumnPick` | `Dataset.scala:361`, `:369` (`ColumnPick.Key`/`ColumnPick.Value` in key/value filter slots) |
+| `ElemKind` | implicit parameter of `map`/`filter`: `Dataset.scala:31`, `:38` |
+| `Expr` | `Dataset.scala` expression ADT |
+| `Measure` | `Dataset.scala`, `DatasetJoins.scala`, `GroupPlan.scala` measure API |
+| `Measured` | `DatasetActions.scala` — return type of measured actions; `Measured[+A](result: A, metrics: ExecutionMetrics)` (`Measured.scala:8`) |
 | `ExecutionMetrics` | transitive: field of the public `Measured` (`Measured.scala:8`) |
 | `CancellationToken` | transitive: field of the public `QueryOptions` — `cancellation: Option[CancellationToken] = None` (`QueryOptions.scala:45`) |
-| `QueryOptions` | `DistCollectionActions.scala`, `Sql.scala` options-aware entry points |
-| `Plan` | `SumOf.apply(plan: Plan[A]): R` (`DistCollection.scala:527`), the companion factories, `Sql.scala`, `NdjsonReader.scala`, `GroupPlan.scala` |
-| `Rel` | `DistCollection.scala`, `DistCollectionJoins.scala`, `DistCollectionSorts.scala`, `GroupPlan.scala` |
-| `ScarletConf` | the configuration entry point embedders call: `object ScarletConf` `get`/`set` (`ScarletConf.scala:176-190`); not in a `DistCollection` signature, but the public conf API (34 direct `ScarletConf.get` reads in main sources consult it) |
-| `SortKey` | sort signatures: `DistCollectionSorts.scala:21-22` (`SortKey(ordinal, descending)`) |
-| `SortKind` | sort signatures: `DistCollectionSorts.scala:61`, `:66` (`SortKind.IntKey`, `SortKind.IntValueDesc` through `TypedSort.plan`) |
-| `WideColumns` | `DistCollection.scala`, `DistCollectionColumnar.scala`, `DistCollectionSource.scala` |
-| `WideInput` | `DistCollection.scala`, `DistCollectionSource.scala`, `NdjsonReader.scala` (owned builders) |
-| `WideRow` | the wide-row exchange type — all 16 public surface files across api/sql/io/parquet |
-| `WindowCall` | window signatures: `DistCollection.scala:288`, `:295` (`calls: Vector[WindowCall]`) |
-| `WindowFrame` | window signatures: `DistCollection.scala:290`, `:296` (`frame: WindowFrame`, `WindowFrame.default(keys)`) |
+| `QueryOptions` | `DatasetActions.scala`, `Sql.scala` options-aware entry points |
+| `Plan` | the internal `DatasetSum` typeclass (`DatasetSum.scala:10-14`) sums over `Plan[A]`, the companion factories, `Sql.scala`, `NdjsonReader.scala`, `GroupPlan.scala` |
+| `Rel` | `Dataset.scala`, `DatasetJoins.scala`, `DatasetSorts.scala`, `GroupPlan.scala` |
+| `EngineConfig` | internal configuration object: `private[scarlet] object EngineConfig` `get`/`set` (`EngineConfig.scala:187-209`); not in a `Dataset` signature, and no longer a public entry point |
+| `SortKey` | sort signatures: `DatasetSorts.scala:21-22` (`SortKey(ordinal, descending)`) |
+| `SortKind` | sort signatures: `DatasetSorts.scala:61`, `:66` (`SortKind.IntKey`, `SortKind.IntValueDesc` through `TypedSort.plan`) |
+| `WideColumns` | `Dataset.scala`, `DatasetColumnar.scala`, `DatasetSource.scala` |
+| `WideInput` | `Dataset.scala`, `DatasetSource.scala`, `NdjsonReader.scala` (owned builders) |
+| `Row` | the wide-row exchange type — all 16 public surface files across api/sql/io/parquet |
+| `WindowCall` | window signatures: `Dataset.scala:288`, `:295` (`calls: Vector[WindowCall]`) |
+| `WindowFrame` | window signatures: `Dataset.scala:290`, `:296` (`frame: WindowFrame`, `WindowFrame.default(keys)`) |
 | `WindowFn` | transitive: field of the public `WindowCall` — `WindowCall(fn: WindowFn, name: String)` (`WindowFn.scala:82`) |
 | `WindowBound` | transitive: fields of the public `WindowFrame` — `WindowFrame(units: WindowUnits, start: WindowBound, end: WindowBound)` (`WindowFrame.scala:21`) |
 | `WindowUnits` | transitive: field of the public `WindowFrame` (`WindowFrame.scala:21`) |
-| `JoinKey` | join signatures: `DistCollectionJoins.scala:66-67` (`JoinKey(leftOrdinal)`) |
-| `JoinPlace` | join signatures: `DistCollectionJoins.scala:83`, `:99`, `:115`, `:133`, `:148` (`JoinPlace.Inner/Left/Right/Full`) |
-| `JoinHint` | join signatures: `DistCollectionJoins.scala:149` (`Some(JoinHint.ShuffleHash)`) |
-| `Schema` | join schema agreement: `DistCollectionJoins.scala:214` (`Schema(...)`) |
-| `BoolArrays`, `DoubleArrays`, `FloatArrays`, `IntArrays`, `IntPairArrays`, `LongArrays`, `LongPairArrays`, `StringArrays` | typed column source construction: `DistCollection.scala` + `DistCollectionSource.scala` (e.g. the kv pair source at `DistCollectionSource.scala:72-94` uses `IntPairArrays`/`LongPairArrays`) |
-| `Partition` | `DistCollection.scala`, `DistCollectionColumnar.scala`, `DistCollectionSource.scala`; **dual (b)**: also named by the runtime SPI — `TaskScheduler.scala:3` imports it |
+| `JoinKey` | join signatures: `DatasetJoins.scala:66-67` (`JoinKey(leftOrdinal)`) |
+| `JoinPlace` | join signatures: `DatasetJoins.scala:83`, `:99`, `:115`, `:133`, `:148` (`JoinPlace.Inner/Left/Right/Full`) |
+| `JoinHint` | join signatures: `DatasetJoins.scala:149` (`Some(JoinHint.ShuffleHash)`) |
+| `Schema` | join schema agreement: `DatasetJoins.scala:214` (`Schema(...)`) |
+| `BoolArrays`, `DoubleArrays`, `FloatArrays`, `IntArrays`, `IntPairArrays`, `LongArrays`, `LongPairArrays`, `StringArrays` | typed column source construction: `Dataset.scala` + `DatasetSource.scala` (e.g. the kv pair source at `DatasetSource.scala:72-94` uses `IntPairArrays`/`LongPairArrays`) |
+| `Partition` | `Dataset.scala`, `DatasetColumnar.scala`, `DatasetSource.scala`; **dual (b)**: also named by the runtime SPI — `TaskScheduler.scala:3` imports it |
 | `MemoryLimitExceededException` | observable error contract, not a signature: thrown through public actions (`MemoryAccount.scala`, `QueryContext.scala` in scarlet-execution); embedders catch it |
 | `MorselPoolClosed` | observable error contract: thrown when a morsel pool is closed (`MorselScheduler.scala` in scarlet-columnar) |
 
@@ -104,7 +109,7 @@ Via the `DistCollection` class surface and its mixed-in traits
 
 | Type | Evidence (SPI signature) |
 | --- | --- |
-| `ExecutionService` | the service SPI trait (`ExecutionService.scala:7`); outside services register through it; api reaches it only via `private def service` (`DistCollection.scala:546`) and the reflective loader (`DistCollectionService.scala`) |
+| `ExecutionService` | the service SPI trait (`ExecutionService.scala:7`); outside services register through it; api reaches it only via `private def service` (`Dataset.scala:546`) and the reflective loader (`DatasetService.scala`) |
 | `BroadcastId` | `BroadcastService.broadcast(data): BroadcastId` (`BroadcastService.scala:13`), `getBroadcast(id: BroadcastId)` (`:18`) |
 | `ShuffleId` | `ShuffleService.write(...): ShuffleId` (`ShuffleService.scala:29`), `readValues(id: ShuffleId, ...)` (`:50`) |
 | `PartitionId` | `ShuffleService.ShuffleData(partitionedData: Map[PartitionId, ...])` (`ShuffleService.scala:9`), `readValues` (`:50`) |
@@ -112,7 +117,7 @@ Via the `DistCollection` class surface and its mixed-in traits
 | `NonRetryable` | the retry contract's marker: "failures that `RetryPolicy` must never retry" (`NonRetryable.scala:6`); the retry path consults it (`TaskExecutionWrapper.scala`, `ColumnarFallback.scala`) |
 | `MorselExecutor` | component SPI: `RuntimeComponents(..., morsels: MorselExecutor = MorselExecutors.compatibility)` (`ScarletRuntime.scala`) |
 
-(`DistCollection.SumOf` is the api-side SPI — `DistCollection.scala:526-527` — and is counted
+(`DatasetSum` is the internal sum typeclass — `DatasetSum.scala` — and is counted
 under `scarlet-api`, not core.)
 
 ### 2.3 Category (c) — implementation-facing, not needed by any public signature (8)
@@ -131,8 +136,8 @@ under `scarlet-api`, not core.)
 The audit's named examples — `Plan`, `Rel`, `Expr`, `JobScope`, `WorkerLocals`, `MorselExecutors`,
 `RetryPolicy` — split as follows: `JobScope`, `WorkerLocals`, `MorselExecutors` are (c) as the
 audit expects; `RetryPolicy` is (b) (an SPI signature names it, `TaskScheduler.scala:40`); and
-`Plan`, `Rel`, `Expr` are (a) — public signatures *do* name them (`SumOf.apply(plan: Plan[A])`
-`DistCollection.scala:527`; joins/sorts/windows take `Measure`/`JoinKey`/`Rel`-based types), so
+`Plan`, `Rel`, `Expr` are (a) — public signatures *do* name them (`DatasetSum` sums
+over `Plan[A]`; joins/sorts/windows take `Measure`/`JoinKey`/`Rel`-based types), so
 the audit's concern for those three is about how much of the plan model the surface leans on, not
 about hiding types that are not in any signature.
 
@@ -202,7 +207,7 @@ assignment asks for.
 
 ## 5. File lengths (`wc -l`, main sources)
 
-- `DistCollection.scala` is **648 lines** against the 1,200 cap (`checkFileLength`,
+- `Dataset.scala` is **648 lines** against the 1,200 cap (`checkFileLength`,
   `build.sbt:60`) — it dropped under 900 after the #980 split (`docs/CLEANUP.md` records the
   drop).
 - Main files over 1,000 lines (only four):
