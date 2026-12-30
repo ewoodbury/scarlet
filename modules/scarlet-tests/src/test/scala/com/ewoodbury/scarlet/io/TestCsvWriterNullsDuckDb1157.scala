@@ -97,8 +97,8 @@ final class TestCsvWriterNullsDuckDb1157 extends AnyFlatSpec with Matchers:
   "DuckDB counting the file" should "count two null strings, one null number and one null date" in {
     withWritten { file =>
       withQuery(
-        s"select count(*), count(i), count(d), sum(i), count(*) filter (where s is null), " +
-          s"count(*) filter (where s = 'NULL'), count(*) filter (where s = ' ') from read_csv" +
+        "select count(*), count(i), count(d), sum(i), count(*) filter (where s is null), " +
+          "count(*) filter (where s = 'NULL'), count(*) filter (where s = ' ') from read_csv" +
           s"('$file', header=true, columns={'s':'VARCHAR','i':'INTEGER','d':'DATE'})",
       ) { rows =>
         rows shouldBe Vector(
