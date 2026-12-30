@@ -65,7 +65,7 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     )
     refused(
       "select id, flag from t order by flag asc nulls first",
-      "ORDER BY is not supported",
+      "sort by Bool is not supported",
       input,
     )
     refused("select flag from t order by 1", "sort by Bool is not supported", input)
