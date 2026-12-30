@@ -152,13 +152,13 @@ the end of the action, before the job releases
 | `publishedBatches` | `Long` | The number of column batches the query published; a row-only run publishes none (`:18-19`) |
 | `columnarPath` | `Boolean` | The path the planner chose for the plan the action ran: `true` when the columnar lowering accepted it, `false` when the plan runs on rows. The same decision `explain` reports, not a trace of kernels that ran after a mid-execution fallback (`:20-22`) |
 
-Two public actions return metrics, both on `DistCollection` and both returning
+Two public actions return metrics, both on `Dataset` and both returning
 `Measured(result, metrics)` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/Measured.scala:8`):
 
 - `collectMeasured(): Measured[Iterable[A]]`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:86`)
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:108`)
 - `countMeasured(): Measured[Long]`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:93`)
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:115`)
 
 There is no public metrics listener: metrics arrive only as the return value of those two actions,
 pulled per action. Assignment 119 adds a listener later; it is not merged, so this document
