@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `EXCEPT` inside a derived table, grouped with `count(*)`/`sum`/`avg`, with HAVING and ORDER BY,
  * nulls in keys, and int and double sides — through [[SqlQueryCheck.duckPaths]] against the DuckDB
  * oracle. One case runs over in-memory tables of 140,000 rows. A union of an int side with a
- * double side is refused by name ("union column kinds disagree"); DuckDB coerces it to double.
+ * double side now answers: DuckDB coerces the int side to double and the grouped sums agree.
  */
 final class TestDifferentialSetOpUnderGroup1230
     extends AnyFlatSpec
@@ -124,11 +124,8 @@ final class TestDifferentialSetOpUnderGroup1230
     )
   }
 
-  "a union of int and double sides" should "be refused by name" in {
-    for (n, withNulls) <- small do
-      refused(
-        "select k, count(*) as c, sum(x) as tot from (select k, v as x from a union select k, dv as x from b ) q group by k order by k",
-        "union column kinds disagree",
-        tables(n, withNulls),
-      )
+  "a union of int and double sides" should "match DuckDB" in {
+    each(
+      "select k, count(*) as c, sum(x) as tot from (select k, v as x from a union select k, dv as x from b ) q group by k order by k",
+    )
   }
