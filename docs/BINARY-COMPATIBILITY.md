@@ -24,7 +24,8 @@ semver scheme the minor version is the compatibility axis below 1.0:
 A source scan of `modules/*/src/main/scala` for public (non-`private`) top-level type
 declarations finds 78 type names across the published modules: `scarlet-api` 1, `scarlet-core`
 60, `scarlet-runtime` 6, `scarlet-execution` 1, `scarlet-columnar` 0, `scarlet-sql` 2,
-`scarlet-io` 4, `scarlet-parquet` 4 — plus the nested `DistCollection.SumOf`. Companion objects
+`scarlet-io` 4, `scarlet-parquet` 4. The internal `DatasetSum` trait is `private[scarlet]`
+and not counted. Companion objects
 and nested members are not counted. `scarlet-columnar` is fully `private[scarlet]`: no top-level
 type in it is public. (`javap -public` over the same compiled classes sees 566 types, because
 `private[scarlet]` is JVM-public; the Scala-level count is the one that matters for embedders.)
@@ -33,20 +34,20 @@ type in it is public. (`javap -public` over the same compiled classes sees 566 t
 
 Three categories:
 
-- **(a) Supported user API.** `DistCollection`; `Sql` and `SqlResult`; the `scarlet-io` and
+- **(a) Supported user API.** `Dataset`; `Sql` and `QueryResult`; the `scarlet-io` and
   `scarlet-parquet` readers and writers; the core value and options types an embedder passes and
-  receives: `ScarletConf`, `QueryOptions`, `ExecutionMetrics`, `Measured`, `WideRow`,
-  `WideColumns`, `WideInput`, `Cell`, `ColumnField`, `ColumnKind`, `ElemKind`, the expression,
+  receives: `EngineConfig`, `QueryOptions`, `ExecutionMetrics`, `Measured`, `Row`,
+  `Column`, `Cell`, `ColumnField`, `ColumnKind`, `ElemKind`, the expression,
   join, sort, aggregate, text, and window types, the typed column builders, `CancellationToken`,
   `RetryPolicy`, and the public exceptions. Also `ColumnarBatch` and `ColumnarCursor`, the public
   columnar result path since #984 — `collectColumns` returns `Vector[ColumnarBatch]` and
   `openColumns` returns a `ColumnarCursor`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:35`,
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:35`,
   `:44`, `:51`) — and `ScarletRuntime`, the process-default runtime facade object
   (`ScarletRuntime.get` and `.set`, `ScarletRuntime.scala:73`, `:78`), not an SPI trait.
 - **(b) SPI traits meant for outside implementation.** `ExecutionService` (core);
   `TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`, and `RunnableTask`
-  (runtime); `DistCollection.SumOf` (api); and the public IDs `ShuffleId`, `PartitionId`, and
+  (runtime); the internal `DatasetSum` trait (api); and the public IDs `ShuffleId`, `PartitionId`, and
   `BroadcastId` that the SPI signatures name.
 - **(c) Public but implementation-facing.** `Plan`, `Rel`, `Expr`, `Partition`, `JobScope`,
   `WorkerLocals`, `MorselExecutor`, `MorselExecutors`, `ExecutionModuleInit`, and the rest of the
@@ -60,7 +61,7 @@ an open point below.
 ## Rules for SPI traits (category b)
 
 The SPI traits carry abstract methods (`ExecutionService`, `TaskScheduler`, `ShuffleService`,
-`Partitioner`, `BroadcastService`, `DistCollection.SumOf.apply`). Outside implementers compile
+`Partitioner`, `BroadcastService`, `DatasetSum.apply`). Outside implementers compile
 against them, so:
 
 - **Adding an abstract method is breaking.** It breaks every outside implementer at compile time
@@ -77,7 +78,7 @@ against them, so:
 - **Case classes.** Adding, removing, reordering, or retyping a constructor parameter changes
   `apply`/`unapply`/`copy` and the `Product` arity — a binary break for external callers and a
   source break for pattern matchers, even when the parameter has a default. #980 kept the
-  `DistCollection` case-class shape identical for exactly this reason. Within 0.1.x, do not change
+  `Dataset` case-class shape identical for exactly this reason. Within 0.1.x, do not change
   the shape of a category (a) or (b) case class; add companion helpers or new methods instead. A
   field that is truly needed lands in a minor release with a `CHANGELOG.md` entry.
 - **Enums.** Adding a case compiles for non-exhaustive matches but breaks exhaustive external

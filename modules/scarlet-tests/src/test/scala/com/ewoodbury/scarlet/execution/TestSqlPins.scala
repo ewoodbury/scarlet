@@ -470,11 +470,16 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  "a star beside a column" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select *, id from tiny", Map("tiny" -> tiny()))
-    }
-    thrown.getMessage should include("a star")
+  "a star beside a column" should "expand in the written order" in {
+    val rows = Sql.run("select *, id from tiny", Map("tiny" -> tiny())) match
+      case QueryResult.Rows(rows) => rows.collect().toList
+      case _ => fail("expected rows")
+    rows.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Int32(2)),
+      Vector(Cell.Int32(3), Cell.Int32(3)),
+      Vector(Cell.Int32(4), Cell.Int32(4)),
+    )
   }
 
   "a qualified star" should "name the node" in {

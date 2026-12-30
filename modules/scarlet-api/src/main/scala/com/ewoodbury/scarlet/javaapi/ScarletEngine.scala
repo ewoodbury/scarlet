@@ -100,6 +100,9 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
 object ScarletEngine:
   ScarletEngineHandles.install(MethodHandles.lookup())
 
+  private[scarlet] def fromApi(engine: Engine): ScarletEngine =
+    new ScarletEngine(engine)
+
   /**
    * Creates an engine over the default conf (four worker threads, 8192-row batches); it owns its
    * row scheduler and morsel pool.

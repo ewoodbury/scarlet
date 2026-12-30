@@ -432,6 +432,9 @@ private[scarlet] object WideGroup:
       }
       sides.foreach(_.reindex(mapping, oldCap, next))
 
+  /** Any odd number other than the one of [[ColumnHash.mixLong]]. */
+  private inline val SampleMix = 0xd6e8feb86659fd93L
+
   /**
    * One int or long key with its measures. A stride-64 sample picks a direct window when the span
    * is under `rows + 64` and 2^21; otherwise the probing table is pre-sized from the sample.
@@ -958,7 +961,9 @@ private[scarlet] object WideGroup:
                 case c: TimeColumn => c.values(row)
                 case other => throw new IllegalStateException(s"key ${other.logicalType}")
               low = math.min(low, value); high = math.max(high, value)
-              val _ = sample.add(value); sampled += 1
+              // Finished groups come in the order of the sample's own hash. Without the turn
+              // they would all probe the same few slots.
+              val _ = sample.add(java.lang.Long.rotateLeft(value * SampleMix, 32)); sampled += 1
             row += 1
           block += 4096
         rows += until - from

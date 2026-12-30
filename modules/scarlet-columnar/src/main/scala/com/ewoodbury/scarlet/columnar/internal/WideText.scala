@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{CompareOp, HostText, TextRule, TextTrim, Texts}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * UTF-16 length, a 1-based slice, and the case and trim maps of a string column.
@@ -35,7 +35,7 @@ private[scarlet] object WideText:
       else writeRowLengths(texts, dictionary, codes, values, count, allPresent)
       Int32Column.of(values, presence(texts, count, allPresent), count)
     case other =>
-      throw new IllegalArgumentException(s"length of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"length of ${other.logicalType} is not supported")
 
   def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
@@ -49,7 +49,7 @@ private[scarlet] object WideText:
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"substring of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"substring of ${other.logicalType} is not supported")
 
   def host(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
@@ -58,7 +58,7 @@ private[scarlet] object WideText:
       if dictionary.length <= count then hostDictionary(texts, dictionary, codes, count)
       else hostRows(texts, dictionary, codes, count)
     case other =>
-      throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"replace of ${other.logicalType} is not supported")
 
   def upper(column: Column, count: Int): DictUtf8Column =
     transform(column, count, "upper", TextRule.upper)
@@ -93,7 +93,7 @@ private[scarlet] object WideText:
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"md5 of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"md5 of ${other.logicalType} is not supported")
 
   private val hexDigits: Array[Char] =
     Array('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
@@ -134,7 +134,7 @@ private[scarlet] object WideText:
           row += 1
         internPresent(values, present, count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"trim of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"trim of ${other.logicalType} is not supported")
 
   def left(column: Column, counts: Column, count: Int): DictUtf8Column =
     end(column, counts, count, "left", TextRule.left)
@@ -169,7 +169,7 @@ private[scarlet] object WideText:
           row += 1
         internPresent(values, present, count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"concat of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"concat of ${other.logicalType} is not supported")
 
   def concatWs(sep: Column, parts: Vector[Column], count: Int): DictUtf8Column =
     (sep, utf8Parts(parts, Vector.empty)) match
@@ -197,9 +197,9 @@ private[scarlet] object WideText:
       case (other, Left(bad)) =>
         val kind =
           if other.isInstanceOf[DictUtf8Column] then bad.logicalType else other.logicalType
-        throw new IllegalArgumentException(s"concat_ws of $kind is not supported")
+        throw ScarletFailure.unsupported(s"concat_ws of $kind is not supported")
       case (other, _) =>
-        throw new IllegalArgumentException(s"concat_ws of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"concat_ws of ${other.logicalType} is not supported")
 
   /**
    * An int per dictionary entry is enough to remember a host already extracted. Past this, each
@@ -391,11 +391,11 @@ private[scarlet] object WideText:
               units.isValid,
             )
           case other =>
-            throw new IllegalArgumentException(
+            throw ScarletFailure.unsupported(
               s"$name count of ${other.logicalType} is not supported",
             )
       case other =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   private def cut(
       texts: DictUtf8Column,
@@ -435,7 +435,7 @@ private[scarlet] object WideText:
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   def startsWith(column: Column, prefix: Column, count: Int): BoolColumn =
     affix(column, prefix, count, "starts_with", TextRule.startsWith)
@@ -479,7 +479,7 @@ private[scarlet] object WideText:
             row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"regexp_matches of ${other.logicalType} is not supported",
         )
 
@@ -499,7 +499,7 @@ private[scarlet] object WideText:
           row += 1
         Int32Column.of(values, Validity.pack(count, at => present(at)), count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"position of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"position of ${other.logicalType} is not supported")
 
   def replace(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
     (column, from, to) match
@@ -518,7 +518,7 @@ private[scarlet] object WideText:
           row += 1
         internPresent(values, present, count)
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"replace of ${other.logicalType} is not supported")
 
   def translate(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
     (column, from, to) match
@@ -537,7 +537,7 @@ private[scarlet] object WideText:
           row += 1
         internPresent(values, present, count)
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"translate of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"translate of ${other.logicalType} is not supported")
 
   def ascii(column: Column, count: Int): Int32Column = column match
     case texts: DictUtf8Column =>
@@ -551,7 +551,7 @@ private[scarlet] object WideText:
         row += 1
       Int32Column.of(values, Validity.pack(count, at => present(at)), count)
     case other =>
-      throw new IllegalArgumentException(s"ascii of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"ascii of ${other.logicalType} is not supported")
 
   def chr(column: Column, count: Int): DictUtf8Column = column match
     case units: Int32Column =>
@@ -565,7 +565,7 @@ private[scarlet] object WideText:
         row += 1
       internPresent(values, present, count)
     case other =>
-      throw new IllegalArgumentException(s"chr of ${other.logicalType} is not supported")
+      throw ScarletFailure.unsupported(s"chr of ${other.logicalType} is not supported")
 
   def splitPart(column: Column, delim: Column, counts: Column, count: Int): DictUtf8Column =
     (column, delim, counts) match
@@ -574,13 +574,13 @@ private[scarlet] object WideText:
       case (texts: DictUtf8Column, sep: DictUtf8Column, units: Int64Column) =>
         splitAt(texts, sep, count, row => units.values(row), units.isValid)
       case (_: DictUtf8Column, _: DictUtf8Column, other) =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"split_part count of ${other.logicalType} is not supported",
         )
       case (_: DictUtf8Column, other, _) =>
-        throw new IllegalArgumentException(s"split_part of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"split_part of ${other.logicalType} is not supported")
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"split_part of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"split_part of ${other.logicalType} is not supported")
 
   private def splitAt(
       texts: DictUtf8Column,
@@ -622,11 +622,11 @@ private[scarlet] object WideText:
               units.isValid,
             )
           case other =>
-            throw new IllegalArgumentException(
+            throw ScarletFailure.unsupported(
               s"repeat count of ${other.logicalType} is not supported",
             )
       case other =>
-        throw new IllegalArgumentException(s"repeat of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"repeat of ${other.logicalType} is not supported")
 
   private def padTo(
       column: Column,
@@ -652,11 +652,11 @@ private[scarlet] object WideText:
           row += 1
         internPresent(values, present, count)
       case (_: DictUtf8Column, _: Int32Column, other) =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
       case (_: DictUtf8Column, units, _) =>
-        throw new IllegalArgumentException(s"$name count of ${units.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name count of ${units.logicalType} is not supported")
       case (other, _, _) =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   private def affix(
       column: Column,
@@ -678,7 +678,7 @@ private[scarlet] object WideText:
           row += 1
         BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
       case (other, _) =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   /** Both columns are strings. A null on either side stays null. `LIKE` uses `LikeMatch`. */
   def compare(

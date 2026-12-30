@@ -2,7 +2,9 @@ package com.ewoodbury.scarlet.javaapi.sql
 
 import java.util.concurrent.ExecutorService
 
+import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.javaapi.internal.{QueryOptionsHandles, ScarletEngineHandles}
 import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
@@ -21,7 +23,10 @@ import com.ewoodbury.scarlet.sql.Sql as ScalaSql
  * }
  * }}}
  */
-final class Engine private (private val engine: ScarletEngine) extends AutoCloseable:
+final class Engine private (
+    private val engine: ScarletEngine,
+    private val functions: SqlFunctions,
+) extends AutoCloseable:
 
   /**
    * Parses `sql` once. Later [[PreparedQuery.run]] calls bind parameters without parsing again.
@@ -30,7 +35,7 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   def prepare(sql: String): PreparedQuery =
     val bound = ScarletEngineHandles.engine(engine)
     new PreparedQuery(
-      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(bound, sql),
+      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(bound, sql, functions),
       Some(bound),
     )
 
@@ -40,7 +45,7 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   /** Runs `sql` over `tables` on this engine. Row actions on the result use this engine too. */
   def sql(sql: String, tables: java.util.Map[String, Table]): QueryResult =
     new QueryResult(
-      bound.scoped(ScalaSql.run(sql, SqlAccess.tables(tables))),
+      bound.scoped(ScalaSql.runWithFunctions(sql, SqlAccess.tables(tables), functions)),
       Some(bound),
     )
 
@@ -52,7 +57,13 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   ): QueryResult =
     new QueryResult(
       bound.scoped(
-        ScalaSql.run(sql, SqlAccess.tables(tables), SqlAccess.params(params), CoreQueryOptions()),
+        ScalaSql.runWithFunctions(
+          sql,
+          SqlAccess.tables(tables),
+          functions,
+          SqlAccess.params(params),
+          CoreQueryOptions(),
+        ),
       ),
       Some(bound),
     )
@@ -65,9 +76,10 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   ): QueryResult =
     new QueryResult(
       bound.scoped(
-        ScalaSql.run(
+        ScalaSql.runWithFunctions(
           sql,
           SqlAccess.tables(tables),
+          functions,
           Seq.empty,
           QueryOptionsHandles.options(options),
         ),
@@ -84,9 +96,10 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   ): QueryResult =
     new QueryResult(
       bound.scoped(
-        ScalaSql.run(
+        ScalaSql.runWithFunctions(
           sql,
           SqlAccess.tables(tables),
+          functions,
           SqlAccess.params(params),
           QueryOptionsHandles.options(options),
         ),
@@ -96,7 +109,9 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
 
   /** The stable description of what `sql` will run. Executes nothing. */
   def explain(sql: String, tables: java.util.Map[String, Table]): String =
-    bound.scoped(ScalaSql.explain(sql, SqlAccess.tables(tables)))
+    bound.scoped(
+      ScalaSql.explainWithFunctions(sql, SqlAccess.tables(tables), functions, Seq.empty),
+    )
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
   def explain(
@@ -104,7 +119,14 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
       tables: java.util.Map[String, Table],
       params: java.util.List[?],
   ): String =
-    bound.scoped(ScalaSql.explain(sql, SqlAccess.tables(tables), SqlAccess.params(params)))
+    bound.scoped(
+      ScalaSql.explainWithFunctions(
+        sql,
+        SqlAccess.tables(tables),
+        functions,
+        SqlAccess.params(params),
+      ),
+    )
 
   /** Shuts this engine down. Idempotent. */
   override def close(): Unit =
@@ -114,11 +136,33 @@ object Engine:
 
   /** An engine over the default conf. It owns its row scheduler and morsel pool. */
   def create(): Engine =
-    new Engine(ScarletEngine.create())
+    new Engine(ScarletEngine.create(), SqlFunctions.empty)
+
+  /** An engine with this immutable set of Java functions available to its SQL. */
+  def create(functions: SqlFunctions): Engine =
+    new Engine(ScarletEngine.create(), checked(functions))
 
   /**
    * An engine that borrows `executor` for row tasks. The pool keeps running after
    * [[Engine.close]].
    */
   def create(executor: ExecutorService): Engine =
-    new Engine(ScarletEngine.create(executor))
+    new Engine(ScarletEngine.create(executor), SqlFunctions.empty)
+
+  /** An engine with this immutable set of Java functions and a borrowed executor. */
+  def create(executor: ExecutorService, functions: SqlFunctions): Engine =
+    new Engine(ScarletEngine.create(executor), checked(functions))
+
+  /** Internal test factory with an explicit engine configuration. */
+  private[scarlet] def createWithConfig(
+      config: EngineConfig,
+      functions: SqlFunctions,
+  ): Engine =
+    new Engine(
+      com.ewoodbury.scarlet.javaapi.ScarletEngine.fromApi(ScarletEngineAccess(config)),
+      checked(functions),
+    )
+
+  private def checked(functions: SqlFunctions): SqlFunctions =
+    if functions == null then throw new IllegalArgumentException("SQL functions must not be null")
+    else functions
