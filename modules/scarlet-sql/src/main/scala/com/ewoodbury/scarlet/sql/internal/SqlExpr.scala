@@ -156,6 +156,7 @@ private[sql] object SqlExpr:
    */
   private def binder(function: Function): Option[Bind] =
     if plainAggregate(function.getName) then None
+    else if SqlUserCall.mentioned(function) then Some(SqlUserCall.bind)
     else if dateTrunc(function) then Some(truncMinute)
     else if SqlTrunc.mentioned(function) then Some(SqlTrunc.bind)
     else if exactHost(function) then Some(replaceHost)

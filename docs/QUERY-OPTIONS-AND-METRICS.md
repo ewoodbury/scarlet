@@ -7,7 +7,7 @@ document adds no API. Citations without a module prefix are relative to
 `CancellationToken.scala`, `QueryWatchdog.scala`, `ExecutionMetrics.scala`, `Measured.scala`,
 `QueryMetricsListener.scala`, `WorkerLocals.scala`, `MemoryLimitExceededException.scala`,
 `RetryPolicy.scala`, `NonRetryable.scala`) or
-`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`DistCollectionActions.scala`,
+`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`DatasetActions.scala`,
 `RetainedQueryOptions.scala`, `ScarletEngine.scala`), as named. Other files are
 `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/`
 (`DefaultExecutionService.scala`, `QueryContext.scala`, `MemoryAccount.scala`),
@@ -84,68 +84,67 @@ the limit can still spill data out of the account when spill is enabled
 
 ## Entry points and SQL options retention
 
-### DistCollection actions
+### Dataset actions
 
-`DistCollection` has explicit `QueryOptions` overloads for exactly four actions:
-`collect(options)`, `collectColumns(options)`, `count(options)`, and `openColumns(options)`
-(`DistCollectionActions.scala:36-37`, `:52-53`, `:86-87`, `:68-69`). They bind the given options
-directly with `QueryOptions.using(options)` and do not look up retained options, so they override
-any retained options (`DistCollectionActions.scala:17-20`, `:36-37`, `:52-53`, `:86-87`,
-`:68-69`).
+`Dataset` has explicit `QueryOptions` overloads for five actions:
+`collect(options)`, `collectColumns(options)`, `count(options)`, `openColumns(options)`, and
+`take(n, options)` (`DatasetActions.scala:41`, `:57`, `:91`, `:73`, `:148`). They bind the given
+options directly with `QueryOptions.using(options)` and do not look up retained options, so they
+override any retained options (`DatasetActions.scala:27-28`, `:43-44`, `:77-78`, `:59-60`,
+`:134-135`).
 
 The other actions have no explicit-options overload. No-options actions call
 `withRetainedOptions`, which looks up options retained for this exact plan instance and wraps the
-action body in `QueryOptions.using(retained)` when found (`DistCollectionActions.scala:17-20`).
-The actions that honor retained options are `collect` (`:28-29`), `collectColumns` (`:45-46`),
-`openColumns` (`:61-62`), `count` (`:82-83`), `collectMeasured` (`:103-104`), `countMeasured`
-(`:110-111`), `sum` (`:118-119`), `groupedSum` (`:131-132`), `take` (`:137-138`), `first` (via
-`take`, `:143-144`), `reduce` and `fold` and `foreach` (via `collect`, `:150-151`, `:157`,
-`:178`), and `aggregate` (`:164-172`). `explain()` does not look up retained options and executes
-nothing (`DistCollectionActions.scala:95-96`).
+action body in `QueryOptions.using(retained)` when found (`DatasetActions.scala:22-25`).
+The actions that honor retained options are `collect` (`:33-34`), `collectColumns` (`:50-51`),
+`openColumns` (`:66-67`), `count` (`:87-88`), `collectMeasured` (`:108-109`), `countMeasured`
+(`:115-116`), `sum` (via `sumOf`, `:137-138`), `take` (`:144-145`), `first` (via
+`take`, `:154-155`), and `reduce` (via `collect`, `:161-162`). `explain()` does not look up
+retained options and executes nothing (`DatasetActions.scala:100-101`).
 
 A host can bind options around any action without an explicit overload with
 `QueryOptions.using(options)(...)` (`QueryOptions.scala:66-75`). For a no-options action on a
 collection that carries retained options, `withRetainedOptions` re-binds the retained options
 inside the outer binding; the outer binding applies when no retained options are attached. Use
-one of the four explicit overloads to override retained options. `collectMeasured` and
+one of the five explicit overloads to override retained options. `collectMeasured` and
 `countMeasured` have no explicit options overload; their options come from retained SQL options
 or from a surrounding `QueryOptions.using` when no retained attachment exists
-(`DistCollectionActions.scala:17-20`, `:103-111`).
+(`DatasetActions.scala:22-25`, `:108-116`).
 
 ### ScarletEngine
 
 `ScarletEngine` binds its conf and runtime around the collection action via `scoped`
-(`ScarletEngine.scala:153-156`). Its explicit `QueryOptions` overloads are `collect(collection,
+(`ScarletEngine.scala:99-104`). Its explicit `QueryOptions` overloads are `collect(collection,
 options)`, `collectColumns(collection, options)`, `count(collection, options)`, and
-`openColumns(collection, options)` (`ScarletEngine.scala:101-103`, `:112-116`, `:133-135`,
-`:123-127`); each calls the matching collection action under `scoped`. The remaining engine
+`openColumns(collection, options)` (`ScarletEngine.scala:48-50`, `:58-63`, `:80-82`, `:69-74`);
+each calls the matching collection action under `scoped`. The remaining engine
 actions delegate to the collection actions under `scoped` and therefore inherit the collection's
 retained-options behavior: `collect`, `collectColumns`, `openColumns`, `count`, `explain`,
-`collectMeasured`, and `countMeasured` (`ScarletEngine.scala:97-147`). `explain`,
+`collectMeasured`, and `countMeasured` (`ScarletEngine.scala:44-96`). `explain`,
 `collectMeasured`, and `countMeasured` have no explicit options overload on the engine
-(`ScarletEngine.scala:137-147`). `scoped` itself only overrides `ScarletConf` and the runtime,
-not `QueryOptions` (`ScarletEngine.scala:155`); `QueryOptions` remain per action or per
+(`ScarletEngine.scala:84-96`). `scoped` itself only overrides `ScarletConf` and the runtime
+(`ScarletEngine.scala:102`), not `QueryOptions`; `QueryOptions` remain per action or per
 `QueryOptions.using` binding.
 
 ### SQL options retention
 
-`SqlResult` has two cases: `Value(result: Long, plan: Plan[WideRow])` and `Rows(rows:
-DistCollection[WideRow])` (`Sql.scala:6-9`). The four `Sql.run` overloads and the two `Sql.explain`
-overloads are (`Sql.scala:19-86`):
+`QueryResult` has two cases: `Value(result: Option[Long], rows: Dataset[Row])` and `Rows(rows:
+Dataset[Row])` (`Sql.scala:15-16`). `Sql` has two `run` overloads, two `explain` overloads, and
+`prepare` (`Sql.scala:47-102`):
 
 - `Sql.run(statement, tables)` binds without per-query options and attaches nothing
-  (`Sql.scala:19-21`).
-- `Sql.run(statement, tables, options)` wraps the bind (and any scalar aggregate computed during
-  it) in `QueryOptions.using(options)` (`Sql.scala:44-50`). For a `Rows` result it attaches
-  `options` to `rows.plan` with `RetainedQueryOptions.attach`; a `Value` result is computed under
-  the options and has no later rows to retain them (`Sql.scala:51-55`).
-- `Sql.run(engine, statement, tables)` is `engine.scoped(run(statement, tables))`
-  (`Sql.scala:28-33`).
-- `Sql.run(engine, statement, tables, options)` is
-  `engine.scoped(run(statement, tables, options))`, so it both uses the engine's conf/runtime and
-  retains the options on a row result (`Sql.scala:61-67`).
-- `Sql.explain` and `Sql.explain(engine, ...)` plan without executing and take no options; the
-  plan's path is unchanged by options (`Sql.scala:69-86`).
+  (`Sql.scala:51-54`).
+- `Sql.run(statement, tables, params, options)` binds each `?` from `params` and wraps the bind
+  (and any scalar aggregate computed during it) in `QueryOptions.using(options)` (`Sql.scala:65-79`).
+  For a `Rows` result it attaches `options` to `rows.plan` with `RetainedQueryOptions.attach`; a
+  `Value` result is computed under the options and has no later rows to retain them
+  (`Sql.scala:80-85`). `PreparedQuery.run(tables, params, options)` does the same for a prepared
+  statement (`PreparedQuery.scala:45-52`).
+- `Sql.explain(statement, tables)` and `Sql.explain(statement, tables, params)` plan without
+  executing and take no options; the plan's path is unchanged by options (`Sql.scala:87-102`).
+
+The SQL entry points that take an engine wrap the run in `engine.scoped` (`ScarletEngine.scala:99-104`),
+so they use the engine's conf and runtime while retaining the options the same way.
 
 `RetainedQueryOptions` is a `private[scarlet]` identity-keyed attachment map
 (`RetainedQueryOptions.scala:21-34`). Its contract is:
@@ -163,7 +162,7 @@ overloads are (`Sql.scala:19-86`):
   overload (`collect(QueryOptions())`, `count(QueryOptions())`, `openColumns(QueryOptions())`)
   overrides them (`MetricsExternal.scala:85-88`; `Sql.scala:36-42`).
 - `explain()` executes nothing and does not use options (`Sql.scala:41-42`, `:72-74`;
-  `DistCollectionActions.scala:95-96`).
+  `DatasetActions.scala:95-96`).
 
 ## ExecutionMetrics
 
@@ -193,13 +192,13 @@ partition that read iterates the partition, as the spill estimates do
 when the planner had accepted the plan (`QueryContext.scala:167-170`;
 `DefaultExecutionService.scala:98-104`).
 
-Both measured actions are on `DistCollection`: `collectMeasured(): Measured[Iterable[A]]` and
-`countMeasured(): Measured[Long]` (`DistCollectionActions.scala:98-111`). They have no explicit
+Both measured actions are on `Dataset`: `collectMeasured(): Measured[Iterable[A]]` and
+`countMeasured(): Measured[Long]` (`DatasetActions.scala:108`, `:115`). They have no explicit
 `QueryOptions` overload; they honor retained SQL options through `withRetainedOptions` and a
 surrounding `QueryOptions.using` when no retained options are attached
-(`DistCollectionActions.scala:103-111`). `ScarletEngine.collectMeasured(collection)` and
+(`DatasetActions.scala:108-116`). `ScarletEngine.collectMeasured(collection)` and
 `countMeasured(collection)` delegate to those actions under the engine
-(`ScarletEngine.scala:141-147`). The externaluser suite pins `queryId`, `inputRows`, `outputRows`,
+(`ScarletEngine.scala:88-96`). The externaluser suite pins `queryId`, `inputRows`, `outputRows`,
 `fallbackCount`, spill counts, and the listener's `onSpill` call (`MetricsExternal.scala:101-218`).
 
 ## Public listener SPI
@@ -220,7 +219,7 @@ planner routed to rows from the start has `columnarPath = false`, contributes ze
 `fallbackCount`, and does not fire `onFallback`. A runtime kernel refusal increments
 `fallbackCount` and fires `onFallback` (`QueryMetricsListener.scala:37-39`;
 `ExecutionMetrics.scala:20-31`; `DefaultExecutionService.scala:98-104`).
-`DistCollection(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()` and the null-pair `flatMap`
+`Dataset.from(Seq(1, 2, 3)).map(_.toString).collectMeasured()` and the null-pair `flatMap`
 of `Seq(Option((1, 2)), None)` report `fallbackCount = 0` and `columnarPath = false`, and that
 flatMap fires no `onFallback` (`MetricsExternal.scala:116-129`, `:155-162`). The same zero holds
 when `columnarExecution` is false (`MetricsExternal.scala:131-138`). A one-partition `filter`
@@ -265,28 +264,28 @@ against the built modules.
 ```scala
 import java.util.concurrent.CancellationException
 import scala.concurrent.duration.*
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 object RetainedSqlOptionsExample:
   def main(args: Array[String]): Unit =
-    val sales = DistCollection.ofColumns(
+    val sales = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.ints("amount", Array(10, 20, 30)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.int32("amount", Array(10, 20, 30)),
       ),
-      2,
     )
     val token = CancellationToken()
     token.cancel()
     val rows = Sql.run(
       "select id, amount from sales",
       Map("sales" -> sales),
+      Seq.empty,
       QueryOptions(cancellation = Some(token)),
     ) match
-      case SqlResult.Rows(value) => value
-      case SqlResult.Value(result, _) => throw new AssertionError(s"expected rows, got $result")
+      case QueryResult.Rows(value) => value
+      case QueryResult.Value(result, _) => throw new AssertionError(s"expected rows, got $result")
     try
       val _ = rows.collect()
       throw new AssertionError("retained cancelled options did not fire")
@@ -295,8 +294,7 @@ object RetainedSqlOptionsExample:
     val all = rows.collect(QueryOptions()).toSeq
     assert(all.size == 3)
     // A transformation creates a new plan and does not retain the options.
-    val grouped = rows.groupColumns(0, 1)
-    assert(grouped.collect().nonEmpty)
+    assert(rows.take(2).size == 2)
     // A timeout-only QueryOptions binds an internal token for checkpoints.
     val timed = QueryOptions(timeout = Some(30.seconds))
     assert(sales.collect(timed).size == 3)
@@ -307,17 +305,16 @@ object RetainedSqlOptionsExample:
 ```scala
 import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration.*
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 
 object MetricsListenerExample:
   def main(args: Array[String]): Unit =
-    val orders = DistCollection.ofColumns(
+    val orders = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.ints("amount", Array(10, 20, 30)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.int32("amount", Array(10, 20, 30)),
       ),
-      2,
     )
     final class CountingListener extends QueryMetricsListener:
       private val starts = new AtomicInteger(0)
