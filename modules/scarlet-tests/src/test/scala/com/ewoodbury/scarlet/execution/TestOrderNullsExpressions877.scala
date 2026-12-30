@@ -4,18 +4,16 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `NULLS LAST` on an expression, a select alias, and an ordinal matches DuckDB and the same query
  * without the clause, for both directions. `NULLS FIRST` on those forms puts nulls first in both
  * directions (assignment 1217).
  */
-final class TestOrderNullsExpressions877 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestOrderNullsExpressions877 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val t: Map[String, Dataset[Row]] =
     Map(

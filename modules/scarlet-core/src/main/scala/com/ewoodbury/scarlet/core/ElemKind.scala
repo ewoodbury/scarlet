@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.internal.FunctionWitness
  * planner need it. [[com.ewoodbury.scarlet.core.internal.FunctionWitness.declaredSignature]] does
  * the reflection; this names the signature.
  */
-trait ElemKind[A]:
+private[scarlet] trait ElemKind[A]:
 
   /** The column kind of one element, or none when the plan cannot name it. */
   def column: Option[ColumnKind]
@@ -27,7 +27,7 @@ trait ElemKind[A]:
   /** True when `function` declares the one-argument `apply` of `A => Boolean`. */
   def declaresPredicate(function: Any): Boolean
 
-object ElemKind:
+private[scarlet] object ElemKind:
 
   /** The fallback: a collection whose element kind a plan cannot name keeps its row path. */
   given unknown[A]: ElemKind[A] with

@@ -5,7 +5,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 961: `ORDER BY` with `LIMIT`/`OFFSET`, ties, and nulls, verified with
@@ -14,10 +13,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * choice among ties would be unspecified. Scarlet sorts nulls last in both directions by default
  * and honours explicit `NULLS FIRST` / `NULLS LAST`.
  */
-final class TestOrderLimitTies961 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestOrderLimitTies961 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val t: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(

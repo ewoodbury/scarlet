@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.sql.internal
-
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.Division
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
@@ -14,18 +13,13 @@ import com.ewoodbury.scarlet.core.internal.*
  * Group keys, then the measures the select asked for. A key may follow a measure. A ratio of two
  * sums is one float column. The output follows the select list, and the kernel still emits the
  * keys first. A bundle the existing kernels already run stays on those kernels. No keys is the one
- * global group. `count` of a column counts non-null values and stays zero when the group saw only
- * nulls. `count(*)` still counts rows. `avg` divides the sum by the present count as a float. An
- * integer average sums each value as a float, so a total past 2^63 does not wrap. That float sum
- * is not a later `sum`. A decimal sum stays exact and the quotient is a float. An average of no
- * present value is null. A decimal sum keeps the source scale, is null when no value was present,
- * and refuses a 19th digit. A decimal min or max keeps the source precision and scale, is null
- * when no value was present, and is not a classic bundle either. A date, timestamp, or time key,
- * and a min, max, or present count of one, also leave the classic bundle: the kernels group,
- * order, and count days, microseconds, and time-of-day micros, but they do not sum them. HAVING
- * filters that output. OR keeps a group when either side is true, including when the other side is
- * null. A fractional literal times a sum stays decimal. Dividing a sum by a fractional literal, or
- * dividing that product by another sum, is a float. `sum / sum` stays the float ratio.
+ * global group. `count` of a column counts non-null values; `count(*)` counts rows. `avg` divides
+ * the sum by the present count as a float. A decimal sum, min, or max keeps the source kind and is
+ * null when no value was present; a decimal average is a float. A date, timestamp, or time key,
+ * and a min, max, or present count of one, also leave the classic bundle. HAVING filters that
+ * output; OR keeps a group when either side is true, including when the other side is null. A
+ * fractional literal times a sum stays decimal; dividing a sum by a literal or sum ratio stays
+ * float.
  */
 private[sql] object SqlGroup:
 
@@ -907,6 +901,8 @@ private[sql] object SqlGroup:
             SqlConvert.unwrap(expr) match
               case _: net.sf.jsqlparser.expression.JdbcParameter =>
                 throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+              case other if SqlUserCall.contains(other) =>
+                SqlHavingUser.postSide(other, frame, pre, at)
               case other => SqlConvert.unsupported(other)
 
   private def nullFlag(
@@ -976,6 +972,9 @@ private[sql] object SqlGroup:
         SqlConvert.unwrap(expr) match
           case _: net.sf.jsqlparser.expression.JdbcParameter =>
             throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+          case other if SqlUserCall.contains(other) =>
+            val (built, ordinal) = SqlHavingUser.postSide(other, frame, pre, at)
+            built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
           case other => SqlConvert.unsupported(other)
 
   private def oneCompare(
@@ -994,6 +993,8 @@ private[sql] object SqlGroup:
         resolveAgg(right, pre, frame, at) match
           case Some(ordinal) =>
             compared(CompareOp.reflect(op), ordinal, left, frame, pre)
+          case None if SqlUserCall.contains(left) || SqlUserCall.contains(right) =>
+            SqlHavingUser.postCompare(op, left, right, frame, pre, at)
           case None => SqlConvert.unsupported(node)
 
   /**
@@ -1016,7 +1017,7 @@ private[sql] object SqlGroup:
           case Some(found) => SqlScalar.apply(frame, ordinal, op, found)
           case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
 
-  private def resolveAgg(
+  private[sql] def resolveAgg(
       expr: Expression,
       pre: SqlConvert.Frame,
       post: SqlConvert.Frame,
@@ -1146,7 +1147,7 @@ private[sql] object SqlGroup:
   private enum Integral:
     case Narrow, Split
 
-  private final case class AggAt(
+  private[sql] final case class AggAt(
       countAt: Int,
       sum: Map[Int, Int],
       min: Map[Int, Int],

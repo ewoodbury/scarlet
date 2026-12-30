@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.io.RandomAccessFile
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
@@ -200,8 +201,26 @@ object ParquetReaderInternal:
 
     def schema: Vector[ColumnField] = fields
 
-    /** Footer metadata, validated against [[schema]]. No data page is decoded. */
-    lazy val footer: ParquetMeta.FileMeta =
+    // The footer that a query read last, with the id of the query.
+    private val seen = new AtomicReference(Option.empty[(Long, ParquetMeta.FileMeta)])
+
+    /**
+     * Footer metadata, validated against [[schema]]. No data page is decoded. A query reads it
+     * once and answers all it asks from that. The next query reads the file again, which may have
+     * been replaced.
+     */
+    def footer: ParquetMeta.FileMeta =
+      JobScope.current match
+        case None => readFooter()
+        case Some(job) =>
+          seen.get() match
+            case Some((reader, meta)) if reader == job => meta
+            case _ =>
+              val meta = readFooter()
+              seen.set(Some((job, meta)))
+              meta
+
+    private def readFooter(): ParquetMeta.FileMeta =
       val file = open(path)
       try
         val meta = ParquetMeta.readFooter(file)

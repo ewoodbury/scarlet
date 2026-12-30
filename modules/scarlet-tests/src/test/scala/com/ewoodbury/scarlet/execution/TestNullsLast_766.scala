@@ -4,18 +4,16 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `NULLS LAST` already matches Scarlet's null order, so the clause is accepted for plain queries,
  * `UNION` results, and window `ORDER BY` and returns exactly the rows the same query produces
  * without it. `NULLS FIRST` puts nulls first in either direction (assignment 1217).
  */
-final class TestNullsLast_766 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestNullsLast_766 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val t: Map[String, Dataset[Row]] =
     Map(
