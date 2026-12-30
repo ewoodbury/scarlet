@@ -42,7 +42,8 @@ object Jdbc:
       throw ScarletFailure.user("a JDBC result set must not be null")
     }
     try
-      require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
+      if chunkRows < 1 then
+        throw ScarletFailure.user(s"requirement failed: chunkRows $chunkRows must be positive")
       val meta = Option(rs.getMetaData).getOrElse {
         throw ScarletFailure.user("a JDBC result set has no metadata")
       }
