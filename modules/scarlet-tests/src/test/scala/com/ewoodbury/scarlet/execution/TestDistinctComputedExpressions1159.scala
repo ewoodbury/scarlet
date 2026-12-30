@@ -13,9 +13,11 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * grouped derived tables — through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle.
  * `ORDER BY` on an unaliased computed expression is refused by name (an alias or ordinal works);
  * `length` returns `Int32` in Scarlet against DuckDB's `Int64`, pinned with `samePaths`. `n / 10`
- * uses Scarlet's integer division, pinned with `samePaths`. A grouped select listing a computed
- * key is refused by the reserved `SqlGroup`, pinned as a refusal. `extract(year ...)`, string
- * joins and grouped-computed derived tables are covered by 1106, 1067 and 1018.
+ * uses Scarlet's integer division, pinned with `samePaths`. `n - n` has no `ORDER BY`, and DuckDB
+ * returns those rows in either order, so the pin is Scarlet's order and the same values. A grouped
+ * select listing a computed key is refused by the reserved `SqlGroup`, pinned as a refusal.
+ * `extract(year ...)`, string joins and grouped-computed derived tables are covered by 1106, 1067
+ * and 1018.
  */
 final class TestDistinctComputedExpressions1159
     extends AnyFlatSpec
@@ -118,7 +120,11 @@ final class TestDistinctComputedExpressions1159
         Vector(Cell.Null),
       ),
     )
-    agree("select distinct n - n from t", List(Vector(Cell.Int32(0)), Vector(Cell.Null)))
+    // No ORDER BY. DuckDB returns null and 0 in either order; Scarlet keeps first-seen order.
+    val (minus, _) = samePaths("select distinct n - n from t", tables)
+    minus shouldBe List(Vector(Cell.Int32(0)), Vector(Cell.Null))
+    DuckConformance.query("select distinct n - n from t", tables) should contain theSameElementsAs
+      minus
   }
 
   "distinct over arithmetic" should "match DuckDB by ordinal and with LIMIT" in {
