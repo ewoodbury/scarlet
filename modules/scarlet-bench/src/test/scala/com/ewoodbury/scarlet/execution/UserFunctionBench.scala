@@ -7,8 +7,8 @@ import java.util.function.DoubleBinaryOperator
 import org.duckdb.DuckDBFunctions
 
 import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.javaapi.Columns
-import com.ewoodbury.scarlet.javaapi.Table
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.javaapi.{Columns, Table}
 import com.ewoodbury.scarlet.javaapi.parquet.Parquet
 import com.ewoodbury.scarlet.javaapi.sql.{Engine, SqlFunction, SqlFunctions}
 
@@ -34,25 +34,25 @@ object UserFunctionBench:
   def other10(x: Double): Double = x - 3.0
   def textScore(s: String): Double = s.length() * 0.5
 
-  private val lineitemColumns: Columns =
-    Columns.builder()
-      .int64("l_orderkey")
-      .int64("l_partkey")
-      .int64("l_suppkey")
-      .int32("l_linenumber")
-      .decimal("l_quantity", 15, 2)
-      .decimal("l_extendedprice", 15, 2)
-      .decimal("l_discount", 15, 2)
-      .decimal("l_tax", 15, 2)
-      .utf8("l_returnflag")
-      .utf8("l_linestatus")
-      .date("l_shipdate")
-      .date("l_commitdate")
-      .date("l_receiptdate")
-      .utf8("l_shipinstruct")
-      .utf8("l_shipmode")
-      .utf8("l_comment")
-      .build()
+  private def columnsFor(fields: Vector[ColumnField]): Columns =
+    val builder = Columns.builder()
+    fields.foreach { field =>
+      val name = field.name
+      field.kind match
+        case ColumnKind.Int32 => builder.int32(name)
+        case ColumnKind.Int64 => builder.int64(name)
+        case ColumnKind.Float32 => builder.float32(name)
+        case ColumnKind.Float64 => builder.float64(name)
+        case ColumnKind.Bool => builder.bool(name)
+        case ColumnKind.Utf8 => builder.utf8(name)
+        case ColumnKind.Decimal(precision, scale) => builder.decimal(name, precision, scale)
+        case ColumnKind.Date => builder.date(name)
+        case ColumnKind.Timestamp => builder.timestamp(name)
+        case ColumnKind.Time => builder.time(name)
+        case ColumnKind.Binary => builder.binary(name)
+        case ColumnKind.Uuid => builder.uuid(name)
+    }
+    builder.build()
 
   def wanted(settings: DuckDbProfile.Settings): Boolean =
     settings.query.split(',').iterator.map(_.trim).exists(_ == "UF1")
@@ -60,9 +60,10 @@ object UserFunctionBench:
   def run(settings: DuckDbProfile.Settings, connection: Connection): Unit =
     val path = settings.dir.resolve("tpch-sf-" + settings.scale.toString).resolve("lineitem.parquet")
     val loadStarted = System.nanoTime()
-    val loaded = Parquet.read(path, lineitemColumns)
+    val schema = DuckDbProfile.schemaOf(connection, path)
+    val loaded = Parquet.read(path, columnsFor(schema))
     val loadMs = (System.nanoTime() - loadStarted).toDouble / 1e6
-    println(s"UFBENCH load_ms=${f(loadMs)} rows=${loaded.columnCount()}")
+    println(s"UFBENCH load_ms=${f(loadMs)} columns=${loaded.columnCount()}")
     val tables = new java.util.HashMap[String, Table]()
     tables.put("lineitem", loaded)
     val builder: SqlFunctions.Builder = SqlFunctions.builder()
