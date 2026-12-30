@@ -18,6 +18,27 @@ class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
       Vector.empty[String]
   }
 
+  "subquery seeds" should "match DuckDB on two short subquery cases" in {
+    // First two seeds at or below 1,024 rows whose shape is a subquery (assignment 1276).
+    @scala.annotation.tailrec
+    def collect(seed: Long, found: Vector[Long]): Vector[Long] =
+      if found.length >= 2 then found
+      else if seed > 5000L then
+        throw new IllegalStateException(s"subquery ci seeds stopped at $seed with $found")
+      else
+        val seen = CorrectnessGen.preview(seed)
+        if seen.shape == "subqueries" && seen.rows <= 1024 then collect(seed + 1L, found :+ seed)
+        else collect(seed + 1L, found)
+    val bad =
+      collect(1L, Vector.empty[Long])
+        .map(CorrectnessSearch.runSeed)
+        .filter(
+          CorrectnessSearch.isFailure,
+        )
+    bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
+      Vector.empty[String]
+  }
+
   "comparison" should "fail on kind mismatch, name mismatch, empty-result name mismatch, and swapped columns" in {
     val (kindStatus, _) = CorrectnessSearch.compareForTest(
       Vector("c"),
