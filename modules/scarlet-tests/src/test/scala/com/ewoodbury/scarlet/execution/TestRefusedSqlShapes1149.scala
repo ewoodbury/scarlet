@@ -75,8 +75,8 @@ final class TestRefusedSqlShapes1149 extends AnyFlatSpec with SqlBatch with SqlQ
     agree("select id from t limit 2;;")
   }
 
-  "FINAL after a table" should "be refused by name" in {
-    refused("select id from t final", "FINAL is not supported", tables)
+  "FINAL after a table" should "be a no-op, and FINAL after a WHERE still refused" in {
+    agree("select id from t final order by id")
     refused("select id from t where id = 1 final", "FINAL", tables)
   }
 
