@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 /**
  * `NULLS LAST` already matches Scarlet's null order, so the clause is accepted for plain queries,
  * `UNION` results, and window `ORDER BY` and returns exactly the rows the same query produces
- * without it. `NULLS FIRST` asks for a different order and stays refused.
+ * without it. `NULLS FIRST` puts nulls first in either direction (assignment 1217).
  */
 final class TestNullsLast_766 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -120,15 +120,15 @@ final class TestNullsLast_766 extends AnyFlatSpec with SqlBatch with SqlQueryChe
     lasted shouldBe plain
   }
 
-  "NULLS FIRST" should "stay refused for a plain ORDER BY" in {
-    refused("select x, y, v from t order by x nulls first", "is not supported", t)
-    refused("select x, y, v from t order by x desc nulls first", "is not supported", t)
+  "NULLS FIRST" should "put nulls first for a plain ORDER BY" in {
+    val _ = duckPaths("select x, y, v from t order by x nulls first, y, v", t)
+    val _ = duckPaths("select x, y, v from t order by x desc nulls first, y, v", t)
   }
 
-  it should "stay refused in a window ORDER BY" in {
-    refused(
-      "select x, rank() over (partition by y order by x nulls first) as rk from t",
-      "is not supported",
+  it should "put nulls first in a window ORDER BY" in {
+    val _ = duckPaths(
+      "select x, y, v, rank() over (partition by y order by x nulls first) as rk from t " +
+        "order by y, x, v",
       t,
     )
   }

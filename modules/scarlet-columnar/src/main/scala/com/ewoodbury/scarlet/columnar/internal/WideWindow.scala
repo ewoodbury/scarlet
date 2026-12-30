@@ -934,7 +934,10 @@ private[scarlet] object WideWindow:
     val column = WideGroup.columnAt(batch, key.ordinal)
     val leftPresent = column.isValid(left)
     val rightPresent = column.isValid(right)
-    if leftPresent != rightPresent then if leftPresent then -1 else 1
+    if leftPresent != rightPresent then
+      if key.nullsFirst then if leftPresent then 1 else -1
+      else if leftPresent then -1
+      else 1
     else if !leftPresent then 0
     else
       val compared = column match

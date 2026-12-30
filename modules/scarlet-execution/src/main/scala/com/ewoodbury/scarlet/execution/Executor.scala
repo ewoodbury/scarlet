@@ -773,7 +773,7 @@ private[execution] object Executor:
           case (
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Sort(
-                  Vector(SortKey(value, true), SortKey(key, false)),
+                  Vector(SortKey(value, true, false), SortKey(key, false, false)),
                 ) +:
                 Piece.Limit(count, 0) +: after,
               ) if after.size <= 1 =>

@@ -179,13 +179,9 @@ final class TestLimitOffsetTies1032 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "NULLS FIRST with a tie-break" should "stay refused by name" in {
-    // DuckDB returns (2, null), (4, null); SqlOrder refuses NULLS FIRST tails.
-    refused(
-      "select id, n from r order by n nulls first, id limit 2",
-      "ORDER BY is not supported",
-      tables,
-    )
+  "NULLS FIRST with a tie-break" should "put nulls first" in {
+    // DuckDB returns (2, null), (4, null).
+    val _ = duckPaths("select id, n from r order by n nulls first, id limit 2", tables)
   }
 
   "LIMIT on an empty input" should "give no rows" in {

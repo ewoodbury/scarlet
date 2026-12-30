@@ -110,7 +110,7 @@ private[scarlet] final case class CoGroupWideOp(meta: SimpleWideOpMeta) extends 
 
 /** Keys and schema of a wide-column sort, as the spill path reads them. */
 private[scarlet] final case class WideColumnSortOp(
-    keys: Vector[(Int, Boolean)],
+    keys: Vector[com.ewoodbury.scarlet.core.internal.SortKey],
     fields: Vector[ColumnField] = Vector.empty,
 )
 

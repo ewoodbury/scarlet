@@ -13,12 +13,13 @@ import com.ewoodbury.scarlet.core.{ColumnField, Row}
  */
 private[sql] object SqlOrder:
 
+  /** Refuses a MySQL rollup tail; `NULLS FIRST` and `NULLS LAST` are both honoured. */
   def refuseTail(element: OrderByElement): Unit =
-    // Nulls already sort last for ascending and descending keys, so NULLS LAST asks for the
-    // order Scarlet already produces. NULLS FIRST asks for a different order and stays refused.
-    if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) ||
-      element.isMysqlWithRollup
-    then SqlConvert.unsupported(element)
+    if element.isMysqlWithRollup then SqlConvert.unsupported(element)
+
+  /** Whether this key puts nulls before the present values, in either direction. */
+  def nullsFirst(element: OrderByElement): Boolean =
+    Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST)
 
   def positionOrdinal(value: LongValue, width: Int, element: OrderByElement): Int =
     val position = value.getValue
@@ -34,9 +35,10 @@ private[sql] object SqlOrder:
       elements: Vector[OrderByElement],
       rows: Dataset[Row],
   )(
-      key: (OrderByElement, Dataset[Row]) => (Dataset[Row], (Int, Boolean)),
-  ): (Dataset[Row], Vector[(Int, Boolean)]) =
-    elements.foldLeft((rows, Vector.empty[(Int, Boolean)])) { case ((current, keys), element) =>
-      val (next, found) = key(element, current)
-      (next, keys :+ found)
+      key: (OrderByElement, Dataset[Row]) => (Dataset[Row], (Int, Boolean, Boolean)),
+  ): (Dataset[Row], Vector[(Int, Boolean, Boolean)]) =
+    elements.foldLeft((rows, Vector.empty[(Int, Boolean, Boolean)])) {
+      case ((current, keys), element) =>
+        val (next, found) = key(element, current)
+        (next, keys :+ found)
     }

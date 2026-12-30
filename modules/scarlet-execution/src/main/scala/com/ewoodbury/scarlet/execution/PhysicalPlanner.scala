@@ -293,7 +293,7 @@ private[scarlet] object PhysicalPlanner:
       }
       val sorted = WideOrderSpill
         .sort(
-          WideColumnSortOp(SortKey.pairs(keys), fields),
+          WideColumnSortOp(keys, fields),
           parts,
           fields,
           query.conf,
@@ -301,7 +301,7 @@ private[scarlet] object PhysicalPlanner:
           query.queryId,
         )
         .getOrElse {
-          Seq(Partition(WideOrderSupport.sortRows(rowsOf(parts), SortKey.pairs(keys), fields)))
+          Seq(Partition(WideOrderSupport.sortRows(rowsOf(parts), keys, fields)))
         }
       (sorted, rest)
     case Rel.Limit(input, count, skip) =>
