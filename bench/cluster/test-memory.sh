@@ -43,6 +43,28 @@ classify() {
 [ "$(classify 1 'boom')" = error ] || fail "plain error"
 [ "$(classify 3 'OUTCOME wrong rows')" = "wrong rows" ] || fail "wrong rows"
 
+d=$(sh "$HERE/memory-run.sh" --wbytes-delta 100 2.60522e+09)
+[ "$d" = 2605219900 ] || fail "scientific wbytes delta: ${d:-empty}"
+d=$(sh "$HERE/memory-run.sh" --wbytes-delta 100 2605220000)
+[ "$d" = 2605219900 ] || fail "integer wbytes delta: ${d:-empty}"
+d=$(sh "$HERE/memory-run.sh" --wbytes-delta na 10)
+[ "$d" = na ] || fail "na wbytes delta: ${d:-empty}"
+d=$(sh "$HERE/memory-run.sh" --wbytes-delta 50 10)
+[ "$d" = 0 ] || fail "negative wbytes delta: ${d:-empty}"
+
+mkdir -p "$TMP/cg-sample" "$TMP/spill-sample"
+printf '8:0 rbytes=1 wbytes=2605220000\n8:1 rbytes=1 wbytes=3\n' > "$TMP/cg-sample/io.stat"
+sh "$HERE/memory-sample.sh" "$TMP/cg-sample" "$TMP/spill-sample" "$TMP/sample.out" &
+sample_pid=$!
+sleep 0.3
+kill "$sample_pid" 2>/dev/null || true
+wait "$sample_pid" 2>/dev/null || true
+got=$(awk '$1 == "wbytes" { print $2; exit }' "$TMP/sample.out")
+[ "$got" = 2605220003 ] || fail "sample wbytes not an integer: ${got:-empty}"
+case $got in
+  *e*|*[!0-9]*) fail "sample wbytes used scientific notation: $got" ;;
+esac
+
 python3 - "$HERE/memory-compare.py" "$TMP" <<'PY'
 import subprocess, sys, pathlib
 script, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
@@ -225,6 +247,7 @@ prepare() {
   echo 100 > "$T/cg/memory.peak"
   echo "anon 40" > "$T/cg/memory.stat"
   echo "oom_kill 0" > "$T/cg/memory.events"
+  printf '8:0 rbytes=1 wbytes=2605220000\n' > "$T/cg/io.stat"
   echo "$T/root/cache/engine.jar" > "$T/root/cache/builds/$SHA/classpath.txt"
   echo "$SHA" > "$T/root/cache/builds/$SHA/ran_sha"
   : > "$T/root/cache/engine.jar"
@@ -256,7 +279,7 @@ grep -q 'preserve_insertion_order = false' "$OUT/Q6.duck.sql" || fail "duck inse
 grep -q 'SET threads = 4;' "$OUT/Q6.duck.sql" || fail "duck threads"
 grep -q 'CREATE VIEW lineitem AS SELECT \* FROM read_parquet' "$OUT/Q6.duck.sql" \
   || fail "duck did not map lineitem to its parquet file"
-awk -F '\t' '$1 == "duckdb" && $2 == "2Gi" && $4 == "Q6" && $5 == "ok" { found = 1 } END { exit !found }' \
+awk -F '\t' '$1 == "duckdb" && $2 == "2Gi" && $4 == "Q6" && $5 == "ok" && $11 == "0" { found = 1 } END { exit !found }' \
   "$OUT/Q6.done" || fail "duck done line: $(cat "$OUT/Q6.done")"
 if grep -q 'SELECT 1' "$OUT/Q6.cmd"; then fail "duck command still runs SELECT 1"; fi
 

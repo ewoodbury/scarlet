@@ -37,7 +37,7 @@ wbytes_of() {
         sum += a[2]
       }
     }
-    END { print sum + 0 }
+    END { printf "%.0f\n", sum + 0 }
   ' "$cg/io.stat"
 }
 

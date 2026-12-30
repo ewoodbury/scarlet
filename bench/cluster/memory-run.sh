@@ -7,6 +7,26 @@ if (set -o pipefail) 2>/dev/null; then
   set -o pipefail
 fi
 
+# Difference of two io.stat write counters. The sampler prints integers.
+# A counter near 1e9 used to come out in scientific notation, and shell
+# arithmetic aborted the pod on that text. A value awk cannot read as a
+# number is reported as na. `--wbytes-delta A B` prints one difference
+# and exits, so the check can run without a container.
+wbytes_delta() {
+  awk -v a="${1:-}" -v b="${2:-}" 'BEGIN {
+    if (a == "" || b == "" || a == "na" || b == "na") { print "na"; exit }
+    if (a + 0 != a || b + 0 != b) { print "na"; exit }
+    d = b - a
+    if (d < 0) d = 0
+    printf "%.0f\n", d
+  }'
+}
+
+if [ "${1:-}" = "--wbytes-delta" ]; then
+  wbytes_delta "${2:-}" "${3:-}"
+  exit 0
+fi
+
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1091
 . "$HERE/memory-bytes.sh"
@@ -271,8 +291,8 @@ sample_max() {
   file=$1
   key=$2
   awk -v key="$key" '
-    $1 == key && $2 != "na" && $2 + 0 == $2 { if ($2 > max) max = $2; seen = 1 }
-    END { if (seen) print max; else print "na" }
+    $1 == key && $2 != "na" && $2 + 0 == $2 { if ($2 + 0 > max) max = $2 + 0; seen = 1 }
+    END { if (seen) printf "%.0f\n", max; else print "na" }
   ' "$file"
 }
 
@@ -398,12 +418,7 @@ run_child() {
   du=$(sample_max "$sample" du)
   w0=$(awk '$1 == "wbytes" && $2 != "na" { print $2; exit }' "$sample")
   w1=$(awk '$1 == "wbytes" && $2 != "na" { v = $2 } END { print v }' "$sample")
-  if [ -n "${w0:-}" ] && [ -n "${w1:-}" ]; then
-    wbytes=$(( w1 - w0 ))
-    if [ "$wbytes" -lt 0 ]; then wbytes=0; fi
-  else
-    wbytes=na
-  fi
+  wbytes=$(wbytes_delta "${w0:-}" "${w1:-}")
   write_done "$q" "$outcome" "$process" "$qsec" "$code" "$peak" "$anon" "$du" "$wbytes"
   samples=$(grep -c '^peak ' "$sample" || true)
   echo "samples $q ${samples:-0}" >> "$OUT/meta.txt"
