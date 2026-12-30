@@ -282,7 +282,7 @@ final class TestParquetWriterNullsDuckdb1169
       val empty =
         DatasetPlans.ofColumns(schema.map(f => input(f.name, f.kind, Vector.empty[Cell])), 1)
       ParquetWriter.write(empty, path)
-      ParquetReader.read(path, schema).collect().toList shouldBe empty
+      ParquetReader.read(path, schema).collect().toList.isEmpty shouldBe true
       duckRows(path) shouldBe Nil
       described(path).map(_.take(3)) shouldBe expectedTypes
     finally
