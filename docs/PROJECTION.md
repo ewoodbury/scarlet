@@ -1,6 +1,6 @@
 # Projection and column selection reference
 
-`DistCollection.projectColumns` — how `(ordinal, name)` pairs pick, reorder, rename, and drop
+`Dataset.projectColumns` — how `(ordinal, name)` pairs pick, reorder, rename, and drop
 wide-row columns; what the plan refuses and with which exact messages; what stays unchanged
 through a projection; how the node lowers; and how the SQL select list reaches it. Every claim
 cites the code on `origin/main` (`ae475c65`); this document adds no API. Citations without a
@@ -12,18 +12,18 @@ in `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/`;
 `Optimize.scala`, `WideRel.scala`, `WideSchema.scala`, and `ScarletConf.scala` are in
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/`; `SqlFinish.scala` is in
 `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/`. The method table is
-`docs/DISTCOLLECTION-API.md`; the column kinds are `docs/COLUMN-KINDS.md`; the SQL surface is
+`docs/DATASET-API.md`; the column kinds are `docs/COLUMN-KINDS.md`; the SQL surface is
 `docs/SQL-REFERENCE.md`.
 
 ## The method
 
 ```scala
-def projectColumns(spec: Vector[(Int, String)])(using ev: A =:= WideRow): DistCollection[WideRow]
+def projectColumns(spec: Vector[(Int, String)])(using ev: A =:= Row): Dataset[Row]
 ```
 
-(`DistCollection.scala:56-63`.) It "Drops, reorders, or renames wide-row columns" and "does not
-compute a new column" (`:52-54`). `spec` is output order: each pair is a source ordinal and the
-output name (`:53-54`). So:
+(`DatasetPlans.scala:79-87`.) It "Drops, reorders, or renames wide-row columns" and "does not
+compute a new column" (`:73-78`). `spec` is output order: each pair is a source ordinal and the
+output name (`:73-78`). So:
 
 - **Drop**: omit an ordinal from `spec`.
 - **Reorder**: the position of a pair in `spec` is its position in the output.
@@ -31,7 +31,7 @@ output name (`:53-54`). So:
 - **Repeat**: listing one ordinal twice is refused (below).
 
 The call is lazy: it wraps the plan in one `Rel.Project` whose spec is `Expr.Col(ordinal)` pairs
-(`DistCollection.scala:59-62`), through `WideRel.map`, which runs the `Optimize` rewrite under
+(`DatasetPlans.scala:79-87`), through `WideRel.map`, which runs the `Optimize` rewrite under
 the `optimize` flag (on by default) and otherwise keeps the plan exactly as produced
 (`WideRel.scala:31-38`; `ScarletConf.scala:42-47`).
 
@@ -103,19 +103,18 @@ stable display.
 ```scala
 package com.example.projection
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.Cell
 
 object ProjectionExample:
   def main(args: Array[String]): Unit =
-    val staff = DistCollection.ofColumns(
+    val staff = Dataset.fromColumns(
       Vector(
-        WideInput.strings("name", Array("ada", "bo", "cy")),
-        WideInput.nullableStrings("dept", Array("eng", "", "ops"), Array(true, false, true)),
-        WideInput.longs("salary", Array(100L, 200L, 300L)),
-        WideInput.bools("active", Array(true, true, false)),
+        Column.utf8("name", Array("ada", "bo", "cy")),
+        Column.nullableUtf8("dept", Array("eng", "", "ops"), Array(true, false, true)),
+        Column.int64("salary", Array(100L, 200L, 300L)),
+        Column.bool("active", Array(true, true, false)),
       ),
-      2,
     )
     // spec is output order: (source ordinal, output name). salary moves first and is renamed
     // pay; dept is renamed team; active is dropped by omission.
