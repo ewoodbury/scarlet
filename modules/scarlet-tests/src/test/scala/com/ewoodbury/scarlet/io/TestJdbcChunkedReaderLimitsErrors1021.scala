@@ -15,12 +15,12 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 /**
  * JDBC chunked reads: limits, projections and result-set failures.
  *
- * `JdbcBatches` pulls `chunkRows` at a time into fresh builders, so consecutive chunks never share
- * a buffer, and closes the result set exactly once at exhaustion, on a limit, on an explicit
- * close, and on a read failure. A driver failure propagates as an `SQLException` naming the row
- * being pulled, and no partial chunk is published. Valid data agrees with DuckDB.
- * `JdbcTestSupport` covers the happy paths; the test-local proxy stub covers getter and `wasNull`
- * failures the support stub cannot raise.
+ * `JdbcBatches` pulls `chunkRows` at a time into fresh builders, so consecutive chunks never
+ * share a buffer, and closes the result set exactly once at exhaustion, on a limit, on an
+ * explicit close, and on a read failure. A driver failure propagates as an `SQLException`
+ * naming the row being pulled, and no partial chunk is published. Valid data agrees with
+ * DuckDB. `JdbcTestSupport` covers the happy paths; the test-local proxy stub covers getter
+ * and `wasNull` failures the support stub cannot raise.
  */
 @SuppressWarnings(
   Array(
@@ -30,10 +30,7 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
     "org.wartremover.warts.Throw",
   ),
 )
-final class TestJdbcChunkedReaderLimitsErrors1021
-    extends AnyFunSuite
-    with Matchers
-    with BeforeAndAfterEach:
+final class TestJdbcChunkedReaderLimitsErrors1021 extends AnyFunSuite with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -258,12 +255,7 @@ final class TestJdbcChunkedReaderLimitsErrors1021
 
   private final case class Col(name: String, sqlType: Int, typeName: String)
 
-  private final class FailingStub(
-      cols: Array[Col],
-      data: Array[Array[AnyRef]],
-      failGetterAtRow: Int = -1,
-      failWasNull: Boolean = false,
-  ):
+  private final class FailingStub(cols: Array[Col], data: Array[Array[AnyRef]], failGetterAtRow: Int = -1, failWasNull: Boolean = false):
     var nextCalls = 0
     var closes = 0
     private var rowIndex = 0
@@ -291,8 +283,7 @@ final class TestJdbcChunkedReaderLimitsErrors1021
           case name if name.startsWith("get") && args != null && args.length >= 1 =>
             val ordinal = args(0).asInstanceOf[java.lang.Integer].intValue
             if rowIndex < 1 then throw new SQLException("next not called")
-            if rowIndex == failGetterAtRow then
-              throw new SQLException(s"$name boom at row $rowIndex")
+            if rowIndex == failGetterAtRow then throw new SQLException(s"$name boom at row $rowIndex")
             val value = data(rowIndex - 1)(ordinal - 1)
             wasNullFlag = value == null
             if value == null then
@@ -307,13 +298,11 @@ final class TestJdbcChunkedReaderLimitsErrors1021
           case "hashCode" => Integer.valueOf(System.identityHashCode(proxy))
           case "equals" => Boolean.box(proxy eq args(0))
           case other => throw new UnsupportedOperationException(s"ResultSet.$other")
-      Proxy
-        .newProxyInstance(
-          classOf[ResultSet].getClassLoader,
-          Array[Class[?]](classOf[ResultSet]),
-          handler,
-        )
-        .asInstanceOf[ResultSet]
+      Proxy.newProxyInstance(
+        classOf[ResultSet].getClassLoader,
+        Array[Class[?]](classOf[ResultSet]),
+        handler,
+      ).asInstanceOf[ResultSet]
 
     private def metaData(): ResultSetMetaData =
       val handler: InvocationHandler = (_, method, args) =>
@@ -328,13 +317,11 @@ final class TestJdbcChunkedReaderLimitsErrors1021
           case "getPrecision" | "getScale" => Integer.valueOf(0)
           case "toString" => "FailingStubMeta"
           case _ => throw new UnsupportedOperationException(method.getName)
-      Proxy
-        .newProxyInstance(
-          classOf[ResultSetMetaData].getClassLoader,
-          Array[Class[?]](classOf[ResultSetMetaData]),
-          handler,
-        )
-        .asInstanceOf[ResultSetMetaData]
+      Proxy.newProxyInstance(
+        classOf[ResultSetMetaData].getClassLoader,
+        Array[Class[?]](classOf[ResultSetMetaData]),
+        handler,
+      ).asInstanceOf[ResultSetMetaData]
 
   test("a getter failure names the row being pulled and closes once") {
     val stub = new FailingStub(

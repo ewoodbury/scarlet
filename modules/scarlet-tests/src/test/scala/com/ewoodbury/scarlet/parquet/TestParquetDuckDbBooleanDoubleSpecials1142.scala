@@ -12,16 +12,13 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * Assignment 1142: DuckDB-written Parquet BOOLEAN columns (all true, all false, mixed, NULLs) and
- * DOUBLE/FLOAT columns holding NaN, +/-Infinity, -0.0 and subnormals, across several row groups.
- * Every file is written by DuckDB's own `COPY ... TO` and read back cell for cell through
- * [[ParquetReader.read]]; the multi-row-group file is also checked through
+ * Assignment 1142: DuckDB-written Parquet BOOLEAN columns (all true, all false, mixed, NULLs)
+ * and DOUBLE/FLOAT columns holding NaN, +/-Infinity, -0.0 and subnormals, across several row
+ * groups. Every file is written by DuckDB's own `COPY ... TO` and read back cell for cell
+ * through [[ParquetReader.read]]; the multi-row-group file is also checked through
  * [[ParquetReader.batches]].
  */
-class TestParquetDuckDbBooleanDoubleSpecials1142
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach:
+class TestParquetDuckDbBooleanDoubleSpecials1142 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -41,9 +38,9 @@ class TestParquetDuckDbBooleanDoubleSpecials1142
            |  FROM generate_series(1, 4) t(i)
            |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
       )
-      cellsOf(ParquetReader.read(path, boolSchema)) shouldBe (1 to 4)
-        .map(i => Vector(Cell.Int32(i), Cell.Bool(true)))
-        .toVector
+      cellsOf(ParquetReader.read(path, boolSchema)) shouldBe (1 to 4).map(i =>
+        Vector(Cell.Int32(i), Cell.Bool(true)),
+      ).toVector
     }
   }
 
@@ -55,9 +52,9 @@ class TestParquetDuckDbBooleanDoubleSpecials1142
            |  FROM generate_series(1, 4) t(i)
            |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
       )
-      cellsOf(ParquetReader.read(path, boolSchema)) shouldBe (1 to 4)
-        .map(i => Vector(Cell.Int32(i), Cell.Bool(false)))
-        .toVector
+      cellsOf(ParquetReader.read(path, boolSchema)) shouldBe (1 to 4).map(i =>
+        Vector(Cell.Int32(i), Cell.Bool(false)),
+      ).toVector
     }
   }
 
@@ -173,9 +170,7 @@ class TestParquetDuckDbBooleanDoubleSpecials1142
           Vector(Cell.Int32(3), Cell.Bool(false), Cell.Float64(-0.0)),
         ),
       )
-      rows.drop(rows.size - 1) shouldBe Vector(
-        Vector(Cell.Int32(5999), Cell.Bool(false), Cell.Float64(5999 * 0.25)),
-      )
+      rows.drop(rows.size - 1) shouldBe Vector(Vector(Cell.Int32(5999), Cell.Bool(false), Cell.Float64(5999 * 0.25)))
       val batches = ParquetReader.batches(path, schema)
       try batches.size shouldBe 3
       finally batches.close()
@@ -190,17 +185,11 @@ class TestParquetDuckDbBooleanDoubleSpecials1142
   /** Cell comparison by raw bits for floats, so NaN matches NaN and -0.0 differs from 0.0. */
   private def checkCells(actual: Vector[Vector[Cell]], expected: Vector[Vector[Cell]]): Unit =
     def same(left: Cell, right: Cell): Boolean = (left, right) match
-      case (Cell.Float64(a), Cell.Float64(b)) =>
-        java.lang.Double.doubleToRawLongBits(a) == java.lang.Double.doubleToRawLongBits(b)
-      case (Cell.Float32(a), Cell.Float32(b)) =>
-        java.lang.Float.floatToRawIntBits(a) == java.lang.Float.floatToRawIntBits(b)
+      case (Cell.Float64(a), Cell.Float64(b)) => java.lang.Double.doubleToRawLongBits(a) == java.lang.Double.doubleToRawLongBits(b)
+      case (Cell.Float32(a), Cell.Float32(b)) => java.lang.Float.floatToRawIntBits(a) == java.lang.Float.floatToRawIntBits(b)
       case _ => left == right
     actual.length shouldBe expected.length
-    actual
-      .zip(expected)
-      .forall((left, right) =>
-        left.length == right.length && left.zip(right).forall((a, b) => same(a, b)),
-      ) shouldBe true
+    actual.zip(expected).forall((left, right) => left.length == right.length && left.zip(right).forall((a, b) => same(a, b))) shouldBe true
 
   private def withDuckDb(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-bool-double")

@@ -10,10 +10,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 853: `SqlRecursive.rows` bounds accumulated CTE rows against
  * `QueryOptions.current.memoryLimitBytes`. The production check landed with assignment 783
- * (`checkBound`, pricing each retained row at `8 * fieldCount + 16` bytes, checked for the seed
- * and every union step). This suite pins the 853 acceptance cases: a 1-byte limit refuses a
- * non-empty recursive CTE, a generous limit and no limit return the same rows, and an empty seed
- * estimates zero and succeeds under a 1-byte limit.
+ * (`checkBound`, pricing each retained row at `8 * fieldCount + 16` bytes, checked for the seed and
+ * every union step). This suite pins the 853 acceptance cases: a 1-byte limit refuses a non-empty
+ * recursive CTE, a generous limit and no limit return the same rows, and an empty seed estimates
+ * zero and succeeds under a 1-byte limit.
  */
 class TestSqlRecursiveMemoryLimit853 extends AnyFlatSpec with Matchers with SqlBatch:
 

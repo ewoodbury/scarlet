@@ -10,13 +10,13 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Assignment 1135: window functions applied to the output of `GROUP BY` with `HAVING` — `SUM`,
  * `RANK` and `ROW_NUMBER` windows ordered by an aggregate, partitioned by a group key, and
- * filtered in an outer query. Every form is refused by name in lead-owned `SqlGroup` (`a grouped
- * select lists the keys, then count, sum, min, max, and count(distinct)`), so each shape is pinned
- * with [[SqlQueryCheck.refused]] and DuckDB's answers recorded in the test name.
+ * filtered in an outer query. Every form is refused by name in lead-owned `SqlGroup`
+ * (`a grouped select lists the keys, then count, sum, min, max, and count(distinct)`), so each
+ * shape is pinned with [[SqlQueryCheck.refused]] and DuckDB's answers recorded in the test name.
  *
- * Groups in the fixture: g=1 -> sub1: 30 (n=2), sub2: 35 (n=2); g=2 -> sub1: 50 (n=2), sub2: null
- * (n=1); g=3 -> sub1: 50 (n=1), sub2: 60 (n=1); g=null -> sub1: 100 (n=1); g=4 -> sub1: null
- * (n=1). Sums by g: 1 -> 65, 2 -> 50, 3 -> 110, null -> 100, 4 -> null.
+ * Groups in the fixture: g=1 -> sub1: 30 (n=2), sub2: 35 (n=2); g=2 -> sub1: 50 (n=2),
+ * sub2: null (n=1); g=3 -> sub1: 50 (n=1), sub2: 60 (n=1); g=null -> sub1: 100 (n=1);
+ * g=4 -> sub1: null (n=1). Sums by g: 1 -> 65, 2 -> 50, 3 -> 110, null -> 100, 4 -> null.
  */
 final class TestWindowsOverGroupedHaving1135 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -119,9 +119,7 @@ final class TestWindowsOverGroupedHaving1135 extends AnyFlatSpec with SqlBatch w
   }
 
   "a window sum over a grouped count" should "stay refused: DuckDB returns sum(c) = 11 on every group" in {
-    groupedWindow(
-      "select g, count(*) as c, sum(c) over () from s group by g order by g nulls last",
-    )
+    groupedWindow("select g, count(*) as c, sum(c) over () from s group by g order by g nulls last")
   }
 
   "rank over a grouped minimum" should "stay refused: DuckDB returns (1,5,1),(2,10,2),(3,50,3),(4,null,5),(null,100,4)" in {

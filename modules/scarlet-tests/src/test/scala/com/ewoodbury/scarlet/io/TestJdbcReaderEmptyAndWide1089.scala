@@ -13,15 +13,12 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1089: the JDBC reader over empty result sets, one-row result sets, wide tables,
- * duplicate column names and projections, with filtering and aggregating through `Sql.run`. The
- * data comes from a real DuckDB JDBC connection, so every value checked here is DuckDB's.
- * `Jdbc.source` takes ownership of the `ResultSet`, so each test scans it synchronously before the
- * connection closes.
+ * duplicate column names and projections, with filtering and aggregating through `Sql.run`.
+ * The data comes from a real DuckDB JDBC connection, so every value checked here is DuckDB's.
+ * `Jdbc.source` takes ownership of the `ResultSet`, so each test scans it synchronously before
+ * the connection closes.
  */
-final class TestJdbcReaderEmptyAndWide1089
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach:
+final class TestJdbcReaderEmptyAndWide1089 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -49,11 +46,7 @@ final class TestJdbcReaderEmptyAndWide1089
     val statement = connection.createStatement()
     Dataset.fromSource(Jdbc.source(statement.executeQuery(sql), chunkRows))
 
-  private def collect(
-      connection: Connection,
-      sql: String,
-      chunkRows: Int = 4096,
-  ): Vector[Vector[Cell]] =
+  private def collect(connection: Connection, sql: String, chunkRows: Int = 4096): Vector[Vector[Cell]] =
     dataset(connection, sql, chunkRows).collect().map(_.cells).toVector
 
   private def rowsOf(result: QueryResult): Vector[Vector[Cell]] = result match
@@ -66,13 +59,9 @@ final class TestJdbcReaderEmptyAndWide1089
 
   "an empty result set" should "collect to no rows with the schema intact" in {
     withJdbc { connection =>
-      collect(connection, "SELECT id, name FROM t WHERE id > 1000") shouldBe Vector
-        .empty[Vector[Cell]]
+      collect(connection, "SELECT id, name FROM t WHERE id > 1000") shouldBe Vector.empty[Vector[Cell]]
       val filtered = rowsOf(
-        Sql.run(
-          "select id, name from t where id > 1000",
-          Map("t" -> dataset(connection, "SELECT * FROM t")),
-        ),
+        Sql.run("select id, name from t where id > 1000", Map("t" -> dataset(connection, "SELECT * FROM t"))),
       )
       filtered shouldBe Vector.empty[Vector[Cell]]
     }
@@ -80,10 +69,7 @@ final class TestJdbcReaderEmptyAndWide1089
 
   "a one-row result set" should "collect every typed cell" in {
     withJdbc { connection =>
-      collect(
-        connection,
-        "SELECT id, name, score, day, ok, amt FROM t WHERE id = 1",
-      ) shouldBe Vector(
+      collect(connection, "SELECT id, name, score, day, ok, amt FROM t WHERE id = 1") shouldBe Vector(
         Vector(
           Cell.Int32(1),
           Cell.Utf8("one"),
@@ -93,10 +79,7 @@ final class TestJdbcReaderEmptyAndWide1089
           Cell.Decimal(9, 2, 1250L),
         ),
       )
-      collect(
-        connection,
-        "SELECT id, name, score, day, ok, amt FROM t WHERE id = 2",
-      ) shouldBe Vector(
+      collect(connection, "SELECT id, name, score, day, ok, amt FROM t WHERE id = 2") shouldBe Vector(
         Vector(
           Cell.Int32(2),
           Cell.Utf8("two"),
@@ -111,10 +94,7 @@ final class TestJdbcReaderEmptyAndWide1089
 
   "a null row" should "collect all null cells" in {
     withJdbc { connection =>
-      collect(
-        connection,
-        "SELECT id, name, score, day, ok, amt FROM t WHERE id = 3",
-      ) shouldBe Vector(
+      collect(connection, "SELECT id, name, score, day, ok, amt FROM t WHERE id = 3") shouldBe Vector(
         Vector(Cell.Int32(3), Cell.Null, Cell.Null, Cell.Null, Cell.Null, Cell.Null),
       )
     }
@@ -132,32 +112,22 @@ final class TestJdbcReaderEmptyAndWide1089
         Vector(Cell.Int32(3), Cell.Null),
       )
       rowsOf(
-        Sql.run(
-          "select id from t where name = 'two'",
-          Map("t" -> dataset(connection, "SELECT * FROM t")),
-        ),
+        Sql.run("select id from t where name = 'two'", Map("t" -> dataset(connection, "SELECT * FROM t"))),
       ) shouldBe Vector(Vector(Cell.Int32(2)))
     }
   }
 
   "aggregating through Sql" should "count and sum over the JDBC source" in {
     withJdbc { connection =>
-      scalarLong(
-        Sql.run("select count(*) from t", Map("t" -> dataset(connection, "SELECT * FROM t"))),
-      ) shouldBe 3L
-      scalarLong(
-        Sql.run("select sum(id) from t", Map("t" -> dataset(connection, "SELECT * FROM t"))),
-      ) shouldBe 6L
+      scalarLong(Sql.run("select count(*) from t", Map("t" -> dataset(connection, "SELECT * FROM t")))) shouldBe 3L
+      scalarLong(Sql.run("select sum(id) from t", Map("t" -> dataset(connection, "SELECT * FROM t")))) shouldBe 6L
     }
   }
 
   "a one-row limit" should "stop after the first row" in {
     withJdbc { connection =>
       rowsOf(
-        Sql.run(
-          "select id from t order by id limit 1",
-          Map("t" -> dataset(connection, "SELECT * FROM t")),
-        ),
+        Sql.run("select id from t order by id limit 1", Map("t" -> dataset(connection, "SELECT * FROM t"))),
       ) shouldBe Vector(Vector(Cell.Int32(1)))
     }
   }
@@ -173,9 +143,7 @@ final class TestJdbcReaderEmptyAndWide1089
           row.headOption shouldBe Some(Cell.Int32(100))
           row.lastOption shouldBe Some(Cell.Int32(219))
         case other => fail(s"expected one row, got $other")
-      rowsOf(
-        Sql.run("select c0, c119 from w", Map("w" -> dataset(connection, s"SELECT $columns"))),
-      ) shouldBe
+      rowsOf(Sql.run("select c0, c119 from w", Map("w" -> dataset(connection, s"SELECT $columns")))) shouldBe
         Vector(Vector(Cell.Int32(100), Cell.Int32(219)))
     }
   }

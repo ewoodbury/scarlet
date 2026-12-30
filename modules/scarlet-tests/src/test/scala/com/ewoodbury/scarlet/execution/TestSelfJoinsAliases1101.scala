@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1101: self joins with aliases. Aggregated and plain self joins agree with DuckDB,
- * including duplicate keys, null keys, and LEFT joins. Non-equi, inequality and CROSS joins are
- * refused; DuckDB's expected rows are recorded in the assignment Results.
+ * including duplicate keys, null keys, and LEFT joins. Non-equi, inequality and CROSS joins
+ * are refused; DuckDB's expected rows are recorded in the assignment Results.
  */
 final class TestSelfJoinsAliases1101 extends AnyFlatSpec with SqlQueryCheck:
 

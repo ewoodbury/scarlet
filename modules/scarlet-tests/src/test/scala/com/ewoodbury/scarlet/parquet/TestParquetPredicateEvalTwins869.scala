@@ -4,7 +4,12 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScanColumnCompare, WideColumn, WideColumns, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  ScanColumnCompare,
+  WideColumn,
+  WideColumns,
+  WideInput,
+}
 import com.ewoodbury.scarlet.parquet.internal.ParquetPredicateEval
 
 /**
@@ -19,11 +24,8 @@ final class TestParquetPredicateEvalTwins869 extends AnyFlatSpec with Matchers:
     val table = WideColumns(inputs.toVector)
     (table.columns.map(column => column.field.name -> column).toMap, table.length)
 
-  private def kept(
-      predicate: TablePredicate,
-      columns: Map[String, WideColumn],
-      length: Int,
-  ): Vector[Int] =
+  private def kept(predicate: TablePredicate, columns: Map[String, WideColumn], length: Int)
+      : Vector[Int] =
     val rows = new Array[Int](length)
     rows.take(ParquetPredicateEval.select(predicate, columns, rows, length)).toVector
 

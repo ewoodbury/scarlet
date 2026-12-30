@@ -9,12 +9,12 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 960: outer joins with NULL join keys against the DuckDB oracle through
- * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle): LEFT,
- * RIGHT and FULL OUTER joins, the `WHERE right.col IS NULL` anti-join idiom, `COALESCE` over both
- * sides, ON-clause vs WHERE-clause filters, multi-key outer joins, and aggregates over the joined
- * result. NULLs, empty inputs, and duplicate keys are included. Gaps that the binder or planner
- * refuses by name are pinned with `refused`/`refusedAtCollect` and recorded in the assignment's
- * Results rather than dropped.
+ * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle):
+ * LEFT, RIGHT and FULL OUTER joins, the `WHERE right.col IS NULL` anti-join idiom, `COALESCE`
+ * over both sides, ON-clause vs WHERE-clause filters, multi-key outer joins, and aggregates
+ * over the joined result. NULLs, empty inputs, and duplicate keys are included. Gaps that the
+ * binder or planner refuses by name are pinned with `refused`/`refusedAtCollect` and recorded
+ * in the assignment's Results rather than dropped.
  */
 final class TestOuterJoinNulls960 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

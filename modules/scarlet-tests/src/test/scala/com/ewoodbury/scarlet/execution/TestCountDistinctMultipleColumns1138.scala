@@ -13,21 +13,19 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  *
  * Several single-column distinct counts in one ungrouped select agree (first test). Every
  * multi-column form is refused by name in lead-owned `SqlConvert` (`that function is not
- * supported` in `distinctAggregate`), and two distinct counts in one grouped select is refused in
- * lead-owned `SqlGroup` (`a group has one distinct count`); each shape is pinned with
+ * supported` in `distinctAggregate`), and two distinct counts in one grouped select is refused
+ * in lead-owned `SqlGroup` (`a group has one distinct count`); each shape is pinned with
  * [[SqlQueryCheck.refused]] and DuckDB's answers recorded in the test name. DuckDB counts
- * `NULL`-containing tuples as distinct values, so `count(distinct (a, b))` over the fixture is 8,
- * not the 5 non-null pairs. The comma form `count(distinct a, b)` is rejected by DuckDB too
- * (binder error: no `count(INTEGER, INTEGER)`); only the parenthesized row form is a DuckDB shape.
+ * `NULL`-containing tuples as distinct values, so `count(distinct (a, b))` over the fixture is
+ * 8, not the 5 non-null pairs. The comma form `count(distinct a, b)` is rejected by DuckDB too
+ * (binder error: no `count(INTEGER, INTEGER)`); only the parenthesized row form is a DuckDB
+ * shape.
  *
- * Fixture (11 rows): g=x: (1,10,p,100), (1,10,p,100), (1,20,q,200), (2,20,null,200), (4,40,s,400);
- * g=y: (1,10,p,null), (3,30,r,300), (null,30,r,300), (2,null,null,null); g=z:
- * (null,null,null,null), (1,10,p,100).
+ * Fixture (11 rows): g=x: (1,10,p,100), (1,10,p,100), (1,20,q,200), (2,20,null,200),
+ * (4,40,s,400); g=y: (1,10,p,null), (3,30,r,300), (null,30,r,300), (2,null,null,null);
+ * g=z: (null,null,null,null), (1,10,p,100).
  */
-final class TestCountDistinctMultipleColumns1138
-    extends AnyFlatSpec
-    with SqlBatch
-    with SqlQueryCheck:
+final class TestCountDistinctMultipleColumns1138 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val input: Map[String, Dataset[Row]] = table(2)(
     WideInput.strings("g", Array("x", "x", "x", "x", "y", "y", "y", "y", "z", "z", "x")),
@@ -53,8 +51,7 @@ final class TestCountDistinctMultipleColumns1138
     ),
   )
 
-  private def notSupported(sql: String): Unit =
-    refused(sql, "that function is not supported", input)
+  private def notSupported(sql: String): Unit = refused(sql, "that function is not supported", input)
 
   "several single-column distinct counts" should "ignore nulls in one ungrouped query" in {
     agreePaths(

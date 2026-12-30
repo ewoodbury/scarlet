@@ -21,10 +21,7 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
  * column. DuckDB reads the file with an explicit column list, so types are checked, not inferred;
  * Scarlet reads the same file back cell for cell.
  */
-final class TestCsvWriterDuckDbRoundTripTypes1088
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach:
+final class TestCsvWriterDuckDbRoundTripTypes1088 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -102,8 +99,7 @@ final class TestCsvWriterDuckDbRoundTripTypes1088
       ),
       WideInput.nullableTimestamps(
         "ts",
-        Array(1709807400000000L, -1000000L, 0L, 1L, 1234567890123456L, 999999999999999L,
-          -999999999999999L, 42L),
+        Array(1709807400000000L, -1000000L, 0L, 1L, 1234567890123456L, 999999999999999L, -999999999999999L, 42L),
         present(4),
       ),
       WideInput.nullableDecimals(
@@ -119,94 +115,14 @@ final class TestCsvWriterDuckDbRoundTripTypes1088
 
   private def expectedCells: Vector[Vector[Cell]] =
     Vector(
-      Vector(
-        Cell.Int32(Int.MinValue),
-        Cell.Int64(Long.MinValue),
-        Cell.Float64(-0.0),
-        Cell.Float32(1.5f),
-        Cell.Utf8("a,b"),
-        Cell.Bool(true),
-        Cell.Date(19789),
-        Cell.Timestamp(1709807400000000L),
-        Cell.Decimal(9, 2, 150L),
-      ),
-      Vector(
-        Cell.Int32(Int.MaxValue),
-        Cell.Int64(Long.MaxValue),
-        Cell.Float64(0.0),
-        Cell.Float32(-0.0f),
-        Cell.Utf8("say \"hi\""),
-        Cell.Bool(false),
-        Cell.Date(-25442),
-        Cell.Timestamp(-1000000L),
-        Cell.Decimal(9, 2, -250L),
-      ),
-      Vector(
-        Cell.Int32(0),
-        Cell.Int64(0L),
-        Cell.Float64(1e-300),
-        Cell.Float32(Float.MaxValue),
-        Cell.Utf8("line1\nline2"),
-        Cell.Bool(true),
-        Cell.Date(0),
-        Cell.Timestamp(0L),
-        Cell.Decimal(9, 2, 0L),
-      ),
-      Vector(
-        Cell.Int32(-1),
-        Cell.Int64(9007199254740993L),
-        Cell.Float64(1.5e300),
-        Cell.Null,
-        Cell.Utf8("solo"),
-        Cell.Bool(false),
-        Cell.Date(-1),
-        Cell.Timestamp(1L),
-        Cell.Decimal(9, 2, 999999999L),
-      ),
-      Vector(
-        Cell.Int32(1),
-        Cell.Int64(-9007199254740993L),
-        Cell.Float64(2.5),
-        Cell.Float32(0.1f),
-        Cell.Utf8("plain"),
-        Cell.Null,
-        Cell.Date(20000),
-        Cell.Null,
-        Cell.Decimal(9, 2, -999999999L),
-      ),
-      Vector(
-        Cell.Int32(42),
-        Cell.Int64(123456789012345678L),
-        Cell.Float64(-3.25),
-        Cell.Float32(-2.5f),
-        Cell.Utf8("éclair"),
-        Cell.Bool(false),
-        Cell.Null,
-        Cell.Timestamp(999999999999999L),
-        Cell.Decimal(9, 2, 5L),
-      ),
-      Vector(
-        Cell.Int32(-42),
-        Cell.Null,
-        Cell.Float64(1e15),
-        Cell.Float32(0.0f),
-        Cell.Utf8("trailing space "),
-        Cell.Bool(true),
-        Cell.Date(-365),
-        Cell.Timestamp(-999999999999999L),
-        Cell.Null,
-      ),
-      Vector(
-        Cell.Null,
-        Cell.Int64(2L),
-        Cell.Null,
-        Cell.Float32(1.0f),
-        Cell.Null,
-        Cell.Bool(false),
-        Cell.Date(12345),
-        Cell.Timestamp(42L),
-        Cell.Decimal(9, 2, -5L),
-      ),
+      Vector(Cell.Int32(Int.MinValue), Cell.Int64(Long.MinValue), Cell.Float64(-0.0), Cell.Float32(1.5f), Cell.Utf8("a,b"), Cell.Bool(true), Cell.Date(19789), Cell.Timestamp(1709807400000000L), Cell.Decimal(9, 2, 150L)),
+      Vector(Cell.Int32(Int.MaxValue), Cell.Int64(Long.MaxValue), Cell.Float64(0.0), Cell.Float32(-0.0f), Cell.Utf8("say \"hi\""), Cell.Bool(false), Cell.Date(-25442), Cell.Timestamp(-1000000L), Cell.Decimal(9, 2, -250L)),
+      Vector(Cell.Int32(0), Cell.Int64(0L), Cell.Float64(1e-300), Cell.Float32(Float.MaxValue), Cell.Utf8("line1\nline2"), Cell.Bool(true), Cell.Date(0), Cell.Timestamp(0L), Cell.Decimal(9, 2, 0L)),
+      Vector(Cell.Int32(-1), Cell.Int64(9007199254740993L), Cell.Float64(1.5e300), Cell.Null, Cell.Utf8("solo"), Cell.Bool(false), Cell.Date(-1), Cell.Timestamp(1L), Cell.Decimal(9, 2, 999999999L)),
+      Vector(Cell.Int32(1), Cell.Int64(-9007199254740993L), Cell.Float64(2.5), Cell.Float32(0.1f), Cell.Utf8("plain"), Cell.Null, Cell.Date(20000), Cell.Null, Cell.Decimal(9, 2, -999999999L)),
+      Vector(Cell.Int32(42), Cell.Int64(123456789012345678L), Cell.Float64(-3.25), Cell.Float32(-2.5f), Cell.Utf8("éclair"), Cell.Bool(false), Cell.Null, Cell.Timestamp(999999999999999L), Cell.Decimal(9, 2, 5L)),
+      Vector(Cell.Int32(-42), Cell.Null, Cell.Float64(1e15), Cell.Float32(0.0f), Cell.Utf8("trailing space "), Cell.Bool(true), Cell.Date(-365), Cell.Timestamp(-999999999999999L), Cell.Null),
+      Vector(Cell.Null, Cell.Int64(2L), Cell.Null, Cell.Float32(1.0f), Cell.Null, Cell.Bool(false), Cell.Date(12345), Cell.Timestamp(42L), Cell.Decimal(9, 2, -5L)),
     )
 
   "the written file" should "read back cell for cell in Scarlet" in {

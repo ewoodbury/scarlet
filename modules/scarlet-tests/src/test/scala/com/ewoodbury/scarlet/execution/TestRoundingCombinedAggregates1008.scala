@@ -8,17 +8,14 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * `ROUND` and `TRUNC` combined with aggregates, joins, grouping expressions, `HAVING`, and `CASE`,
- * verified with [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). Float
- * inputs are dyadic (multiples of 0.25) so sums and rounded results are exactly representable;
- * decimal inputs are `Decimal(8, 2)`.
+ * `ROUND` and `TRUNC` combined with aggregates, joins, grouping expressions, `HAVING`, and
+ * `CASE`, verified with [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle).
+ * Float inputs are dyadic (multiples of 0.25) so sums and rounded results are exactly
+ * representable; decimal inputs are `Decimal(8, 2)`.
  */
 import DifferentialFixtures.input
 
-final class TestRoundingCombinedAggregates1008
-    extends AnyFlatSpec
-    with SqlBatch
-    with SqlQueryCheck:
+final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val m: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
@@ -306,11 +303,7 @@ final class TestRoundingCombinedAggregates1008
   }
 
   "an empty input" should "give no rows" in {
-    agreePaths(
-      "select id, round(x, 1) as r from empty order by id",
-      List.empty[Vector[Cell]],
-      tables,
-    )
+    agreePaths("select id, round(x, 1) as r from empty order by id", List.empty[Vector[Cell]], tables)
   }
 
 end TestRoundingCombinedAggregates1008

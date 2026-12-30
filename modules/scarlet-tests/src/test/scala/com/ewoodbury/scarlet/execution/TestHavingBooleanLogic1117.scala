@@ -51,13 +51,7 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
   "having with OR" should "keep groups passing either side" in {
     agreePaths(
       "select k, count(*) from t group by k having count(*) >= 2 or sum(v) > 50 order by k asc nulls last",
-      List(
-        group(Some(1), 2),
-        group(Some(2), 2),
-        group(Some(3), 2),
-        group(Some(4), 1),
-        group(None, 2),
-      ),
+      List(group(Some(1), 2), group(Some(2), 2), group(Some(3), 2), group(Some(4), 1), group(None, 2)),
       tables,
     )
   }

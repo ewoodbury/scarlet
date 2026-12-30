@@ -14,15 +14,12 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 /**
  * Assignment 1126: DuckDB-written string columns with dictionary and plain encodings, empty
  * strings, a value over 64 KB, non-ASCII text and `NULL`s across three row groups, read back
- * through `ParquetReader`. DuckDB's writer emits `PLAIN_DICTIONARY` for the low-cardinality prefix
- * and `PLAIN` for the unique-key tail (and for the long value), so both encodings are exercised in
- * one file. Values, the row count and a `LENGTH` sum are compared against DuckDB reading the same
- * file.
+ * through `ParquetReader`. DuckDB's writer emits `PLAIN_DICTIONARY` for the low-cardinality
+ * prefix and `PLAIN` for the unique-key tail (and for the long value), so both encodings are
+ * exercised in one file. Values, the row count and a `LENGTH` sum are compared against DuckDB
+ * reading the same file.
  */
-final class TestParquetDuckDbStringEncodings1126
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach:
+final class TestParquetDuckDbStringEncodings1126 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -118,26 +115,20 @@ final class TestParquetDuckDbStringEncodings1126
       duckScalar(s"SELECT count(*) FROM read_parquet('${path.toString}')") shouldBe 6000L
       val lengthSum =
         expected.map { case Vector(_, Cell.Utf8(text), _) => text.length; case _ => 0 }.sum.toLong
-      duckScalar(
-        s"SELECT sum(length(name)) FROM read_parquet('${path.toString}')",
-      ) shouldBe lengthSum
+      duckScalar(s"SELECT sum(length(name)) FROM read_parquet('${path.toString}')") shouldBe lengthSum
     }
   }
 
   it should "use both dictionary and plain encodings" in {
     withDuckDb { path =>
       writeFixture(path)
-      duckScalar(
-        s"SELECT num_row_groups FROM parquet_file_metadata('${path.toString}')",
-      ) shouldBe 3L
+      duckScalar(s"SELECT num_row_groups FROM parquet_file_metadata('${path.toString}')") shouldBe 3L
       def loop(rs: java.sql.ResultSet, seen: Set[String]): Set[String] =
         if rs.next() then loop(rs, seen + rs.getString(1)) else seen
       val connection = DriverManager.getConnection("jdbc:duckdb:")
       try
         val statement = connection.createStatement()
-        val rs = statement.executeQuery(
-          s"SELECT DISTINCT encodings FROM parquet_metadata('${path.toString}')",
-        )
+        val rs = statement.executeQuery(s"SELECT DISTINCT encodings FROM parquet_metadata('${path.toString}')")
         val found = loop(rs, Set.empty)
         found should contain("PLAIN_DICTIONARY")
         found should contain("PLAIN")

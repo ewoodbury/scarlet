@@ -20,21 +20,9 @@ final class TestCaseWhenNullCondition_727 extends AnyFlatSpec with SqlBatch with
     Map(
       "nums" -> DatasetPlans.ofColumns(
         Vector(
-          input(
-            "k",
-            ColumnKind.Int32,
-            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4)),
-          ),
-          input(
-            "a",
-            ColumnKind.Int32,
-            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Null, Cell.Int32(4)),
-          ),
-          input(
-            "b",
-            ColumnKind.Int32,
-            Vector(Cell.Null, Cell.Int32(2), Cell.Int32(3), Cell.Int32(4)),
-          ),
+          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4))),
+          input("a", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Null, Cell.Int32(4))),
+          input("b", ColumnKind.Int32, Vector(Cell.Null, Cell.Int32(2), Cell.Int32(3), Cell.Int32(4))),
         ),
         2,
       ),
@@ -71,7 +59,5 @@ final class TestCaseWhenNullCondition_727 extends AnyFlatSpec with SqlBatch with
   }
 
   it should "still answer ordinary conditions beside a NULL one" in {
-    agree(
-      "select k, case when a = 1 then 'one' when null then 'never' else 'other' end as v from nums order by k",
-    )
+    agree("select k, case when a = 1 then 'one' when null then 'never' else 'other' end as v from nums order by k")
   }

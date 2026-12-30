@@ -8,11 +8,12 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1122: `EXISTS`, `NOT EXISTS`, `IN (subquery)` and `NOT IN (subquery)` in the select
- * list and inside `CASE`, correlated and uncorrelated, with `NULL` keys in the subquery result and
- * empty subqueries. `EXISTS`/`IN` in `WHERE` were covered in 994/802; every select-list form is
- * refused by name: `SqlExpr.side` throws `EXISTS is not supported` and `SqlIn.asBool`/`SqlDerived`
- * throw `a parenthesized query is not supported`. DuckDB's answers are recorded in each pin.
+ * Assignment 1122: `EXISTS`, `NOT EXISTS`, `IN (subquery)` and `NOT IN (subquery)` in the
+ * select list and inside `CASE`, correlated and uncorrelated, with `NULL` keys in the subquery
+ * result and empty subqueries. `EXISTS`/`IN` in `WHERE` were covered in 994/802; every
+ * select-list form is refused by name: `SqlExpr.side` throws `EXISTS is not supported` and
+ * `SqlIn.asBool`/`SqlDerived` throw `a parenthesized query is not supported`. DuckDB's answers
+ * are recorded in each pin.
  */
 final class TestSubqueriesInSelectList1122 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -107,9 +108,7 @@ final class TestSubqueriesInSelectList1122 extends AnyFlatSpec with SqlBatch wit
   }
 
   "a not exists with a filter" should "stay refused: DuckDB returns false, false, true, true, false, null, true, false" in {
-    exists(
-      "select id, not exists (select 1 from d where d.k = o.k and d.x > 25) from o order by id",
-    )
+    exists("select id, not exists (select 1 from d where d.k = o.k and d.x > 25) from o order by id")
   }
 
   "an in subquery with a low filter" should "stay refused: DuckDB returns false, false, true, true, false, null, false, false" in {

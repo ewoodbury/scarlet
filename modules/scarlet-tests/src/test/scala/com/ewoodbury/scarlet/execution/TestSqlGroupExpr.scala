@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * A group key may be one searched case or the ClickBench host replace.
  *
- * The result may be text. A null chosen arm is a null key, kept as its own group. A null condition
- * takes the else arm. `length` is a group key when that key is selected.
+ * The result may be text. A null chosen arm is a null key, kept as its own group. A null
+ * condition takes the else arm. `length` is a group key when that key is selected.
  */
 class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
 
@@ -143,7 +143,6 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
       case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
       case QueryResult.Value(None, _) => fail("expected a scalar value")
-
   /** Flag 1 twice at 5, flag 0 once at 9, and a null flag that the case drops. */
   private def flags(): Dataset[Row] =
     DatasetPlans.ofColumns(

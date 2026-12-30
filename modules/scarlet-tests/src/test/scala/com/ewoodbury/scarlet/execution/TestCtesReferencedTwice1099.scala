@@ -14,9 +14,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * referenced through an `IN` subquery and a CTE that shadows a base table are covered too. Every
  * agreeing query runs through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. Shapes
  * Scarlet cannot evaluate — a recursive CTE, a global-aggregate CTE, an inequality join condition
- * and a comma join of two CTE references — are pinned as named refusals with DuckDB's expected
- * rows in the comments. Plain twice-referenced CTEs and nested filter chains are already covered
- * by `TestCteReuseJoins956`.
+ * and a comma join of two CTE references — are pinned as named refusals with DuckDB's expected rows in the comments. Plain
+ * twice-referenced CTEs and nested filter chains are already covered by `TestCteReuseJoins956`.
  */
 final class TestCtesReferencedTwice1099 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

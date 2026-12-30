@@ -10,14 +10,14 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1081: `BETWEEN`, `NOT BETWEEN`, `IN` lists and plain comparisons on DATE and
- * TIMESTAMP columns, at day, month and year boundaries, with NULLs, duplicates and an empty input.
- * Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row
- * path, and the DuckDB oracle.
+ * TIMESTAMP columns, at day, month and year boundaries, with NULLs, duplicates and an empty
+ * input. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off,
+ * the row path, and the DuckDB oracle.
  *
- * Two cross-kind shapes comparing a DATE column with a timestamp literal are pinned: a `BETWEEN`
- * refused by name (`BETWEEN is not supported`) and an equality that still errors instead of
- * coercing the date to midnight. DuckDB expected rows for both are recorded in the assignment's
- * `## Results`.
+ * Two cross-kind shapes comparing a DATE column with a timestamp literal are pinned: a
+ * `BETWEEN` refused by name (`BETWEEN is not supported`) and an equality that still errors
+ * instead of coercing the date to midnight. DuckDB expected rows for both are recorded in the
+ * assignment's `## Results`.
  */
 final class TestBetweenInDates1081 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -33,11 +33,7 @@ final class TestBetweenInDates1081 extends AnyFlatSpec with SqlBatch with SqlQue
   private val tables: Map[String, Dataset[Row]] = Map(
     "t" -> DatasetPlans.ofColumns(
       Vector(
-        input(
-          "k",
-          ColumnKind.Int32,
-          Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).map(Cell.Int32.apply),
-        ),
+        input("k", ColumnKind.Int32, Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).map(Cell.Int32.apply)),
         input(
           "d",
           ColumnKind.Date,
@@ -138,9 +134,7 @@ final class TestBetweenInDates1081 extends AnyFlatSpec with SqlBatch with SqlQue
     agree(
       "select k from t where ts between '2024-01-01 00:00:00' and '2024-02-29 23:59:59.999999' order by k",
     )
-    agree(
-      "select k from t where ts between '2024-02-29 12:00:00' and '2024-02-29 12:00:00' order by k",
-    )
+    agree("select k from t where ts between '2024-02-29 12:00:00' and '2024-02-29 12:00:00' order by k")
   }
 
   "NOT BETWEEN on a TIMESTAMP" should "keep the rows outside, NULLs unknown" in {
@@ -151,9 +145,7 @@ final class TestBetweenInDates1081 extends AnyFlatSpec with SqlBatch with SqlQue
 
   "IN on a TIMESTAMP" should "match the listed instants, duplicates included" in {
     agree("select k from t where ts in ('2024-01-01 00:00:00', '2024-02-29 12:00:00') order by k")
-    agree(
-      "select k from t where ts not in ('2024-01-01 00:00:00', '2024-02-29 12:00:00') order by k",
-    )
+    agree("select k from t where ts not in ('2024-01-01 00:00:00', '2024-02-29 12:00:00') order by k")
   }
 
   "BETWEEN on a TIMESTAMP with date bounds" should "treat a date bound as midnight" in {
@@ -175,11 +167,7 @@ final class TestBetweenInDates1081 extends AnyFlatSpec with SqlBatch with SqlQue
 
   "BETWEEN on a DATE with timestamp bounds" should "be refused by name" in {
     // DuckDB returns (4, 5, 7, 10, 12): the date coerced to midnight, inside the bounds.
-    refused(
-      "select k from t where d between '2024-01-01 00:00:00' and '2024-02-29 23:59:59' order by k",
-      "BETWEEN is not supported",
-      tables,
-    )
+    refused("select k from t where d between '2024-01-01 00:00:00' and '2024-02-29 23:59:59' order by k", "BETWEEN is not supported", tables)
   }
 
   "equality between a DATE and a timestamp literal" should "still error, pending DuckDB parity" in {

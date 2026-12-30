@@ -8,17 +8,17 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1057: `COUNT`, `SUM`, `MIN`/`MAX` and `COALESCE` over the null-extended side of LEFT
- * and FULL joins, grouped by the preserved side, with no matches, all matches and duplicates,
- * compared against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path,
- * and the DuckDB oracle). NULL inner keys, an empty inner input and duplicate inner rows are
- * included.
+ * Assignment 1057: `COUNT`, `SUM`, `MIN`/`MAX` and `COALESCE` over the null-extended side of
+ * LEFT and FULL joins, grouped by the preserved side, with no matches, all matches and
+ * duplicates, compared against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and
+ * off, the row path, and the DuckDB oracle). NULL inner keys, an empty inner input and
+ * duplicate inner rows are included.
  *
- * Single-key LEFT joins agree on every path, including `COALESCE` inside an aggregate and over a
- * residual inequality in ON. Seven shapes are refused by name and pinned with `refused`: FULL and
- * RIGHT joins, a residual equality in ON, and `COALESCE` around an aggregate. Their DuckDB answers
- * are recorded in the assignment's Results; the admitting files (`SqlFrom`, `SqlGroup`) are
- * reserved until `fix/lead-launch-answers` is merged.
+ * Single-key LEFT joins agree on every path, including `COALESCE` inside an aggregate and over
+ * a residual inequality in ON. Seven shapes are refused by name and pinned with `refused`:
+ * FULL and RIGHT joins, a residual equality in ON, and `COALESCE` around an aggregate. Their
+ * DuckDB answers are recorded in the assignment's Results; the admitting files (`SqlFrom`,
+ * `SqlGroup`) are reserved until `fix/lead-launch-answers` is merged.
  */
 final class TestOuterJoinCounts1057 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -134,8 +134,9 @@ final class TestOuterJoinCounts1057 extends AnyFlatSpec with SqlBatch with SqlQu
     agree(
       "select s.id, count(t.w), sum(coalesce(t.w, 0)) from s left join t on t.k = s.id " +
         "group by s.id order by s.id",
-      byId.collect { case Vector(id, count, sum, _, _) =>
-        Vector(id, count, if count == Cell.Int64(0) then Cell.Int64(0) else sum)
+      byId.collect {
+        case Vector(id, count, sum, _, _) =>
+          Vector(id, count, if count == Cell.Int64(0) then Cell.Int64(0) else sum)
       },
     )
   }

@@ -8,9 +8,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * Assignment 856: `CONCAT_WS` accepts float, double, date, timestamp, and time values (cast to
- * text as a varchar cast does). Value-kind queries run through [[SqlQueryCheck.duckPaths]]:
- * optimize on and off, the row path, and the DuckDB oracle on the same table. A separator-only
- * call is refused, as DuckDB refuses it (assignment 883).
+ * text as a varchar cast does). Value-kind queries run through
+ * [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and the DuckDB oracle on the
+ * same table. A separator-only call is refused, as DuckDB refuses it (assignment 883).
  */
 import DifferentialFixtures.input
 

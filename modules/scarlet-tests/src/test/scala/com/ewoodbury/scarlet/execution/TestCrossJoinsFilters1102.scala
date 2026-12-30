@@ -150,11 +150,7 @@ final class TestCrossJoinsFilters1102 extends AnyFlatSpec with SqlBatch with Sql
   }
 
   "a comma-form both-sides count" should "stay refused by name: DuckDB returns 6" in {
-    refused(
-      "select count(*) from a, b where a.v >= 20 and b.w <= 200",
-      "JOIN is not supported",
-      tables,
-    )
+    refused("select count(*) from a, b where a.v >= 20 and b.w <= 200", "JOIN is not supported", tables)
   }
 
   "a comma-form or count" should "stay refused by name: DuckDB returns 6" in {

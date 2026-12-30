@@ -65,8 +65,7 @@ final class TestWideGroupSortedDistinct extends AnyFlatSpec with Matchers:
     }
     val batch = agrees(input(keys))
     val first = batch.columns.headOption.getOrElse(fail("no key column"))
-    val row = (0 until batch.length)
-      .find(r => cell(first, r).contains(-5L))
+    val row = (0 until batch.length).find(r => cell(first, r).contains(-5L))
       .getOrElse(fail("no -5 group"))
     val distinct = batch.columns.lastOption.getOrElse(fail("no distinct column"))
     distinct.isValid(row) shouldBe true

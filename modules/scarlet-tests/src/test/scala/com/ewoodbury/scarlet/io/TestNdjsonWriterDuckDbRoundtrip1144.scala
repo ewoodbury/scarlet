@@ -110,11 +110,7 @@ class TestNdjsonWriterDuckDbRoundtrip1144
               case 6 =>
                 value match
                   case decimal: java.math.BigDecimal =>
-                    Cell.Decimal(
-                      9,
-                      2,
-                      (BigDecimal(decimal.toString) * BigDecimal(100)).toBigInt.toLong,
-                    )
+                    Cell.Decimal(9, 2, (BigDecimal(decimal.toString) * BigDecimal(100)).toBigInt.toLong)
                   case other => fail(s"unexpected decimal type ${other.getClass}")
               case 7 =>
                 value match

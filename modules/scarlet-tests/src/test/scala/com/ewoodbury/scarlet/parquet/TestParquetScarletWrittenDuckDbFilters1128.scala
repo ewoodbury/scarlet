@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * Assignment 1128: Parquet written by Scarlet (every supported kind, `NULL`s in several columns,
- * three row groups) queried from DuckDB with projections, range filters and grouped aggregates.
- * DuckDB's answers are compared against hand-computed expectations for the same source rows, and
- * the file reads back cell for cell through `ParquetReader`.
+ * Assignment 1128: Parquet written by Scarlet (every supported kind, `NULL`s in several
+ * columns, three row groups) queried from DuckDB with projections, range filters and grouped
+ * aggregates. DuckDB's answers are compared against hand-computed expectations for the same
+ * source rows, and the file reads back cell for cell through `ParquetReader`.
  */
 final class TestParquetScarletWrittenDuckDbFilters1128
     extends AnyFlatSpec
@@ -253,17 +253,13 @@ final class TestParquetScarletWrittenDuckDbFilters1128
 
   it should "answer a DuckDB aggregate over a string pattern" in {
     withFile { path =>
-      duckQuery(s"SELECT sum(l) FROM read_parquet('$path') WHERE txt LIKE 'a%'") shouldBe strings(
-        "1000",
-      )
+      duckQuery(s"SELECT sum(l) FROM read_parquet('$path') WHERE txt LIKE 'a%'") shouldBe strings("1000")
     }
   }
 
   it should "answer a DuckDB float filter" in {
     withFile { path =>
-      duckQuery(
-        s"SELECT id FROM read_parquet('$path') WHERE score > 3.0 ORDER BY id",
-      ) shouldBe strings(
+      duckQuery(s"SELECT id FROM read_parquet('$path') WHERE score > 3.0 ORDER BY id") shouldBe strings(
         "3",
         "5",
         "6",

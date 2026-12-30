@@ -8,12 +8,12 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1100: `ORDER BY` on INTEGER, BIGINT and DOUBLE columns and on expressions mixing them
- * (implicit widening, `CAST`), with negatives, values near type limits, `NULL`s and `LIMIT`. Every
- * key carries a secondary `id` key so each order is fully determined. Every query runs through
- * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle) except
- * NaN/`+Infinity` rows, which `SqlQueryCheck`'s numeric comparison cannot represent and are pinned
- * pending with DuckDB's order recorded.
+ * Assignment 1100: `ORDER BY` on INTEGER, BIGINT and DOUBLE columns and on expressions mixing
+ * them (implicit widening, `CAST`), with negatives, values near type limits, `NULL`s and `LIMIT`.
+ * Every key carries a secondary `id` key so each order is fully determined. Every query runs
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle)
+ * except NaN/`+Infinity` rows, which `SqlQueryCheck`'s numeric comparison cannot represent and
+ * are pinned pending with DuckDB's order recorded.
  */
 final class TestOrderByMixedTypes1100 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

@@ -13,16 +13,13 @@ import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1112: DuckDB-written Parquet files with zero rows, entirely NULL columns, one row in
- * total, and many one-row row groups (`ROW_GROUP_SIZE 1`). Each file is read with
- * [[ParquetReader]] and checked against DuckDB reading the same file, for a projection, a filter,
- * a scalar count and a grouped aggregate.
+ * Assignment 1112: DuckDB-written Parquet files with zero rows, entirely NULL columns, one row
+ * in total, and many one-row row groups (`ROW_GROUP_SIZE 1`). Each file is read with
+ * [[ParquetReader]] and checked against DuckDB reading the same file, for a projection, a
+ * filter, a scalar count and a grouped aggregate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
-final class TestParquetDuckDbEmptyAndTinyFiles1112
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll:
+final class TestParquetDuckDbEmptyAndTinyFiles1112 extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
 
   private var dir: Path = null
   private var connection: Connection = null
@@ -66,27 +63,20 @@ final class TestParquetDuckDbEmptyAndTinyFiles1112
   )
 
   private def duckRows(name: String, sql: String): Vector[String] =
-    val rows = connection
-      .createStatement()
-      .executeQuery(
-        sql.replace("from t", s"from read_parquet('${dir.resolve(s"$name.parquet")}')"),
-      )
+    val rows = connection.createStatement().executeQuery(
+      sql.replace("from t", s"from read_parquet('${dir.resolve(s"$name.parquet")}')"),
+    )
     try
       val width = rows.getMetaData.getColumnCount
       Iterator
         .continually(rows)
         .takeWhile(_.next())
-        .map(r =>
-          (1 to width).map(i => Option(r.getObject(i)).fold("null")(v => s"$v")).mkString("|"),
-        )
+        .map(r => (1 to width).map(i => Option(r.getObject(i)).fold("null")(v => s"$v")).mkString("|"))
         .toVector
     finally rows.close()
 
   private def scarletRows(name: String, sql: String): Vector[String] =
-    Sql.run(
-      sql,
-      Map("t" -> Dataset.fromSource(ParquetReader.source(dir.resolve(s"$name.parquet"), fields))),
-    ) match
+    Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(dir.resolve(s"$name.parquet"), fields)))) match
       case QueryResult.Rows(ds) => ds.collect().map(_.cells.map(cellText).mkString("|")).toVector
       case QueryResult.Value(value, _) => Vector(value.fold("null")(v => s"$v"))
 
@@ -119,7 +109,5 @@ final class TestParquetDuckDbEmptyAndTinyFiles1112
   }
 
   "grouped aggregates" should "match DuckDB on every file, group order aside" in {
-    files.foreach(name =>
-      agreeUnordered(name, "select id, count(*) as c, sum(f) as sf from t group by id"),
-    )
+    files.foreach(name => agreeUnordered(name, "select id, count(*) as c, sum(f) as sf from t group by id"))
   }

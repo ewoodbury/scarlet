@@ -26,7 +26,6 @@ trait SqlCells extends Matchers:
       case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
       case QueryResult.Value(None, _) => fail("expected a scalar value")
-
   /** The columnar and plain reads of one statement over the given tables agree. */
   protected def run(
       sql: String,

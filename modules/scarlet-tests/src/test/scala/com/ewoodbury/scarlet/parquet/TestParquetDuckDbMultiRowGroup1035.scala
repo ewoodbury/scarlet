@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * DuckDB-written files with several row groups: a `ROW_GROUP_SIZE` fixture with
- * INT32/INT64/DOUBLE/ VARCHAR/DATE columns, a long null run and an all-null row group, read
- * through `ParquetReader.read`, `batches` and the `source` scan path; and a high-cardinality
- * VARCHAR column that forces DuckDB's dictionary to fall back to plain pages mid-column.
+ * DuckDB-written files with several row groups: a `ROW_GROUP_SIZE` fixture with INT32/INT64/DOUBLE/
+ * VARCHAR/DATE columns, a long null run and an all-null row group, read through `ParquetReader.read`,
+ * `batches` and the `source` scan path; and a high-cardinality VARCHAR column that forces DuckDB's
+ * dictionary to fall back to plain pages mid-column.
  */
 class TestParquetDuckDbMultiRowGroup1035 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -72,10 +72,7 @@ class TestParquetDuckDbMultiRowGroup1035 extends AnyFlatSpec with Matchers with 
       finally iterator.close()
       // The scan path through SQL, with a projection and a filter.
       val source = Dataset.fromSource(ParquetReader.source(path, schema))
-      Sql.run(
-        "select id, name from t where id >= 4096 order by id limit 4",
-        Map("t" -> source),
-      ) match
+      Sql.run("select id, name from t where id >= 4096 order by id limit 4", Map("t" -> source)) match
         case QueryResult.Rows(result) =>
           result.collect().map(_.cells).toVector shouldBe (4096 until 4100).map { i =>
             Vector(Cell.Int32(i), Cell.Null)
@@ -94,8 +91,7 @@ class TestParquetDuckDbMultiRowGroup1035 extends AnyFlatSpec with Matchers with 
            |  FROM range(20000) t(i)
            |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE 5000)""".stripMargin,
       )
-      /* The low-cardinality first row group is dictionary-encoded; the unique-key groups are
-       * plain. */
+      // The low-cardinality first row group is dictionary-encoded; the unique-key groups are plain.
       withQuery(
         s"""SELECT DISTINCT encodings FROM parquet_metadata('${path.toString}')
            |WHERE path_in_schema = 'name' ORDER BY 1""".stripMargin,

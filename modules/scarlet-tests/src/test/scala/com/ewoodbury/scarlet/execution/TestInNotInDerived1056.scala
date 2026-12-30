@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * Single-key `IN` / `NOT IN` subqueries whose inner side is a CTE or a `GROUP BY` result, with
  * NULLs on either side, empty inner sides, duplicates, and `OR` / `AND` combinations, verified
  * with [[SqlQueryCheck.agreePaths]] against DuckDB. Three-valued logic: a NULL anywhere in the
- * inner side makes `NOT IN` unknown for every non-match, and a NULL outer value matches nothing. A
- * derived table nested directly inside the subquery (`in (select k from (select ...) d)`) is
+ * inner side makes `NOT IN` unknown for every non-match, and a NULL outer value matches nothing.
+ * A derived table nested directly inside the subquery (`in (select k from (select ...) d)`) is
  * refused by name in `SqlConvert.relation`; those shapes are pinned as refusals with DuckDB's
  * expected rows recorded.
  */

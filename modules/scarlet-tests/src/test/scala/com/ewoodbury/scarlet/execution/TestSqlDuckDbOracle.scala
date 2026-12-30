@@ -213,9 +213,7 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
 
   it should "keep a null-key group on a string key" in {
     agree("select label, count(*) as c from edge group by label order by label")
-    agree(
-      "select label, count(*) as c, min(id) as lo from edge group by label order by c desc, label",
-    )
+    agree("select label, count(*) as c, min(id) as lo from edge group by label order by c desc, label")
   }
 
   it should "keep null components on a composite key" in {

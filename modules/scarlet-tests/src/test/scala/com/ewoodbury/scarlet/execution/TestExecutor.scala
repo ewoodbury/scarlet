@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.support.Check
  * An executor emits the rows written out by hand below, with the partition count each node
  * promises: narrow steps keep the scan partitions; a limit, sort, and global group gather to one;
  * a broadcast join emits one partition per probe partition; a keyed group and a hash join emit one
- * partition per shuffle bucket. Ordered outputs compare in order; bucketed outputs compare as a
- * bag.
+ * partition per shuffle bucket. Ordered
+ * outputs compare in order; bucketed outputs compare as a bag.
  */
 class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

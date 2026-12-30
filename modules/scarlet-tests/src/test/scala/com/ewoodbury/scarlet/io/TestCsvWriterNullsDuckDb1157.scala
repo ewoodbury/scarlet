@@ -13,15 +13,16 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1157: CSV written by Scarlet from data mixing NULLs, empty strings, whitespace-only
- * strings and the text `NULL`, read back by DuckDB `read_csv`. `CsvWriter` writes a null as the
- * empty field, so an empty string writes the same empty field and reads back as NULL in DuckDB:
- * the two stay distinct only in the source, not in the file. The text `NULL` is written as-is and
- * reads back as text under the default `nullstr`, and quoting round-trips delimiters and quotes.
+ * Assignment 1157: CSV written by Scarlet from data mixing NULLs, empty strings,
+ * whitespace-only strings and the text `NULL`, read back by DuckDB `read_csv`.
+ * `CsvWriter` writes a null as the empty field, so an empty string writes the same
+ * empty field and reads back as NULL in DuckDB: the two stay distinct only in the
+ * source, not in the file. The text `NULL` is written as-is and reads back as text
+ * under the default `nullstr`, and quoting round-trips delimiters and quotes.
  *
- * Fixture rows (s, i, d): ('hello', 42, 2024-02-29), (NULL, NULL, NULL), ('', 0, 1970-01-01), ('
- * ', -7, 1969-12-31), ('NULL', 5, 2024-01-15), ('a,b', 100, 2024-01-15), ('say "hi"', 3,
- * 2024-01-15).
+ * Fixture rows (s, i, d): ('hello', 42, 2024-02-29), (NULL, NULL, NULL),
+ * ('', 0, 1970-01-01), (' ', -7, 1969-12-31), ('NULL', 5, 2024-01-15),
+ * ('a,b', 100, 2024-01-15), ('say "hi"', 3, 2024-01-15).
  */
 final class TestCsvWriterNullsDuckDb1157 extends AnyFlatSpec with Matchers:
 
@@ -32,16 +33,8 @@ final class TestCsvWriterNullsDuckDb1157 extends AnyFlatSpec with Matchers:
         Array("hello", "x", "", " ", "NULL", "a,b", "say \"hi\""),
         Array(true, false, true, true, true, true, true),
       ),
-      WideInput.nullableInts(
-        "i",
-        Array(42, 0, 0, -7, 5, 100, 3),
-        Array(true, false, true, true, true, true, true),
-      ),
-      WideInput.nullableDates(
-        "d",
-        Array(19782, 0, 0, -1, 19737, 19737, 19737),
-        Array(true, false, true, true, true, true, true),
-      ),
+      WideInput.nullableInts("i", Array(42, 0, 0, -7, 5, 100, 3), Array(true, false, true, true, true, true, true)),
+      WideInput.nullableDates("d", Array(19782, 0, 0, -1, 19737, 19737, 19737), Array(true, false, true, true, true, true, true)),
     ),
     1,
   )

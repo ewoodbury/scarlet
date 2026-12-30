@@ -9,10 +9,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 956: CTE reuse against the DuckDB oracle. A CTE referenced twice in one query
- * (self-join and scalar subquery), nested CTEs, an aggregating CTE feeding a join, and a CTE with
- * a filter pushed from outside. NULLs, empty inputs, and duplicate keys are included. Every query
- * runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
- * oracle).
+ * (self-join and scalar subquery), nested CTEs, an aggregating CTE feeding a join, and a CTE
+ * with a filter pushed from outside. NULLs, empty inputs, and duplicate keys are included.
+ * Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path,
+ * and the DuckDB oracle).
  */
 final class TestCteReuseJoins956 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

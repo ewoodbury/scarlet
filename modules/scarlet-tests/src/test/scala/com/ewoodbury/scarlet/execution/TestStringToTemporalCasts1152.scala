@@ -8,15 +8,15 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1152: casting strings to DATE and TIMESTAMP — valid ISO forms, missing parts, extra
- * spaces, invalid days (Feb 30), out-of-range years and NULLs. `DATE` results are compared with
- * [[SqlQueryCheck.samePaths]] because the DuckDB oracle reads DATE back as an Int32 day count;
- * `TIMESTAMP` results run through [[SqlQueryCheck.agreePaths]]. Invalid `CAST`s must raise a named
- * error and `TRY_CAST` must null them.
+ * Assignment 1152: casting strings to DATE and TIMESTAMP — valid ISO forms, missing parts,
+ * extra spaces, invalid days (Feb 30), out-of-range years and NULLs. `DATE` results are
+ * compared with [[SqlQueryCheck.samePaths]] because the DuckDB oracle reads DATE back as an
+ * Int32 day count; `TIMESTAMP` results run through [[SqlQueryCheck.agreePaths]]. Invalid
+ * `CAST`s must raise a named error and `TRY_CAST` must null them.
  *
- * Fixture `t(id, s)`: 1 '2024-02-29', 2 '2023-02-29', 3 '2024-01-15 10:30:00', 4 '2024-01-15', 5 '
- * 2024-01-15 ', 6 '2024-02-30', 7 '0001-01-01', 8 '9999-12-31', 9 NULL, 10 '2024-13-01', 11
- * '2024-01-15T10:30:00', 12 '2024-01-15 10:30:00.123456'.
+ * Fixture `t(id, s)`: 1 '2024-02-29', 2 '2023-02-29', 3 '2024-01-15 10:30:00',
+ * 4 '2024-01-15', 5 ' 2024-01-15 ', 6 '2024-02-30', 7 '0001-01-01', 8 '9999-12-31',
+ * 9 NULL, 10 '2024-13-01', 11 '2024-01-15T10:30:00', 12 '2024-01-15 10:30:00.123456'.
  */
 final class TestStringToTemporalCasts1152 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -169,11 +169,7 @@ final class TestStringToTemporalCasts1152 extends AnyFlatSpec with SqlBatch with
   }
 
   "cast of a bad literal to timestamp" should "raise a named error" in {
-    refusedAtCollect(
-      "select cast('not-a-date' as timestamp) from t where id = 1",
-      "not-a-date",
-      input,
-    )
+    refusedAtCollect("select cast('not-a-date' as timestamp) from t where id = 1", "not-a-date", input)
   }
 
   "try_cast of a string with spaces to date" should "trim and parse" in {
