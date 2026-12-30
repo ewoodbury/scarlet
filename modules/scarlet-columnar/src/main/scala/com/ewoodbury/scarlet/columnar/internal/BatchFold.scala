@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, LiteralFold}
 
 /**

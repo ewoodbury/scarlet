@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
 private[scarlet] final class WideColumns private (

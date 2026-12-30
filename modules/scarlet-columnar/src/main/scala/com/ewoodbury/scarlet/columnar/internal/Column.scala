@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules, DictHashes, Texts, Utf8Codes}
 
 /**
