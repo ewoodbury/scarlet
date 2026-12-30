@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.{DateRule, WideInput}
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.internal.DateRule
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `MAKE_DATE(y, m, d)` and `LAST_DAY(d)`, bound as `MakeDate` and `LastDay` nodes. Every query
@@ -15,10 +15,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * Parts include leap Februaries, a leap century year, nulls, and int64 parts. An invalid date
  * refuses at collect, like DuckDB's conversion error.
  */
-final class TestMakeDateLastDay827 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestMakeDateLastDay827 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def day(text: String): Int =
     DateRule.parseDay(text).getOrElse(sys.error(text))

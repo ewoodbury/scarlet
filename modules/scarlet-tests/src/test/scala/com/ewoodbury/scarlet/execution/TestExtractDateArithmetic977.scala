@@ -1,13 +1,10 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.{LocalDate, LocalDateTime}
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 977: EXTRACT and date_part over date and timestamp columns, verified with
@@ -17,20 +14,14 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `SqlDate`/`SqlDateDiff` files. The refusals and DuckDB's expected answers are recorded in the
  * assignment's `## Results`.
  */
+import DifferentialFixtures.{day, micros}
+
 final class TestExtractDateArithmetic977 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def micros(text: String): Long =
-    LocalDateTime.parse(text).toInstant(java.time.ZoneOffset.UTC).toEpochMilli * 1000L
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val input: Map[String, Dataset[Row]] = Map(
     "t" -> DatasetPlans.ofColumns(
       Vector(
-        input(
+        DifferentialFixtures.input(
           "d",
           ColumnKind.Date,
           Vector(
@@ -43,7 +34,7 @@ final class TestExtractDateArithmetic977 extends AnyFlatSpec with SqlBatch with 
             Cell.Date(day("2024-03-01")),
           ),
         ),
-        input(
+        DifferentialFixtures.input(
           "ts",
           ColumnKind.Timestamp,
           Vector(

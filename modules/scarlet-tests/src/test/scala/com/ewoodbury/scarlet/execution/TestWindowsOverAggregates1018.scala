@@ -5,7 +5,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Windows over grouped aggregates, verified with [[SqlQueryCheck.agreePaths]] (optimize on and
@@ -15,10 +14,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * refused the same way an unaliased one is. The `d` group has only NULL `x` values, so its
  * `sum(x)` is NULL. Join keys are ints with distinct column names across the joined tables.
  */
-final class TestWindowsOverAggregates1018 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestWindowsOverAggregates1018 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val t: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
