@@ -43,7 +43,7 @@ A plain run, for comparison:
 | --- | --- | --- |
 | `-XX:ArchiveClassesAtExit` | 17 and later | First run writes the archive; later runs load it with `-XX:SharedArchiveFile`. |
 | `-XX:+AutoCreateSharedArchive` | 19 and later | The JVM creates the archive on the first run and loads it on later runs. |
-| Ahead-of-time (AOT) cache | 24 and later | First run creates the cache with `-XX:CreateAOTCache`; later runs load it with `-XX:AOTCache`. Needs `--enable-preview`. |
+| Ahead-of-time (AOT) cache | 24 and later | A training run records with `-XX:AOTMode=record`, a second command creates the cache with `-XX:AOTMode=create`, and later runs load it with `-XX:AOTCache`. |
 
 JDK 17, first run writes the archive:
 
@@ -62,8 +62,9 @@ JDK 19 and later, the archive is created automatically:
 JDK 24 and later, an AOT cache:
 
 ```sh jdk24
-"$JAVA_BIN" --enable-preview -Xmx256m -XX:CreateAOTCache="$WORK/demo.aotcache" -cp "$CP:$WORK/demo.jar" CacheDemo
-"$JAVA_BIN" --enable-preview -Xmx256m -XX:AOTCache="$WORK/demo.aotcache" -cp "$CP:$WORK/demo.jar" CacheDemo
+"$JAVA_BIN" -Xmx256m -XX:AOTMode=record -XX:AOTConfiguration="$WORK/demo.aotconf" -cp "$CP:$WORK/demo.jar" CacheDemo
+"$JAVA_BIN" -Xmx256m -XX:AOTMode=create -XX:AOTConfiguration="$WORK/demo.aotconf" -XX:AOTCache="$WORK/demo.aotcache" -cp "$CP:$WORK/demo.jar"
+"$JAVA_BIN" -Xmx256m -XX:AOTCache="$WORK/demo.aotcache" -cp "$CP:$WORK/demo.jar" CacheDemo
 ```
 
 ## Rebuilding

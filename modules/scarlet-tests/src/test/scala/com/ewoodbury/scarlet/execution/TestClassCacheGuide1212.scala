@@ -167,6 +167,7 @@ final class TestClassCacheGuide1212 extends AnyFlatSpec with Matchers:
       Files.deleteIfExists(work.resolve("demo.jsa"))
       Files.deleteIfExists(work.resolve("auto.jsa"))
       Files.deleteIfExists(work.resolve("demo.aotcache"))
+      Files.deleteIfExists(work.resolve("demo.aotconf"))
       work.toFile.listFiles().foreach(_.delete())
       Files.deleteIfExists(work)
   }
