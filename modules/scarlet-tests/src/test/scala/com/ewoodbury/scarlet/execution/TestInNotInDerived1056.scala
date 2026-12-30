@@ -187,11 +187,15 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "NOT IN over an empty CTE" should "keep every non-null key" in {
-    // DuckDB returns ids 1, 2, 4, 5, 6, 8. Scarlet returns all 8 rows, keeping the two null-k
-    // rows (ids 3, 7): the empty-inner NOT IN path in SqlSubquery (lead-owned, on
-    // fix/lead-launch-answers) does not drop null outer values.
-    pending
+  "NOT IN over an empty CTE" should "keep every outer row" in {
+    // An empty inner set makes `k in (empty)` false for every key, so `not in` is true for
+    // every outer row, including the two null-k rows (ids 3, 7). DuckDB agrees: all 8 ids.
+    agreePaths(
+      "with f as (select k, v from s where v > 1000) " +
+        "select id from o where k not in (select k from f) order by id",
+      ids(1, 2, 3, 4, 5, 6, 7, 8),
+      tables,
+    )
   }
 
   "IN over a HAVING-filtered grouped CTE" should "match the duplicated key only" in {
@@ -276,11 +280,24 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "NOT IN over an empty-table subquery" should "keep every non-null key" in {
-    // DuckDB returns ids 1, 2, 4, 5, 6, 8. Scarlet returns all 8 rows, keeping the two null-k
-    // rows (ids 3, 7): the empty-inner NOT IN path in SqlSubquery (lead-owned, on
-    // fix/lead-launch-answers) does not drop null outer values.
-    pending
+  "NOT IN over an empty-table subquery" should "keep every outer row" in {
+    // As with the empty CTE: `not in` over an empty inner set is true for every outer row,
+    // including the two null-k rows (ids 3, 7). DuckDB agrees: all 8 ids.
+    agreePaths(
+      "select id from o where k not in (select k from empty) order by id",
+      ids(1, 2, 3, 4, 5, 6, 7, 8),
+      tables,
+    )
+  }
+
+  "NOT IN over an empty derived table nested in the subquery" should "keep every outer row" in {
+    // Inner set is empty (v > 1000): keep every outer row, including the null-k rows.
+    agreePaths(
+      "select id from o where k not in (select k from (select k, v from s where v > 1000) f) " +
+        "order by id",
+      ids(1, 2, 3, 4, 5, 6, 7, 8),
+      tables,
+    )
   }
 
   "IN over a grouped string CTE" should "stay refused, in SqlFrom.requireJoinKey" in {

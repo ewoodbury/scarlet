@@ -1,15 +1,19 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.OutputStream
-import java.nio.file.Path
+import java.io.{BufferedWriter, OutputStream}
+import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
+
+import scala.annotation.nowarn
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.Row
 import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOutput}
 
 /**
- * Streaming NDJSON writer: the collection is collected in partition order and written one JSON
- * object per line through a buffered UTF-8 writer, so memory stays bounded while the file grows.
+ * Streaming NDJSON writer: rows are written one at a time through a buffered UTF-8 writer, so the
+ * writer holds only the current row while the file grows. The path form writes to a temporary
+ * sibling file and renames it into place only on success, so a failure partway leaves no
+ * complete-looking file.
  *
  * Keys are the row's field names in order, escaped as JSON strings; a null writes `null`, which
  * reads back as a null. Decimals write their plain scaled number; `Float64` and `Float32` write
@@ -20,11 +24,20 @@ import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOu
  */
 object NdjsonWriter:
 
+  @nowarn("id=E235") // Must clean up the temp file even on OOM before rethrowing.
   def write(
       collection: Dataset[Row],
       path: Path,
   ): Unit =
-    TextOutput.withPath(path)(out => write(collection, out))
+    val temp = Files.createTempFile(tempDirectory(path), path.getFileName.toString + ".", ".tmp")
+    try
+      TextOutput.withPath(temp)(out => write(collection, out))
+      moveIntoPlace(temp, path)
+    catch
+      case error: Throwable =>
+        try Files.deleteIfExists(temp)
+        catch case _: Exception => ()
+        throw error
 
   /** Writes and flushes; `out` stays open — the caller owns it. */
   def write(
@@ -40,7 +53,17 @@ object NdjsonWriter:
       binary = TextCodec.jsonString,
       uuid = TextCodec.jsonString,
     )
-    collection.collect().zipWithIndex.foreach { (row, index) =>
+    writeRows(writer, collection.collect().iterator, 0, style)
+    writer.flush()
+
+  private def writeRows(
+      writer: BufferedWriter,
+      rows: Iterator[Row],
+      index: Int,
+      style: CellStyle,
+  ): Unit =
+    if rows.hasNext then
+      val row = rows.next()
       writer.write("{")
       row.fields.zip(row.cells).zipWithIndex.foreach { case ((field, cell), column) =>
         if column > 0 then writer.write(",")
@@ -50,7 +73,16 @@ object NdjsonWriter:
       }
       writer.write("}")
       writer.write("\n")
-    }
-    writer.flush()
+      writeRows(writer, rows, index + 1, style)
+
+  private def tempDirectory(path: Path): Path =
+    path.toAbsolutePath.getParent
+
+  private def moveIntoPlace(temp: Path, path: Path): Unit =
+    try
+      val _ = Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE)
+    catch
+      case _: AtomicMoveNotSupportedException =>
+        val _ = Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
 
 end NdjsonWriter
