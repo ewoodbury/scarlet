@@ -7,7 +7,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, HeldBytes}
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
-import com.ewoodbury.scarlet.core.internal.MemoryScope
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, MemoryScope, WideArrays, WideColumns}
 
 /**
  * One query-scoped memory account for shuffle, group, and sort working sets.
@@ -73,12 +73,24 @@ private[scarlet] final class MemoryAccount(
     val _ = reserve(bytes)
     val _ = spillable.addAndGet(bytes)
 
+  /**
+   * Counts `bytes` as spillable no longer. They stay reserved, and [[release]] gives them back.
+   */
+  def pin(bytes: Long): Unit =
+    val _ = spillable.addAndGet(-bytes)
+
   def releaseSpillable(bytes: Long): Unit =
     val _ = spillable.addAndGet(-bytes)
     val _ = release(bytes)
 
   /** Less than this is not worth a file. */
   def leastSpill: Long = math.min(MemoryAccount.LeastSpill, budgetBytes / 16L)
+
+  /**
+   * Rows that were written once stay whole from here on, however small the budget is. Each file
+   * costs time and a slot of the cap on files, so an owner goes over a tiny budget by up to this.
+   */
+  def leastPart: Long = math.max(leastSpill, MemoryAccount.LeastPart)
 
   def reserve(bytes: Long): Long =
     val add = math.max(bytes, 0L)
@@ -171,6 +183,33 @@ private[scarlet] final class MemoryAccount(
   private val holds = new IdentityHashMap[AnyRef, MemoryAccount.Held]
 
   /**
+   * Holds batches that come one at a time, until each is dropped or all are at [[Holder.close]].
+   * It counts arrays as [[holding]] does. Threads may share it.
+   */
+  final class Holder extends AutoCloseable:
+    private val mine = new IdentityHashMap[AnyRef, Array[MemoryAccount.Held]]
+
+    /** Reserves the arrays of `batch`, or throws, with nothing held of it. */
+    def add(batch: ColumnBatch | WideColumns): Unit = holds.synchronized {
+      if !mine.containsKey(batch) then
+        val _ = mine.put(batch, take(Vector(batch)))
+    }
+
+    def drop(batch: ColumnBatch | WideColumns): Unit = holds.synchronized {
+      Option(mine.remove(batch)).foreach(held => release(let(held)))
+    }
+
+    def close(): Unit = holds.synchronized {
+      mine.values.forEach(held => { val _ = release(let(held)) })
+      mine.clear()
+    }
+
+  def holder[A](body: Holder => A): A =
+    val own = new Holder
+    try body(own)
+    finally own.close()
+
+  /**
    * Runs `body` with the arrays of `batches` reserved at their real size. An array that is held
    * already, by an operator above this one or by another batch, is not reserved again. The arrays
    * of a batch that is held already are not even looked at.
@@ -181,7 +220,11 @@ private[scarlet] final class MemoryAccount(
     finally
       val _ = holds.synchronized(release(let(held)))
 
-  private def take(batches: Vector[ColumnBatch]): Array[MemoryAccount.Held] =
+  private def visit(batch: ColumnBatch | WideColumns, out: HeapArrays): Unit = batch match
+    case encoded: ColumnBatch => HeldBytes.visit(encoded, out)
+    case decoded: WideColumns => WideArrays.visit(decoded, out)
+
+  private def take(batches: Vector[ColumnBatch | WideColumns]): Array[MemoryAccount.Held] =
     holds.synchronized {
       var fresh = 0L
       val taken = batches.iterator.map { batch =>
@@ -189,7 +232,7 @@ private[scarlet] final class MemoryAccount(
         val whole = if known eq null then new MemoryAccount.Held(batch, 0L) else known
         if known eq null then
           val _ = holds.put(batch, whole)
-          HeldBytes.visit(
+          visit(
             batch,
             (array, bytes) =>
               val before = holds.get(array)
@@ -246,6 +289,8 @@ private[scarlet] object MemoryAccount:
   private val Slack = 4L * MemoryPool.Step
 
   private val LeastSpill = 1L << 20
+
+  private val LeastPart = 32L << 10
 
   /** An array that is held, with its bytes, or a batch, with the arrays it has. */
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))

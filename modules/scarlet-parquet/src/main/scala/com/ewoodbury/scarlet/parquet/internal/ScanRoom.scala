@@ -20,7 +20,7 @@ private[parquet] final class ScanRoom private (
   def stays(): Boolean = synchronized {
     // Rows that the workers keep for the query stay when a worker leaves, so that frees nothing.
     val crowded = active > 1 && scope.exists { memory =>
-      memory.free < memory.limit / 8L && active * each >= memory.limit / 8L
+      memory.free < memory.limit / 8L && active * each >= ScanRoom.goodPart(memory)
     }
     if crowded then active -= 1
     !crowded
@@ -40,9 +40,15 @@ private[parquet] object ScanRoom:
       if scope.isEmpty then 1L
       else meta.rowGroups.iterator.map(group => bytes(group, columns)).foldLeft(1L)(math.max)
     val fitting = scope.fold(wanted.toLong) { memory =>
-      (memory.free - memory.limit / 4L) / each
+      // Few pages do no harm while something else holds the memory, unless they take most of what
+      // is left.
+      val few = math.min(goodPart(memory) - 1L, memory.free / 2L)
+      math.max(memory.free - memory.limit / 4L, few) / each
     }
     new ScanRoom(math.max(math.min(fitting, wanted.toLong), 1L).toInt, each, scope)
+
+  /** From here on the pages of the workers are a good part of the limit. */
+  private def goodPart(memory: MemoryScope): Long = memory.limit / 8L
 
   /** What a reader of `columns` holds of one row group at a time. */
   private def bytes(group: ParquetMeta.RowGroupMeta, columns: Vector[Int]): Long =
