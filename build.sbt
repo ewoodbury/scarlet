@@ -6,6 +6,12 @@ ThisBuild / scalaVersion := "3.9.0"
 // Without this, sbt falls back to 3.9.0 and the forward check compiles nothing new.
 ThisBuild / crossScalaVersions := Seq("3.9.0", "3.10.1")
 ThisBuild / version := "0.1.0-SNAPSHOT"
+// Binary-compatibility baseline for MiMa (assignment 1235): the full commit SHA
+// of main the current public API is checked against. Bump only when refreshing
+// the baseline, with scripts/check-binary-compatibility.sh --force, as
+// described in docs/BINARY-COMPATIBILITY.md. Never point it at a tag or a
+// remote artifact: the baseline is always rebuilt locally from this SHA.
+val mimaBaselineCommit = "54cd44a0bfe259be4c88b53c65a3539f1c834b03"
 ThisBuild / versionScheme := Some("early-semver")
 ThisBuild / description := "A single-node, typed, columnar data processing engine for Scala 3."
 ThisBuild / homepage := Some(url("https://github.com/ewoodbury/scarlet"))
@@ -173,6 +179,34 @@ lazy val commonSettings = Seq(
   Compile / packageBin := (Compile / packageBin).dependsOn(compileModuleInfo).value,
 )
 
+// Binary compatibility (assignment 1235). MiMa compares each published module
+// against a baseline JAR built from mimaBaselineCommit. The baseline is built
+// locally by scripts/check-binary-compatibility.sh; nothing is fetched from a
+// repository, and both sides carry version 0.1.0-SNAPSHOT, so the baseline JARs
+// are keyed by commit, not by version. Applied only to the published projects;
+// scarlet-tests, scarlet-bench and scarlet-crossengine are publish / skip.
+lazy val mimaSettings = Seq(
+  mimaCheckDirection := "backward",
+  mimaFailOnProblem := true,
+  // Previous class files are local baseline JARs, not published artifacts.
+  mimaFailOnNoPrevious := false,
+  mimaPreviousClassfiles := {
+    val moduleId = organization.value %% name.value % version.value
+    val jarName =
+      s"${name.value}_${CrossVersion.binaryScalaVersion(scalaVersion.value)}-${version.value}.jar"
+    val jar = (ThisBuild / baseDirectory).value / "target" / "mima-baseline" / mimaBaselineCommit / jarName
+    if (!jar.exists())
+      sys.error(
+        s"MiMa baseline JAR missing: ${jar.getPath}\n" +
+          "Build it first: ./scripts/check-binary-compatibility.sh",
+      )
+    Map(moduleId -> jar)
+  },
+  // Depend on the compile so a fresh `sbt mimaReportBinaryIssues` checks the
+  // current sources, not a stale class directory.
+  mimaReportBinaryIssues := (mimaReportBinaryIssues dependsOn Compile / compile).value,
+)
+
 lazy val scalatest = "org.scalatest" %% "scalatest" % "3.2.17"
 
 // Scala compiles first. module-info.java is not a normal source: javac would see it before the
@@ -230,6 +264,7 @@ lazy val `scarlet-api` = (project in file("modules/scarlet-api"))
   .settings(
     name := "scarlet-api",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.api",
     ),
@@ -247,6 +282,7 @@ lazy val `scarlet-core` = (project in file("modules/scarlet-core"))
   .settings(
     name := "scarlet-core",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.core",
     ),
@@ -258,6 +294,7 @@ lazy val `scarlet-runtime` = (project in file("modules/scarlet-runtime"))
   .settings(
     name := "scarlet-runtime",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.runtime",
     ),
@@ -275,6 +312,7 @@ lazy val `scarlet-execution` = (project in file("modules/scarlet-execution"))
   .settings(
     name := "scarlet-execution",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.execution",
     ),
@@ -300,6 +338,7 @@ lazy val `scarlet-columnar` = (project in file("modules/scarlet-columnar"))
   .settings(
     name := "scarlet-columnar",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.columnar",
     ),
@@ -317,6 +356,7 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
   .settings(
     name := "scarlet-sql",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.sql",
     ),
@@ -339,6 +379,7 @@ lazy val `scarlet-io` = (project in file("modules/scarlet-io"))
   .settings(
     name := "scarlet-io",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.io",
     ),
@@ -360,6 +401,7 @@ lazy val `scarlet-parquet` = (project in file("modules/scarlet-parquet"))
   .settings(
     name := "scarlet-parquet",
     commonSettings,
+    mimaSettings,
     // Pure-Java Snappy and Zstd page codecs; no JNI or native libraries.
     libraryDependencies += "io.airlift" % "aircompressor" % "2.0.3",
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
@@ -495,6 +537,7 @@ lazy val scarlet = (project in file("modules/scarlet"))
   .settings(
     name := "scarlet",
     commonSettings,
+    mimaSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet",
     ),
