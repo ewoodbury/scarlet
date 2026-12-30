@@ -230,10 +230,20 @@ object CorrectnessSearch:
           Cell.Int32(results.getInt(ordinal))
         case Types.BIGINT => Cell.Int64(results.getLong(ordinal))
         case Types.DECIMAL | Types.NUMERIC => decimalCell(results.getBigDecimal(ordinal))
+        case Types.OTHER => otherCell(raw)
         case other =>
           throw new IllegalArgumentException(
             s"duckdb jdbc type $other class ${raw.getClass.getName}",
           )
+
+  /** DuckDB `sum` of a bigint comes back as a huge integer under JDBC type `OTHER`. */
+  private def otherCell(raw: AnyRef): Cell = raw match
+    case number: java.math.BigInteger => Cell.Int64(number.longValueExact)
+    case number: java.math.BigDecimal => decimalCell(number)
+    case _ =>
+      throw new IllegalArgumentException(
+        s"duckdb jdbc type ${Types.OTHER} class ${raw.getClass.getName}",
+      )
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
     val fixed = if value.scale < 0 then value.setScale(0) else value
