@@ -43,10 +43,8 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
     }
 
   "a middle slice" should "agree in both syntaxes" in {
-    // Scarlet slices by UTF-8 byte, not character: "éclair" gives "cla" where DuckDB gives "écl"
-    // (and "banana" gives "ana" where DuckDB gives "nan"). Pinned pending, DuckDB values recorded
-    // above in the original expectation.
-    pending
+    duckPaths("select id, substring(s, 2, 3) from w order by id", tables)
+    duckPaths("select id, substring(s from 2 for 3) from w order by id", tables)
   }
 
   "a tail slice" should "agree in substr form" in {
@@ -99,9 +97,8 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
   }
 
   "a zero start" should "shift the window one character left" in {
-    // Scarlet slices by UTF-8 byte: "éclair" gives "é" where DuckDB gives "éc" (and "banana"
-    // gives "b" where DuckDB gives "ba"). Pinned pending.
-    pending
+    duckPaths("select id, substring(s, 0, 3) from w order by id", tables)
+    duckPaths("select id, substring(s from 0 for 3) from w order by id", tables)
   }
 
   "a negative start with a length" should "take from the end" in {
@@ -122,9 +119,7 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
   }
 
   "a position lookup" should "agree in POSITION syntax" in {
-    // Scarlet positions by UTF-8 byte: `position('a' in 'éclair')` gives 4, DuckDB gives 2.
-    // Pinned pending; the 'l' lookup agrees.
-    pending
+    duckPaths("select id, position('a' in s) from w order by id", tables)
   }
 
   "a strpos lookup" should "agree with POSITION" in {
@@ -214,4 +209,89 @@ final class TestSubstringPositionEdges1110 extends AnyFlatSpec with SqlBatch wit
 
   "a column length" should "stay refused by name: non-literal bounds" in {
     refused("select id, substring(s, 2, n) from w order by id", "not supported", tables)
+  }
+
+  private val u: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(
+      WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7)),
+      WideInput.nullableStrings(
+        "s",
+        Array("a😀b", "😀😀", "x", "", "a😀b", "e\u0301x", "plain"),
+        Array(true, true, true, true, false, true, true),
+      ),
+    ),
+    1,
+  )
+  private val unicodeTables: Map[String, Dataset[Row]] = Map("u" -> u)
+
+  "a substring with supplementary characters" should "count code points" in {
+    agreePaths(
+      "select id, substring(s, 2, 1) from u order by id",
+      texts(
+        (1, Some("😀")),
+        (2, Some("😀")),
+        (3, Some("")),
+        (4, Some("")),
+        (5, None),
+        (6, Some("\u0301")),
+        (7, Some("l")),
+      ),
+      unicodeTables,
+    )
+    agreePaths(
+      "select id, substring(s from 1 for 2) from u order by id",
+      texts(
+        (1, Some("a😀")),
+        (2, Some("😀😀")),
+        (3, Some("x")),
+        (4, Some("")),
+        (5, None),
+        (6, Some("e\u0301")),
+        (7, Some("pl")),
+      ),
+      unicodeTables,
+    )
+  }
+
+  it should "keep position and WHERE filtering aligned with DuckDB" in {
+    agreePaths(
+      "select id, position('b' in s) from u order by id",
+      positions(
+        (1, Some(3)),
+        (2, Some(0)),
+        (3, Some(0)),
+        (4, Some(0)),
+        (5, None),
+        (6, Some(0)),
+        (7, Some(0)),
+      ),
+      unicodeTables,
+    )
+    agreePaths(
+      "select id from u where position('b' in s) = 3 order by id",
+      List(Vector(Cell.Int32(1))),
+      unicodeTables,
+    )
+  }
+
+  it should "handle repeated dictionary strings over 131,073 rows" in {
+    val rows = 131073
+    val big = DatasetPlans.ofColumns(
+      Vector(
+        WideInput.ints("id", Array.tabulate(rows)(identity)),
+        WideInput.strings(
+          "s",
+          Array.tabulate(rows)(i => if i % 3 == 0 then "a😀b" else "plain"),
+        ),
+      ),
+      2,
+    )
+    val (result, _) = samePaths(
+      "select substring(s, 2, 1) as c, count(*) as n from big group by substring(s, 2, 1) order by c nulls last",
+      Map("big" -> big),
+    )
+    result shouldBe List(
+      Vector(Cell.Utf8("l"), Cell.Int64(87382L)),
+      Vector(Cell.Utf8("😀"), Cell.Int64(43691L)),
+    )
   }
