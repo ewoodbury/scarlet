@@ -147,14 +147,20 @@ private[sql] object SqlDate:
   ): Option[(SqlConvert.Frame, Int)] =
     SqlConvert.unwrap(expr) match
       case cast: CastExpression if cast.isTimeStamp =>
-        read(cast) match
-          case Found.Absent => None
-          case bad: Found.Bad => refusal(bad)
-          case Found.Day(day) =>
-            Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(day.toLong * MicrosPerDay))))
-          case Found.Stamp(micros) =>
-            Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(micros))))
-          case Found.Time(_) => None
+        val left = cast.getLeftExpression
+        val dateCast = left != null && (SqlConvert.unwrap(left) match
+          case inner: CastExpression => inner.isDate
+          case _ => false)
+        if dateCast then
+          read(cast) match
+            case Found.Absent => None
+            case bad: Found.Bad => refusal(bad)
+            case Found.Day(day) =>
+              Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(day.toLong * MicrosPerDay))))
+            case Found.Stamp(micros) =>
+              Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(micros))))
+            case Found.Time(_) => None
+        else constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
       case _ => constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
 
   /** True when `expr` folds to a date, timestamp, or time. A malformed temporal throws. */
