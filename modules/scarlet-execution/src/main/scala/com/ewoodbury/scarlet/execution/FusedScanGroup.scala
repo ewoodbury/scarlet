@@ -89,9 +89,13 @@ private[execution] object FusedScanGroup:
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     countingKeys(scan, steps, keys, measures) match
       case Some((counted, fields)) =>
-        foldCut(scan, steps, keys, counted, having, query).map(_.map { part =>
-          Partition(WideColumnExchange.slicesOf(part).map(_.copy(fields = fields)))
-        })
+        foldCut(scan, steps, keys, counted, having, query).map {
+          case groups: SplitGroups => groups.named(fields)
+          case parts =>
+            parts.map { part =>
+              Partition(WideColumnExchange.slicesOf(part).map(_.copy(fields = fields)))
+            }
+        }
       case None => foldCut(scan, steps, keys, measures, having, query)
 
   /**

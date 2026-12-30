@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.LocalDate
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -14,12 +12,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). Bounds are computed
  * from other columns, reversed, null, and used in filters, `JOIN ON`, `CASE`, and `HAVING`.
  */
+import DifferentialFixtures.{day, input}
+
 final class TestBetweenComputedBounds1005 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val a: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
@@ -110,11 +105,11 @@ final class TestBetweenComputedBounds1005 extends AnyFlatSpec with SqlBatch with
 
   private def ids(rows: Int*): List[Vector[Cell]] = rows.map(id => Vector(Cell.Int32(id))).toList
 
-  "a computed upper bound on a joined table" should "stay refused, in SqlFrom" in {
-    // DuckDB returns ids 1, 2, 4; SqlFrom's join filter pushdown refuses a computed bound.
-    refused(
+  "a computed upper bound on a joined table" should "match DuckDB" in {
+    /* Assignment 1218 folds constant arithmetic bounds, so the pushed join filter is a literal
+     * one. */
+    val _ = duckPaths(
       "select a.id from a join b on a.id = b.bid where b.yr between 1999 and 1999 + 2 order by a.id",
-      "BETWEEN is not supported",
       tables,
     )
   }
@@ -228,7 +223,11 @@ final class TestBetweenComputedBounds1005 extends AnyFlatSpec with SqlBatch with
   }
 
   "INT versus BIGINT bounds" should "agree with DuckDB" in {
-    agreePaths("select id from a where big between 1000 and 3000 order by id", ids(1, 2, 3), tables)
+    agreePaths(
+      "select id from a where big between 1000 and 3000 order by id",
+      ids(1, 2, 3),
+      tables,
+    )
     agreePaths(
       "select id from a where big between 999 + 1 and 3000 order by id",
       ids(1, 2, 3),
@@ -237,7 +236,11 @@ final class TestBetweenComputedBounds1005 extends AnyFlatSpec with SqlBatch with
   }
 
   "an empty input" should "give no rows for a computed BETWEEN" in {
-    agreePaths("select id from empty where x between y - 1 and y * 2 order by id", List.empty, tables)
+    agreePaths(
+      "select id from empty where x between y - 1 and y * 2 order by id",
+      List.empty,
+      tables,
+    )
   }
 
 end TestBetweenComputedBounds1005

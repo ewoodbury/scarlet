@@ -9,6 +9,7 @@ import java.util.{Collections, IdentityHashMap}
 import scala.concurrent.duration.{Duration, FiniteDuration}
 
 import com.ewoodbury.scarlet.core.NonRetryable
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * Defines policies for retrying failed operations with exponential backoff and configurable

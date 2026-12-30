@@ -80,10 +80,23 @@ private[sql] object SqlClauses:
     refuse(node.getPivot != null, "PIVOT")
     refuse(node.getUnPivot != null, "UNPIVOT")
 
+  /** FINAL is a no-op after the last relation of a comma list, as DuckDB allows. */
+  private def finalRelation(item: FromItem): Boolean =
+    item match
+      case _: Table | _: ParenthesedSelect => item.getAlias == null
+      case _ => false
+
+  private def bareFinal(plain: PlainSelect): Boolean =
+    val joins = plain.getJoins
+    if joins == null || joins.isEmpty then finalRelation(plain.getFromItem)
+    else
+      val all = joins.asScala.toList
+      all.forall(_.isSimple) && all.lastOption.exists(j => finalRelation(j.getRightItem))
+
   private def plainSelect(plain: PlainSelect): Unit =
     refuse(present(plain.getIntoTables) || plain.getIntoTempTable != null, "SELECT INTO")
     refuse(present(plain.getLateralViews), "LATERAL VIEW")
-    refuse(plain.isUsingFinal, "FINAL")
+    refuse(plain.isUsingFinal && !bareFinal(plain), "FINAL")
     refuse(plain.isUsingOnly, "FROM ONLY")
     refuse(plain.getSampleClause != null, "SAMPLE")
     refuse(plain.getOptimizeFor != null, "OPTIMIZE FOR")

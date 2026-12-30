@@ -167,6 +167,6 @@ private[sql] object SqlSubstring:
       SqlConvert.unsupported(node)
     value.toInt
 
-  private val call = "(?i)substring\\s*\\(([^)]*)\\)".r
-  private val fromWord = "(?i)\\bfrom\\b".r
-  private val forWord = "(?i)\\bfor\\b".r
+  private lazy val call = "(?i)substring\\s*\\(([^)]*)\\)".r
+  private lazy val fromWord = "(?i)\\bfrom\\b".r
+  private lazy val forWord = "(?i)\\bfor\\b".r

@@ -12,30 +12,30 @@ counted zero calls inside `.map(_.toString)` during `explain`.
 
 | Call | Source |
 | --- | --- |
-| `DistCollection.explain()` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:95-96` |
+| `Dataset.explain()` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:95-96` |
 | `ScarletEngine.explain(collection)` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/ScarletEngine.scala:137-139` |
 | `Sql.explain(statement, tables)` | `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:76-78` |
 | `Sql.explain(engine, statement, tables)` | `Sql.scala:81-86` |
-| `JavaEngine.explain(table)` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/javaapi/JavaEngine.scala:58-63` |
-| `JavaSql.explain(sql, tables)` | `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/javaapi/sql/JavaSql.scala:56-58` |
-| `JavaSql.explain(engine, sql, tables)` | `JavaSql.scala:60-62` |
+| `ScarletEngine.explain(table)` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/javaapi/ScarletEngine.scala:86-87` |
+| `Sql.explain(sql, tables)` | `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/javaapi/sql/Sql.scala:42-43` |
+| `Engine.explain(sql, tables)` | `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/javaapi/sql/Engine.scala:87-90` |
 
 `Sql.explain` on a scalar describes the rows the aggregate reads. The fold is an action, not a
-plan node (`Sql.scala:69-74`). `ScarletEngine.explain` and `JavaEngine.explain` go through the
-engine, so they throw `IllegalStateException` after `close` (`ScarletEngine.scala:153-156`,
-`:188-191`).
+plan node (`Sql.scala:69-74`). `ScarletEngine.explain` and the javaapi `ScarletEngine.explain`
+go through the engine, so they throw `IllegalStateException` after `close`
+(`ScarletEngine.scala:86-87`, `:97-98`).
 
 None of these methods take `QueryOptions`. The run bound a one-second timeout with
 `QueryOptions.using` around `explain` and the string did not change. The accept-or-refuse
-decision reads `ScarletConf`, not that timeout, memory limit, spill cap, or cancellation token
+decision reads `EngineConfig`, not that timeout, memory limit, spill cap, or cancellation token
 (`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/PhysicalPlanner.scala:796-802`).
-`columnarExecution` defaults to true (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:41`).
+`columnarExecution` defaults to true (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/EngineConfig.scala:41`).
 The same run set it false and the filter plan's path became `row fallback` with
 `reason: lowering refused node=RelOp kind=none lowering=PhysicalPlanner`.
 
-`JavaSql.explain` of the filter below returned the same string as `Sql.explain`.
-`ScarletEngine.explain` of the `map` returned the same string as `DistCollection.explain`.
-`JavaEngine.explain` of the unfiltered table reported `path: columnar`.
+`Sql.explain` of the filter below returned the same string as `Sql.explain`.
+`ScarletEngine.explain` of the `map` returned the same string as `Dataset.explain`.
+The javaapi `ScarletEngine.explain` of the unfiltered table reported `path: columnar`.
 
 ## Reading the string
 
@@ -113,7 +113,7 @@ as a column expression stays a `MapOp` and is refused, as `.map(_.toString)` was
 planner accepts can still fall back at run time when a kernel declines a value; that is a
 different event from this refusal, and `explain` does not show it.
 
-`traceLowering` defaults to false (`ScarletConf.scala:138`). When it is on, a real action's
+`traceLowering` defaults to false (`EngineConfig.scala:138`). When it is on, a real action's
 `lower` logs one WARNING if the whole plan stays empty (`PhysicalPlanner.scala:789-801`,
 `LoweringTrace.scala:6-14`). `explain` records that line and does not log it
 (`LoweringTrace.scala:41-45`).
@@ -137,7 +137,7 @@ different event from this refusal, and `explain` does not show it.
    (`DefaultExecutionService.scala:725-730`). The default JUL handler prints INFO
    (`modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/ScarletLogger.scala:6-13`).
    `explain` does not emit that line.
-5. If every plan falls back, check `ScarletConf.columnarExecution`. The run above forced it
+5. If every plan falls back, check `EngineConfig.columnarExecution`. The run above forced it
    false and the filter's path changed to row fallback.
 
 ## Example
@@ -146,11 +146,11 @@ Compiled and run on JDK 17 against the umbrella `scarlet` classpath (`build.sbt:
 It prints the two plans above and then `explain-example-ok`.
 
 ```scala
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
-import com.ewoodbury.scarlet.core.{QueryOptions, ScarletConf, WideInput}
-import com.ewoodbury.scarlet.javaapi.JavaEngine
-import com.ewoodbury.scarlet.javaapi.JavaTable
-import com.ewoodbury.scarlet.javaapi.sql.JavaSql
+import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.{QueryOptions, EngineConfig}
+import com.ewoodbury.scarlet.javaapi.{ScarletEngine => JavaScarletEngine}
+import com.ewoodbury.scarlet.javaapi.Table
+import com.ewoodbury.scarlet.javaapi.sql.Sql as JavaSql
 import com.ewoodbury.scarlet.sql.Sql
 
 import java.util.concurrent.TimeUnit
@@ -159,18 +159,17 @@ import scala.concurrent.duration.FiniteDuration
 
 object ExplainExample:
   def main(args: Array[String]): Unit =
-    val sales = DistCollection.ofColumns(
+    val sales = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.ints("amount", Array(10, 20, 30)),
-      ),
-      2,
+        Column.int32("id", Array(1, 2, 3)),
+        Column.int32("amount", Array(10, 20, 30)),
+      )
     )
     val tables = Map("sales" -> sales)
     val filter = "select id, amount from sales where amount > 5"
     println(Sql.explain(filter, tables))
     val calls = new AtomicInteger(0)
-    val mapped = DistCollection(Seq(1, 2, 3), 2).map { value =>
+    val mapped = Dataset.from(Seq(1, 2, 3)).map { value =>
       val _ = calls.incrementAndGet()
       value.toString
     }
@@ -179,28 +178,28 @@ object ExplainExample:
     val timeout = QueryOptions(timeout = Some(FiniteDuration(1, TimeUnit.SECONDS)))
     if QueryOptions.using(timeout)(mapped.explain()) != mapped.explain() then
       throw new IllegalStateException("options changed explain")
-    val engine = ScarletEngine(ScarletConf())
+    val engine = ScarletEngine(EngineConfig())
     try
       if engine.explain(mapped) != mapped.explain() then
         throw new IllegalStateException("engine explain differed")
     finally engine.close()
-    val javaTable = JavaTable.builder()
+    val javaTable = Table.builder()
       .int32("id", Array(1, 2, 3))
       .int32("amount", Array(10, 20, 30))
-      .build(2)
-    val javaTables = new java.util.HashMap[String, JavaTable]()
+      .build()
+    val javaTables = new java.util.HashMap[String, Table]()
     val _ = javaTables.put("sales", javaTable)
     if JavaSql.explain(filter, javaTables) != Sql.explain(filter, tables) then
       throw new IllegalStateException("JavaSql.explain differed")
-    val javaEngine = JavaEngine.create()
+    val javaEngine = JavaScarletEngine.create()
     try
       if !javaEngine.explain(javaTable).contains("path: columnar") then
-        throw new IllegalStateException("JavaEngine.explain was not columnar")
+        throw new IllegalStateException("ScarletEngine.explain was not columnar")
     finally javaEngine.close()
-    val before = ScarletConf.get
-    ScarletConf.set(before.copy(columnarExecution = false))
+    val before = EngineConfig.get
+    EngineConfig.set(before.copy(columnarExecution = false))
     val off = Sql.explain(filter, tables)
-    ScarletConf.set(before)
+    EngineConfig.set(before)
     if !off.contains("path: row fallback") then
       throw new IllegalStateException("columnar off still planned columnar")
     println("explain-example-ok")
