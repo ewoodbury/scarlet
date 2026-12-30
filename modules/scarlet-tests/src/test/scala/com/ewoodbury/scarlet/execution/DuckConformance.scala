@@ -205,10 +205,15 @@ private[execution] object DuckConformance:
       throw new IllegalArgumentException(s"unsupported duckdb time ${other.getClass}")
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
-    val scaled = value.stripTrailingZeros()
-    val scale = math.max(0, scaled.scale())
+    val stripped = value.stripTrailingZeros()
+    // A trailing zero leaves a negative scale (70.00 becomes 7E+1); keep the value and scale 0.
+    val (scale, unscaledValue) =
+      if stripped.scale() < 0 then
+        val factor = java.math.BigInteger.TEN.pow(-stripped.scale())
+        (0, stripped.unscaledValue().multiply(factor))
+      else (stripped.scale(), stripped.unscaledValue())
     val unscaled =
-      try scaled.unscaledValue().longValueExact()
+      try unscaledValue.longValueExact()
       catch
         case _: ArithmeticException =>
           throw new IllegalArgumentException(s"duckdb decimal $value needs more than 18 digits")
