@@ -66,11 +66,11 @@ third-party library of its own. Add `"com.ewoodbury" %% "scarlet-io"` or
 `% Test` (`build.sbt:131`, `:237-238`). `scarlet-bench` depends on ScalaTest `% Test`
 (`:293`). Neither is on a host classpath.
 
-Creating an engine needs `scarlet-execution` on the classpath. `ScarletEngine.apply` calls
-private `create`, which loads that module (`ScarletEngine.scala:176-177`, `:186-187`). The load is
-`Class.forName("com.ewoodbury.scarlet.execution.ExecutionModuleInit")`
-(`DistCollectionService.scala:23`), and `initialize` registers the engine runtime
-(`ExecutionModuleInit.scala:19-22`). If the class is absent, creation throws
+Creating an engine needs `scarlet-execution` on the classpath. `ScarletEngine.apply`
+(`ScarletEngineAccess.scala:55`) loads that module through `DatasetService.loadReflective`,
+which uses `Class.forName("com.ewoodbury.scarlet.execution.ExecutionModuleInit")`
+(`DatasetService.scala:31`), and `initialize` registers the engine runtime
+(`ExecutionModuleInit.scala:19`). If the class is absent, creation throws
 `IllegalStateException` with the message `cannot create a ScarletEngine: the execution module
 is not on the classpath (scarlet-execution installs the engine runtime)`
 (`ScarletEngine.scala:191-194`). The umbrella POM depends on `scarlet-execution_3`, so a host

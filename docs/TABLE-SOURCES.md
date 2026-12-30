@@ -35,29 +35,15 @@ after the last batch (`ColumnarCursor.scala:16`).
 
 ## Entry points
 
-`DistCollection.fromSource(source)` stores `Plan.TableScan(source)` and does not scan
-(`DistCollection.scala:641-642`). The scaladoc says rows are read when an action runs
-(`:637-639`).
+`Dataset.fromSource(source)` stores `Plan.TableScan(source)` and does not scan
+(`Dataset.scala:300-301`). The scaladoc says rows are read when an action runs
+(`Dataset.scala:295-299`).
 
-`Sql` keeps the existing `Map[String, DistCollection[WideRow]]` overloads. `Map` erases, so
-each source overload has its own bytecode name. Scala callers still write `run` and
-`explain`. A Java caller uses the bytecode name:
-
-| Scala call | `@targetName` | Source |
-| --- | --- | --- |
-| `Sql.run(statement, Map[String, TableSource])` | `runSources` | `Sql.scala:110-112` |
-| `Sql.run(statement, sources, options)` | `runSourcesWithOptions` | `:118-124` |
-| `Sql.run(engine, statement, sources)` | `runSourcesOnEngine` | `:130-136` |
-| `Sql.run(engine, statement, sources, options)` | `runSourcesOnEngineWithOptions` | `:142-149` |
-| `Sql.explain(statement, sources)` | `explainSources` | `:155-157` |
-| `Sql.explain(engine, statement, sources)` | `explainSourcesOnEngine` | `:163-169` |
-| `Sql.run(statement, Map[String, SqlTable])` | `runMixed` | `:176-178` |
-| `Sql.run(statement, mixed, options)` | `runMixedWithOptions` | `:181-187` |
-| `Sql.explain(statement, mixed)` | `explainMixed` | `:190-192` |
-
-`SqlTable` (`Sql.scala:16-18`) is `Rows(DistCollection[WideRow])` or `Source(TableSource)`.
-`Source` becomes `DistCollection.fromSource` (`:199-205`). There is no engine overload for a
-mixed map.
+`Sql` takes only `Map[String, Dataset[Row]]` (`Sql.scala:51`, `:65`, `:87`, `:96`). A
+source enters SQL through `Dataset.fromSource`: build the dataset once, then pass it in the
+table map like any other wide-row collection. There are no `Sql` overloads that take
+`Map[String, TableSource]` or a mixed table type, and no engine overloads; run under an
+engine with `engine.scoped(...)` as in [SQL-REFERENCE.md](SQL-REFERENCE.md).
 
 ## Built-in adapters
 
@@ -87,7 +73,7 @@ resident first. This check did not allocate a source larger than the heap.
 `explain` does not bind. `DefaultExecutionService.explain` calls `QueryExplain.of`
 (`DefaultExecutionService.scala:317-318`), and `QueryExplain` says it does not execute
 (`QueryExplain.scala:9`). `sourceRows` of a `TableScan` returns `estimatedRows.getOrElse(0)`
-and does not scan (`DefaultExecutionService.scala:110`). `collect` calls `execute` (`DistCollectionActions.scala:28-29`), and `executePartitions`
+and does not scan (`DefaultExecutionService.scala:110`). `collect` calls `execute` (`DatasetActions.scala:28-29`), and `executePartitions`
 binds before it runs (`DefaultExecutionService.scala:123-133`). `count` binds before it
 counts (`:412-413`). `take(n)` binds with that limit (`:727-728`). A row step above a scan
 (`map`, `filter`, `flatMap`, `mapPartitions`, `repartition`, `coalesce`, `sortBy`) binds the
@@ -146,7 +132,7 @@ the umbrella `scarlet` classpath and run on Homebrew JDK 17.0.16.
 ```scala
 package com.example
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 
 final class Sales(val pairs: Vector[(Int, Int)]) extends TableSource:
@@ -160,20 +146,20 @@ final class Sales(val pairs: Vector[(Int, Int)]) extends TableSource:
     val kept = limit match
       case Some(rows) if rows >= 0L && rows < pairs.length.toLong => pairs.take(rows.toInt)
       case _ => pairs
-    val inputs = names.map { name =>
+    val columns = names.map { name =>
       val values = name match
         case "id" => kept.map(_._1).toArray
         case "amount" => kept.map(_._2).toArray
         case other =>
           throw new IllegalArgumentException(s"column $other is not in the table")
-      WideInput.ints(name, values)
+      Column.int32(name, values)
     }
-    ColumnarCursor.of(Vector(ColumnarBatch.ofInputs(inputs)))
+    ColumnarCursor.of(Vector(Column.batch(columns)))
 
 object SalesExample:
   def main(args: Array[String]): Unit =
     val sales = new Sales(Vector((1, 4), (2, 9), (3, 1)))
-    val table = DistCollection.fromSource(sales)
+    val table = Dataset.fromSource(sales)
     table.explain().linesIterator.foreach { line =>
       if line.startsWith("path:") || line.startsWith("reason:") then println(line)
     }

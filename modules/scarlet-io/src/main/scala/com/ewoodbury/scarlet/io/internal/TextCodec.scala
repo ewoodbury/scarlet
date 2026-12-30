@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * Field quoting and escaping shared by the writers. CSV quotes minimally: a field is quoted only
  * when it holds the delimiter, a quote, a carriage return, or a line feed, and an embedded quote
@@ -21,14 +23,14 @@ private[io] object TextCodec:
    * not the quote, a carriage return, or a line feed, so quoting stays unambiguous.
    */
   def requireCsvDelimiter(delimiter: Char): Unit =
-    require(
-      delimiter < 0x80,
-      s"delimiter '$delimiter' must be a single ASCII character",
-    )
-    require(
-      delimiter != '"' && delimiter != '\r' && delimiter != '\n',
-      s"delimiter '$delimiter' cannot be a quote, CR, or LF",
-    )
+    if delimiter >= 0x80 then
+      throw ScarletFailure.user(
+        s"requirement failed: delimiter '$delimiter' must be a single ASCII character",
+      )
+    if delimiter == '"' || delimiter == '\r' || delimiter == '\n' then
+      throw ScarletFailure.user(
+        s"requirement failed: delimiter '$delimiter' cannot be a quote, CR, or LF",
+      )
 
   // Escaping walks the text once through a growable buffer; the result is copied out at the end.
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))

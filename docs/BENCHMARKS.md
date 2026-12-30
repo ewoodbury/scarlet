@@ -431,7 +431,7 @@ match fails the run, including one with `merge_passes == 0` after a file was wri
 table is printed. Scale rows leave spill off, so `files_written` and `merge_passes` are 0.
 `files_written` is a publish count, not a live-file count. The rank-split store deletes every run
 at close. `RankSplitRuns` and `RankSplitLongRuns` are reset before each attempt, and again after
-`ScarletConf` and `ScarletRuntime` are restored. Stdout is JSON lines with schema `sort-scale-1`.
+`EngineConfig` and `ScarletRuntime` are restored. Stdout is JSON lines with schema `sort-scale-1`.
 The line below is the recorded `int-sort-key-large` row at one thread:
 
 ```text
@@ -485,7 +485,7 @@ path has no pass counter. sbt may still prefix lines. The objects themselves hav
 Both cases use `columnarBatchSize` 8192, two source partitions, and two shuffle partitions.
 Sort-merge keeps `spillFanIn` at its default, 8. The spill directory is a fresh directory under
 `java.io.tmpdir`, named for this bench. `spillMaxFiles` and `spillMaxBytes` are pinned to the
-`ScarletConf` defaults.
+`EngineConfig` defaults.
 
 There are two budgets. The default is 64 MiB, which is what `spillBudgetBytes` is when nobody
 sets it. Spill is enabled on that row. These inputs fit in the 64 MiB budget, so no files are
@@ -495,12 +495,12 @@ and both sides of every sort-merge partition, spill. The stress row is a worst c
 default-budget row runs at width 1. Off and stress run at widths 1 and 4. Off installs the
 default budget and does not consult it, so the table leaves that cell blank.
 
-Grouped sum calls `DistCollection.ofIntPairs(...).groupedSum` on 1e6 rows. Keys are
+Grouped sum calls `Dataset.ofIntPairs(...).groupedSum` on 1e6 rows. Keys are
 `row % 16384`. The partial sum folds each source partition before the spill check, so the
 exchanged bucket is what has to exceed the budget. At 16384 groups the stress budget is exceeded.
 The same bucket fits in 64 MiB. A key set of 1024 still fits in 64 KiB and stays in memory.
 
-Sort-merge calls `DistCollection.sortMergeJoin` on 147456 rows per side. Keys run from 0 and split
+Sort-merge calls `Dataset.sortMergeJoin` on 147456 rows per side. Keys run from 0 and split
 evenly across the two shuffle partitions, so each side of a partition is nine morsels of 8192,
 one past the fan-in. The two sides together exceed 64 KiB and fit in 64 MiB. The merge depth is
 two: nine runs, a fan-in of 8, then one more pass to finish the side.
@@ -627,7 +627,7 @@ Spill on at the default 64 MiB budget does not spill these three scoreboard acti
 `-Xmx256m`, warmup 1, rounds 3, `filter-join` is the row above. `filter-sort` dies in
 `RadixPass.sortInts` (`RankSplit.sortSelectedDense`): the retained estimate is under 64 MiB, so
 the in-memory radix path runs, and its scratch does not fit. `filter-reducebykey` dies in
-`DistCollection.ofLongPairs` while the input is built, before the spill check. A one-round
+`Dataset.ofLongPairs` while the input is built, before the spill check. A one-round
 `filter-join` at budget 1 MiB (`1048576`) and `-Xmx256m` still published `join_files=0`.
 `JoinArms.count` tallies per key and skips the build.
 
