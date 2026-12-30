@@ -3,7 +3,8 @@
 
 The reference file is DuckDB at 24 GiB. Its first line is the column types,
 then one CSV row per result row. Other engines write the same CSV without the
-type line. A query with no top-level ORDER BY is sorted before it is compared.
+type line. A file with no rows is a real empty result. A query with no
+top-level ORDER BY is sorted before it is compared.
 
 Integers, text, dates, timestamps, and decimals are exact. Decimals compare as
 numbers, so 1.50 and 1.5 agree. Floats agree within a relative 1e-9.
@@ -129,12 +130,10 @@ def agree(left: str | None, right: str | None, kind: str) -> bool:
 def load(path: str, typed: bool) -> tuple[list[str], list[list[str | None]]]:
     with open(path, encoding="utf-8") as handle:
         lines = [line.rstrip("\n") for line in handle if line.strip() != ""]
-    if not lines:
-        raise ValueError(f"{path} is empty")
     types: list[str] = []
     body = lines
     if typed:
-        if not lines[0].startswith("# types\t"):
+        if not lines or not lines[0].startswith("# types\t"):
             raise ValueError(f"{path} has no type line")
         types = lines[0].split("\t")[1:]
         body = lines[1:]
