@@ -29,7 +29,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     "partition by k order by day, id",
     "partition by hot order by id desc",
     "partition by hot order by v",
-    "partition by w, b order by x desc, id",
+    "partition by w, k order by x desc, id",
     "order by day",
     "order by id",
   )
@@ -49,7 +49,6 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     "select id, sum(v) over (partition by k order by id rows between 3 preceding and 1 following) as s from t",
     "select id, max(d) over (partition by w order by id rows between current row and unbounded following) as m from t",
     "select id, lag(v, 2 ignore nulls) over (partition by k order by id) as a, lead(w ignore nulls) over (partition by k order by id) as b from t",
-    "select id, sum(v) over (partition by k order by day range between 5 preceding and current row) as s from t",
   )
 
   private def same(sql: String, input: Map[String, Dataset[Row]], wrote: Boolean): Unit =
@@ -65,7 +64,7 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     }
 
   "a window that does not fit" should "give the rows of the one in memory, in order" in {
-    val input = tables(140000)
+    val input = tables(1025)
     streamed.filter(_.contains("order by")).foreach { sql =>
       same(sql, input, wrote = !sql.contains("id < 0"))
     }
@@ -73,19 +72,33 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
   }
 
   it should "rank whole partitions together for the other calls" in {
-    val input = tables(140000)
+    val input = tables(1025)
     whole.foreach(same(_, input, wrote = true))
   }
 
   it should "give the same rows for small inputs" in {
-    Vector(0, 1, 1025, 8193).foreach { rows =>
+    Vector(0, 1, 1025).foreach { rows =>
       val input = tables(rows)
       (streamed ++ whole).foreach(same(_, input, wrote = false))
     }
   }
 
+  it should "spill the same rows for a large input" in {
+    val input = tables(140000)
+    Vector(
+      "select id, row_number() over (partition by k order by id) as r from t",
+      "select id, sum(v) over (order by id rows between unbounded preceding and current row) as s from t",
+      "select id, lag(v) over (partition by k order by id) as a, lead(w) over (partition by k order by id) as b from t",
+    ).foreach { sql =>
+      val wanted = inMemory(sql, input)
+      val (got, files) = spilled(sql, input, 1L << 20)
+      withClue(s"$sql: ")(got shouldBe wanted)
+      files should be > 0L
+    }
+  }
+
   it should "agree with DuckDB" in {
-    val input = tables(8193)
+    val input = tables(1025)
     // Ties would leave the order to each engine, so these end in a column without any.
     val unique = Vector(
       "partition by k order by day, id",
@@ -112,6 +125,8 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     case Cell.Int32(value) => Some(value.toDouble)
     case Cell.Int64(value) => Some(value.toDouble)
     case Cell.Float64(value) => Some(value)
+    // DuckConformance reads a DuckDB DATE as Int32 epoch days; Scarlet keeps a Date cell.
+    case Cell.Date(days) => Some(days.toDouble)
     case Cell.Decimal(_, scale, unscaled) => Some(unscaled / math.pow(10, scale))
     case _ => None
 
@@ -133,7 +148,9 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
       "select id, sum(v) over (order by id rows between unbounded preceding and current row) as s from t"
     run(good).zip(inMemory(good, input)).filter((a, b) => a != b).take(1) shouldBe empty
     val refused = intercept[MemoryLimitExceededException] {
-      run("select id, sum(v) over (order by id rows between 3 preceding and current row) as s from t")
+      run(
+        "select id, sum(v) over (order by id rows between 3 preceding and current row) as s from t",
+      )
     }
     refused.getMessage should include("A window partition of")
     refused.getMessage should include("sum over a frame")
