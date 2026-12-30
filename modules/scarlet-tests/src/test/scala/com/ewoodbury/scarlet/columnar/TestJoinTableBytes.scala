@@ -35,7 +35,7 @@ class TestJoinTableBytes extends AnyFlatSpec with Matchers:
     new ColumnBatch(columns.map(_.logicalType), columns, rows)
 
   private def probe(right: Seq[ColumnBatch], held: Reservation): JoinProbe =
-    JoinProbe.of(right, fields, fields, 0, 0, None, Vector(0), Vector(1), held)
+    JoinProbe.of(right, fields, fields, 0, 0, Vector.empty, Vector(0), Vector(1), held)
 
   // Keys side by side, keys a little apart, and keys too far apart for either kind of slot.
   Vector(1L, 40L, 1L << 34).foreach { step =>

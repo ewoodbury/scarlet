@@ -99,14 +99,12 @@ final class TestPreparedParamsCombined995 extends AnyFlatSpec with SqlBatch with
     )
   }
 
-  "a parameter in a JOIN ON" should "be refused by name" in {
-    // DuckDB returns (2, 200). The join path takes one equi key plus one-sided filters, and a
-    // second equality on the left is not one; that limit lives in SqlFrom, on a lead-owned file.
-    // Recorded in Results.
-    paramRefused(
+  "a parameter in a JOIN ON" should "filter the side it names" in {
+    paramPaths(
       "select t.k, u.w from t join u on t.k = u.k and t.k = ? order by t.k",
       Seq(SqlParam.Int(2)),
-      "JOIN is not supported",
+      "select t.k, u.w from t join u on t.k = u.k and t.k = 2 order by t.k",
+      List(Vector(Cell.Int32(2), Cell.Int32(200))),
     )
   }
 

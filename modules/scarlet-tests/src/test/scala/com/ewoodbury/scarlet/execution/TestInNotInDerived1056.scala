@@ -283,22 +283,20 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     pending
   }
 
-  "IN over a grouped string CTE" should "stay refused, in SqlFrom.requireJoinKey" in {
-    // DuckDB returns ids 1, 5. SqlSubquery.requireKey takes no Utf8 join key.
-    refused(
+  "IN over a grouped string CTE" should "agree with DuckDB" in {
+    val _ = agreePaths(
       "with d as (select label, count(*) as c from s2 group by label) " +
         "select id from t where label in (select label from d where d.c > 1) order by id",
-      "a join key must be an int",
+      ids(1, 5),
       tables,
     )
   }
 
-  "NOT IN over a grouped string CTE" should "stay refused, in SqlFrom.requireJoinKey" in {
-    // DuckDB returns ids 2, 4.
-    refused(
+  "NOT IN over a grouped string CTE" should "agree with DuckDB" in {
+    val _ = agreePaths(
       "with d as (select label, count(*) as c from s2 group by label) " +
         "select id from t where label not in (select label from d where d.c > 1) order by id",
-      "a join key must be an int",
+      ids(2, 4),
       tables,
     )
   }

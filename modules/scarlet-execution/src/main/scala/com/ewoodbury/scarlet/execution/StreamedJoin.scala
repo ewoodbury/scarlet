@@ -184,11 +184,12 @@ private[execution] object StreamedJoin:
       right,
       join.leftKey,
       join.rightKey,
-      join.sides.second,
+      join.sides.others,
       fromLeft,
       rightOut,
       hashed,
       join.outer,
+      exact = join.outer,
     )
     pipe.probe(probe, fromLeft.flatMap(left.lift) ++ rightOut.flatMap(right.lift))
 

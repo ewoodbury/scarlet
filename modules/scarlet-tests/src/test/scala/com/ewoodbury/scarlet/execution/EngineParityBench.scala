@@ -396,7 +396,7 @@ object EngineParityBench:
     PhysicalPlanner
       .lower(plan)
       .map {
-        case PhysicalOp.WideJoin(_, _, _, _, kind) => kind.tag
+        case PhysicalOp.WideJoin(_, _, _, _, kind, _) => kind.tag
         case op => op.getClass.getSimpleName
       }
       .getOrElse("row")

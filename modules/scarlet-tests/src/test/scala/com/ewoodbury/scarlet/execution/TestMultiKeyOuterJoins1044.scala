@@ -14,12 +14,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * off, the row path, and the DuckDB oracle). NULL inner keys, an empty inner input and duplicate
  * inner rows are included.
  *
- * Single-key LEFT joins agree on every path, including a residual inequality in ON, a `WHERE`
- * filter on the null-extended side, GROUP BY and projecting the join key itself. Everything else
- * is refused by name and pinned with `refused`: multi-key ON conditions, residual equality /
- * `is null` predicates in ON, and RIGHT and FULL OUTER joins. Their DuckDB answers are recorded in
- * the assignment's Results; the admitting file `SqlFrom` is reserved until
- * `fix/lead-launch-answers` is merged.
+ * An `is null` predicate in ON is refused by name and pinned with `refused`.
  */
 final class TestMultiKeyOuterJoins1044 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -147,81 +142,58 @@ final class TestMultiKeyOuterJoins1044 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "a two-key left join" should "be refused by name" in {
-    // DuckDB returns (1, 1) twice, (4, 4) and nulls for the other ids: only keys
-    // whose regions also agree.
-    refused(
+  "a two-key left join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.k from s left join t on t.k = s.id and t.region = s.region order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a two-key right join" should "be refused by name" in {
-    // DuckDB returns (1, 1) twice, (4, 4) and (null, 2), (null, 5), (null, 7),
-    // (null, 8), (null, null) twice for the inner rows with no outer match.
-    refused(
+  "a two-key right join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.k from s right join t on t.k = s.id and t.region = s.region order by s.id, t.k",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a two-key full outer join" should "be refused by name" in {
-    // DuckDB returns the two-key left-join rows plus (null, 2), (null, 5),
-    // (null, 7), (null, 8), (null, null) twice.
-    refused(
+  "a two-key full outer join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.k from s full outer join t on t.k = s.id and t.region = s.region order by s.id, t.k",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a three-key full outer join" should "be refused by name" in {
-    // DuckDB returns (1, 1), (4, 4) and nulls for the other ids, plus (null, 1),
-    // (null, 2), (null, 5), (null, 7), (null, 8) and (null, null) twice.
-    refused(
+  "a three-key full outer join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.k from s full outer join t on t.k = s.id and t.region = s.region and t.x = s.qty order by s.id, t.k",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a three-key left join" should "be refused by name" in {
-    // DuckDB returns (1, 1), (4, 4) and nulls for the other ids.
-    refused(
+  "a three-key left join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.k from s left join t on t.k = s.id and t.region = s.region and t.x = s.qty order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a right join on one key" should "be refused by name" in {
-    // DuckDB returns the single-key left-join rows plus (null, null) twice for the
-    // two NULL-keyed inner rows.
-    refused(
+  "a right join on one key" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.w from s right join t on t.k = s.id order by s.id, t.w",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a full outer join on one key" should "be refused by name" in {
-    // DuckDB returns the single-key left-join rows plus (null, null) twice for the
-    // two NULL-keyed inner rows.
-    refused(
+  "a full outer join on one key" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.w from s full outer join t on t.k = s.id order by s.id, t.w",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a left join with a residual equality in ON" should "be refused by name" in {
-    // DuckDB returns (1, 10), (2, 20), (3, null), (4, 30), (5, 40), (6, null),
-    // (7, null), (8, 25): only rows whose amt also equals w.
-    refused(
+  "a left join with a residual equality in ON" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.w from s left join t on t.k = s.id and t.w = s.amt order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }
@@ -235,12 +207,9 @@ final class TestMultiKeyOuterJoins1044 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "a left join with a second key residual" should "be refused by name" in {
-    // DuckDB returns (1, 10), (2, 20), (3, null), (4, 30), (5, 40), (6, null),
-    // (7, 15), (8, 25).
-    refused(
+  "a left join with a second key residual" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, t.w from s left join t on t.k = s.id and t.x = s.qty order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }

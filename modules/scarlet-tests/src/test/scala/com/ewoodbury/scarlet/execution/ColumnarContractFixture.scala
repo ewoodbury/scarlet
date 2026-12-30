@@ -374,7 +374,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) | PhysicalOp.Union(_, _) |
-        PhysicalOp.Dedupe(_) | PhysicalOp.WideJoin(_, _, _, _, _) |
+        PhysicalOp.Dedupe(_) | PhysicalOp.WideJoin(_, _, _, _, _, _) |
         PhysicalOp.WideGroup(_, _, _, _, _, _) | PhysicalOp.WideGroupList(_, _, _) |
         PhysicalOp.WideSort(_, _) | PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
         PhysicalOp.WideSetOp(_, _, _, _) | PhysicalOp.WideWindow(_, _, _, _, _) =>

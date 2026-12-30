@@ -249,6 +249,9 @@ private[scarlet] object HashJoin:
 
   /** A build table hashed once and probed from many probe batches, as a broadcast join does. */
   final class BuildOnce private[scarlet] (private val table: BuildTable):
+    /** Whether no two build rows have one key. */
+    def unique: Boolean = table.unique
+
     def write(probeKeys: Int32Column, probeValues: Int32Column): ColumnBatch =
       if (probeKeys.length == 0) then ColumnBatches.emptyIntJoin
       else table.write(probeKeys, probeValues)
@@ -270,6 +273,7 @@ private[scarlet] object HashJoin:
   private[scarlet] final class BuildTable(buildKeys: Int32Column, buildValues: Int32Column):
     private val rows: Int = buildKeys.length
     private val slots = new JoinSlots(rows, Long.MaxValue)
+    def unique: Boolean = slots.maxChain <= 1
     private val buildKeyValues: Array[Int] = buildKeys.values
     private val keyWords: Array[Long] = buildKeys.validity.words
 

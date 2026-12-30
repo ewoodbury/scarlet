@@ -197,7 +197,8 @@ private[scarlet] enum PhysicalOp:
   )
 
   /**
-   * Wide hash or broadcast join of two wide rows on one int or long key. The right side is the
+   * Wide hash or broadcast join of two wide rows on one key. A left join may have more of them,
+   * pairs of a left and a right column that all have to be equal, in `others`. The right side is the
    * build: a hash join reads both exchanges, a broadcast join replays the local right side against
    * every left batch. An inner join keeps matching keys and a null payload stays. A left join
    * keeps each unmatched left row once and leaves its partner absent; a missing partner is
@@ -210,6 +211,7 @@ private[scarlet] enum PhysicalOp:
       leftKey: Int,
       rightKey: Int,
       strategy: WideJoinKind,
+      others: Vector[(Int, Int)] = Vector.empty,
   )
 
   /**

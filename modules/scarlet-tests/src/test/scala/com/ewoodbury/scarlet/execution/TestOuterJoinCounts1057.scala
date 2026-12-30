@@ -14,11 +14,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * off, the row path, and the DuckDB oracle). NULL inner keys, an empty inner input and
  * duplicate inner rows are included.
  *
- * Single-key LEFT joins agree on every path, including `COALESCE` inside an aggregate and over
- * a residual inequality in ON. Seven shapes are refused by name and pinned with `refused`:
- * FULL and RIGHT joins, a residual equality in ON, and `COALESCE` around an aggregate. Their
- * DuckDB answers are recorded in the assignment's Results; the admitting files (`SqlFrom`,
- * `SqlGroup`) are reserved until `fix/lead-launch-answers` is merged.
+ * `COALESCE` around an aggregate is refused by name and pinned with `refused`.
  */
 final class TestOuterJoinCounts1057 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -187,43 +183,34 @@ final class TestOuterJoinCounts1057 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "a full outer join by id" should "be refused by name" in {
-    // DuckDB returns the eight by-id rows plus (null, 0, null, null, null).
-    refused(
+  "a full outer join by id" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, count(t.w), sum(t.w), min(t.w), max(t.w) from s full outer join t " +
         "on t.k = s.id group by s.id order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a full outer join by region" should "be refused by name" in {
-    // DuckDB returns (eu, 5, 4, 154), (us, 4, 3, 85) and (null, 2, 0, null).
-    refused(
+  "a full outer join by region" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.region, count(*), count(t.w), sum(t.w) from s full outer join t " +
         "on t.k = s.id group by s.region order by s.region",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a right join by id" should "be refused by name" in {
-    // DuckDB returns the six matched rows and (null, 0, null).
-    refused(
+  "a right join by id" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, count(t.w), sum(t.w) from s right join t on t.k = s.id " +
         "group by s.id order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a residual equality in ON" should "be refused by name" in {
-    // DuckDB returns (1, 1, 10), (2, 1, 20), (3, 0, null), (4, 1, 30), (5, 1, 40),
-    // (6, 0, null), (7, 1, 15), (8, 1, 25).
-    refused(
+  "a residual equality in ON" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select s.id, count(t.w), sum(t.w) from s left join t on t.k = s.id and t.w = s.amt " +
         "group by s.id order by s.id",
-      "JOIN is not supported",
       tables,
     )
   }

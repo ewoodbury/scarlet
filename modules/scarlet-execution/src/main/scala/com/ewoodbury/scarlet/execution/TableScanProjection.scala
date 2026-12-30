@@ -136,7 +136,7 @@ private[execution] object TableScanProjection:
                   .exists(ordinal => ordinal < 0 || ordinal >= leftWidth + rightWidth - 1) =>
               allLeaves(join)
             case Some(ordinals) =>
-              val leftNeeded = ordinals.filter(_ < leftWidth) + leftKey.ordinal
+              val leftNeeded = ordinals.filter(_ < leftWidth) + leftKey.ordinal ++ leftKey.more
               val rightNeeded = ordinals.flatMap { ordinal =>
                 if ordinal < leftWidth then None
                 else
@@ -144,7 +144,7 @@ private[execution] object TableScanProjection:
                   if slot >= 0 && slot < rightWidth - 1 then
                     Some(if slot < rightKey.ordinal then slot else slot + 1)
                   else None
-              } + rightKey.ordinal
+              } + rightKey.ordinal ++ rightKey.more
               columnsNeededLeaves(left, Some(leftNeeded)) ++
                 columnsNeededLeaves(right, Some(rightNeeded))
         case _ => allLeaves(join)

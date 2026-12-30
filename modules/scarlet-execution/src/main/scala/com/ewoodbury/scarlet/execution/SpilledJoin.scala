@@ -188,13 +188,13 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   private def leftColumns(join: Tree.Join, width: Int): Vector[Int] =
     // Which columns come from the left does not depend on how many the right side has.
     val kept = join.keep.filter(_.nonEmpty).fold(Vector.range(0, width))(_.toVector)
-    (join.leftKey +: (kept.filter(_ < width) ++ join.sides.second.map(_._1))).distinct.sorted
+    (join.leftKey +: (kept.filter(_ < width) ++ join.sides.others.map(_._1))).distinct.sorted
 
   private def rightColumns(join: Tree.Join, width: Int): Vector[Int] =
     join.sides.names.map(_._1.size) match
       case Some(left) =>
         val kept = StreamedJoin.kept(join, left, width)._2
-        (join.rightKey +: (kept ++ join.sides.second.map(_._2))).distinct.sorted
+        (join.rightKey +: (kept ++ join.sides.others.map(_._2))).distinct.sorted
       case None => Vector.range(0, width)
 
   /** The parts that a side in files has rows for. */
@@ -209,7 +209,7 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
     val flow = open(join.right)
     val fields = flow.fields
     val need =
-      PairJoin.need(fields.lift(join.rightKey).map(_.kind), join.sides.second.isDefined)
+      PairJoin.need(fields.lift(join.rightKey).map(_.kind), join.sides.others.nonEmpty)
     (
       side(flow, rightColumns(join, fields.size), join.rightKey, keepNulls = false, wanted)(need),
       fields,

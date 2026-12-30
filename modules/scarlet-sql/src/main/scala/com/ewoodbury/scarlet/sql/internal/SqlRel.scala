@@ -25,6 +25,23 @@ private[sql] object SqlRel:
       Rel.Project(rel, spec.map((ordinal, name) => Expr.Col(ordinal) -> name)),
     )
 
+  /** Left join on one pair of keys or more. The first right key is not in the result. */
+  def leftJoin(
+      left: Dataset[Row],
+      right: Dataset[Row],
+      leftKeys: Vector[Int],
+      rightKeys: Vector[Int],
+  ): Dataset[Row] =
+    (leftKeys, rightKeys) match
+      case (l +: leftMore, r +: rightMore) if leftMore.size == rightMore.size =>
+        DatasetPlans(
+          WideRel.join(DatasetPlans.plan(left), DatasetPlans.plan(right)) { (leftRel, rightRel) =>
+            val (own, other) = (JoinKey(l, leftMore), JoinKey(r, rightMore))
+            Rel.Join(leftRel, rightRel, own, other, None, outer = true)
+          },
+        )
+      case _ => throw new IllegalArgumentException("a join needs pairs of keys")
+
   def compute(rows: Dataset[Row], expr: ColumnExpr, name: String): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)
     val fields = WideFields.known(plan).getOrElse {

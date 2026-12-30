@@ -40,11 +40,11 @@ private[execution] final class PairJoin(
   private val rightKey = right.columns.indexOf(join.rightKey)
   private val leftHeld = left.columns.flatMap(leftFields.lift)
   private val rightHeld = right.columns.flatMap(rightFields.lift)
-  private val second =
-    join.sides.second.map((a, b) => (left.columns.indexOf(a), right.columns.indexOf(b)))
+  private val others =
+    join.sides.others.map((a, b) => (left.columns.indexOf(a), right.columns.indexOf(b)))
   private val leftPicks = leftOut.map(left.columns.indexOf(_))
   private val rightPicks = rightOut.map(right.columns.indexOf(_))
-  private val need = PairJoin.need(rightFields.lift(join.rightKey).map(_.kind), second.isDefined)
+  private val need = PairJoin.need(rightFields.lift(join.rightKey).map(_.kind), others.nonEmpty)
 
   /** The pairs that can give rows. */
   val pairs: Vector[PairJoin.Pair] =
@@ -195,11 +195,12 @@ private[execution] final class PairJoin(
         rightHeld,
         leftKey,
         rightKey,
-        second,
+        others,
         leftPicks,
         rightPicks,
         held,
         join.outer && marks.isEmpty,
+        exact = join.outer,
       )
       // The table has its own copy.
       block.clear()
@@ -221,7 +222,7 @@ private[execution] final class PairJoin(
         rightHeld,
         leftKey,
         rightKey,
-        None,
+        Vector.empty,
         leftPicks,
         rightPicks,
         held,

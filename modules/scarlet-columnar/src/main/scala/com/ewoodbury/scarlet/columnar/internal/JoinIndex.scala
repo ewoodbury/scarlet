@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.Reservation
+import com.ewoodbury.scarlet.core.internal.{JoinKey, Reservation}
 
 /** A build side hashed once and probed from many probe batches. */
 private[columnar] sealed trait JoinIndex
@@ -12,20 +12,52 @@ private[columnar] object JoinIndex:
   private final case class IntIndex(build: HashJoin.BuildOnce) extends JoinIndex
   private final case class DecimalIndex(build: DecimalHashJoin.BuildOnce) extends JoinIndex
   private final case class PairIndex(build: LongHashJoin.BuildOnce, second: Int) extends JoinIndex
+  private final case class CodeIndex(build: JoinCodes, keys: Vector[Int]) extends JoinIndex
   private case object FallbackIndex extends JoinIndex
 
-  /** `second` is another pair of keys that match in every row the caller will keep. */
+  /**
+   * `others` are more pairs of keys, a probe column and a build one each, that are equal in every
+   * row the caller will keep. The index may match rows that differ in them, unless `exact`.
+   */
   private[columnar] def of(
       build: ColumnBatch,
       buildKey: Int,
       kind: ColumnKind,
-      second: Option[(Int, Int)],
+      others: Vector[(Int, Int)],
       held: Reservation = new Reservation(None),
+      exact: Boolean = false,
   ): JoinIndex =
-    val both = second.flatMap { (probeAt, buildAt) =>
+    def coded: JoinIndex =
+      CodeIndex(JoinCodes(build, buildKey +: others.map(_._2), held), others.map(_._1))
+    if kind == ColumnKind.Utf8 then coded
+    else
+      val before = held.bytes
+      val (index, left) = narrowIndex(build, buildKey, kind, others, held)
+      // Rows that share the keys of the index are few when no two build rows do.
+      if left && (exact || JoinKey.together(kind, kind) && repeats(index)) then
+        held.set(before)
+        coded
+      else index
+
+  /** An index on one key or two, and whether it leaves out one of `others`. */
+  private def narrowIndex(
+      build: ColumnBatch,
+      buildKey: Int,
+      kind: ColumnKind,
+      others: Vector[(Int, Int)],
+      held: Reservation,
+  ): (JoinIndex, Boolean) =
+    val both = others.headOption.flatMap { (probeAt, buildAt) =>
       JoinKeys.packed(build, buildKey, buildAt, held).map(PairIndex(_, probeAt))
     }
-    both.getOrElse(singleIndex(build, buildKey, kind, held))
+    both.fold((singleIndex(build, buildKey, kind, held), others.nonEmpty))((_, others.size > 1))
+
+  /** Whether two build rows are known to share the keys of `index`. */
+  private def repeats(index: JoinIndex): Boolean = index match
+    case PairIndex(table, _) => !table.unique
+    case LongIndex(table) => !table.unique
+    case IntIndex(table) => !table.unique
+    case _ => false
 
   /** `held` gets the bytes of the index before it is made. */
   private def singleIndex(
@@ -59,6 +91,7 @@ private[columnar] object JoinIndex:
       kind: ColumnKind,
   ): (Array[Int], Array[Int], Int) =
     index match
+      case CodeIndex(table, others) => table.matches(probe, probeKey +: others)
       case PairIndex(table, second) =>
         table.writeIndices(JoinKeys.pairs(probe, probeKey, second))
       case LongIndex(table) =>
@@ -81,8 +114,8 @@ private[columnar] object JoinIndex:
           case ColumnKind.Uuid => WideJoinMatches.uuidMatches(probe, build, probeKey, buildKey)
           case other =>
             throw new IllegalArgumentException(
-              "wide join key must be int, long, decimal, date, timestamp, time, binary, " +
-                s"or uuid, found $other",
+              "wide join key must be int, long, decimal, date, timestamp, time, text, " +
+                s"binary, or uuid, found $other",
             )
 
   private def joinedIndices(joined: ColumnBatch, decimal: Boolean): (Array[Int], Array[Int], Int) =

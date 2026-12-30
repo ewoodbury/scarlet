@@ -10,8 +10,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Joins on nullable keys against the DuckDB oracle through [[SqlQueryCheck.duckPaths]]: inner and
  * left joins, plus semi joins via `IN` and anti joins via `NOT IN` / `NOT EXISTS`, over int, long,
- * text, and composite keys. Right and full outer joins are refused by the planner (finding
- * recorded by 699), so they stay `pending` here rather than being dropped.
+ * text, and composite keys, and right and full outer joins.
  */
 final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -125,9 +124,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree on text keys, with duplicate and NULL keys" in {
-    // Finding (902): Utf8 join keys are refused ("a join key must be an int, a long, ...,
-    // found Utf8 and Utf8"); DuckDB answers. Support gap, not a wrong result.
-    pending
     agree(
       "select a.s, a.v, b.p from a join b on a.s = b.s order by a.s, a.v, b.p",
       texts,
@@ -135,9 +131,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree on composite keys, with a NULL in either part" in {
-    // Finding (902): multi-key joins are refused ("JOIN is not supported"); DuckDB answers.
-    // Support gap, not a wrong result.
-    pending
     agree(
       "select a.k, a.s, a.v, b.p from a join b on a.k = b.k and a.s = b.s " +
         "order by a.k, a.s, a.v, b.p",
@@ -153,8 +146,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree on text keys, keeping unmatched probes" in {
-    // Finding (902): same Utf8 join-key refusal as the inner join above.
-    pending
     agree(
       "select a.s, a.v, b.p from a left join b on a.s = b.s order by a.s, a.v, b.p",
       texts,
@@ -162,8 +153,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree on composite keys, with a NULL in either part" in {
-    // Finding (902): same multi-key refusal as the inner join above.
-    pending
     agree(
       "select a.k, a.s, a.v, b.p from a left join b on a.k = b.k and a.s = b.s " +
         "order by a.k, a.s, a.v, b.p",
@@ -176,8 +165,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree via IN on text keys" in {
-    // Finding (902): the subquery membership is a join key, so the Utf8 refusal above applies.
-    pending
     agree("select a.s, a.v from a where a.s in (select s from b) order by a.s, a.v", texts)
   }
 
@@ -186,8 +173,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree via NOT IN on text keys" in {
-    // Finding (902): same Utf8 join-key refusal as the semi join above.
-    pending
     agree("select a.s, a.v from a where a.s not in (select s from b) order by a.s, a.v", texts)
   }
 
@@ -200,8 +185,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   it should "agree via NOT EXISTS on text keys" in {
-    // Finding (902): same Utf8 join-key refusal as the semi join above.
-    pending
     agree(
       "select a.s, a.v from a where not exists (select 1 from b where b.s = a.s) " +
         "order by a.s, a.v",
@@ -210,7 +193,6 @@ final class TestJoinNullKeysDifferential902 extends AnyFlatSpec with SqlBatch wi
   }
 
   "right and full outer joins" should "agree on nullable keys" in {
-    pending
     agree(
       "select a.k, a.v, b.p from a right join b on a.k = b.k order by a.k, a.v, b.p",
       ints,

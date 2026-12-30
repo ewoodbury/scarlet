@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * Assignment 1134: aggregates over grouped derived tables and CTEs — AVG of SUMs, MAX of COUNTs,
  * COUNT of groups, NULL groups, empty inputs, and joins of two grouped derived tables. CTE and
  * key-listing derived forms agree with DuckDB; grouped inners that omit the key, key-only grouped
- * inners, string-key joins, and MAX over a Float64 average are refused. DuckDB's expected rows are
+ * inners, and MAX over a Float64 average are refused. DuckDB's expected rows are
  * recorded in the assignment Results.
  */
 final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQueryCheck:
@@ -174,9 +174,11 @@ final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQue
       "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
       input,
     )
-    refused(
+  }
+
+  "joins of two grouped derived tables on a string key" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select a.g, a.s, b.c from (select g, sum(v) as s from t group by g) a join (select g, count(*) as c from t group by g) b on a.g = b.g order by a.g",
-      "a join key must be an int",
       input,
     )
   }

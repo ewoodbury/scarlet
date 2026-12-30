@@ -498,17 +498,10 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
     }
   }
 
-  "right and full outer joins" should "be refused by name" in {
-    refused(
-      "select l.lid from l right join r on l.k = r.k",
-      "JOIN is not supported",
-      int32.tables,
-    )
-    refused(
-      "select l.lid from l full outer join r on l.k = r.k",
-      "JOIN is not supported",
-      int32.tables,
-    )
+  "right and full outer joins" should "agree with DuckDB" in {
+    Vector("right join", "full outer join").foreach { join =>
+      val _ = duckPaths(s"select l.lid, r.k from l $join r on l.k = r.k order by 1, 2", int32.tables)
+    }
   }
 
   private def refusedKey(table: Dataset[Row], found: String): Unit =
@@ -520,14 +513,10 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
     )
     refused("select l.k from l left join r on l.k = r.k", found, tables)
 
-  "a left join on an unsupported key kind" should "refuse Bool and Utf8 and run Binary and Uuid" in {
+  "a left join on an unsupported key kind" should "refuse Bool and run Binary and Uuid" in {
     refusedKey(
       DatasetPlans.ofColumns(Vector(WideInput.bools("k", Array(true, false))), 2),
       "found Bool and Bool",
-    )
-    refusedKey(
-      DatasetPlans.ofColumns(Vector(WideInput.strings("k", Array("a", "b"))), 2),
-      "found Utf8 and Utf8",
     )
     val binaryKey = BinaryBytes(Array[Byte](1))
     val binaryTable = DatasetPlans.ofColumns(

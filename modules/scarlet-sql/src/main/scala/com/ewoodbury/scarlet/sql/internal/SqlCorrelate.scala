@@ -328,6 +328,7 @@ private[sql] object SqlCorrelate:
   private[sql] def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Int32, ColumnKind.Int32) => true
     case (ColumnKind.Int64, ColumnKind.Int64) => true
+    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
     case (
           ColumnKind.Decimal(leftPrecision, leftScale),
           ColumnKind.Decimal(rightPrecision, rightScale),
@@ -343,7 +344,7 @@ private[sql] object SqlCorrelate:
   private def widthOf(rows: Dataset[Row]): Int = SqlConvert.fieldsOf(rows).size
 
   private def mismatch(): Nothing =
-    throw ScarletFailure.user("correlation needs the same int, long, or decimal")
+    throw ScarletFailure.user("correlation needs the same int, long, decimal, or text")
 
   private[sql] def refuse(): Nothing =
     throw ScarletFailure.unsupported(SqlFrom.correlationRefused)

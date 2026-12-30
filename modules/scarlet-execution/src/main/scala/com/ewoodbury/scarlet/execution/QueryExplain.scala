@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.internal.{Plan, StreamedPartitions}
+import com.ewoodbury.scarlet.core.internal.{JoinKey, Plan, StreamedPartitions}
 
 /**
  * The stable, readable string `explain` returns: the bound plan as execution lowers it, the path
@@ -87,6 +87,7 @@ private[execution] object QueryExplain:
     value match
       // A one-shot cursor: render as a token, never iterate it.
       case _: StreamedPartitions => List(pad + "<StreamedPartitions>")
+      case key: JoinKey => (pad + "JoinKey") +: (key.ordinal +: key.more).toList.map(pad + "  " + _)
       case product: Product if product.productArity > 0 =>
         val fields: List[Any] = product.productIterator.toList
         (pad + product.productPrefix) +: fields.flatMap((field: Any) => lines(field, depth + 1))

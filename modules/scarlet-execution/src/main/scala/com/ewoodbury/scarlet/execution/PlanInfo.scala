@@ -507,7 +507,7 @@ private[execution] object PlanInfo:
     case _: PhysicalOp.Exchange => KernelChoice.Exchange
     case _: PhysicalOp.WideFilter => KernelChoice.Filter
     case _: PhysicalOp.WideProject => KernelChoice.Project
-    case PhysicalOp.WideJoin(_, _, _, _, strategy) =>
+    case PhysicalOp.WideJoin(_, _, _, _, strategy, _) =>
       if strategy.broadcast then KernelChoice.BroadcastJoin else KernelChoice.HashJoin
     case _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
       KernelChoice.IntHashAggregate

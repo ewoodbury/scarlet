@@ -20,7 +20,7 @@ private[execution] object WideLowering:
     case PhysicalOp.WideFilter(child, _, _) =>
       fieldsOf(child)
     case PhysicalOp.WideProject(_, _, fields) => Some(fields)
-    case PhysicalOp.WideJoin(left, right, _, rightKey, _) =>
+    case PhysicalOp.WideJoin(left, right, _, rightKey, _, _) =>
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
       fieldsOf(child).flatMap { fields =>
@@ -115,7 +115,7 @@ private[execution] object WideLowering:
         com.ewoodbury.scarlet.core.ColumnKind.Date |
         com.ewoodbury.scarlet.core.ColumnKind.Timestamp |
         com.ewoodbury.scarlet.core.ColumnKind.Time | com.ewoodbury.scarlet.core.ColumnKind.Binary |
-        com.ewoodbury.scarlet.core.ColumnKind.Uuid =>
+        com.ewoodbury.scarlet.core.ColumnKind.Uuid | com.ewoodbury.scarlet.core.ColumnKind.Utf8 =>
       true
     case _ => false
 
