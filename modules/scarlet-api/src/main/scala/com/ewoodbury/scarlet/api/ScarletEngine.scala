@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, ScarletFailure}
 
 /**
  * An isolated, closeable engine: one immutable
@@ -149,4 +149,7 @@ object ScarletEngine:
    * [[ScarletEngine.close]].
    */
   def create(executor: ExecutorService): ScarletEngine =
-    ScarletEngineAccess(EngineConfig(), executor)
+    val checked = Option(executor).getOrElse {
+      throw ScarletFailure.user("executor must not be null")
+    }
+    ScarletEngineAccess(EngineConfig(), checked)
