@@ -36,8 +36,11 @@ private[execution] object DuckConformance:
     val _ = Class.forName("org.duckdb.DuckDBDriver")
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
+      // Load only the tables the query names. Loading every table on every call paid a JDBC
+      // batch insert for each large fixture even for queries that never touched it, which
+      // dominated the gates wall time for suites with a 131073- or 200000-row fixture.
       tables.foreach { (name, rows) =>
-        load(connection, name, rows, dates)
+        if references(sql, name) then load(connection, name, rows, dates)
       }
       val statement = connection.createStatement()
       try
@@ -46,6 +49,13 @@ private[execution] object DuckConformance:
         finally results.close()
       finally statement.close()
     finally connection.close()
+
+  /** True when `name` appears in `sql` as an identifier, not as part of a longer word. */
+  private def references(sql: String, name: String): Boolean =
+    java.util.regex.Pattern
+      .compile("(?<!\\w)" + java.util.regex.Pattern.quote(name) + "(?!\\w)")
+      .matcher(sql)
+      .find()
 
   private def load(
       connection: Connection,
