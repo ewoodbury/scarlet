@@ -86,7 +86,7 @@ object MemoryQuery:
     val schema = loadSchema(Paths.get(env("MEMORY_SCHEMA")))
     val dir = Paths.get(env("PROFILE_DIR"))
     val sources = tables.map { name =>
-      val fields = schema.getOrElse(name, Vector.empty)
+      val fields = schema.getOrElse(name, Vector.empty[ColumnField])
       if fields.isEmpty then fail(s"schema has no columns for $name")
       val path = dir.resolve(s"$name.parquet")
       if !Files.isRegularFile(path) then fail(s"missing $path")
@@ -127,7 +127,8 @@ object MemoryQuery:
       val started = System.nanoTime()
       val count = write(Sql.run(sql, sources), rowsPath)
       val seconds = (System.nanoTime() - started).toDouble / 1.0e9
-      println(f"QUERY_S $seconds%.6f")
+      val shown = java.lang.String.format(java.util.Locale.ROOT, "%.6f", Double.box(seconds))
+      println("QUERY_S " + shown)
       repeat(sql, sources, rowsPath, left - 1, count)
 
   private def write(result: QueryResult, path: Path): Int =
