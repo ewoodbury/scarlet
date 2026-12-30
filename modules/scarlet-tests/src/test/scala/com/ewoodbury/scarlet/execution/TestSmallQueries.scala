@@ -14,7 +14,6 @@ import java.util.concurrent.{
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
-import scala.util.Try
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -142,19 +141,19 @@ class TestSmallQueries extends AnyFlatSpec with Matchers with SqlBatch:
   it should "end as a large one does when its thread is interrupted" in {
     Vector(25, few * 2).foreach { rows =>
       val table = Map("t" -> tableOf(rows, 2))
-      val outcome = new AtomicReference[Option[(Try[Int], Boolean)]](None)
+      val outcome = new AtomicReference[Option[(Option[Int], Boolean)]](None)
       val caller = new Thread(() =>
         Thread.currentThread().interrupt()
         val result =
-          try scala.util.Success(answer("select v + 1 as w from t where v >= 3", table).size)
-          catch case failed: InterruptedException => scala.util.Failure(failed)
+          try Some(answer("select v + 1 as w from t where v >= 3", table).size)
+          catch case _: InterruptedException => None
         outcome.set(Some((result, Thread.currentThread().isInterrupted))),
       )
       caller.start()
       caller.join(30000L)
       withClue(s"$rows rows: ") {
         caller.isAlive shouldBe false
-        outcome.get().exists((result, flag) => flag && result.isFailure) shouldBe true
+        outcome.get().exists((result, flag) => flag && result.isEmpty) shouldBe true
       }
     }
   }

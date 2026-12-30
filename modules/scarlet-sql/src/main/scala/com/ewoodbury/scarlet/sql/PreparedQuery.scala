@@ -11,15 +11,7 @@ import com.ewoodbury.scarlet.api.internal.RetainedQueryOptions
 import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, ScarletFailure}
-import com.ewoodbury.scarlet.sql.internal.{
-  SqlBind,
-  SqlConvert,
-  SqlMentions,
-  SqlParams,
-  SqlPlans,
-  SqlShared,
-  SqlSubstring,
-}
+import com.ewoodbury.scarlet.sql.internal.*
 
 /**
  * One SQL statement, parsed once.
