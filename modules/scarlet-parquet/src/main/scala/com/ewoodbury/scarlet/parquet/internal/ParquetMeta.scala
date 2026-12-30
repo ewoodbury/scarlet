@@ -168,6 +168,20 @@ private[parquet] object ParquetMeta:
           s"nested schema group '${element.name}' is not supported; this reader reads flat schemas",
         )
     }
+    elements.filter(_.physical >= 0).foreach { element =>
+      element.converted match
+        case Some(11 | 12 | 13 | 14) =>
+          val name = element.converted.get match
+            case 11 => "UINT_8"
+            case 12 => "UINT_16"
+            case 13 => "UINT_32"
+            case _ => "UINT_64"
+          throw new IllegalArgumentException(
+            s"column '${element.name}' is an unsigned integer ($name), which this reader does not map; " +
+              "unsigned values above the signed range cannot be represented",
+          )
+        case _ => ()
+    }
     elements.filter(_.physical >= 0).map { element =>
       LeafSchema(
         element.name,
