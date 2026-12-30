@@ -66,11 +66,11 @@ object UserFunctionBench:
     println(s"UFBENCH load_ms=${f(loadMs)} columns=${loaded.columnCount()}")
     val tables = new java.util.HashMap[String, Table]()
     tables.put("lineitem", loaded)
-    val builder: SqlFunctions.Builder = SqlFunctions.builder()
-    builder.add("cheap", function("cheap"))
-    for index <- 1 to 10 do builder.add(s"other$index", function(s"other$index"))
-    builder.add("textScore", function("textScore"))
-    val functions = builder.build()
+    val withCheap = SqlFunctions.builder().add("cheap", function("cheap"))
+    val withOthers = (1 to 10).foldLeft(withCheap) { (builder, index) =>
+      builder.add(s"other$index", function(s"other$index"))
+    }
+    val functions = withOthers.add("textScore", function("textScore")).build()
     val conf = EngineConfig.get.copy(
       threadPoolSize = settings.threads,
       defaultPartitions = settings.threads,
