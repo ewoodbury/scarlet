@@ -99,10 +99,10 @@ class TestPreparedPlans extends AnyFlatSpec with Matchers with SqlBatch:
           List(Vector(Cell.Int64(wanted)))
         prepared.keptPlans should be <= 8
       }
-      val long = Sql.prepare("select v from t where ? = 'x' order by v")
-      val text = SqlParam.Text("y" * 5000)
-      answer(long.run(held, Seq(text), QueryOptions.default)) shouldBe
-        List.empty[Vector[Cell]]
+      val long = Sql.prepare("select ? as c from t where v = 1")
+      val text = "y" * 5000
+      answer(long.run(held, Seq(SqlParam.Text(text)), QueryOptions.default)) shouldBe
+        List(Vector(Cell.Utf8(text)))
       long.keptPlans shouldBe 0
     }
   }

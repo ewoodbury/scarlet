@@ -1,16 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import java.io.IOException
+import java.util.concurrent.*
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
-import java.util.concurrent.{
-  AbstractExecutorService,
-  Callable,
-  Executors,
-  Future,
-  RejectedExecutionException,
-  TimeUnit,
-  TimeoutException,
-}
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
