@@ -55,11 +55,21 @@ oom_now() {
 }
 
 now_s() {
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import time; print("%.3f" % time.time())'
-  else
-    date +%s
-  fi
+  # date %s is whole seconds in this image, which made a 1.1 s query look like 1 s.
+  # Nanoseconds from GNU date are the process clock. Python is the fallback.
+  t=$(date +%s.%N 2>/dev/null || true)
+  case $t in
+    [0-9]*.[0-9]*)
+      printf '%s\n' "$t"
+      ;;
+    *)
+      if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import time; print("%.6f" % time.time())'
+      else
+        date +%s
+      fi
+      ;;
+  esac
 }
 
 {
@@ -85,6 +95,10 @@ esac
 spill_fs=$(fstype "$ROOT/spill")
 tmp_fs=$(fstype "$ROOT/tmp")
 spill_src=$(findmnt -T "$ROOT/spill" -o SOURCE -n 2>/dev/null | awk '{ print $1; exit }')
+case $(date +%s.%N 2>/dev/null || true) in
+  [0-9]*.[0-9]*) echo "time_source=date-ns" >> "$OUT/meta.txt" ;;
+  *) echo "time_source=coarse" >> "$OUT/meta.txt" ;;
+esac
 echo "spill_fs=${spill_fs:-missing}" >> "$OUT/meta.txt"
 echo "spill_source=${spill_src:-missing}" >> "$OUT/meta.txt"
 echo "tmp_fs=${tmp_fs:-missing}" >> "$OUT/meta.txt"
@@ -484,6 +498,10 @@ launch_duck() {
     echo "SELECT current_setting('threads') AS threads;"
     echo "SELECT current_setting('max_temp_directory_size') AS max_temp_directory_size;"
     echo "SELECT current_setting('preserve_insertion_order') AS preserve_insertion_order;"
+    # Views, not tables: the query text stays unchanged and the files are read in place.
+    for table in customer lineitem nation orders part partsupp region supplier; do
+      echo "CREATE VIEW $table AS SELECT * FROM read_parquet('$DATA/$table.parquet');"
+    done
     echo ".timer on"
     times=$(warm_runs)
     n=0
@@ -522,7 +540,10 @@ launch_spark() {
     SPARK_PARTITIONS=""
   fi
   set -- "$@" "$SPARK_JAR"
-  SPARK_SQL="$sql" \
+  USER=spark \
+    LOGNAME=spark \
+    HADOOP_USER_NAME=spark \
+    SPARK_SQL="$sql" \
     SPARK_ROWS="$rows" \
     SPARK_SPILL="$SPILL" \
     PROFILE_DIR="$DATA" \

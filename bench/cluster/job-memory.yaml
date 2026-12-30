@@ -103,6 +103,17 @@ spec:
             - name: tools
               mountPath: /opt/memory-tools
               readOnly: true
+            # Hadoop's Unix login needs a passwd entry for uid 1000. The image
+            # has none, and the root filesystem is read-only, so these two files
+            # stand in for /etc/passwd and /etc/group.
+            - name: tools
+              mountPath: /etc/passwd
+              subPath: passwd
+              readOnly: true
+            - name: tools
+              mountPath: /etc/group
+              subPath: group
+              readOnly: true
             - name: work
               mountPath: /work
             - name: cache

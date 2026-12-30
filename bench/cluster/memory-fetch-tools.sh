@@ -64,4 +64,13 @@ jar tf "$STAGE/spark-query.jar" | grep -q '^SparkQuery.class$'
   echo "spark_archive=$SPARK_NAME.tgz"
   sha256sum "$STAGE/spark-query.jar"
 } > "$STAGE/VERSIONS"
+# uid 1000 has no name in the bench image. Spark's Hadoop login refuses that.
+cat > "$STAGE/passwd" <<'EOF'
+root:x:0:0:root:/root:/bin/sh
+spark:x:1000:1000:spark:/work:/bin/sh
+EOF
+cat > "$STAGE/group" <<'EOF'
+root:x:0:
+spark:x:1000:
+EOF
 echo "tools ready in $STAGE"

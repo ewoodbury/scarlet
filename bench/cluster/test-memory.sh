@@ -254,6 +254,8 @@ grep -q 'memory_limit = '"'"'1288490188B'"'" "$OUT/Q6.duck.sql" || fail "duck by
 grep -q 'max_temp_directory_size = '"'"'68719476736B'"'" "$OUT/Q6.duck.sql" || fail "duck spill cap"
 grep -q 'preserve_insertion_order = false' "$OUT/Q6.duck.sql" || fail "duck insertion order"
 grep -q 'SET threads = 4;' "$OUT/Q6.duck.sql" || fail "duck threads"
+grep -q 'CREATE VIEW lineitem AS SELECT \* FROM read_parquet' "$OUT/Q6.duck.sql" \
+  || fail "duck did not map lineitem to its parquet file"
 awk -F '\t' '$1 == "duckdb" && $2 == "2Gi" && $4 == "Q6" && $5 == "ok" { found = 1 } END { exit !found }' \
   "$OUT/Q6.done" || fail "duck done line: $(cat "$OUT/Q6.done")"
 if grep -q 'SELECT 1' "$OUT/Q6.cmd"; then fail "duck command still runs SELECT 1"; fi
@@ -265,6 +267,8 @@ if grep -q '^SET preserve_insertion_order' "$OUT/Q6.duck.sql"; then fail "defaul
 grep -q "current_setting('memory_limit')" "$OUT/Q6.duck.sql" || fail "default duck did not record memory_limit"
 grep -q 'SET threads = 8;' "$OUT/Q6.duck.sql" || fail "default duck threads"
 grep -q 'temp_directory' "$OUT/Q6.duck.sql" || fail "default duck temp dir"
+grep -q 'CREATE VIEW lineitem AS SELECT \* FROM read_parquet' "$OUT/Q6.duck.sql" \
+  || fail "default duck did not map lineitem to its parquet file"
 
 prepare duck-kill
 : > "$T/kill-first"
