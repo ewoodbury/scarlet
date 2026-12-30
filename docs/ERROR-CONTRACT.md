@@ -16,6 +16,31 @@ says so — `a recursive with must be union all`
 (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlRecursive.scala:32`). A message
 that contains that phrase is unsupported only because the throw site called `unsupported`.
 
+## Typed-exception coverage by entry point
+
+`ScarletUserFailure` and `ScarletUnsupportedFailure` (both still
+`IllegalArgumentException`s, `ScarletException.scala:63-69`) are raised through
+`ScarletFailure.user` / `ScarletFailure.unsupported` (`ScarletFailure.scala:11-25`), with the
+message unchanged. Which entry points guarantee them, on `origin/main`:
+
+| Entry point | Error kinds | Exception class |
+| --- | --- | --- |
+| CSV reader (`CsvReader`, `CsvScanner`) | header and record shape, unterminated quoted field, text after a closing quote, non-positive `numPartitions`/`chunkRows`/`sampleRows` | `ScarletUserFailure` |
+| NDJSON reader (`NdjsonReader`, `NdjsonParser`, `NdjsonSchema`) | parse errors by line, schema and projection problems, non-positive `numPartitions`/`chunkRows` | `ScarletUserFailure` (parser wraps keep the cause) |
+| Text writers (`CsvWriter`, `NdjsonWriter`) | a `NaN` or infinite value with no text form, bad CSV delimiter | `ScarletUserFailure` |
+| JDBC (`Jdbc`) | read failures while pulling rows | `ScarletUserFailure` |
+| SQL (`Sql`, `SqlConvert` and the binders) | bad input, syntax, schema mismatch; unsupported statement, function, or plan shape | `ScarletUserFailure` / `ScarletUnsupportedFailure` |
+| Parquet metadata (`ParquetMeta`) | short or truncated file, bad magic, implausible footer length | plain `IllegalArgumentException` — not yet typed |
+| Number parsing (`NumberCodecs`) | malformed or out-of-range numbers in CSV/NDJSON values | plain `IllegalArgumentException` — not yet typed |
+| CAST (`WideCast`, `WideTryCast`) | bad text for a numeric, date, or boolean target | plain `IllegalArgumentException` — not yet typed |
+| Date functions (`WideDate`) | out-of-range date or timestamp arithmetic | plain `IllegalArgumentException` — not yet typed |
+
+"Not yet typed" means the failure is still a plain `IllegalArgumentException`; no date is
+promised for the conversion. The CSV minimum-buffer check
+(`CsvScanner.scala:31`) is an internal invariant and stays a `require`, and malformed field
+values from `FieldConverter` (`'$value' is not true or false`, `not a number`) are still plain
+`IllegalArgumentException`s.
+
 ## Retry behavior
 
 `com.ewoodbury.scarlet.core.NonRetryable`
