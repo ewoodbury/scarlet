@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -15,10 +15,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * with a deterministic `ORDER BY` so row order is part of the comparison. Global aggregates return
  * [[QueryResult.Value]] rather than rows, so those go through [[scalarAgree]] instead.
  */
-final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val g: Map[String, Dataset[Row]] =
     Map(
