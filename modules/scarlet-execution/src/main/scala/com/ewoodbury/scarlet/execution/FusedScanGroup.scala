@@ -265,7 +265,7 @@ private[execution] object FusedScanGroup:
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     scan.partitions match
-      case sp: TableScanStream.ScanPartitions if sp.canFoldChunks && !query.memory.enabled =>
+      case sp: TableScanStream.ScanPartitions if sp.canFoldChunks =>
         val (schema, postFields) = (pipe.from, pipe.fields)
         val measures = measuresOf(postFields)
         if !eligible(postFields, keys, measures) then None
@@ -330,6 +330,20 @@ private[execution] object FusedScanGroup:
                   chosen
               }
 
+          // What the workers cannot keep in memory when spilling is on.
+          lazy val partialFields = fold(Seq(ColumnSlices.empty(postFields)), postFields)._1
+          def foldRaw(batch: ColumnBatch): ColumnBatch = fold(Seq(batch), postFields)._2
+          val spill =
+            new GroupSpill(
+              keys.size,
+              mergePartialBatches(_, partialFields, merge),
+              groups =>
+                if having.isEmpty then groups
+                else NarrowPipeline.run(partialFields, groups, having)._2,
+              query,
+            )
+          val spills = query.memory.enabled && keys.nonEmpty
+
           val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
 
           final class WorkerAcc:
@@ -350,25 +364,44 @@ private[execution] object FusedScanGroup:
             val rawBatches = new ArrayBuffer[ColumnBatch](8)
             var rawRows: Int = 0
             var outFields: Vector[ColumnField] = Vector.empty
-            var reservedBytes: Long = 0L
+            private val reserved = new SpillReservation(query.memory)
+            private val pendingHeld = new HeldBytes(pipe.held)
+            private val rawHeld = new HeldBytes(pipe.held)
+            private val partialHeld = new HeldBytes(pipe.held)
+
+            private var shedding = false
 
             private def updateReservation(): Unit =
-              val outWidth = if outFields.nonEmpty then outFields.size else postFields.size
-              val want =
-                WideGroupSpill.retainedBytes(pendingRows + rawRows, postFields.size) +
-                  WideGroupSpill.retainedBytes(partialRows, outWidth)
-              val delta = want - reservedBytes
-              if delta > 0L then
-                val _ = query.memory.reserve(delta)
-                reservedBytes = want
-              else if delta < 0L then
-                val _ = query.memory.release(-delta)
-                reservedBytes = want
+              if !shedding then
+                if spills && mode.get() != ModeUndecided && !reserved.fits(held) &&
+                  held > query.memory.leastSpill
+                then shed()
+                reserved.set(held)
 
-            def releaseAll(): Unit =
-              if reservedBytes > 0L then
-                val _ = query.memory.release(reservedBytes)
-                reservedBytes = 0L
+            private def held: Long =
+              pendingHeld.total + rawHeld.total + partialHeld.total + open.fold(0L)(_.bytes)
+
+            /** Writes all rows and groups this worker holds to disk. */
+            private def shed(): Unit =
+              shedding = true
+              if mode.get() == ModeDirect then
+                coalescePending()
+                spill.addRaw(rawBatches, keys)(foldRaw)
+                rawBatches.clear()
+                rawHeld.clear()
+                rawRows = 0
+              else
+                flushPending()
+                if open.isDefined then
+                  closeTable()
+                  open = openTable()
+                spill.add(partials)
+                partials.clear()
+                partialHeld.clear()
+                partialRows = 0
+              shedding = false
+
+            def releaseAll(): Unit = reserved.close()
 
             /** True when no array of `inputs` is read again. */
             def addChunk(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
@@ -397,6 +430,7 @@ private[execution] object FusedScanGroup:
                       true
                     case _ =>
                       val free = pipeline.keep()
+                      pendingHeld.add(post)
                       hold()
                       free
 
@@ -405,6 +439,7 @@ private[execution] object FusedScanGroup:
             private def feed(table: OpenGroup, batch: ColumnBatch): Unit =
               table.add(batch)
               openRows += batch.length
+              updateReservation()
               if table.groups > OpenGroups then
                 closeTable()
                 open = None
@@ -451,14 +486,18 @@ private[execution] object FusedScanGroup:
               if pending.nonEmpty then
                 // The exchange copies every row once more. Joining chunks first is worth another
                 // copy only when the filters left few rows in each.
-                if pendingRows >= pending.size * WholeChunkRows then rawBatches ++= pending
-                else rawBatches += ColumnBatches.concat(pending.toVector)
+                val more =
+                  if pendingRows >= pending.size * WholeChunkRows then pending.toVector
+                  else Vector(ColumnBatches.concat(pending.toVector))
+                rawBatches ++= more
+                more.foreach(rawHeld.add)
                 rawRows += pendingRows
                 clearPending()
                 updateReservation()
 
             private def clearPending(): Unit =
               pending.clear()
+              pendingHeld.clear()
               pendingPositions.clear()
               pendingEnds.clear()
               pendingRows = 0
@@ -483,6 +522,7 @@ private[execution] object FusedScanGroup:
               if outFields.isEmpty then outFields = fields
               if partial.length > 0 then
                 partials += partial
+                partialHeld.add(partial)
                 partialRows += partial.length
                 if mode.get() != ModeClustered && partials.size >= CollapseCount &&
                   (keys.isEmpty || partialRows <= MaxCollapseRows)
@@ -494,6 +534,8 @@ private[execution] object FusedScanGroup:
                 val merged = mergePartialBatches(partials.toVector, outFields, merge)
                 partials.clear()
                 partials += merged
+                partialHeld.clear()
+                partialHeld.add(merged)
                 partialRows = merged.length
                 updateReservation()
 
@@ -577,7 +619,19 @@ private[execution] object FusedScanGroup:
 
           workerResult.map { finished =>
             val finalMode = mode.get()
-            if ordered then
+            // The split and the tables that finish it take about as much again as the rows.
+            def large = spills && {
+              val left = finished.iterator.flatMap(own => own._2.iterator ++ own._3.iterator)
+              !query.memory.fitsSpillable(3L * HeldBytes.of(left))
+            }
+            if spill.used || large then
+              if finalMode == ModeDirect || finalMode == ModeUndecided then
+                finished.foreach(own => spill.addRaw(own._3, keys)(foldRaw))
+              else finished.foreach(own => spill.add(own._2))
+              // The end of the query closes it when something fails before this.
+              try ColumnGroup.spread(spill.finish(), partialFields, query)
+              finally spill.close()
+            else if ordered then
               // Decode ran in parallel, but the fold replays the tagged batches in file
               // order, exactly as the old one-worker fold did.
               val pieces = finished.flatMap(_._4).sortBy(_._1).map(_._2).filter(_.length > 0)
@@ -643,7 +697,7 @@ private[execution] object FusedScanGroup:
           }
       case _ => None
 
-  private def emptyKeyed(
+  private[execution] def emptyKeyed(
       postFields: Vector[ColumnField],
       query: QueryContext,
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
@@ -666,7 +720,10 @@ private[execution] object FusedScanGroup:
       else measures.forall(m => LocalGroup.mergeable(fields, m))
     keysOk && measuresOk
 
-  private def ungroupedMergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
+  private[execution] def ungroupedMergeable(
+      fields: Vector[ColumnField],
+      measure: Measure,
+  ): Boolean =
     LocalGroup.mergeable(fields, measure) || {
       val kind = fields.lift(measure.source).map(_.kind)
       val floating = kind.exists {
@@ -693,7 +750,7 @@ private[execution] object FusedScanGroup:
         }
       case _ => false
 
-  private def mergePartialBatches(
+  private[execution] def mergePartialBatches(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
       merge: LocalGroup.Merge,

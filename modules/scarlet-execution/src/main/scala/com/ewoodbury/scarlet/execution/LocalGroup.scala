@@ -108,9 +108,8 @@ private[execution] object LocalGroup:
     val par = math.max(query.conf.threadPoolSize, 1)
     Option.when(eligible && shrinks(batches, keys, rows, par)) {
       val runs = split(batches, rows, par)
-      val folded = query.memory.withReservation(estimate) {
-        query.mapMorsels(runs, par)((_, run) => fold(run, fields))
-      }
+      // The fold reserves what its table takes.
+      val folded = query.mapMorsels(runs, par)((_, run) => fold(run, fields))
       val outFields = folded.headOption
         .map(_._1)
         .getOrElse(throw new IllegalStateException("a local group has no run"))
@@ -323,10 +322,7 @@ private[execution] object LocalGroup:
     }
 
   private[execution] def groups(fields: Vector[ColumnField], key: Int): Boolean =
-    fields.lift(key).map(_.kind).exists {
-      case ColumnKind.Decimal(_, _) => false
-      case kind => KeyHash.supports(kind)
-    }
+    fields.lift(key).map(_.kind).exists(KeyHash.supports)
 
   /** Float sums depend on addition order, so they keep the order the exchange gives them. */
   private[execution] def mergeable(fields: Vector[ColumnField], measure: Measure): Boolean =

@@ -10,9 +10,8 @@ import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 /**
  * LEFT JOIN anti-join idioms against the DuckDB oracle through [[SqlQueryCheck.agreePaths]]
  * (optimize on and off, the row path). The `WHERE right.col IS NULL` idiom works on a non-key
- * right column; on the right join key of an unaliased LEFT JOIN it narrows to the probe key and is
- * pinned as pending, with the DuckDB-expected rows in the body. Nulls, empty inputs, and duplicate
- * keys are included.
+ * right column and on the right join key, with and without aliases. Nulls, empty inputs, and
+ * duplicate keys are included.
  */
 class TestLeftJoinKeyIsNull982 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -158,11 +157,6 @@ class TestLeftJoinKeyIsNull982 extends AnyFlatSpec with SqlQueryCheck:
   }
 
   "left join" should "answer the anti-join idiom on the right join key" in {
-    // Known wrong answer: DuckDB returns (2, 20), (3, 40), (null, 30); Scarlet returns only
-    // (null, 30) on every path, because an unaliased join keeps no scopes and `b.k` narrows to
-    // the first field with that name, the probe key. The fix needs `SqlFrom` scope bookkeeping
-    // (reserved); recorded in the assignment's Results, not refused.
-    pending
     val _ = agreePaths(
       "select a.k, a.v from a left join b on a.k = b.k where b.k is null order by a.k, a.v",
       List(
@@ -175,9 +169,6 @@ class TestLeftJoinKeyIsNull982 extends AnyFlatSpec with SqlQueryCheck:
   }
 
   "left join" should "answer IS NOT NULL on the right join key" in {
-    // Same narrowing: DuckDB returns only the matched rows (1, 10), (1, 10), (1, 50), (1, 50);
-    // Scarlet keeps every non-null probe key, including the unmatched (2, 20) and (3, 40).
-    pending
     val _ = agreePaths(
       "select a.k, a.v, b.p from a left join b on a.k = b.k where b.k is not null " +
         "order by a.k, a.v, b.p",
@@ -192,10 +183,6 @@ class TestLeftJoinKeyIsNull982 extends AnyFlatSpec with SqlQueryCheck:
   }
 
   "left join" should "answer IS NULL on the right join key in OR" in {
-    // Same narrowing through the OR path: DuckDB returns the unmatched rows plus the rows
-    // with b.p > 150; Scarlet narrows `b.k` to the probe key and drops the matched rows
-    // whose key is non-null but whose p is at most 150.
-    pending
     val _ = agreePaths(
       "select a.k, a.v, b.p from a left join b on a.k = b.k where b.k is null or b.p > 150 " +
         "order by a.k, a.v, b.p",
@@ -210,10 +197,14 @@ class TestLeftJoinKeyIsNull982 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "the right join key with IS NULL under aliases" should "be refused by name" in {
-    refused(
+  "the right join key with IS NULL under aliases" should "answer the anti-join idiom" in {
+    val _ = agreePaths(
       "select x.k, x.v from a x left join b y on x.k = y.k where y.k is null order by x.k, x.v",
-      "column k is not in the table",
+      List(
+        Vector(Cell.Int32(2), Cell.Int32(20)),
+        Vector(Cell.Int32(3), Cell.Int32(40)),
+        Vector(Cell.Null, Cell.Int32(30)),
+      ),
       tables,
     )
   }

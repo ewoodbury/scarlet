@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.Reservation
 
 /** A build side hashed once and probed from many probe batches. */
 private[columnar] sealed trait JoinIndex
@@ -19,20 +20,29 @@ private[columnar] object JoinIndex:
       buildKey: Int,
       kind: ColumnKind,
       second: Option[(Int, Int)],
+      held: Reservation = new Reservation(None),
   ): JoinIndex =
     val both = second.flatMap { (probeAt, buildAt) =>
-      JoinKeys.packed(build, buildKey, buildAt).map(PairIndex(_, probeAt))
+      JoinKeys.packed(build, buildKey, buildAt, held).map(PairIndex(_, probeAt))
     }
-    both.getOrElse(singleIndex(build, buildKey, kind))
+    both.getOrElse(singleIndex(build, buildKey, kind, held))
 
-  private def singleIndex(build: ColumnBatch, buildKey: Int, kind: ColumnKind): JoinIndex =
+  /** `held` gets the bytes of the index before it is made. */
+  private def singleIndex(
+      build: ColumnBatch,
+      buildKey: Int,
+      kind: ColumnKind,
+      held: Reservation,
+  ): JoinIndex =
     kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        LongIndex(LongHashJoin.buildOnce(JoinKeys.long(build, buildKey, kind)))
+        LongIndex(LongHashJoin.buildOnce(JoinKeys.long(build, buildKey, kind), held))
       case ColumnKind.Int32 | ColumnKind.Date =>
+        held.add(HashJoin.retainedBuildBytes(build.length))
         val side = WideJoin.indexed(build, buildKey, kind)
         IntIndex(HashJoin.buildOnce(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)))
       case ColumnKind.Decimal(_, _) =>
+        held.add(LongHashJoin.retainedBuildBytes(build.length))
         val side = WideJoin.indexed(build, buildKey, kind)
         DecimalIndex(
           DecimalHashJoin.buildOnce(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1)),

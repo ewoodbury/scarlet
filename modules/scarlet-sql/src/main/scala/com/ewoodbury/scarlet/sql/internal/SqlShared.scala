@@ -75,16 +75,13 @@ private[sql] object SqlShared:
     cache.value match
       case Some(active) if !explainOnly =>
         val text = select.toString
-        if volatileFragments.exists(fragment =>
-            text.toLowerCase(Locale.ENGLISH).contains(fragment),
-          )
-        then convert
+        if volatile(text) then convert
         else
           // Identical text can resolve to different relations when a CTE shadows a
           // base table (or another CTE). Key on the resolved bindings too, by the
           // identity of each dataset in scope, so only occurrences converted against
           // the same bindings share a result.
-          val key = text + "|" + bindingOf(select, tables)
+          val key = keyOf(select, tables)
           active.get(key) match
             case Some(cached) => cached
             case None =>
@@ -109,6 +106,32 @@ private[sql] object SqlShared:
                   value
                 case _ => result
       case _ => convert
+
+  private def volatile(text: String): Boolean =
+    volatileFragments.exists(fragment => text.toLowerCase(Locale.ENGLISH).contains(fragment))
+
+  private def keyOf(select: Select, tables: Map[String, Dataset[Row]]): String =
+    select.toString + "|" + bindingOf(select, tables)
+
+  /**
+   * Whether [[answer]] may give the result of `select`: it is to be run, always gives the same,
+   * and has no result yet. With a memory limit it may not, because the groups would be held.
+   */
+  private[sql] def shares(select: Select, tables: Map[String, Dataset[Row]]): Boolean =
+    !SqlConvert.explaining.value && !volatile(select.toString) &&
+      QueryOptions.current.memoryLimitBytes.isEmpty &&
+      cache.value.exists(_.get(keyOf(select, tables)).isEmpty)
+
+  /** Leaves the result of `select` for [[rows]] to find. */
+  private[sql] def answer(
+      select: Select,
+      tables: Map[String, Dataset[Row]],
+      result: QueryResult,
+  ): Unit = cache.value.foreach(_.put(keyOf(select, tables), result))
+
+  /** Runs `rows` once and keeps every column of the result. */
+  private[sql] def kept(rows: Dataset[Row]): Dataset[Row] =
+    DatasetPlans.ofColumns(columnsOf(rows), 1)
 
   /** [[rows]] for a select that must produce rows; a scalar value is unsupported. */
   private[sql] def rowsOnly(

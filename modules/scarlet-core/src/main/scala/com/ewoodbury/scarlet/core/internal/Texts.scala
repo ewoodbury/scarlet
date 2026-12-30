@@ -88,6 +88,9 @@ private[scarlet] final class Texts private (
     if picked then leaf(code).copyTo(refs(code).toInt, target, at)
     else System.arraycopy(bytes, starts(code), target, at, size(code))
 
+  /** The bytes and where each entry starts in them, of entries that are [[packed]]. */
+  def stored: (Array[Byte], Array[Int]) = (bytes, starts)
+
   /** The same entries in arrays of their own. All of them together must fit one array. */
   def packed: Texts =
     val from = new Array[Int](length + 1)
@@ -101,6 +104,51 @@ private[scarlet] final class Texts private (
       copyTo(code, out, from(code))
       code += 1
     Texts.trusted(out, from, length, ascii)
+
+  /** What `count` strings take, from the sizes of a few hundred of them. */
+  private lazy val stringBytes: Long =
+    if length == 0 then 0L
+    else
+      val step = math.max(length / Texts.Sampled, 1)
+      var units = 0L
+      var read = 0
+      var code = 0
+      while code < length do
+        val text = given0(code)
+        if text ne null then units += text.length
+        read += 1
+        code += step
+      length * HeapArrays.EmptyString + units * length / read
+
+  private lazy val textBytes: Long =
+    if picked then
+      refs.iterator.take(length).map(ref => leaves((ref >>> 32).toInt).size(ref.toInt).toLong).sum
+    else (starts(length) - starts(0)).toLong
+
+  /** What the strings take that reading `reads` entries can still make. */
+  def unmade(reads: Int): Long =
+    if !encoded || complete || length == 0 then 0L
+    else
+      val most = math.min(reads, length)
+      val slots = if made eq null then HeapArrays.bytes(length, HeapArrays.Reference) else 0L
+      slots + most * HeapArrays.EmptyString + (textBytes.toDouble / length * most).toLong
+
+  /** Names the arrays the entries take. Strings made from bytes are counted once all are made. */
+  def visit(out: HeapArrays): Unit =
+    if picked then
+      out.held(refs, HeapArrays.bytes(refs.length, 8))
+      leaves.foreach(leaf => out.within(leaf)(leaf.visit))
+    else if encoded then
+      out.held(bytes, HeapArrays.bytes(bytes.length, 1))
+      out.held(starts, HeapArrays.bytes(starts.length, 4))
+    val held = made
+    if held ne null then
+      val slots = HeapArrays.bytes(held.length, HeapArrays.Reference)
+      val text =
+        if !encoded then stringBytes
+        else if complete then length * HeapArrays.EmptyString + textBytes
+        else 0L
+      out.held(held, slots + text)
 
   /** `String.hashCode` of the entry, or zero for a null one. */
   def hash(code: Int): Int =
@@ -135,6 +183,9 @@ private[scarlet] final class Texts private (
     if code < length then code else -1
 
 private[scarlet] object Texts:
+
+  /** How many strings are read to tell how long they are. */
+  private inline val Sampled = 256
 
   val empty: Texts = of(Array.empty[String])
 

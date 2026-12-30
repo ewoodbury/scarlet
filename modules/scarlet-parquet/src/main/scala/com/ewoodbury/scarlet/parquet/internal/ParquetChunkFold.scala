@@ -4,8 +4,6 @@ import java.io.RandomAccessFile
 import java.nio.file.Path
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
-import scala.util.control.NonFatal
-
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -25,6 +23,17 @@ import com.ewoodbury.scarlet.core.internal.*
 )
 private[parquet] object ParquetChunkFold:
 
+  /** Waits until `thread` ends. True when this thread was interrupted, after `stop` was called. */
+  private def joined(thread: Thread, stop: () => Unit): Boolean =
+    var interrupted = false
+    while thread.isAlive do
+      try thread.join()
+      catch
+        case _: InterruptedException =>
+          interrupted = true
+          stop()
+    interrupted
+
   def foldChunks[S](
       path: Path,
       schema: Vector[ColumnField],
@@ -39,25 +48,33 @@ private[parquet] object ParquetChunkFold:
   ): Vector[S] =
     val indices = ParquetReaderInternal.projected(schema, projection)
     val bloomLeaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
-    val groupCount =
+    val (groupCount, meta) =
       val probe = new RandomAccessFile(path.toFile, "r")
       try
         val meta = ParquetMeta.readFooter(probe)
         ParquetReaderInternal.validate(meta.leaves, schema)
-        meta.rowGroups.size
+        (meta.rowGroups.size, meta)
       finally probe.close()
 
     if groupCount == 0 then Vector.empty[S]
     else
-      val workerCount = math.min(
-        math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
-        groupCount,
+      val room = ScanRoom.of(
+        meta,
+        ParquetGroupDecode.readColumns(schema, indices, predicate, bloomLeaf),
+        math.min(
+          math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
+          groupCount,
+        ),
       )
+      val workerCount = room.workers
       val nextClaim = new AtomicInteger(0)
       val stopping = new AtomicBoolean(false)
       val failure = new AtomicReference[Option[Throwable]](None)
       val results = new Array[AnyRef](workerCount)
 
+      @scala.annotation.nowarn(
+        "id=E235",
+      ) // The reader waits for this thread, so it must hear of any end.
       def runWorker(slot: Int): Unit =
         val opened = new AtomicReference[Option[ParquetFileReader]](None)
         try
@@ -89,7 +106,9 @@ private[parquet] object ParquetChunkFold:
             ): Unit =
               if !stopping.get() then gather.add(columns, sel, selCount, group, chunk)
 
-          var group = nextClaim.getAndIncrement()
+          def claim(): Int = if room.stays() then nextClaim.getAndIncrement() else groupCount
+
+          var group = claim()
           while group < groupCount && !stopping.get() do
             CancellationToken.checkCurrent()
             if ParquetGroupDecode.kept(reader, group, schema, predicate) then
@@ -105,10 +124,10 @@ private[parquet] object ParquetChunkFold:
                 compares,
               )
             if !stopping.get() then gather.flush()
-            group = nextClaim.getAndIncrement()
+            group = claim()
           results(slot) = state.asInstanceOf[AnyRef]
         catch
-          case NonFatal(error) =>
+          case error: Throwable =>
             val _ = failure.compareAndSet(None, Some(error))
             stopping.set(true)
         finally
@@ -129,13 +148,16 @@ private[parquet] object ParquetChunkFold:
           thread.start()
           thread
         }
-        threads.foreach { thread =>
-          try thread.join()
-          catch
-            case _: InterruptedException =>
-              stopping.set(true)
-              Thread.currentThread().interrupt()
+        // The workers write into states that the caller closes, so all of them end first.
+        val interrupted = threads.foldLeft(false) { (before, thread) =>
+          joined(thread, () => stopping.set(true)) || before
         }
+        if interrupted then
+          Thread.currentThread().interrupt()
+          val _ = failure.compareAndSet(
+            None,
+            Some(new ScarletCancellationException("the thread of the query was interrupted")),
+          )
 
       failure.get().foreach(throw _)
       (0 until workerCount).iterator

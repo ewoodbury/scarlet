@@ -335,12 +335,16 @@ private[execution] object Executor:
     compiled(op).map(JoinLiveness.annotate).map { tree =>
       scoped(query) {
         val finished = eval(tree, query)
-        finished.map { part =>
-          Partition(
-            WideColumnExchange
-              .slicesOf(part)
-              .flatMap(slice => ExecutorBounded.rowsOf((slice.fields, slice.batch))),
-          )
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          ResultRows.scoped(query.memory) { rows =>
+            finished.map { part =>
+              Partition(
+                WideColumnExchange
+                  .slicesOf(part)
+                  .flatMap(slice => rows.of(slice.fields, slice.batch)),
+              )
+            }
+          }
         }
       }
     }
@@ -673,18 +677,21 @@ private[execution] object Executor:
       piece: Piece,
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    query.memory.holding(ExecutorBounded.batchesOf(parts))(runHeld(parts, piece, query))
+
+  private def runHeld(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      piece: Piece,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     piece match
       case Piece.Top(keys, count) =>
         ColumnSort.top(parts, keys, count, query)
       case Piece.Narrow(steps) =>
-        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-          ExecutorBounded.narrowSlices(parts, steps, query)
-        }
+        ExecutorBounded.narrowSlices(parts, steps, query)
       case Piece.Limit(count, skip) =>
-        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-          Seq(ExecutorBounded.limitSlices(parts, count, skip))
-        }
-      // Group and sort already reserve their working set in ColumnSpill.
+        Seq(ExecutorBounded.limitSlices(parts, count, skip))
+      // Group and sort reserve what they add in ColumnSpill.
       case Piece.Group(key, measure, key2, distinct, textMin) =>
         ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
       case Piece.GroupList(keys, measures) =>
@@ -803,142 +810,89 @@ private[execution] object Executor:
         StreamedJoin.collect(join, query).getOrElse(evalJoin(join, query))
       case Tree.Union(left, right) =>
         val leftParts = eval(left, query)
-        val rightParts = eval(right, query)
-        query.memory.withReservation(
-          ExecutorBounded.liveBytes(leftParts) + ExecutorBounded.liveBytes(rightParts),
+        val rightParts = evalHolding(leftParts, right, query)
+        query.memory.holding(
+          ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
           leftParts ++ rightParts
         }
       case Tree.Distinct(input) =>
         val parts = eval(input, query)
-        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
+        query.memory.holding(ExecutorBounded.batchesOf(parts)) {
           ColumnDistinct.run(parts, query)
         }
       case Tree.Intersect(left, right, all) =>
         val leftParts = eval(left, query)
-        val rightParts = eval(right, query)
-        query.memory.withReservation(
-          ExecutorBounded.liveBytes(leftParts) + ExecutorBounded.liveBytes(rightParts),
+        val rightParts = evalHolding(leftParts, right, query)
+        query.memory.holding(
+          ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
           ColumnSetOp.intersect(leftParts, rightParts, all)
         }
       case Tree.Except(left, right, all) =>
         val leftParts = eval(left, query)
-        val rightParts = eval(right, query)
-        query.memory.withReservation(
-          ExecutorBounded.liveBytes(leftParts) + ExecutorBounded.liveBytes(rightParts),
+        val rightParts = evalHolding(leftParts, right, query)
+        query.memory.holding(
+          ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
           ColumnSetOp.except(leftParts, rightParts, all)
         }
       case Tree.Window(input, partitions, keys, calls, frame) =>
         val parts = eval(input, query)
-        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
+        query.memory.holding(ExecutorBounded.batchesOf(parts)) {
           ColumnWindow.rank(parts, partitions, keys, calls, frame)
         }
+
+  /** [[eval]] while the finished `held` waits for it, so that both are reserved. */
+  private def evalHolding(
+      held: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      tree: Tree,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    query.memory.holding(ExecutorBounded.batchesOf(held))(eval(tree, query))
 
   /** A join whose sides are both read before it starts. */
   private def evalJoin(
       join: Tree.Join,
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep, sides) = join
-    // A right side that groups a scan on the join key only needs groups that some left
-    // row can match, for inner and left joins alike (right/full outer joins never reach
-    // this tree). Evaluate the left first and push its keys into the right scan, so the
-    // group reads only the rows that can survive the join.
-    // A `HAVING` group against a whole table goes the other way: the few groups that are left
-    // filter the table's scan.
-    val sideways =
-      if !outer && JoinRuntimePushdown.having(right) &&
-        JoinRuntimePushdown.wholeTable(left, query.conf.broadcastJoinThreshold)
-      then None
-      else
-        JoinRuntimePushdown
-          .groupScanInfo(right, rightKey)
-          .orElse(JoinRuntimePushdown.largeTable(right, rightKey, left))
+    val Tree.Join(left, right, _, _, _, outer, _, _) = join
     val (probeParts, buildParts) =
-      sideways match
-        case Some((parts, field)) =>
+      JoinFilters.leftFirst(join, query) match
+        case Some(target) =>
           val leftParts = eval(left, query)
-          val slices = leftParts.iterator.flatMap(_.data.iterator).toVector
-          val leftKind = slices.headOption.flatMap(_.fields.lift(leftKey)).map(_.kind)
-          val leftRows = slices.iterator.map(_.batch.length.toLong).sum
-          // A filter of most of the table's keys would cost more than it saves.
-          if leftKind.contains(field.kind) &&
-            TableScanRun.streamedRows(parts).forall(_ > leftRows * 2L)
-          then
-            val built = RuntimeFilter.build(
-              slices.map(_.batch),
-              leftKey,
-              field.kind,
-              TableScanRun.streamedRows(parts).getOrElse(0L),
-            )
-            built.foreach { found =>
-              val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
-            }
-          (leftParts, eval(right, query))
+          JoinFilters.intoRight(target, leftParts, join.leftKey)
+          (leftParts, evalHolding(leftParts, right, query))
         case None =>
           if outer then
             val leftParts = eval(left, query)
-            val rightParts = eval(right, query)
-            (leftParts, rightParts)
+            (leftParts, evalHolding(leftParts, right, query))
           else
             val buildParts = eval(right, query)
-            val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
-            val buildFields = slices.headOption.map(_.fields)
-            val scanned = JoinRuntimePushdown.probeScanInfo(left, leftKey)
-            // Rows of a group whose key cannot match are not needed either.
-            val grouped = JoinRuntimePushdown.groupScanInfo(left, leftKey)
-            val probeRows =
-              scanned.orElse(grouped).flatMap((parts, _) => TableScanRun.streamedRows(parts))
-            val built = buildFields.flatMap(fields =>
-              fields.lift(rightKey).flatMap { field =>
-                RuntimeFilter.build(
-                  slices.map(_.batch),
-                  rightKey,
-                  field.kind,
-                  probeRows.getOrElse(0L),
-                )
-              },
-            )
-            val probeScan = scanned.orElse(
-              grouped.filter((_, field) => built.exists(_.kind == field.kind)),
-            )
-            probeScan.foreach { (parts, field) =>
-              built.foreach { found =>
-                val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
-              }
-            }
-            val leftParts = eval(left, query)
-            val probeKind =
-              probeScan
-                .map(_._2.kind)
-                .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
-            val filtered =
-              (built, probeKind) match
-                case (Some(found), Some(kind)) =>
-                  JoinRuntimePushdown.filterProbeParts(
-                    leftParts,
-                    leftKey,
-                    kind,
-                    found,
-                    math.max(query.conf.threadPoolSize, 1),
-                  )
-                case _ => leftParts
-            (filtered, buildParts)
-    query.memory.withReservation(
-      ExecutorBounded.liveBytes(probeParts) + ExecutorBounded.liveBytes(buildParts),
+            val filter = JoinFilters.intoLeft(join, buildParts, join.rightKey, query)
+            (filter(evalHolding(buildParts, left, query)), buildParts)
+    joined(join, probeParts, buildParts, query)
+
+  /** The join of two sides that are in memory. */
+  private[execution] def joined(
+      join: Tree.Join,
+      left: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      right: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    query.memory.holding(
+      ExecutorBounded.batchesOf(left) ++ ExecutorBounded.batchesOf(right),
     ) {
       ColumnJoin.run(
-        probeParts,
-        buildParts,
-        leftKey,
-        rightKey,
-        broadcast,
-        outer,
+        left,
+        right,
+        join.leftKey,
+        join.rightKey,
+        join.broadcast,
+        join.outer,
         query,
-        keep,
-        sides.second,
+        join.keep,
+        join.sides.second,
       )
     }
 
