@@ -48,118 +48,117 @@ private[parquet] object ParquetChunkFold:
   ): Vector[S] =
     val indices = ParquetReaderInternal.projected(schema, projection)
     val bloomLeaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
-    val (groupCount, meta) =
-      val probe = new RandomAccessFile(path.toFile, "r")
-      try
-        val meta = ParquetMeta.readFooter(probe)
-        ParquetReaderInternal.validate(meta.leaves, schema)
-        (meta.rowGroups.size, meta)
-      finally probe.close()
-
-    if groupCount == 0 then Vector.empty[S]
-    else
-      val room = ScanRoom.of(
-        meta,
-        ParquetGroupDecode.readColumns(schema, indices, predicate, bloomLeaf),
-        math.min(
-          math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
-          groupCount,
-        ),
-      )
-      val workerCount = room.workers
-      val nextClaim = new AtomicInteger(0)
-      val stopping = new AtomicBoolean(false)
-      val failure = new AtomicReference[Option[Throwable]](None)
-      val results = new Array[AnyRef](workerCount)
-
-      @scala.annotation.nowarn(
-        "id=E235",
-      ) // The reader waits for this thread, so it must hear of any end.
-      def runWorker(slot: Int): Unit =
-        val opened = new AtomicReference[Option[ParquetFileReader]](None)
-        try
-          val file = new RandomAccessFile(path.toFile, "r")
-          val meta = ParquetMeta.readFooter(file)
-          val reader = new ParquetFileReader(
-            path,
-            file,
-            meta,
-            (_, _) => ParquetPages.note(),
-          )
-          opened.set(Some(reader))
-          val state = newState()
-          val gather = new ChunkGather((columns, span) => consume(state, columns, span))
-          val consumer = new DecodedChunkConsumer:
-            override def onChunk(
-                columns: Array[ReusableChunk],
-                sel: Array[Int],
-                selCount: Int,
-            ): Unit =
-              onChunk(columns, sel, selCount, -1, -1)
-
-            override def onChunk(
-                columns: Array[ReusableChunk],
-                sel: Array[Int],
-                selCount: Int,
-                group: Int,
-                chunk: Int,
-            ): Unit =
-              if !stopping.get() then gather.add(columns, sel, selCount, group, chunk)
-
-          def claim(): Int = if room.stays() then nextClaim.getAndIncrement() else groupCount
-
-          var group = claim()
-          while group < groupCount && !stopping.get() do
-            CancellationToken.checkCurrent()
-            if ParquetGroupDecode.kept(reader, group, schema, predicate) then
-              ParquetChunkDecode.decodeChunks(
-                reader,
-                group,
-                schema,
-                indices,
-                predicate,
-                bloom,
-                bloomLeaf,
-                consumer,
-                compares,
-              )
-            if !stopping.get() then gather.flush()
-            group = claim()
-          results(slot) = state.asInstanceOf[AnyRef]
-        catch
-          case error: Throwable =>
-            val _ = failure.compareAndSet(None, Some(error))
-            stopping.set(true)
-        finally
-          opened.get().foreach { reader =>
-            try reader.close()
-            catch case _: Exception => ()
-          }
-
-      if workerCount == 1 then runWorker(0)
+    val probe = new RandomAccessFile(path.toFile, "r")
+    // A worker that reads through `probe` closes it too, and closing a file twice does nothing.
+    try
+      val meta = ParquetMeta.readFooter(probe)
+      ParquetReaderInternal.validate(meta.leaves, schema)
+      val groupCount = meta.rowGroups.size
+      if groupCount == 0 then Vector.empty[S]
       else
-        val snapshot = WorkerLocals.snapshot()
-        val threads = (0 until workerCount).map { slot =>
-          val thread = new Thread(
-            () => WorkerLocals.using(snapshot)(runWorker(slot)),
-            s"scarlet-parquet-fused-$slot",
-          )
-          thread.setDaemon(true)
-          thread.start()
-          thread
-        }
-        // The workers write into states that the caller closes, so all of them end first.
-        val interrupted = threads.foldLeft(false) { (before, thread) =>
-          joined(thread, () => stopping.set(true)) || before
-        }
-        if interrupted then
-          Thread.currentThread().interrupt()
-          val _ = failure.compareAndSet(
-            None,
-            Some(new ScarletCancellationException("the thread of the query was interrupted")),
-          )
+        val room = ScanRoom.of(
+          meta,
+          ParquetGroupDecode.readColumns(schema, indices, predicate, bloomLeaf),
+          math.min(
+            math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
+            groupCount,
+          ),
+        )
+        val workerCount = room.workers
+        val nextClaim = new AtomicInteger(0)
+        val stopping = new AtomicBoolean(false)
+        val failure = new AtomicReference[Option[Throwable]](None)
+        val results = new Array[AnyRef](workerCount)
 
-      failure.get().foreach(throw _)
-      (0 until workerCount).iterator
-        .flatMap(slot => Option(results(slot)).map(_.asInstanceOf[S]))
-        .toVector
+        @scala.annotation.nowarn(
+          "id=E235",
+        ) // The reader waits for this thread, so it must hear of any end.
+        def runWorker(slot: Int, own: Option[RandomAccessFile]): Unit =
+          val opened = new AtomicReference[Option[ParquetFileReader]](None)
+          try
+            val file = own.getOrElse(new RandomAccessFile(path.toFile, "r"))
+            val reader = new ParquetFileReader(
+              path,
+              file,
+              if own.isDefined then meta else ParquetMeta.readFooter(file),
+              (_, _) => ParquetPages.note(),
+            )
+            opened.set(Some(reader))
+            val state = newState()
+            val gather = new ChunkGather((columns, span) => consume(state, columns, span))
+            val consumer = new DecodedChunkConsumer:
+              override def onChunk(
+                  columns: Array[ReusableChunk],
+                  sel: Array[Int],
+                  selCount: Int,
+              ): Unit =
+                onChunk(columns, sel, selCount, -1, -1)
+
+              override def onChunk(
+                  columns: Array[ReusableChunk],
+                  sel: Array[Int],
+                  selCount: Int,
+                  group: Int,
+                  chunk: Int,
+              ): Unit =
+                if !stopping.get() then gather.add(columns, sel, selCount, group, chunk)
+
+            def claim(): Int = if room.stays() then nextClaim.getAndIncrement() else groupCount
+
+            var group = claim()
+            while group < groupCount && !stopping.get() do
+              CancellationToken.checkCurrent()
+              if ParquetGroupDecode.kept(reader, group, schema, predicate) then
+                ParquetChunkDecode.decodeChunks(
+                  reader,
+                  group,
+                  schema,
+                  indices,
+                  predicate,
+                  bloom,
+                  bloomLeaf,
+                  consumer,
+                  compares,
+                )
+              if !stopping.get() then gather.flush()
+              group = claim()
+            results(slot) = state.asInstanceOf[AnyRef]
+          catch
+            case error: Throwable =>
+              val _ = failure.compareAndSet(None, Some(error))
+              stopping.set(true)
+          finally
+            opened.get().foreach { reader =>
+              try reader.close()
+              catch case _: Exception => ()
+            }
+
+        if workerCount == 1 then runWorker(0, Some(probe))
+        else
+          probe.close()
+          val snapshot = WorkerLocals.snapshot()
+          val threads = (0 until workerCount).map { slot =>
+            val thread = new Thread(
+              () => WorkerLocals.using(snapshot)(runWorker(slot, None)),
+              s"scarlet-parquet-fused-$slot",
+            )
+            thread.setDaemon(true)
+            thread.start()
+            thread
+          }
+          // The workers write into states that the caller closes, so all of them end first.
+          val interrupted = threads.foldLeft(false) { (before, thread) =>
+            joined(thread, () => stopping.set(true)) || before
+          }
+          if interrupted then
+            Thread.currentThread().interrupt()
+            val _ = failure.compareAndSet(
+              None,
+              Some(new ScarletCancellationException("the thread of the query was interrupted")),
+            )
+
+        failure.get().foreach(throw _)
+        (0 until workerCount).iterator
+          .flatMap(slot => Option(results(slot)).map(_.asInstanceOf[S]))
+          .toVector
+    finally probe.close()

@@ -75,7 +75,10 @@ private[scarlet] object ChunkGather:
    */
   @volatile private[scarlet] var scribble = false
 
-  /** One output column. Its arrays hold [[Size]] rows. */
+  /**
+   * One output column. Its arrays hold [[Size]] rows, or as many as a smaller row group has. The
+   * rows held are of one row group, so they fit.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[parquet] final class Gathered(field: ColumnField):
     private var ints = Array.emptyIntArray
@@ -86,6 +89,7 @@ private[scarlet] object ChunkGather:
     private var bools = Array.emptyBooleanArray
     // The rows held, when each has its text in a page and not a code. Their codes are in `ints`.
     private var gather = Option.empty[TextGather]
+    private var gatherRoom = 0
     private var binaries = Array.empty[BinaryBytes]
     private var present = Array.emptyBooleanArray
     private var allPresent = true
@@ -108,27 +112,28 @@ private[scarlet] object ChunkGather:
         case _ => false)
 
     def open(chunk: ReusableChunk): Unit =
+      val room = chunk.capacity
       coded = codesOf(chunk)
       allPresent = true
       validated = true
       if coded.isEmpty then chunk.materialize()
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Date =>
-          if ints.length < Size then ints = new Array[Int](Size)
+          if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Utf8 =>
-          if ints.length < Size then ints = new Array[Int](Size)
+          if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
-          if longs.length < Size then longs = new Array[Long](Size)
+          if longs.length < room then longs = new Array[Long](room)
         case ColumnKind.Float64 =>
-          if doubles.length < Size then doubles = new Array[Double](Size)
+          if doubles.length < room then doubles = new Array[Double](room)
         case ColumnKind.Float32 =>
-          if floats.length < Size then floats = new Array[Float](Size)
-        case ColumnKind.Bool => if bools.length < Size then bools = new Array[Boolean](Size)
+          if floats.length < room then floats = new Array[Float](room)
+        case ColumnKind.Bool => if bools.length < room then bools = new Array[Boolean](room)
         case ColumnKind.Binary =>
-          if binaries.length < Size then binaries = new Array[BinaryBytes](Size)
+          if binaries.length < room then binaries = new Array[BinaryBytes](room)
         case ColumnKind.Uuid =>
-          if longs.length < Size then longs = new Array[Long](Size)
-          if lows.length < Size then lows = new Array[Long](Size)
+          if longs.length < room then longs = new Array[Long](room)
+          if lows.length < room then lows = new Array[Long](room)
         case ColumnKind.Time =>
           throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
 
@@ -136,7 +141,7 @@ private[scarlet] object ChunkGather:
       if coded.isEmpty then chunk.materialize()
       validated = validated && chunk.decimalValidated
       if !chunk.allPresent then
-        if present.length < Size then present = new Array[Boolean](Size)
+        if present.length < chunk.capacity then present = new Array[Boolean](chunk.capacity)
         copyBools(chunk.present, sel, from, rows, present, at)
         if allPresent && !allSet(present, at, at + rows) then
           java.util.Arrays.fill(present, 0, at, true)
@@ -162,10 +167,11 @@ private[scarlet] object ChunkGather:
           copyLongs(chunk.lssbs, sel, from, rows, lows, at)
         case ColumnKind.Time => ()
 
-    private def opened: TextGather = gather match
-      case Some(found) => found
-      case None =>
-        val made = new TextGather(Size)
+    private def opened(room: Int): TextGather = gather match
+      case Some(found) if gatherRoom >= room => found
+      case _ =>
+        val made = new TextGather(room)
+        gatherRoom = room
         gather = Some(made)
         made
 
@@ -177,7 +183,7 @@ private[scarlet] object ChunkGather:
         rows: Int,
         at: Int,
     ): Unit =
-      val texts = opened
+      val texts = opened(chunk.capacity)
       val (all, has) = (chunk.allPresent, chunk.present)
       if chunk.inPage then
         val (page, starts, ends) = (chunk.textPage, chunk.textFrom, chunk.textUntil)
@@ -224,7 +230,7 @@ private[scarlet] object ChunkGather:
               if Utf8Codes.indexes(entries.size, rows) then
                 codedText(cutInts(ints), entries.texts, found.textHashes, bits)
               else
-                val texts = opened
+                val texts = opened(rows)
                 val codes = new Array[Int](rows)
                 var i = 0
                 while i < rows do
@@ -233,7 +239,7 @@ private[scarlet] object ChunkGather:
                 val (dictionary, hashes) = texts.take()
                 codedText(codes, dictionary, hashes, bits)
             case _ =>
-              val (dictionary, hashes) = opened.take()
+              val (dictionary, hashes) = opened(rows).take()
               codedText(cutInts(ints), dictionary, hashes, bits)
         case ColumnKind.Int64 => WideInput.ownedLongs(name, cutLongs(longs), bits, allPresent)
         case ColumnKind.Timestamp =>
