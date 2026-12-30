@@ -179,14 +179,17 @@ class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with B
   private def countOf(tag: String, n: Int, tags: Array[String]): Int =
     (0 until n).count(i => tags(i % tags.length) == tag)
 
-  "a zero-row file" should "stay refused by name: the schema comes from the first row" in {
+  "a zero-row file" should "write a valid empty file with a known schema" in {
     withFile { path =>
       val data = DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array.empty), WideInput.strings("s", Array.empty)),
         1,
       )
-      val failure = intercept[IllegalArgumentException](ParquetWriter.write(data, path))
-      failure.getMessage should include("cannot write an empty collection")
+      ParquetWriter.write(data, path)
+      cellsOf(ParquetReader.read(path, schema)) shouldBe Vector.empty[Vector[Cell]]
+      withQuery(s"SELECT count(*)::BIGINT FROM read_parquet('$path')") { rows =>
+        rows shouldBe Vector(Vector(Some("0")))
+      }
     }
   }
 
