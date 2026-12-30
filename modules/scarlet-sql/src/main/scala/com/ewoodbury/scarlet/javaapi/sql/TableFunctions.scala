@@ -4,7 +4,7 @@ import scala.annotation.varargs
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.ColumnField
-import com.ewoodbury.scarlet.core.internal.WideFields
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields}
 import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.javaapi.internal.TableHandles
 import com.ewoodbury.scarlet.sql.internal.FunctionColumns
@@ -30,8 +30,14 @@ object TableFunctions:
       function: SqlFunction,
       columns: String*,
   ): Table =
+    val checkedTable = Option(table).getOrElse {
+      throw ScarletFailure.user("table must not be null")
+    }
+    val checkedColumns = Option(columns).map(_.toVector).getOrElse {
+      throw ScarletFailure.user("column names must not be null")
+    }
     val rows =
-      FunctionColumns.append(TableHandles.collection(table), name, function, columns.toVector)
+      FunctionColumns.append(TableHandles.collection(checkedTable), name, function, checkedColumns)
     tableOf(rows)
 
   /**
@@ -44,7 +50,14 @@ object TableFunctions:
       function: SqlFunction,
       columns: String*,
   ): Table =
-    val rows = FunctionColumns.filter(TableHandles.collection(table), function, columns.toVector)
+    val checkedTable = Option(table).getOrElse {
+      throw ScarletFailure.user("table must not be null")
+    }
+    val checkedColumns = Option(columns).map(_.toVector).getOrElse {
+      throw ScarletFailure.user("column names must not be null")
+    }
+    val rows =
+      FunctionColumns.filter(TableHandles.collection(checkedTable), function, checkedColumns)
     tableOf(rows)
 
   private def tableOf(

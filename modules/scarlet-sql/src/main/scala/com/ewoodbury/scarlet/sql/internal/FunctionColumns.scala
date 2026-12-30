@@ -23,13 +23,22 @@ private[scarlet] object FunctionColumns:
       function: SqlFunction,
       columns: Vector[String],
   ): Dataset[Row] =
-    if name == null || name.isEmpty then
+    val checkedTable = Option(table).getOrElse {
+      throw ScarletFailure.user("table must not be null")
+    }
+    val checkedName = Option(name).filter(_.nonEmpty).getOrElse {
       throw ScarletFailure.user("a function column name must not be empty")
-    val user = SqlFunction.resolve(name, function)
-    val plan = DatasetPlans.plan(table)
+    }
+    val checkedFunction = Option(function).getOrElse {
+      throw ScarletFailure.user(s"SQL function $checkedName must not be null")
+    }
+    val checkedColumns = checkColumns(columns)
+    val user = SqlFunction.resolve(checkedName, checkedFunction)
+    val plan = DatasetPlans.plan(checkedTable)
     val fields = fieldsOf(plan)
-    if fields.exists(_.name == name) then throw ScarletFailure.user(s"column $name already exists")
-    val argument = call(user, fields, columns)
+    if fields.exists(_.name == checkedName) then
+      throw ScarletFailure.user(s"column $checkedName already exists")
+    val argument = call(user, fields, checkedColumns)
     val kept = fields.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
     val kind = Expr
       .kind(argument, fields)
@@ -37,8 +46,8 @@ private[scarlet] object FunctionColumns:
         throw ScarletFailure.user(s"function ${user.name} does not apply to the input columns"),
       )
     val (rel, sources) = WideRel.of(plan)
-    val built = Rel.Project(rel, kept :+ (argument -> name))
-    WideFields.remember(built, fields :+ ColumnField(name, kind))
+    val built = Rel.Project(rel, kept :+ (argument -> checkedName))
+    WideFields.remember(built, fields :+ ColumnField(checkedName, kind))
     DatasetPlans(Plan.RelOp(built, sources))
 
   def filter(
@@ -46,14 +55,21 @@ private[scarlet] object FunctionColumns:
       function: SqlFunction,
       columns: Vector[String],
   ): Dataset[Row] =
-    val user = SqlFunction.resolve("filter", function)
+    val checkedTable = Option(table).getOrElse {
+      throw ScarletFailure.user("table must not be null")
+    }
+    val checkedFunction = Option(function).getOrElse {
+      throw ScarletFailure.user("SQL function filter must not be null")
+    }
+    val checkedColumns = checkColumns(columns)
+    val user = SqlFunction.resolve("filter", checkedFunction)
     if user.resultKind != ColumnKind.Bool then
       throw ScarletFailure.user(
         s"filter function ${user.name} must return boolean, found ${user.resultKind}",
       )
-    val plan = DatasetPlans.plan(table)
+    val plan = DatasetPlans.plan(checkedTable)
     val fields = fieldsOf(plan)
-    val argument = call(user, fields, columns)
+    val argument = call(user, fields, checkedColumns)
     val kept = fields.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
     val (rel, sources) = WideRel.of(plan)
     val temp = tempName(fields)
@@ -117,3 +133,13 @@ private[scarlet] object FunctionColumns:
       .map(index => s"__function_filter$index")
       .find(name => !fields.exists(_.name == name))
       .getOrElse("__function_filter")
+
+  private def checkColumns(columns: Vector[String]): Vector[String] =
+    val checked = Option(columns).getOrElse {
+      throw ScarletFailure.user("column names must not be null")
+    }
+    checked.map { name =>
+      Option(name).getOrElse {
+        throw ScarletFailure.user("a column name must not be null")
+      }
+    }

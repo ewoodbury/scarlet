@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import userfunctions.UserFunctionFixtures
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.{Cell, Row}
+import com.ewoodbury.scarlet.core.{Cell, Row, ScarletUserException}
 import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.javaapi.sql.{SqlFunction, TableFunctions}
 import com.ewoodbury.scarlet.sql.*
@@ -131,4 +131,41 @@ final class TestDatasetFunctionColumns1206 extends AnyFunSuite with Matchers:
         )
         .length shouldBe 2
     finally engine.close()
+  }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def nullTable: Table = null
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def nullFunction: SqlFunction = null
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def nullName: String = null
+
+  test("null arguments to Dataset and Java TableFunctions fail with ScarletUserException") {
+    val half = function(classOf[UserFunctionFixtures], "halfInt")
+    val positive = function(classOf[UserFunctionFixtures], "positive")
+    val t = Table.builder().int32("count", Array(1, 2)).float64("amount", Array(1.0, 2.0)).build()
+
+    intercept[IllegalArgumentException](table.withFunctionColumn(nullName, half, "count")) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](table.withFunctionColumn("x", nullFunction, "count")) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](table.withFunctionColumn("x", half, nullName)) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](table.filterFunction(nullFunction, "amount")) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](table.filterFunction(positive, nullName)) shouldBe
+      a[ScarletUserException]
+
+    intercept[IllegalArgumentException](TableFunctions.withColumn(nullTable, "x", half, "count")) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](TableFunctions.withColumn(t, "x", nullFunction, "count")) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](TableFunctions.withColumn(t, "x", half, nullName)) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](TableFunctions.filter(nullTable, positive, "amount")) shouldBe
+      a[ScarletUserException]
+    intercept[IllegalArgumentException](TableFunctions.filter(t, nullFunction, "amount")) shouldBe
+      a[ScarletUserException]
   }

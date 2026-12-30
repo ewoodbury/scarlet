@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.Row
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.javaapi.sql.SqlFunction
 import com.ewoodbury.scarlet.sql.internal.FunctionColumns
 
@@ -28,7 +29,10 @@ extension (table: Dataset[Row])
       function: SqlFunction,
       columns: String*,
   ): Dataset[Row] =
-    FunctionColumns.append(table, name, function, columns.toVector)
+    val checkedColumns = Option(columns).map(_.toVector).getOrElse {
+      throw ScarletFailure.user("column names must not be null")
+    }
+    FunctionColumns.append(table, name, function, checkedColumns)
 
   /**
    * Keeps rows where `function` returns true over the named input columns. A null result or false
@@ -36,4 +40,7 @@ extension (table: Dataset[Row])
    * input schema. The function is not called for rows a prior filter has already removed.
    */
   def filterFunction(function: SqlFunction, columns: String*): Dataset[Row] =
-    FunctionColumns.filter(table, function, columns.toVector)
+    val checkedColumns = Option(columns).map(_.toVector).getOrElse {
+      throw ScarletFailure.user("column names must not be null")
+    }
+    FunctionColumns.filter(table, function, checkedColumns)
