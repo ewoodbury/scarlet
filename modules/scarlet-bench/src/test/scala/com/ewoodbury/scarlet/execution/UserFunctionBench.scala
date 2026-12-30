@@ -2,9 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.lang.invoke.MethodHandles
 import java.sql.Connection
-import java.util.function.DoubleBinaryOperator
 
-import org.duckdb.DuckDBFunctions
+import org.duckdb.{DuckDBDataChunkReader, DuckDBFunctions, DuckDBScalarFunction, DuckDBWritableVector}
 
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
@@ -145,9 +144,17 @@ object UserFunctionBench:
         .withName("cheap_java")
         .withParameters(classOf[java.lang.Double], classOf[java.lang.Double])
         .withReturnType(classOf[java.lang.Double])
-        .withDoubleFunction(new DoubleBinaryOperator:
-          override def applyAsDouble(price: Double, discount: Double): Double =
-            cheap(price, discount),
+        .withVectorizedFunction(new DuckDBScalarFunction:
+          override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
+            val rows = reader.rowCount().toInt
+            val prices = reader.vector(0)
+            val discounts = reader.vector(1)
+            var row = 0
+            while row < rows do
+              val at = row.toLong
+              if prices.isNull(at) || discounts.isNull(at) then output.setNull(at)
+              else output.setDouble(at, cheap(prices.getDouble(at), discounts.getDouble(at)))
+              row += 1
         )
         .register(connection)
       val price = "cast(l_extendedprice as double)"
