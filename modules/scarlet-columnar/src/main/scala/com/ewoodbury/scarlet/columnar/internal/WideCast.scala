@@ -88,7 +88,7 @@ private[scarlet] object WideCast:
     case texts: DictUtf8Column =>
       val text = texts.texts(texts.codes(row))
       DateRule
-        .parseDay(text)
+        .parseDateText(text)
         .getOrElse(
           throw new IllegalArgumentException(s"$text is not a DATE, expected YYYY-MM-DD"),
         )
