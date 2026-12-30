@@ -1,10 +1,8 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import java.io.{BufferedReader, IOException, InputStreamReader}
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
-
-import scala.jdk.CollectionConverters.*
 
 /**
  * Loads the classes of a first query on spare CPUs while the caller parses and binds it.
@@ -25,7 +23,7 @@ private[sql] object Preload:
 
   private[sql] val Names = "first-query.txt"
 
-  /** Two threads get nearly all of the gain, because classes wait for their superclasses. */
+  /** One thread falls behind the caller at times. Two do not. */
   private val Threads = 2
 
   private val started = new AtomicBoolean
@@ -49,9 +47,8 @@ private[sql] object Preload:
     val stream = classOf[Load].getResourceAsStream(Names)
     if stream == null then Array.empty[String]
     else
-      val reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
-      try reader.lines().iterator().asScala.toArray
-      finally reader.close()
+      try new String(stream.readAllBytes(), StandardCharsets.UTF_8).split('\n')
+      finally stream.close()
 
   private final class Load extends Runnable:
 
