@@ -39,6 +39,7 @@ private[sql] object SqlParse:
    * is checked here. `timeoutMillis` overrides the parser's own limit.
    */
   private[sql] def parse(text: String, timeoutMillis: Option[Long] = None): Statement =
+    SqlDoubleSlash.check(text)
     val _ = calls.incrementAndGet()
     val used = new AtomicReference[Option[CCJSqlParser]](None)
     val parsed =
