@@ -718,3 +718,31 @@ cheap built-in conjuncts run before a conjunct containing a user function, in ei
 `COALESCE` and `NULLIF` refuse user functions in this version. Text and binary results are ordinary
 columns and count against the query memory limit. `explain` lists every user function name in the
 plan. Two engines with different functions of the same name are independent.
+
+## Vectorized function columns in Dataset and Table APIs
+
+The same `SqlFunction` values can compute columns in a Scala `Dataset[Row]` (a `Table`) without
+writing SQL. The import is `com.ewoodbury.scarlet.sql.*`:
+
+```scala
+import com.ewoodbury.scarlet.sql.*
+val scored = payments.withFunctionColumn("score", risk, "amount", "country")
+val kept = scored.filterFunction(positive, "score")
+```
+
+`withFunctionColumn(name, function, columns...)` appends one column to the input schema. Input
+columns are matched by exact name. `filterFunction(function, columns...)` keeps rows where the
+function returns true and drops false or null results; its function must return `boolean`. Both
+plans use the same `ColumnExpr.UserCall` node, per-function hidden loop, argument checks, null
+rules, exception wrapping, and memory accounting as SQL user functions. `explain()` lists the
+function under the output column name. A missing column, wrong arity, unconvertible argument, or
+repeated output name is refused when the plan is built, before an action runs. The input schema
+must be known (for example `Dataset.fromRecords`, `Dataset.fromColumns`, a Parquet source, or a
+prior function column).
+
+For Java tables, `com.ewoodbury.scarlet.javaapi.sql.TableFunctions` provides the same operations:
+
+```java
+Table scored = TableFunctions.withColumn(payments, "score", risk, "amount", "country");
+Table kept = TableFunctions.filter(scored, positive, "score");
+```
