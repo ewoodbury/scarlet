@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Scarlet misbehaves or crashes
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Security vulnerabilities go to `SECURITY.md` instead of an issue.
+  - type: input
+    id: version
+    attributes:
+      label: Scarlet commit or version
+      description: The commit SHA or release version you are using.
+      placeholder: "e.g. 0.1.0-SNAPSHOT at abc1234"
+    validations:
+      required: true
+  - type: input
+    id: jdk
+    attributes:
+      label: JDK version
+      description: Output of `java -version`.
+      placeholder: "openjdk 21.0.13"
+    validations:
+      required: true
+  - type: input
+    id: scala
+    attributes:
+      label: Scala version
+      description: The Scala version from `build.sbt` or your build.
+      placeholder: "3.9.0"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: The smallest SQL, dataset, or code that reproduces the problem.
+      placeholder: |
+        select ...
+      render: true
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected results
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual results
+      description: What happened instead, including any error message.
+    validations:
+      required: true
