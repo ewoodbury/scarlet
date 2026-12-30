@@ -4,9 +4,9 @@ How a JVM host uses `ScarletEngine`: what an engine is and what it owns, how it 
 public members, how its conf reaches the calling thread and the pool workers without touching the
 process globals, and what `close` does. Every claim cites the code on `origin/main` (`fb36602e`);
 docs only, this document adds no API. Citations name the file; `ScarletEngine.scala`,
-`DistCollectionService.scala`, and `DistCollectionActions.scala` are in
+`DatasetService.scala`, and `DatasetActions.scala` are in
 `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/`, `Sql.scala` in
-`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/`, `ScarletConf.scala`,
+`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/`, `EngineConfig.scala`,
 `WorkerLocals.scala`, and `MorselExecutors.scala` in
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/`, `ScarletRuntime.scala` and
 `local/LocalTaskScheduler.scala` in
@@ -17,13 +17,13 @@ docs only, this document adds no API. Citations name the file; `ScarletEngine.sc
 
 ## What an engine is
 
-An engine is an isolated, closeable runtime: one immutable `ScarletConf` plus its own runtime
+An engine is an isolated, closeable runtime: one immutable `EngineConfig` plus its own runtime
 components (row scheduler, shuffle, partitioner, broadcast, morsel pool), so two engines with
 different settings run concurrently in one JVM without racing on the process globals
-(`ScarletEngine.scala:8-13`). The factories build the same collections the `DistCollection`
+(`ScarletEngine.scala:8-13`). The factories build the same collections the `Dataset`
 companion builds — creating a collection runs nothing (`ScarletEngine.scala:14-15`). Actions run
 a collection under the engine's conf and runtime on the calling thread, without writing the
-process `ScarletConf`, the process `ScarletRuntime`, or the `ExecutionService` registry; the
+process `EngineConfig`, the process `ScarletRuntime`, or the `ExecutionService` registry; the
 action's pool workers inherit both through the worker snapshot
 (`ScarletEngine.scala:15-18`). A collection created by an engine also runs through the static
 facade at any time — the facade keeps its process-wide behavior (`ScarletEngine.scala:18-19`).
@@ -41,11 +41,11 @@ Two factories (`ScarletEngine.scala:211-220`):
 | `ScarletEngine(conf)` | Creates an engine over `conf`; it owns its row scheduler and morsel pool | `ScarletEngine.scala:211-213` |
 | `ScarletEngine(conf, executor)` | Creates an engine that borrows `executor`: row tasks run on the host pool and it keeps running when the engine closes | `ScarletEngine.scala:215-220` |
 
-Creation loads the execution module first: `DistCollectionService.ensureModuleLoaded()` runs the
+Creation loads the execution module first: `DatasetService.ensureModuleLoaded()` runs the
 module load unconditionally, at most once — the action path skips the load when a service is
 already registered, but an engine needs the load even then, because the engine runtime factory is
 installed by the same initialization (`ScarletEngine.scala:222-223`;
-`DistCollectionService.scala:51-56`). `ExecutionModuleInit.initialize` installs the factory
+`DatasetService.scala:51-56`). `ExecutionModuleInit.initialize` installs the factory
 (`ScarletEngine.registerEngineRuntime(ScarletEngineRuntime.create)`,
 `ExecutionModuleInit.scala:19-23`). When the execution module is not on the classpath, creation
 fails with `cannot create a ScarletEngine: the execution module is not on the classpath
@@ -74,22 +74,22 @@ runtime override (`ScarletEngineRuntime.scala:38-40`; `ScarletRuntime.scala:87-1
 
 | Member | What it is | Source |
 | --- | --- | --- |
-| `conf: ScarletConf` | The engine's immutable configuration | `ScarletEngine.scala:29-30` |
+| `conf: EngineConfig` | The engine's immutable configuration | `ScarletEngine.scala:29-30` |
 | `isClosed: Boolean` | True once `close` has run; actions after that fail | `ScarletEngine.scala:39-40` |
-| `apply(data, numPartitions)`, `ofInts`, `ofLongs`, `ofBools`, `ofStrings`, `ofDoubles`, `ofFloats`, `ofIntPairs`, `ofColumns`, `ofLongPairs` | Collection factories, each "Like" the `DistCollection` companion's; creating runs nothing | `ScarletEngine.scala:44-93` |
-| `collect(collection)` / `collect(collection, options)` | Like `DistCollection.collect`, under the engine | `ScarletEngine.scala:97-103` |
-| `collectColumns(collection)` / `collectColumns(collection, options)` | Like `DistCollection.collectColumns`, under the engine; explicit options override options retained from SQL | `ScarletEngine.scala:105-116` |
-| `openColumns(collection)` / `openColumns(collection, options)` | Like `DistCollection.openColumns`, under the engine | `ScarletEngine.scala:118-127` |
-| `count(collection)` / `count(collection, options)` | Like `DistCollection.count`, under the engine | `ScarletEngine.scala:129-135` |
-| `explain(collection)` | Like `DistCollection.explain`, planned under the engine's conf | `ScarletEngine.scala:137-139` |
-| `collectMeasured(collection)`, `countMeasured(collection)` | Like the `DistCollection` measured actions, under the engine | `ScarletEngine.scala:141-147` |
+| `from(data)`, `ofInts`, `ofLongs`, `ofBools`, `ofStrings`, `ofDoubles`, `ofFloats`, `ofIntPairs`, `fromColumns`, `ofLongPairs` | Collection factories, each "Like" the `Dataset` companion's; creating runs nothing | `ScarletEngine.scala:44-93` |
+| `collect(collection)` / `collect(collection, options)` | Like `Dataset.collect`, under the engine | `ScarletEngine.scala:97-103` |
+| `collectColumns(collection)` / `collectColumns(collection, options)` | Like `Dataset.collectColumns`, under the engine; explicit options override options retained from SQL | `ScarletEngine.scala:105-116` |
+| `openColumns(collection)` / `openColumns(collection, options)` | Like `Dataset.openColumns`, under the engine | `ScarletEngine.scala:118-127` |
+| `count(collection)` / `count(collection, options)` | Like `Dataset.count`, under the engine | `ScarletEngine.scala:129-135` |
+| `explain(collection)` | Like `Dataset.explain`, planned under the engine's conf | `ScarletEngine.scala:137-139` |
+| `collectMeasured(collection)`, `countMeasured(collection)` | Like the `Dataset` measured actions, under the engine | `ScarletEngine.scala:141-147` |
 | `scoped(body)` | Runs `body` on the calling thread under the engine's conf and runtime | `ScarletEngine.scala:149-156` |
 | `close()` | Stops admitting actions; idempotent; an in-flight action finishes; owned pools shut down when it leaves; a host-supplied pool keeps running | `ScarletEngine.scala:158-169` |
 
 The options overloads that exist are `collect`, `collectColumns`, `count`, and `openColumns`
 (`ScarletEngine.scala:101-103`, `:112-116`, `:133-135`, `:123-127`); `explain`,
 `collectMeasured`, and `countMeasured` have no options overload on the engine. The columnar
-actions keep the `=:= WideRow` evidence of the collection actions (`ScarletEngine.scala:108`,
+actions keep the `=:= Row` evidence of the collection actions (`ScarletEngine.scala:108`,
 `:115`, `:118`, `:125`).
 
 ### SQL under an engine
@@ -113,15 +113,15 @@ runs it under `engine.scoped` or an engine action such as `engine.collect(rows)`
 An engine action reaches the calling thread and its pool workers through two thread-scoped
 overrides, and writes no process global:
 
-- **Conf.** `scoped` wraps the body in `ScarletConf.withOverride(conf)` (`ScarletEngine.scala:155`).
+- **Conf.** `scoped` wraps the body in `EngineConfig.withOverride(conf)` (`ScarletEngine.scala:155`).
   `withOverride` sets a thread-local override, runs `body`, and restores the previous state
-  (`ScarletConf.scala:207-218`). `ScarletConf.get` returns this thread's engine override when one
-  is set, else the process conf (`ScarletConf.scala:196-200`), so the direct `ScarletConf.get`
-  reads across the modules see the engine conf on the calling thread (`ScarletConf.scala:190-193`).
+  (`EngineConfig.scala:207-218`). `EngineConfig.get` returns this thread's engine override when one
+  is set, else the process conf (`EngineConfig.scala:196-200`), so the direct `EngineConfig.get`
+  reads across the modules see the engine conf on the calling thread (`EngineConfig.scala:190-193`).
 - **Workers.** `WorkerLocals.snapshot` captures the thread-scoped engine override
-  (`Option(ScarletConf.currentOverride)`, `WorkerLocals.scala:36-42`,
-  `ScarletConf.scala:235-236`), and `WorkerLocals.using` reinstalls it around the worker body
-  (`WorkerLocals.scala:44-53`) — the snapshot "carries ... the thread-scoped `ScarletConf` engine
+  (`Option(EngineConfig.currentOverride)`, `WorkerLocals.scala:36-42`,
+  `EngineConfig.scala:235-236`), and `WorkerLocals.using` reinstalls it around the worker body
+  (`WorkerLocals.scala:44-53`) — the snapshot "carries ... the thread-scoped `EngineConfig` engine
   override so a ScarletEngine's conf reaches its workers" (`WorkerLocals.scala:11-19`). The
   runtime module registers the companion hook that captures the thread's `ScarletRuntime` override
   the same way (`ScarletRuntime.scala:40-51`).
@@ -130,11 +130,11 @@ overrides, and writes no process global:
   engine's components serve the call on the submitting thread — and, through the worker snapshot,
   its pool workers — without touching the process global (`ScarletRuntime.scala:87-100`).
 
-What is never written by an engine action: the process `ScarletConf` (the `current` field and its
-`set`, `ScarletConf.scala:187-188`, `:202-205`), the process `ScarletRuntime` (the `current` field
+What is never written by an engine action: the process `EngineConfig` (the `current` field and its
+`set`, `EngineConfig.scala:187-188`, `:202-205`), the process `ScarletRuntime` (the `current` field
 and its `set`, `ScarletRuntime.scala:73-78`), and the `ExecutionService` registry
 (`ScarletEngine.scala:15-18`). The externaluser suite pins the first: a spilling engine reports
-its spill in its own measured metrics while `ScarletConf.get` stays the process conf
+its spill in its own measured metrics while `EngineConfig.get` stays the process conf
 (`modules/scarlet-tests/src/test/scala/externaluser/EngineExternal.scala:71-105`), and two
 engines with different confs run concurrently and return correct results
 (`EngineExternal.scala:37-69`). A collection built by an engine also runs through the static facade
@@ -185,15 +185,15 @@ suites. Both compile and run against the built modules (Scala 3.10.1, Homebrew J
 ### Two engines, try/finally close
 
 ```scala
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.EngineConfig
 
 object EngineLifecycleConcurrent:
   def main(args: Array[String]): Unit =
     // Two engines with different confs live side by side in one JVM.
-    val small = ScarletEngine(ScarletConf(threadPoolSize = 2, columnarBatchSize = 4))
-    val large = ScarletEngine(ScarletConf(threadPoolSize = 3, columnarBatchSize = 512))
-    val data = DistCollection.ofInts(Array.tabulate(64)(identity), 4)
+    val small = ScarletEngine(EngineConfig(threadPoolSize = 2, columnarBatchSize = 4))
+    val large = ScarletEngine(EngineConfig(threadPoolSize = 3, columnarBatchSize = 512))
+    val data = Dataset.ofInts(Array.tabulate(64)(identity))
     try
       // Each action runs under this engine's conf and runtime on the calling thread.
       println(small.count(data)) // 64
@@ -210,16 +210,16 @@ object EngineLifecycleConcurrent:
 ```scala
 import java.util.concurrent.Executors
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.EngineConfig
 
 object EngineLifecycleBorrowed:
   def main(args: Array[String]): Unit =
     val pool = Executors.newFixedThreadPool(2)
     // The engine borrows the host pool: row tasks run there, and close leaves it running.
-    val engine = ScarletEngine(ScarletConf(threadPoolSize = 2), pool)
+    val engine = ScarletEngine(EngineConfig(threadPoolSize = 2), pool)
     try
-      println(engine.count(DistCollection(Seq(1, 2, 3, 4), 2))) // 4
+      println(engine.count(Dataset.from(Seq(1, 2, 3, 4)))) // 4
     finally
       engine.close()
     // After close the host pool is still running; the host owns it and shuts it down.
