@@ -51,18 +51,24 @@ private[scarlet] object BatchFold:
       expr: ColumnExpr,
       cols: Vector[Option[ColumnLiteral]],
   ): Option[ColumnLiteral] =
-    val needed = ColumnExpr.operands(expr)
-    if needed.exists(ordinal => scalarAt(ordinal, cols).isEmpty) then None
+    if containsUserCall(expr) then None
     else
-      val fields = cols.indices.toVector.map { ordinal =>
-        val kind = scalarAt(ordinal, cols).map(_.kind).getOrElse(ColumnKind.Int32)
-        ColumnField(s"c$ordinal", kind)
-      }
-      val columns = cols.indices.toVector.map(ordinal => columnAt(ordinal, cols))
-      val batch = new ColumnBatch(columns.map(_.logicalType), columns, 1)
-      val (outFields, out) = WideExpr.append(batch, fields, expr, "fold")
-      val rows = WideBatch.decode(out, outFields)
-      rows.headOption.flatMap(row => row.cells.lastOption).flatMap(literalOf)
+      val needed = ColumnExpr.operands(expr)
+      if needed.exists(ordinal => scalarAt(ordinal, cols).isEmpty) then None
+      else
+        val fields = cols.indices.toVector.map { ordinal =>
+          val kind = scalarAt(ordinal, cols).map(_.kind).getOrElse(ColumnKind.Int32)
+          ColumnField(s"c$ordinal", kind)
+        }
+        val columns = cols.indices.toVector.map(ordinal => columnAt(ordinal, cols))
+        val batch = new ColumnBatch(columns.map(_.logicalType), columns, 1)
+        val (outFields, out) = WideExpr.append(batch, fields, expr, "fold")
+        val rows = WideBatch.decode(out, outFields)
+        rows.headOption.flatMap(row => row.cells.lastOption).flatMap(literalOf)
+
+  private def containsUserCall(expr: ColumnExpr): Boolean = expr match
+    case _: ColumnExpr.UserCall => true
+    case _ => false
 
   private def boolAt(ordinal: Int, cols: Vector[Option[ColumnLiteral]]): Option[Boolean] =
     scalarAt(ordinal, cols).collect { case ColumnLiteral.Bool(value) => value }

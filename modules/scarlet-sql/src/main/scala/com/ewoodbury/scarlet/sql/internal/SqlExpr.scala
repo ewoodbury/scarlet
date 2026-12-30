@@ -156,6 +156,7 @@ private[sql] object SqlExpr:
     (Function => Boolean, (Function, SqlConvert.Frame) => (SqlConvert.Frame, Int)),
   ] =
     Vector(
+      (SqlUserCall.mentioned, SqlUserCall.bind),
       (dateTrunc, truncMinute),
       (SqlTrunc.mentioned, SqlTrunc.bind),
       (exactHost, replaceHost),
