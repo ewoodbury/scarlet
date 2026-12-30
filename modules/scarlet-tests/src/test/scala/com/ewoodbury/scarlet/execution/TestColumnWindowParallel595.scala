@@ -40,7 +40,7 @@ final class TestColumnWindowParallel595 extends AnyFlatSpec with Matchers:
   ): ColumnBatch =
     val parts = batches.map(batch => ColumnSlices.slice(fields, batch))
     ColumnWindow
-      .rank(parts, partitions, keys, calls, WindowFrame.wholePartition)
+      .rank(parts, partitions, keys, calls, WindowFrame.wholePartition, PhysicalPlanner.activeQueryContext)
       .headOption
       .flatMap(_.data.headOption)
       .map(_.batch)

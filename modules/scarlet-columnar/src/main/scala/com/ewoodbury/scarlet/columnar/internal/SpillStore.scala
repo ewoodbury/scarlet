@@ -32,7 +32,7 @@ import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
  * and Utf8Dict. A version-3 file also reads Float64, Float32, and Bool. A version-4 file also
  * reads decimals. A date, timestamp, or time tag in an older file is refused.
  *
- * The bytes are written to `<id>.<pid>.tmp`, fsynced, then moved into `<id>.<pid>.spill` with an
+ * The bytes are written to `<id>.<pid>.tmp`, then moved into `<id>.<pid>.spill` with an
  * atomic move. `maxFiles` and `maxBytes` are exclusive upper bounds on the files this store has
  * published. A write that would reach either cap throws `IllegalStateException`, and the message
  * names `maxFiles` or `maxBytes`. The default directory is

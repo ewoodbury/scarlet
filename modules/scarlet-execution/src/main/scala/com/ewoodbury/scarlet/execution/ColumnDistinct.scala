@@ -1,13 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnHash, WideUnique}
+import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnHash, KeyHash, WideUnique}
 import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * First-seen distinct of already-encoded column batches, then one partition.
  *
- * Nulls in a column compare equal. A later duplicate is dropped. This does not spill.
+ * Nulls in a column compare equal. A later duplicate is dropped. Rows that do not fit in memory
+ * go through files when spilling is on, and then come in no order.
  *
  * A large input whose columns all hash-partition goes through the parallel grouped path
  * (`GroupList` over every column with no measures), which keeps one row per distinct key tuple.
@@ -16,6 +18,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * order is unchanged.
  */
 private[execution] object ColumnDistinct:
+  import Executor.{Piece, Tree}
 
   /** Below this many rows the hash exchange costs more than the first-seen scan saves. */
   private val ParallelThreshold: Int = 1024
@@ -45,12 +48,33 @@ private[execution] object ColumnDistinct:
           else
             val estimate =
               WideOrderSpill.retainedBytes(total, fields.size) + 8L * ColumnHash.tableSize(total)
-            ColumnSlices.one(
-              fields,
-              PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
-                WideUnique(input)
-              },
-            )
+            SpilledRows.orSpill(estimate, query)(ColumnSlices.one(fields, WideUnique(input))) {
+              ColumnGroup.spread(
+                BagSpill.distinct(input.toVector, fields.size, query),
+                fields,
+                query,
+              )
+            }
+
+  /**
+   * The distinct rows of `input`, which `child` compiles to. Rows that are read from files are not
+   * collected first when spilling is on: a group on all columns runs in the scan and spills there.
+   */
+  def tree(child: PhysicalOp, input: Tree): Tree =
+    WideLowering
+      .fieldsOf(child)
+      .filter(fields =>
+        PhysicalPlanner.activeQueryContext.memory.enabled && RunColumns.containsStreamed(input) &&
+          fields.nonEmpty && fields.forall(field => KeyHash.supports(field.kind)),
+      )
+      .fold(Tree.Distinct(input)) { fields =>
+        val all = fields.indices.toVector
+        val keys = Step.Project(all.zip(fields.map(_.name)))
+        val pieces = Vector(Piece.GroupList(all, Vector.empty), Piece.Narrow(Vector(keys)))
+        input match
+          case Tree.Chain(from, before) => Tree.Chain(from, before ++ pieces)
+          case from => Tree.Chain(from, pieces)
+      }
 
   private def keysOnly(
       slice: WideColumnExchange.ColumnSlice,

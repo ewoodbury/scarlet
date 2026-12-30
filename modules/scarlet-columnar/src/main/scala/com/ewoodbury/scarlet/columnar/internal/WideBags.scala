@@ -30,9 +30,6 @@ private[scarlet] object WideBags:
           new ColumnBatch(all.schema, kept.toVector ++ sums, firsts.length),
         )
 
-  /** About what [[merge]] takes for `rows` rows on top of its input and its result. */
-  def tableBytes(rows: Int): Long = 4L * ColumnHash.tableSize(rows) + 12L * rows
-
   /** `batch` with the counts `left` and `right` for each of its rows. */
   def counted(batch: ColumnBatch, left: Long, right: Long): ColumnBatch =
     val added = Vector(left, right).map { count =>
@@ -41,6 +38,21 @@ private[scarlet] object WideBags:
       Int64Column.of(values, Validity.allValid(batch.length), batch.length)
     }
     new ColumnBatch(batch.schema ++ added.map(_.logicalType), batch.columns ++ added, batch.length)
+
+  /** The rows of `bag`, with their counts, that `copies` wants at least once. */
+  def wanted(bag: ColumnBatch, keys: Int)(copies: (Long, Long) => Long): ColumnBatch =
+    val left = longs(bag, keys)
+    val right = longs(bag, keys + 1)
+    val picked = new Array[Int](bag.length)
+    var taken = 0
+    var row = 0
+    while row < bag.length do
+      if copies(left(row), right(row)) > 0L then
+        picked(taken) = row
+        taken += 1
+      row += 1
+    if taken == bag.length then bag
+    else WideOrder.gather(IndexedSeq(bag), java.util.Arrays.copyOf(picked, taken))
 
   /**
    * Gives `out` each row of `bag` as often as `copies` says for its two counts, without the
