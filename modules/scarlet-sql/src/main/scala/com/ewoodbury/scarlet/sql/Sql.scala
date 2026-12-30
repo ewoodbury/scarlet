@@ -102,6 +102,8 @@ object Sql:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): QueryResult =
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlBind(SqlConvert.runWithFunctions(statement, tables, functions))
 
   /**
