@@ -22,7 +22,7 @@ private[scarlet] final class DAGScheduler(query: QueryContext) {
 
   private val joinExecutor = new JoinExecutor(query)
   private val shuffleHandler = new ShuffleHandler(query)
-  private val stageExecutor = new StageExecutor(query, joinExecutor)
+  private val stageExecutor = new StageExecutor(query, joinExecutor, few = false)
   private val executionPlanner = new ExecutionPlanner(stageExecutor, shuffleHandler)
 
   /**

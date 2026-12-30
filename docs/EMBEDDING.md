@@ -11,47 +11,45 @@ APIs on `main` at the time of writing; the compatibility rules are in
 - The umbrella artifact `"com.ewoodbury" %% "scarlet"` (`modules/scarlet`, no sources of its own)
   brings in `scarlet-api`, `scarlet-sql`, and `scarlet-execution`. It does **not** include
   `scarlet-io` or `scarlet-parquet`; add those dependencies when the host reads or writes files.
-- `scarlet-core` is pulled in transitively: it holds the plan model, `WideRow`, `ScarletConf`, and
+- `scarlet-core` is pulled in transitively: it holds the plan model, `Row`, `EngineConfig`, and
   `QueryOptions`.
 
 ## A typed query
 
-`DistCollection.apply` takes an `Iterable[A]` and a partition count. The row builders and
+`Dataset.from` takes an `Iterable[A]`. The row builders and
 transforms are on the collection:
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{WideInput, WideRow}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.Row
 
-val numbers: DistCollection[WideRow] = DistCollection.ofColumns(
+val numbers: Dataset[Row] = Dataset.fromColumns(
   Vector(
-    WideInput.ints("id", Array(1, 2, 3)),
-    WideInput.strings("name", Array("a", "b", "c")),
-  ),
-  2,
-)
-val kept: DistCollection[WideRow] = numbers.filter { row =>
+    Column.int32("id", Array(1, 2, 3)),
+    Column.utf8("name", Array("a", "b", "c")),
+  ))
+val kept: Dataset[Row] = numbers.filter { row =>
   row.cells(0) == com.ewoodbury.scarlet.core.Cell.Int32(3)
 }
-val rows: Iterable[WideRow] = kept.collect()
+val rows: Iterable[Row] = kept.collect()
 ```
 
-A `WideRow` is `fields: Vector[ColumnField]` and `cells: Vector[Cell]` in column order
+A `Row` is `fields: Vector[ColumnField]` and `cells: Vector[Cell]` in column order
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:221`); `Cell` is
 an enum (`Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`, `Decimal`, `Null`), so a cell
-read is a pattern match. `DistCollection.apply(data: Iterable[A], numPartitions: Int)` starts
+read is a pattern match. `Dataset.from(data: Iterable[A])` starts
 from plain Scala values instead of columns.
 
 ## A SQL query
 
-`Sql.run` takes one SELECT and a table map, and returns a `SqlResult`:
+`Sql.run` takes one SELECT and a table map, and returns a `QueryResult`:
 
 ```scala
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{Sql, QueryResult}
 
 Sql.run("SELECT id, name FROM t WHERE id > 1", Map("t" -> numbers)) match
-  case SqlResult.Rows(rows) => val all: Iterable[WideRow] = rows.collect()
-  case SqlResult.Value(result, plan) => val total: Long = result
+  case QueryResult.Rows(rows) => val all: Iterable[Row] = rows.collect()
+  case _ => () // a scalar aggregate: QueryResult.Value, whose fields are internal
 ```
 
 The supported statement set is closed; a statement outside it throws, and the message names the
@@ -77,7 +75,7 @@ once. Supported types, null handling, conversions, and error rules match SQL use
 
 For batch-shaped consumption, `collectColumns` returns `Vector[ColumnarBatch]` and
 `openColumns` returns a `ColumnarCursor`
-(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:39-46`,
+(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DatasetActions.scala:39-46`,
 `:55-62`):
 
 ```scala
@@ -127,8 +125,8 @@ The same options object is accepted by `collect`, `collectColumns`, `count`, `op
 
 - A reservation that takes the accounted working set past `memoryLimitBytes` throws
   `MemoryLimitExceededException` (`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/MemoryAccount.scala`).
-- `ScarletConf` is the process-level configuration
-  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala`). It is
+- `EngineConfig` is the process-level configuration
+  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/internal/EngineConfig.scala`). It is
   validated on construction: `spillFanIn >= 2`, `defaultShufflePartitions > 0`,
   `threadPoolSize > 0`, `sortSamplePerPartition > 0`, `sortMaxSample > 0`, `columnarBatchSize > 0`,
   `spillMaxFiles > 0`, `spillMaxBytes > 0`, and `broadcastJoinThreshold >= 0` — an invalid value
@@ -137,7 +135,7 @@ The same options object is accepted by `collect`, `collectColumns`, `count`, `op
 ## Spill
 
 When a query sorts, groups, or joins past its budget, intermediate runs spill to disk. The
-directory is `ScarletConf.spillDirectory` when set, otherwise
+directory is `EngineConfig.spillDirectory` when set, otherwise
 `java.io.tmpdir/scarlet-spill`, which is outside the repository
 (`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/SpillStore.scala:254`,
 `:273`). A new spill directory is private to the owning user on POSIX.

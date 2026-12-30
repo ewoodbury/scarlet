@@ -45,7 +45,13 @@ object SqlFunctions:
 
     /** Adds `function` under `name`. The name is checked when the set is built. */
     def add(name: String, function: SqlFunction): Builder =
-      new Builder(entries :+ (name, function))
+      val checkedName = Option(name).getOrElse(
+        throw new IllegalArgumentException("SQL function name must not be null"),
+      )
+      val checkedFunction = Option(function).getOrElse(
+        throw new IllegalArgumentException(s"SQL function $checkedName must not be null"),
+      )
+      new Builder(entries :+ (checkedName, checkedFunction))
 
     /** Validates every function and returns the immutable set. */
     def build(): SqlFunctions =

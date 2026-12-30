@@ -342,7 +342,118 @@ private[sql] object SqlExpr:
                 case error: IllegalArgumentException =>
                   throw ScarletFailure.user(error.getMessage, error)
           case _ => SqlDate.literal(value, kind)
+      case _: Addition | _: Subtraction | _: Multiplication =>
+        foldedLiteral(expr, kind).orElse(SqlDate.literal(expr, kind))
       case other => SqlDate.literal(other, kind)
+
+  /** A constant `+`, `-`, or `*` of number literals folded to one literal of `kind`, or `None`. */
+  private[sql] def foldedLiteral(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
+    foldNumber(expr).flatMap(folded => foldedLiteralOf(folded, kind))
+
+  private def foldedLiteralOf(folded: Folded, kind: ColumnKind): Option[ColumnLiteral] =
+    kind match
+      case ColumnKind.Int32 =>
+        folded.whole.flatMap { value =>
+          if value >= Int.MinValue && value <= Int.MaxValue then
+            Some(ColumnLiteral.Int32(value.toInt))
+          else None
+        }
+      case ColumnKind.Int64 => folded.whole.map(ColumnLiteral.Int64.apply)
+      case ColumnKind.Float64 => Some(ColumnLiteral.Float64(folded.toDouble))
+      case ColumnKind.Float32 => Some(ColumnLiteral.Float32(folded.toDouble.toFloat))
+      case ColumnKind.Decimal(precision, scale) => folded.decimal(precision, scale)
+      case _ => None
+
+  private def foldNumber(expr: Expression): Option[Folded] =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => Some(FoldedInt(value.getValue))
+      case value: DoubleValue =>
+        try Some(FoldedDec(new java.math.BigDecimal(value.toString)))
+        catch case _: NumberFormatException => None
+      case signed: SignedExpression =>
+        signed.getExpression match
+          case inner if signed.getSign == '-' => foldNumber(inner).flatMap(_.negate)
+          case inner if signed.getSign == '+' => foldNumber(inner)
+          case _ => None
+      case add: Addition =>
+        foldNumber(add.getLeftExpression).flatMap { left =>
+          foldNumber(add.getRightExpression).flatMap(right => left.plus(right))
+        }
+      case sub: Subtraction =>
+        foldNumber(sub.getLeftExpression).flatMap { left =>
+          foldNumber(sub.getRightExpression).flatMap(right => left.minus(right))
+        }
+      case mul: Multiplication =>
+        foldNumber(mul.getLeftExpression).flatMap { left =>
+          foldNumber(mul.getRightExpression).flatMap(right => left.times(right))
+        }
+      case _ => None
+
+  private sealed trait Folded:
+    def negate: Option[Folded]
+    def plus(other: Folded): Option[Folded]
+    def minus(other: Folded): Option[Folded]
+    def times(other: Folded): Option[Folded]
+    def toDouble: Double
+    def whole: Option[Long]
+    def decimal(precision: Int, scale: Int): Option[ColumnLiteral]
+
+  private case class FoldedInt(value: Long) extends Folded:
+    def negate: Option[Folded] =
+      try Some(FoldedInt(Math.negateExact(value)))
+      catch case _: ArithmeticException => None
+    def plus(other: Folded): Option[Folded] = other match
+      case FoldedInt(found) =>
+        try Some(FoldedInt(Math.addExact(value, found)))
+        catch case _: ArithmeticException => None
+      case FoldedDec(found) => Some(FoldedDec(java.math.BigDecimal.valueOf(value).add(found)))
+    def minus(other: Folded): Option[Folded] = other match
+      case FoldedInt(found) =>
+        try Some(FoldedInt(Math.subtractExact(value, found)))
+        catch case _: ArithmeticException => None
+      case FoldedDec(found) => Some(FoldedDec(java.math.BigDecimal.valueOf(value).subtract(found)))
+    def times(other: Folded): Option[Folded] = other match
+      case FoldedInt(found) =>
+        try Some(FoldedInt(Math.multiplyExact(value, found)))
+        catch case _: ArithmeticException => None
+      case FoldedDec(found) => Some(FoldedDec(java.math.BigDecimal.valueOf(value).multiply(found)))
+    def toDouble: Double = value.toDouble
+    def whole: Option[Long] = Some(value)
+    def decimal(precision: Int, scale: Int): Option[ColumnLiteral] =
+      try
+        val unscaled =
+          java.math.BigDecimal
+            .valueOf(value)
+            .setScale(scale, java.math.RoundingMode.UNNECESSARY)
+            .unscaledValue
+            .longValueExact
+        if DecimalRules.fits(unscaled, precision) then
+          Some(ColumnLiteral.Decimal(precision, scale, unscaled))
+        else None
+      catch case _: ArithmeticException => None
+
+  private case class FoldedDec(value: java.math.BigDecimal) extends Folded:
+    def negate: Option[Folded] = Some(FoldedDec(value.negate))
+    def plus(other: Folded): Option[Folded] = Some(FoldedDec(value.add(other.asDec)))
+    def minus(other: Folded): Option[Folded] = Some(FoldedDec(value.subtract(other.asDec)))
+    def times(other: Folded): Option[Folded] = Some(FoldedDec(value.multiply(other.asDec)))
+    def toDouble: Double = value.doubleValue
+    def whole: Option[Long] =
+      try Some(value.setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact)
+      catch case _: ArithmeticException => None
+    def decimal(precision: Int, scale: Int): Option[ColumnLiteral] =
+      try
+        val unscaled =
+          value.setScale(scale, java.math.RoundingMode.UNNECESSARY).unscaledValue.longValueExact
+        if DecimalRules.fits(unscaled, precision) then
+          Some(ColumnLiteral.Decimal(precision, scale, unscaled))
+        else None
+      catch case _: ArithmeticException => None
+
+  private implicit class FoldedOps(folded: Folded):
+    def asDec: java.math.BigDecimal = folded match
+      case FoldedInt(value) => java.math.BigDecimal.valueOf(value)
+      case FoldedDec(value) => value
 
   private[sql] def literalFor(value: Long, kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Int32 =>

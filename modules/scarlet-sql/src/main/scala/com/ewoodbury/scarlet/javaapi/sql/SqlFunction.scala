@@ -60,13 +60,17 @@ object SqlFunction:
 
   /** A static method whose name is not overloaded reaches a method handle without a MethodType. */
   def of(lookup: MethodHandles.Lookup, owner: Class[?], method: String): SqlFunction =
-    val found = owner.getDeclaredMethods.filter(candidate => candidate.getName == method)
+    val checkedLookup = requireNonNull(lookup, "lookup")
+    val checkedOwner = requireNonNull(owner, "owner")
+    val checkedMethod = requireNonNull(method, "method")
+    val found =
+      checkedOwner.getDeclaredMethods.filter(candidate => candidate.getName == checkedMethod)
     val raw =
       found.length match
         case 1 =>
           val candidate = found(0)
           val kind = MethodType.methodType(candidate.getReturnType, candidate.getParameterTypes)
-          resolveStatic(lookup, owner, method, kind)
+          resolveStatic(checkedLookup, checkedOwner, checkedMethod, kind)
         case 0 =>
           Raw(
             None,
@@ -94,7 +98,14 @@ object SqlFunction:
       method: String,
       methodType: MethodType,
   ): SqlFunction =
-    new SqlFunction(resolveStatic(lookup, owner, method, methodType))
+    new SqlFunction(
+      resolveStatic(
+        requireNonNull(lookup, "lookup"),
+        requireNonNull(owner, "owner"),
+        requireNonNull(method, "method"),
+        requireNonNull(methodType, "methodType"),
+      ),
+    )
 
   /** Resolves this value to the compiled internal function used by SQL and dataset plans. */
   private[scarlet] def resolve(name: String, function: SqlFunction): UserFunction =
@@ -106,9 +117,10 @@ object SqlFunction:
 
   /** Any method handle, including a bound instance method or a Scala object method. */
   def of(handle: MethodHandle): SqlFunction =
+    val checked = requireNonNull(handle, "handle")
     new SqlFunction(
       Raw(
-        Some(handle),
+        Some(checked),
         None,
         acceptNulls = false,
         deterministic = true,
@@ -142,3 +154,8 @@ object SqlFunction:
           deterministic = true,
           decimal = None,
         )
+
+  private def requireNonNull[A](value: A, label: String): A =
+    Option(value).getOrElse(
+      throw new IllegalArgumentException(s"SQL function $label must not be null"),
+    )

@@ -42,13 +42,19 @@ private[sql] object SqlDateDiff:
       endExpr: net.sf.jsqlparser.expression.Expression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    val (started, start) = bindSide(startExpr, frame)
-    SqlConvert.kindAt(started, start) match
-      case ColumnKind.Date =>
-        val (placed, end) = bindSide(endExpr, started)
-        SqlConvert.kindAt(placed, end) match
-          case ColumnKind.Date => placed.bind(ColumnExpr.DateDiff(part, start, end))
-          case other => throw ScarletFailure.unsupported(s"date_diff of $other is not supported")
+    val (started, start) = dateSide(startExpr, frame)
+    val (placed, end) = dateSide(endExpr, started)
+    placed.bind(ColumnExpr.DateDiff(part, start, end))
+
+  /** A timestamp side is cast to its day; only dates and timestamps are dates here. */
+  private def dateSide(
+      expr: net.sf.jsqlparser.expression.Expression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val (bound, ordinal) = bindSide(expr, frame)
+    SqlConvert.kindAt(bound, ordinal) match
+      case ColumnKind.Date => (bound, ordinal)
+      case ColumnKind.Timestamp => bound.bind(ColumnExpr.Cast(ordinal, ColumnKind.Date))
       case other => throw ScarletFailure.unsupported(s"date_diff of $other is not supported")
 
   /** A date literal binds as a date here too, so `DATE '2024-01-01'` is not an int. */
