@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-
-
 /**
  * Row scans for [[HashAggregate]]: the dense and sparse loops that feed one `GroupTable` from
  * `(key, value)` columns, for sums and for min/max measures. Each scan takes the table and the

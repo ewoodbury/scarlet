@@ -381,8 +381,7 @@ private[scarlet] object HashAggregate:
   private val SumOnly = Int32Aggs(sum = true, count = false, min = false, max = false)
 
   /**
-   * Smallest power of two `GroupTable` accepts. The worker table grows from
-   * here.
+   * Smallest power of two `GroupTable` accepts. The worker table grows from here.
    */
   private[columnar] val SumTableStart: Int = 16
 
