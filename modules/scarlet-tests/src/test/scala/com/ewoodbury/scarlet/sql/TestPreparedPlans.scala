@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.execution.SqlBatch
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 
 /**
- * A prepared statement keeps its last few plans over lazy tables. A kept plan gives what a new
- * one would, and holds no result of an earlier run.
+ * A prepared statement keeps its last few plans over lazy tables. A kept plan gives what a new one
+ * would, and holds no result of an earlier run.
  */
 class TestPreparedPlans extends AnyFlatSpec with Matchers with SqlBatch:
 
@@ -185,24 +185,26 @@ class TestPreparedPlans extends AnyFlatSpec with Matchers with SqlBatch:
         val start = new CyclicBarrier(16)
         val held = Vector(one, two).map(tableOf)
         val done = (0 until 16).map { worker =>
-          pool.submit(new Callable[Vector[Boolean]]:
-            def call(): Vector[Boolean] =
-              start.await(60L, TimeUnit.SECONDS)
-              (0 until 60).toVector.map { round =>
-                val file = (worker + round) % 2
-                val from = (worker * 7 + round) % 12
-                val found = for
-                  table <- held.lift(file)
-                  rows <- wanted.lift(file).flatMap(_.lift(from))
-                yield answer(
-                  prepared.run(
-                    Map("t" -> table),
-                    Seq(SqlParam.Int(from * 9L)),
-                    QueryOptions.default,
-                  ),
-                ).equals(rows)
-                found.contains(true)
-              })
+          pool.submit(
+            new Callable[Vector[Boolean]]:
+              def call(): Vector[Boolean] =
+                start.await(60L, TimeUnit.SECONDS)
+                (0 until 60).toVector.map { round =>
+                  val file = (worker + round) % 2
+                  val from = (worker * 7 + round) % 12
+                  val found = for
+                    table <- held.lift(file)
+                    rows <- wanted.lift(file).flatMap(_.lift(from))
+                  yield answer(
+                    prepared.run(
+                      Map("t" -> table),
+                      Seq(SqlParam.Int(from * 9L)),
+                      QueryOptions.default,
+                    ),
+                  ).equals(rows)
+                  found.contains(true)
+                },
+          )
         }
         done.foreach(_.get(120L, TimeUnit.SECONDS).forall(identity) shouldBe true)
         prepared.keptPlans should be <= 8

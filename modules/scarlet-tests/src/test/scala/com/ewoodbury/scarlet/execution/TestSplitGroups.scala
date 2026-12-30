@@ -38,7 +38,10 @@ class TestSplitGroups extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "groups that a sort by every key follows" should "not be split" in {
     splits(1, Piece.Sort(Vector(SortKey(0, descending = false)))) shouldBe false
-    splits(1, Piece.Top(Vector(SortKey(2, descending = true), SortKey(0, descending = true)), 1)) shouldBe
+    splits(
+      1,
+      Piece.Top(Vector(SortKey(2, descending = true), SortKey(0, descending = true)), 1),
+    ) shouldBe
       false
     val swapped = Piece.Narrow(Vector(Step.Project(Vector((2, "n"), (0, "x")))))
     splits(1, swapped, Piece.Sort(Vector(SortKey(1, descending = false)))) shouldBe false

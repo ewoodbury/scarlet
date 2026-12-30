@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, SqlParam}
  * What is kept is the relation, with a number in place of each table it reads, so no table, file,
  * or row is held. Nothing read from a table may be in it: a file can change between two runs. A
  * statement that ran a query while it was converted, such as a scalar aggregate or a shared
- * subquery, has such a result in its plan, and is converted again each time. So is one whose
- * plan reads anything but the tables it was given.
+ * subquery, has such a result in its plan, and is converted again each time. So is one whose plan
+ * reads anything but the tables it was given.
  *
  * A plan is used again for the same parameters and engine settings, and for tables that convert
  * the same way: lazy tables of the same schema and the same row estimate, or else the very same

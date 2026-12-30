@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
  * read. `whole` holds all the groups, led by their `keys` key columns. A sort by every key gives
  * the same rows from `whole`, and then nothing is split.
  */
+@SuppressWarnings(Array("org.wartremover.warts.SeqApply"))
 private[execution] final class SplitGroups(
     private val whole: ColumnSlice,
     keys: Int,
@@ -48,7 +49,7 @@ private[execution] final class SplitGroups(
         TopFirst.sources(steps, by, whole.fields.size)
       case Piece.Narrow(steps) +: Piece.Top(by, _) +: _ =>
         TopFirst.sources(steps, by, whole.fields.size)
-      case _ => Vector.empty
+      case _ => Vector.empty[Option[Int]]
     sorted.nonEmpty && (0 until keys).forall { key =>
       sorted.contains(Some(key)) && whole.fields.lift(key).exists { field =>
         field.kind match

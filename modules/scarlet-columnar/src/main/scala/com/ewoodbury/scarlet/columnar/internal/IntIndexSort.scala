@@ -50,7 +50,9 @@ private[columnar] object IntIndexSort:
           pass(bufKey, bufOrder, packed, order, rows, shift + bits, counts)
           shift += 2 * bits
 
-  /** Orders the rows as the passes do: the key as an unsigned int, and equal keys stay in place. */
+  /**
+   * Orders the rows as the passes do: the key as an unsigned int, and equal keys stay in place.
+   */
   private def insert(packed: Array[Int], order: Array[Int]): Unit =
     var next = 1
     while next < packed.length do

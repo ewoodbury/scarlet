@@ -119,7 +119,9 @@ class TestReplacedFile extends AnyFlatSpec with Matchers with SqlBatch:
         val before = answer(prepared.run(held))
         replace(path) { next =>
           ParquetWriter.write(
-            Dataset.fromColumns(Vector(Column.int64("k", Array(1L)), Column.int64("v", Array(1L)))),
+            Dataset.fromColumns(
+              Vector(Column.int64("k", Array(1L)), Column.int64("v", Array(1L))),
+            ),
             next,
           )
         }
