@@ -26,6 +26,23 @@ public final class UserCallTemplates {
         return ((words[row >>> 6] >>> (row & 63)) & 1L) != 0L;
     }
 
+    public static boolean dense(long[] words, int length) {
+        int full = length >>> 6;
+        int word = 0;
+        while (word < full) {
+            if (words[word] != -1L) {
+                return false;
+            }
+            word += 1;
+        }
+        int tail = length & 63;
+        if (tail == 0) {
+            return true;
+        }
+        long mask = (1L << tail) - 1L;
+        return (words[full] & mask) == mask;
+    }
+
     public static final class D2D implements Loop {
         private static Config config() {
             try {
@@ -49,6 +66,12 @@ public final class UserCallTemplates {
             double[] v1 = c1.values();
             long[] w1 = c1.validity().words();
             double[] out = new double[length];
+            if (maskColumn == null && dense(w0, length) && dense(w1, length)) {
+                for (int row = 0; row < length; row++) {
+                    out[row] = (double) FN.invokeExact(v0[row], v1[row]);
+                }
+                return Float64Column.of(out, Validity.allValid(length), length);
+            }
             boolean[] present = new boolean[length];
             for (int row = 0; row < length; row++) {
                 if (maskColumn != null && (!valid(maskWords, row) || maskValues[row] != 1)) {
@@ -84,6 +107,12 @@ public final class UserCallTemplates {
             double[] v0 = c0.values();
             long[] w0 = c0.validity().words();
             double[] out = new double[length];
+            if (maskColumn == null && dense(w0, length)) {
+                for (int row = 0; row < length; row++) {
+                    out[row] = (double) FN.invokeExact(v0[row]);
+                }
+                return Float64Column.of(out, Validity.allValid(length), length);
+            }
             boolean[] present = new boolean[length];
             for (int row = 0; row < length; row++) {
                 if (maskColumn != null && (!valid(maskWords, row) || maskValues[row] != 1)) {
@@ -425,6 +454,12 @@ public final class UserCallTemplates {
             int[] codes0 = c0.codes();
             long[] w0 = c0.validity().words();
             double[] out = new double[length];
+            if (maskColumn == null && dense(w0, length)) {
+                for (int row = 0; row < length; row++) {
+                    out[row] = (double) FN.invokeExact(d0[codes0[row]]);
+                }
+                return Float64Column.of(out, Validity.allValid(length), length);
+            }
             boolean[] present = new boolean[length];
             for (int row = 0; row < length; row++) {
                 if (maskColumn != null && (!valid(maskWords, row) || maskValues[row] != 1)) {
