@@ -8,11 +8,10 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 880: set-operation arms mixing int, long, and decimal widen to a common kind
- * before the operation, as DuckDB does. Int beside long becomes Int64; an int beside a
- * decimal becomes that decimal's kind widened to hold the int; two decimals take the wider
- * scale. Every query runs optimize on, optimize off, and the row path, against the DuckDB
- * oracle.
+ * Assignment 880: set-operation arms mixing int, long, and decimal widen to a common kind before
+ * the operation, as DuckDB does. Int beside long becomes Int64; an int beside a decimal becomes
+ * that decimal's kind widened to hold the int; two decimals take the wider scale. Every query runs
+ * optimize on, optimize off, and the row path, against the DuckDB oracle.
  */
 class TestSetOpMixedNumeric880 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -44,7 +43,8 @@ class TestSetOpMixedNumeric880 extends AnyFlatSpec with SqlBatch with SqlQueryCh
   }
 
   "intersect of int and long" should "widen before intersecting" in {
-    val (rows, _) = duckPaths("select v from small intersect select v from overlap order by v", input)
+    val (rows, _) =
+      duckPaths("select v from small intersect select v from overlap order by v", input)
     rows shouldBe List(Vector(Cell.Int64(2)))
   }
 
@@ -64,7 +64,8 @@ class TestSetOpMixedNumeric880 extends AnyFlatSpec with SqlBatch with SqlQueryCh
   }
 
   "union all of int and decimal" should "widen the int arm to the decimal kind" in {
-    val (rows, _) = duckPaths("select v from small union all select v from money order by v", input)
+    val (rows, _) =
+      duckPaths("select v from small union all select v from money order by v", input)
     rows shouldBe List(
       Vector(Cell.Decimal(12, 2, 50L)),
       Vector(Cell.Decimal(12, 2, 100L)),
@@ -90,7 +91,8 @@ class TestSetOpMixedNumeric880 extends AnyFlatSpec with SqlBatch with SqlQueryCh
   }
 
   "intersect of decimals with different scales" should "widen before intersecting" in {
-    val (rows, _) = duckPaths("select v from money intersect select v from money3 order by v", input)
+    val (rows, _) =
+      duckPaths("select v from money intersect select v from money3 order by v", input)
     rows shouldBe List(Vector(Cell.Decimal(7, 3, 2500L)))
   }
 
@@ -102,8 +104,18 @@ class TestSetOpMixedNumeric880 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     rows shouldBe List(Vector(Cell.Int64(1)), Vector(Cell.Int64(2)), Vector(Cell.Null))
   }
 
-  "union all of float and int" should "still be refused" in {
-    refused("select v from small union all select v from floats", "kind", input)
+  "union all of float and int" should "widen to Float64" in {
+    agreePaths(
+      "select v from small union all select v from floats order by v",
+      List(
+        Vector(Cell.Float64(1.0)),
+        Vector(Cell.Float64(1.0)),
+        Vector(Cell.Float64(2.0)),
+        Vector(Cell.Float64(2.0)),
+        Vector(Cell.Float64(3.0)),
+      ),
+      input,
+    )
   }
 
   private def input: Map[String, Dataset[Row]] =
