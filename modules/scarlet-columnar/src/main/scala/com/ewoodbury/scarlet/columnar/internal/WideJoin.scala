@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, Texts}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -680,15 +680,15 @@ private[scarlet] object WideJoin:
       else totals.map(total => Validity.allocate(total))
     val head = sourceArray.headOption
       .getOrElse(throw new IllegalArgumentException("utf8 scatter needs a column"))
-      .dictionary
-    val same = sources.forall(source => ColumnBatches.sameDictionary(source.dictionary, head))
-    val dictionaries = new Array[Array[String]](width)
+      .texts
+    val same = sources.forall(source => ColumnBatches.sameDictionary(source.texts, head))
+    val dictionaries = new Array[Texts](width)
     var part = 0
     while part < width do
       val out = outputs(part)
       val words = if whole then Array.emptyLongArray else bitWords(part)
       val builder = DictUtf8Column.Words.empty
-      var mappedFrom = Array.empty[String]
+      var mappedFrom = Texts.empty
       var remap = Array.emptyIntArray
       var at = 0
       var batchIndex = 0
@@ -705,7 +705,7 @@ private[scarlet] object WideJoin:
               output => Validity.setBit(words, output),
             )
           else
-            val dictionary = source.dictionary
+            val dictionary = source.texts
             val hashes = source.hashesFor(count)
             if !(mappedFrom eq dictionary) then
               mappedFrom = dictionary
@@ -717,14 +717,14 @@ private[scarlet] object WideJoin:
                 var mapped = remap(old)
                 if mapped == 0 then
                   mapped = builder
-                    .intern(dictionary(old), DictUtf8Column.hashAt(hashes, dictionary, old)) + 1
+                    .intern(dictionary, old, DictUtf8Column.hashAt(hashes, dictionary, old)) + 1
                   remap(old) = mapped
                 out(output) = mapped - 1
               },
               output => Validity.setBit(words, output),
             )
         batchIndex += 1
-      dictionaries(part) = if same then head else builder.toArray
+      dictionaries(part) = if same then head else builder.toTexts
       part += 1
     Vector.tabulate(width) { part =>
       val validity =
@@ -986,7 +986,7 @@ private[scarlet] object WideJoin:
    * Probe rows with no build hit, null keys included: a left join keeps every unmatched left row,
    * and a null key never matches. Right non-key columns are invalid.
    */
-  private def preserve(
+  private[columnar] def preserve(
       probe: ColumnBatch,
       prototype: ColumnBatch,
       buildKey: Int,

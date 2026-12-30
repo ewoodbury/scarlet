@@ -73,6 +73,7 @@ private[scarlet] enum ColumnExpr:
   case Or(left: Int, right: Int)
   case Not(input: Int)
   case Cast(input: Int, to: ColumnKind)
+  case TryCast(input: Int, to: ColumnKind)
   case Len(input: Int)
   case Substr(input: Int, start: Int, length: Int)
   case Host(input: Int)
@@ -178,6 +179,7 @@ private[scarlet] object ColumnExpr:
     case Or(l, r) => Or(at(l), at(r))
     case Not(i) => Not(at(i))
     case Cast(i, to) => Cast(at(i), to)
+    case TryCast(i, to) => TryCast(at(i), to)
     case Len(i) => Len(at(i))
     case Substr(i, start, units) => Substr(at(i), start, units)
     case Host(i) => Host(at(i))
@@ -261,6 +263,8 @@ private[scarlet] object ColumnExpr:
       field(fields, input).filter(column => boolKind(column.kind)).map(_ => ColumnKind.Bool)
     case ColumnExpr.Cast(input, to) =>
       field(fields, input).flatMap(column => castKind(column.kind, to))
+    case ColumnExpr.TryCast(input, to) =>
+      field(fields, input).flatMap(column => tryCastKind(column.kind, to))
     case ColumnExpr.Len(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Utf8)
@@ -470,6 +474,28 @@ private[scarlet] object ColumnExpr:
         ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       false
 
+  /**
+   * `TRY_CAST` pairs: every `CAST` pair, plus the numeric pairs DuckDB rounds instead of refusing:
+   * float or double to an integer, decimal to a float or an integer, a decimal resized to a
+   * decimal, and bool to an integer.
+   */
+  private def tryCastKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] =
+    castKind(from, to) match
+      case Some(kind) => Some(kind)
+      case None =>
+        (from, to) match
+          case (
+                ColumnKind.Float32 | ColumnKind.Float64,
+                ColumnKind.Int32 | ColumnKind.Int64,
+              ) =>
+            Some(to)
+          case (ColumnKind.Decimal(_, _), ColumnKind.Int32 | ColumnKind.Float32) => Some(to)
+          case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(precision, scale)) =>
+            DecimalRules.check(precision, scale)
+            Some(to)
+          case (ColumnKind.Bool, ColumnKind.Int32 | ColumnKind.Int64) => Some(to)
+          case _ => None
+
   private def castKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] = (from, to) match
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
       DecimalRules.check(precision, scale)
@@ -489,7 +515,8 @@ private[scarlet] object ColumnExpr:
       DecimalRules.check(precision, scale)
       Some(to)
     case (
-          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Utf8,
+          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Float32 |
+          ColumnKind.Float64 | ColumnKind.Utf8,
           ColumnKind.Utf8,
         ) =>
       Some(ColumnKind.Utf8)

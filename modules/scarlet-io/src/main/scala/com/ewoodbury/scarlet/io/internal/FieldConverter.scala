@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.UuidRule
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -73,11 +72,7 @@ private[io] object FieldConverter:
           builder,
           of(
             builder,
-            (bytes, from, until) =>
-              new String(bytes, from, until, StandardCharsets.UTF_8) match
-                case "true" => builder.add(true)
-                case "false" => builder.add(false)
-                case other => throw new IllegalArgumentException(s"'$other' is not true or false"),
+            (bytes, from, until) => builder.add(FieldText.bool(bytes, from, until)),
           ),
         )
       case ColumnKind.Utf8 =>
@@ -106,10 +101,7 @@ private[io] object FieldConverter:
           builder,
           of(
             builder,
-            (bytes, from, until) =>
-              builder.add(
-                TemporalCodec.day(new String(bytes, from, until, StandardCharsets.UTF_8)),
-              ),
+            (bytes, from, until) => builder.add(FieldText.day(bytes, from, until)),
           ),
         )
       case ColumnKind.Timestamp =>
@@ -118,10 +110,7 @@ private[io] object FieldConverter:
           builder,
           of(
             builder,
-            (bytes, from, until) =>
-              builder.add(
-                TemporalCodec.micros(new String(bytes, from, until, StandardCharsets.UTF_8)),
-              ),
+            (bytes, from, until) => builder.add(FieldText.micros(bytes, from, until)),
           ),
         )
       case ColumnKind.Time =>
@@ -130,10 +119,7 @@ private[io] object FieldConverter:
           builder,
           of(
             builder,
-            (bytes, from, until) =>
-              builder.add(
-                TemporalCodec.time(new String(bytes, from, until, StandardCharsets.UTF_8)),
-              ),
+            (bytes, from, until) => builder.add(FieldText.time(bytes, from, until)),
           ),
         )
       case ColumnKind.Binary =>
@@ -153,8 +139,7 @@ private[io] object FieldConverter:
           of(
             builder,
             (bytes, from, until) =>
-              val (msb, lsb) =
-                UuidRule.parse(new String(bytes, from, until, StandardCharsets.UTF_8))
+              val (msb, lsb) = FieldText.uuid(bytes, from, until)
               builder.add(msb, lsb),
           ),
         )

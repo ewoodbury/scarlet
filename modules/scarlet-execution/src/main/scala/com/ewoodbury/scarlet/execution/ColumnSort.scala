@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.columnar.internal.WideOrder
 import com.ewoodbury.scarlet.core.internal.{Partition, SortKey}
 
 /**
- * Sorts already-encoded column batches with the existing [[WideOrder]] kernel and [[ColumnSpill]],
+ * Sorts already-encoded column batches with the existing [[WideOrder]] kernel and [[SortSpill]],
  * then emits one partition.
  *
  * The user-visible partition count stays one; this does not change that parity pin. Because the
@@ -38,20 +38,20 @@ private[execution] object ColumnSort:
       parts: Seq[Partition[?]],
       keys: Vector[SortKey],
       query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] = run(parts, keys, Int.MaxValue, query)
+
+  /** All rows in order, or when they had to be spilled only the first `limit`. */
+  private def run(
+      parts: Seq[Partition[?]],
+      keys: Vector[SortKey],
+      limit: Int,
+      query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = ColumnSlices.fields(parts, "wide sort child has no schema")
-    val input = ColumnSlices.batchesOrEmpty(parts, fields)
-    val tables = input.map(batch => (fields, batch))
+    val input = ColumnSlices.batchesOrEmpty(parts, fields).toVector
     val workers = math.max(query.conf.threadPoolSize, 1)
-    val batch = ColumnSpill.sort(
-      tables,
-      fields,
-      keys,
-      query,
-    ) {
-      WideOrder.sort(input, keys, workers)
-    }
-    ColumnSlices.one(fields, batch)
+    val sorted = SortSpill.sort(input, keys, limit, query)(WideOrder.sort(input, keys, workers))
+    Seq(Partition(sorted.map(WideColumnExchange.ColumnSlice(fields, _))))
 
   /**
    * The first `count` rows of [[run]]. The kept rows are small, so only the key columns are
@@ -72,7 +72,8 @@ private[execution] object ColumnSort:
     val fits = count >= 0 && rows > count.toLong
     val narrowHeap = count.toLong * HeapRowsPerKept <= rows
     val small = fits && (narrowHeap || fields.size >= WideColumns)
-    if !small || query.memory.shouldSpill(estimate) then run(parts, keys, query)
+    if !small || query.memory.shouldSpill(estimate) then
+      run(parts, keys, if count > 0 then count else Int.MaxValue, query)
     else
       val _ = heapRuns.incrementAndGet()
       val workers = math.max(query.conf.threadPoolSize, 1)

@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.core.internal
 
 import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * Centralized configuration for Scarlet runtime defaults.
  */
@@ -102,6 +104,9 @@ private[scarlet] final case class EngineConfig(
      * bucket over this budget is written and read back when spill is on. An int key uses the int
      * build estimate and a long key uses the long build estimate. Float, bool, and float32 columns
      * are not written.
+     *
+     * A part of a wide group or sort that was written once is not cut below about 32 KiB, so a
+     * smaller budget is exceeded by up to that much instead of making a file for every few rows.
      */
     spillBudgetBytes: Long = 64L * 1024L * 1024L,
     /**
@@ -185,7 +190,7 @@ private[scarlet] object EngineConfig {
   private[core] def traceEnabled(value: Option[String]): Boolean = value.contains("1")
 
   @volatile private var current: EngineConfig =
-    EngineConfig(traceLowering = traceEnabled(sys.env.get("SCARLET_TRACE_LOWERING")))
+    EngineConfig(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))
 
   // A thread-scoped engine override. A ScarletEngine action installs the engine's conf here so
   // the direct EngineConfig.get reads across the modules see it on the calling thread;

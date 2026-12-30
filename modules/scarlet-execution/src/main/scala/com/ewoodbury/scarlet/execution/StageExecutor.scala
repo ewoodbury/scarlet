@@ -12,6 +12,8 @@ import com.ewoodbury.scarlet.runtime.ScarletLogger
  * Named erasure boundary: stages transport data as `Partition[_]`, and each typed wide-op handler
  * casts the transport partitions back to the record types its `WideOp` describes. Safe because the
  * stage graph is built from the same typed operations that the handlers dispatch on.
+ *
+ * With `few`, the stages are the engine's own work on a few rows, which may run on this thread.
  */
 @SuppressWarnings(
   Array(
@@ -22,10 +24,10 @@ import com.ewoodbury.scarlet.runtime.ScarletLogger
 )
 private[scarlet] final class StageExecutor(
     query: QueryContext,
-    joinExecutor: JoinExecutor,
+    joinExecutor: => JoinExecutor,
+    few: Boolean,
 ):
-
-  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.StageExecutor")
+  import StageExecutor.logger
 
   private val shuffle = query.shuffle
   private val scheduler = query.scheduler
@@ -211,10 +213,12 @@ private[scarlet] final class StageExecutor(
   private def executePerPartition[A, B](
       partitions: Seq[Partition[A]],
       stage: Stage[A, B],
-  ): Seq[Partition[?]] = {
+  ): Seq[Partition[?]] =
     val tasks = partitions.map(partition => Task.StageTask(partition, stage))
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
-  }
+    val done =
+      if few then scheduler.submitFew(tasks, query.retryPolicy)
+      else scheduler.submitWithRetry(tasks, query.retryPolicy)
+    done.asInstanceOf[Seq[Partition[?]]]
 
   /** The erased-cast form of [[executePerPartition]] for per-partition local operators. */
   private def executePerPartitionErased[A, B](
@@ -425,3 +429,6 @@ private[scarlet] final class StageExecutor(
   ): Seq[Partition[?]] = {
     executePerPartition(inputPartitions, stageInfo.stage.asInstanceOf[Stage[A, B]])
   }
+
+private object StageExecutor:
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.StageExecutor")

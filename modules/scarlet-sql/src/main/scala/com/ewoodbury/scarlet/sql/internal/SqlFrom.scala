@@ -13,25 +13,26 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnLiteral, DecimalRules, ScarletFailure, WideInput}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
  * Left-deep equi-joins in the written order, plus exists.
  *
  * Each right key is dropped, so earlier columns keep their ordinals. A left outer join keeps an
- * unmatched left row. A parenthesized FROM item runs as its own select, and its alias is the table
- * name. A conjunct that names the right side filters that side before the join, so a rejected
- * right row does not remove the left row. A left-side conjunct on an outer join names the join.
- * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
- * qualifier that names the inner from stays inner when that same name is also outside. A comma
- * join takes one equality from the where clause and does not filter on it again. When several
- * equalities link the new table, the one into an already filtered input is that key. A conjunct
- * written after IN is still that where clause. The membership keeps only its list or its subquery.
- * A comma table with no equality yet waits, and a later comma table that does connect joins first.
- * A table alias is that input's name. When one alias is present, each input keeps its own columns.
- * An inner join still drops the right key column. A later reference to that column reads the
- * surviving left key. A left join does not. An OR whose every arm has the same comma equality
- * joins on it. The other predicates stay a filter.
+ * unmatched left row, and carries a second copy of the right key when the select reads it. A
+ * parenthesized FROM item runs as its own select, and its alias is the table name. A conjunct that
+ * names the right side filters that side before the join, so a rejected right row does not remove
+ * the left row. A left-side conjunct on an outer join names the join. Not exists keeps that
+ * unmatched row. One extra inequality still emits each outer row once. A qualifier that names the
+ * inner from stays inner when that same name is also outside. A comma join takes one equality from
+ * the where clause and does not filter on it again. When several equalities link the new table,
+ * the one into an already filtered input is that key. A conjunct written after IN is still that
+ * where clause. The membership keeps only its list or its subquery. A comma table with no equality
+ * yet waits, and a later comma table that does connect joins first. A table alias is that input's
+ * name. Each input of a join keeps its own columns. An inner join still drops the right key
+ * column, and a later reference to that column reads the surviving left key. A left join does not,
+ * because the two keys differ on an unmatched row. An OR whose every arm has the same comma
+ * equality joins on it. The other predicates stay a filter.
  */
 private[sql] object SqlFrom:
 
@@ -42,35 +43,43 @@ private[sql] object SqlFrom:
       filtered: Boolean = false,
   )
 
-  private final case class Chain(frame: SqlConvert.Frame, sides: Vector[Side])
+  private final case class Chain(
+      frame: SqlConvert.Frame,
+      sides: Vector[Side],
+      reads: SqlReads = SqlReads.all,
+  ):
+    /** The joined rows, with each input's own columns under its name. */
+    def scoped: SqlConvert.Frame =
+      if sides.sizeIs > 1 || sides.exists(_.aliased) then
+        frame.copy(scopes = sides.map(side => (side.name, side.ordinals)))
+      else frame
 
   /** The joined rows, and the where clause after a comma join took its equality. */
   private[sql] final case class Read(frame: SqlConvert.Frame, where: Option[Expression])
 
   /**
    * The same joins. A comma join consumes one where-clause equality, and that equality is not
-   * applied again after its right key is dropped. An alias publishes each input's columns.
+   * applied again after its right key is dropped. A join or an alias publishes each input's
+   * columns.
    */
   private[sql] def read(
       from: FromItem,
       joins: java.util.List[Join],
       tables: Map[String, Dataset[Row]],
       where: Expression,
+      reads: SqlReads,
   ): Read =
     val (leftName, left, leftAliased) = opened(from, tables)
     val start = Chain(
       SqlConvert.Frame(left, 0, Set(leftName), tables),
       Vector(Side(leftName, SqlConvert.fieldsOf(left).indices.toVector, leftAliased)),
+      reads,
     )
     val list = if joins == null then Nil else joins.asScala.toList
     val pending = if where == null then Nil else conjuncts(where)
     val (chain, rest) = foldJoins(start, list, tables, pending)
     val kept = if sameList(rest, pending) then Option(where) else combine(rest)
-    val frame =
-      if chain.sides.exists(_.aliased) then
-        chain.frame.copy(scopes = chain.sides.map(side => (side.name, side.ordinals)))
-      else chain.frame
-    Read(frame, kept)
+    Read(chain.scoped, kept)
 
   /**
    * Written order when the next table connects. A comma table with no equality yet stays put, and
@@ -256,38 +265,54 @@ private[sql] object SqlFrom:
     requireJoinKey(leftKind, rightKind)
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
+    val copied = outer && chain.reads.rightKey(rightName, rightField.name, join)
     val joined =
-      if (outer) then leftFrame.rows.leftJoinColumns(rightRows, leftKey, rightKey)
+      if copied then
+        leftFrame.rows.leftJoinColumns(withKeyCopy(rightRows, rightKey), leftKey, rightFields.size)
+      else if outer then leftFrame.rows.leftJoinColumns(rightRows, leftKey, rightKey)
       else leftFrame.rows.joinColumns(rightRows, leftKey, rightKey)
     val width = leftFields.size
-    val rightOrdinals =
-      rightFields.indices
-        .filter(index => index != rightKey)
-        .zipWithIndex
-        .map { case (_, pos) =>
-          width + pos
-        }
-        .toVector
+    val rightWidth = if copied then rightFields.size else rightFields.size - 1
+    val rightOrdinals = Vector.range(width, width + rightWidth)
     val survived =
       if outer then leftFrame.keptKeys
       else leftFrame.keptKeys :+ (rightName, rightField.name, leftKey)
+    val sides = notedSides(chain, rightName, rightFields, filters) :+ Side(
+      rightName,
+      rightOrdinals,
+      rightAliased,
+      filtered = filters.exists { part =>
+        sideOf(part, chain, rightName, rightFields).contains(false)
+      },
+    )
     Chain(
       SqlConvert.Frame(
         joined,
         leftFrame.next,
         leftFrame.names + rightName,
         leftFrame.tables,
-        keptKeys = survived,
+        sides.map(side => (side.name, side.ordinals)),
+        survived,
       ),
-      notedSides(chain, rightName, rightFields, filters) :+ Side(
-        rightName,
-        rightOrdinals,
-        rightAliased,
-        filtered = filters.exists { part =>
-          sideOf(part, chain, rightName, rightFields).contains(false)
-        },
-      ),
+      sides,
+      chain.reads,
     )
+
+  /**
+   * The right rows with a copy of the key where the key was, and the key itself last, under a name
+   * no query can write. The join drops that one, and the copy is null on an unmatched row like the
+   * columns beside it. The copy is a case, because a project may list a column only once.
+   */
+  private def withKeyCopy(rows: Dataset[Row], key: Int): Dataset[Row] =
+    val fields = SqlConvert.fieldsOf(rows)
+    val name = fields.lift(key).map(_.name).getOrElse("")
+    val absent = rows.compute(ColumnExpr.IsNull(key), s"$name#null")
+    val copied =
+      absent.compute(ColumnExpr.Case(fields.size, None, Some(key)), s"$name#copy")
+    val spec = fields.zipWithIndex.map { (field, ordinal) =>
+      (if ordinal == key then fields.size + 1 else ordinal, field.name)
+    }
+    SqlRel.project(copied, spec :+ (key, s"$name#key"))
 
   /** `opened` plus the already-joined name check, with the right fields. */
   private def openedChecked(
@@ -314,16 +339,27 @@ private[sql] object SqlFrom:
       item: FromItem,
       tables: Map[String, Dataset[Row]],
   ): (String, Dataset[Row], Boolean) = item match
+    case lateral: LateralSubSelect =>
+      // The body binds on its own here, so a column of an outer table is unknown to it.
+      try
+        val (name, rows) = SqlDerived.open(lateral, tables)
+        (name, rows, false)
+      catch
+        case failed: ScarletUserFailure =>
+          throw ScarletFailure.unsupported(
+            s"JOIN is not supported with this LATERAL subquery: ${failed.getMessage}",
+            failed,
+          )
     case derived: ParenthesedSelect =>
       val (name, rows) = SqlDerived.open(derived, tables)
       (name, rows, false)
     case values: Values =>
-      val (name, rows) = valuesOf(values, values.getAlias)
+      val (name, rows) = SqlValues.valuesOf(values, values.getAlias)
       (name, rows, false)
     case par: ParenthesedFromItem =>
       par.getFromItem match
         case values: Values =>
-          val (name, rows) = valuesOf(values, par.getAlias)
+          val (name, rows) = SqlValues.valuesOf(values, par.getAlias)
           (name, rows, false)
         case _ =>
           val found = SqlConvert.relation(item)
@@ -331,144 +367,6 @@ private[sql] object SqlFrom:
     case _ =>
       val found = SqlConvert.relation(item)
       (found.name, SqlConvert.resolve(tables, found.stored), found.aliased)
-
-  /** A literal VALUES list, widened per column across rows. An alias renames the output. */
-  private def valuesOf(values: Values, alias: Alias): (String, Dataset[Row]) =
-    val name =
-      Option(alias).flatMap(a => Option(a.getName)).filter(_.nonEmpty).getOrElse("values")
-    val rawRows =
-      Option(values.getExpressions).map(_.asScala.toVector).getOrElse(Vector.empty[Expression])
-    if rawRows.isEmpty then SqlConvert.unsupported(values)
-    val cellsRows = rawRows.map {
-      case list: ExpressionList[?] => list.asScala.toVector.map(valueCell)
-      case other => SqlConvert.unsupported(other)
-    }
-    val width = cellsRows.headOption.map(_.size).getOrElse(0)
-    if width == 0 || cellsRows.exists(_.size != width) then
-      throw ScarletFailure.user("values rows must all have the same width")
-    val columns = (0 until width).map { index =>
-      kindOf(cellsRows.flatMap(row => row.lift(index).flatten))
-    }.toVector
-    val inputs = columns.zipWithIndex.map { (kind, index) =>
-      val cells = cellsRows.map { row =>
-        row.lift(index).flatten.map(widenCell(_, kind)).getOrElse(Cell.Null)
-      }
-      WideInput.ofCells(ColumnField(s"col$index", kind), cells)
-    }
-    (name, renameValues(ofColumns(inputs), alias))
-
-  /** A literal cell. Anything computed stays refused. */
-  private def valueCell(expr: Expression): Option[ColumnLiteral] = expr match
-    case _: NullValue => None
-    case value: LongValue => Some(SqlExpr.intLiteral(value.getValue))
-    case value: DoubleValue => Some(DecimalLiteral.parse(value.toString))
-    case value: StringValue =>
-      val text = value.getValue
-      if text == null then SqlConvert.unsupported(value) else Some(ColumnLiteral.Utf8(text))
-    case value: BooleanValue => Some(ColumnLiteral.Bool(value.getValue))
-    case signed: SignedExpression if signed.getSign == '-' || signed.getSign == '+' =>
-      signed.getExpression match
-        case inner: LongValue =>
-          if signed.getSign == '-' then Some(SqlExpr.intLiteral(-inner.getValue))
-          else Some(SqlExpr.intLiteral(inner.getValue))
-        case inner: DoubleValue =>
-          val parsed = DecimalLiteral.parse(inner.toString)
-          if signed.getSign == '-' then Some(DecimalLiteral.negate(parsed)) else Some(parsed)
-        case other => SqlConvert.unsupported(other)
-    case other => SqlConvert.unsupported(other)
-
-  private def kindOf(literals: Vector[ColumnLiteral]): ColumnKind =
-    if literals.isEmpty then ColumnKind.Utf8
-    else if literals.forall(isNumeric) then
-      if literals.exists(isDecimal) then
-        val scale =
-          literals.collect { case ColumnLiteral.Decimal(_, s, _) => s }.foldLeft(0)(math.max)
-        val precision = literals
-          .map {
-            case ColumnLiteral.Decimal(p, _, _) => p
-            case ColumnLiteral.Int32(v) => digits(v.toLong) + scale
-            case ColumnLiteral.Int64(v) => digits(v) + scale
-            case _ => scale
-          }
-          .foldLeft(0)(math.max)
-        ColumnKind.Decimal(precision, scale)
-      else if literals.exists { case ColumnLiteral.Int64(_) => true; case _ => false } then
-        ColumnKind.Int64
-      else ColumnKind.Int32
-    else if literals.forall { case _: ColumnLiteral.Utf8 => true; case _ => false } then
-      ColumnKind.Utf8
-    else if literals.forall { case _: ColumnLiteral.Bool => true; case _ => false } then
-      ColumnKind.Bool
-    else throw ScarletFailure.user("values rows mix kinds in one column")
-
-  private def isNumeric(literal: ColumnLiteral): Boolean = literal match
-    case _: ColumnLiteral.Int32 | _: ColumnLiteral.Int64 | _: ColumnLiteral.Decimal => true
-    case _ => false
-
-  private def isDecimal(literal: ColumnLiteral): Boolean = literal match
-    case _: ColumnLiteral.Decimal => true
-    case _ => false
-
-  private def digits(value: Long): Int = value.toString.replaceFirst("^-", "").length
-
-  private def widenCell(literal: ColumnLiteral, kind: ColumnKind): Cell = kind match
-    case ColumnKind.Int32 => Cell.Int32(intValue(literal).toInt)
-    case ColumnKind.Int64 => Cell.Int64(intValue(literal))
-    case ColumnKind.Decimal(precision, scale) =>
-      Cell.Decimal(precision, scale, decimalAt(literal, precision, scale))
-    case ColumnKind.Utf8 =>
-      literal match
-        case ColumnLiteral.Utf8(text) => Cell.Utf8(text)
-        case _ => throw ScarletFailure.user("values rows mix kinds in one column")
-    case ColumnKind.Bool =>
-      literal match
-        case ColumnLiteral.Bool(flag) => Cell.Bool(flag)
-        case _ => throw ScarletFailure.user("values rows mix kinds in one column")
-    case _ => throw ScarletFailure.user("values rows mix kinds in one column")
-
-  private def intValue(literal: ColumnLiteral): Long = literal match
-    case ColumnLiteral.Int32(value) => value.toLong
-    case ColumnLiteral.Int64(value) => value
-    case _ => throw ScarletFailure.user("values rows mix kinds in one column")
-
-  private def decimalAt(literal: ColumnLiteral, precision: Int, scale: Int): Long =
-    literal match
-      case ColumnLiteral.Int32(value) => DecimalRules.fromLong(value.toLong, precision, scale)
-      case ColumnLiteral.Int64(value) => DecimalRules.fromLong(value, precision, scale)
-      case ColumnLiteral.Decimal(_, sourceScale, unscaled) =>
-        if sourceScale == scale then
-          if DecimalRules.fits(unscaled, precision) then unscaled
-          else
-            throw ScarletFailure.user(s"values decimal does not fit decimal($precision, $scale)")
-        else if sourceScale < scale then
-          val widened = unscaled * DecimalRules.pow10(scale - sourceScale)
-          if DecimalRules.fits(widened, precision) then widened
-          else
-            throw ScarletFailure.user(s"values decimal does not fit decimal($precision, $scale)")
-        else throw ScarletFailure.user("values decimal does not fit the widened scale")
-      case _ => throw ScarletFailure.user("values rows mix kinds in one column")
-
-  /** An alias column list must match the values width. The same names stay as they are. */
-  private def renameValues(
-      rows: Dataset[Row],
-      alias: Alias,
-  ): Dataset[Row] =
-    val listed = Option(alias).flatMap(a => Option(a.getAliasColumns))
-    val columns = listed.map(_.asScala.toVector).getOrElse(Vector.empty[Alias.AliasColumn])
-    if columns.isEmpty then rows
-    else
-      val fields = SqlConvert.fieldsOf(rows)
-      if columns.size != fields.size then
-        throw ScarletFailure.user("the values alias names a different width")
-      val spec = columns.zipWithIndex.map { (column, index) =>
-        val renamed = column.name
-        if renamed == null || renamed.isEmpty then SqlConvert.unsupported(alias)
-        else (index, renamed)
-      }
-      val same = spec.zipWithIndex.forall { case ((ordinal, renamed), index) =>
-        ordinal == index && fields.lift(index).exists(_.name.equalsIgnoreCase(renamed))
-      }
-      if same then rows else rows.projectColumns(spec)
 
   /** One equality is the join key. Every other conjunct has to name one side. */
   private def splitOn(join: Join): (EqualsTo, List[Expression]) =
@@ -509,7 +407,7 @@ private[sql] object SqlFrom:
           case None =>
             throw ScarletFailure.unsupported("JOIN is not supported")
       }
-    val leftFrame = applyFilters(chain.frame, leftRev.reverse)
+    val leftFrame = applyFilters(chain.scoped, leftRev.reverse)
     val rightFrame = applyFilters(
       SqlConvert.Frame(right, 0, Set(rightName), chain.frame.tables),
       rightRev.reverse,
@@ -765,6 +663,7 @@ private[sql] object SqlFrom:
     val ordering = plain.getOrderByElements
     if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    SqlClauses.refuseTail(plain)
     val from = plain.getFromItem
     if from == null then SqlConvert.unsupported(plain)
     val inner = SqlConvert.bind(frame.tables, from)
@@ -987,6 +886,22 @@ private[sql] object SqlFrom:
             case many if many.nonEmpty => None
             case _ => keptPlace(chain, column).map(ordinal => (true, ordinal))
 
+  /** The ordinal of a column written with its table's name. None when it has no qualifier. */
+  private[sql] def qualified(frame: SqlConvert.Frame, column: Column): Option[Int] =
+    qualifier(column).flatMap(_ => owned(frame, column))
+
+  private[sql] def isQualified(column: Column): Boolean = qualifier(column).isDefined
+
+  /** A column written with a table that FROM does not have is refused, not read by its name. */
+  private[sql] def requireTable(frame: SqlConvert.Frame, column: Column): Unit =
+    val known = frame.scopes.map(_._1) ++ frame.names
+    qualifier(column).foreach { table =>
+      if known.nonEmpty && !known.exists(_.equalsIgnoreCase(table)) then
+        throw ScarletFailure.user(
+          s"column $table.${column.getColumnName} is not in the tables of the query",
+        )
+    }
+
   /** The non-empty qualifier written on `column`, when it has one. */
   private def qualifier(column: Column): Option[String] =
     Option(column.getTable).flatMap(table => Option(table.getName)).filter(_.nonEmpty)
@@ -1141,7 +1056,10 @@ private[sql] object SqlFrom:
         val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
         if found >= 0 then Some(found) else keptHit(frame, column, name)
 
-  /** One alias makes each input's columns distinct. An unqualified tie names the join. */
+  /**
+   * A join or an alias makes each input's columns distinct. An unqualified tie names the join. A
+   * column this binder computed belongs to no input.
+   */
   private def scoped(
       frame: SqlConvert.Frame,
       column: Column,
@@ -1164,7 +1082,12 @@ private[sql] object SqlFrom:
           case Vector(one) => Some(one)
           case more if more.size > 1 =>
             throw ScarletFailure.user(s"column $name is on both sides of the join")
-          case _ => None
+          case _ =>
+            val inputs = frame.scopes.flatMap(_._2).toSet
+            fields.indices.find { ordinal =>
+              !inputs.contains(ordinal) &&
+              fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
+            }
 
   /** The surviving left key for an inner join's dropped right key. */
   private[sql] def keptHit(

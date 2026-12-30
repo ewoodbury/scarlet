@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey as OrderBy, TextRule}
 
 /**
@@ -450,7 +451,7 @@ private[scarlet] object WideOrder:
           var row = 0
           while row < length do
             if texts.isValid(row) then
-              keys(at) = texts.dictionary(texts.codes(row))
+              keys(at) = texts.texts(texts.codes(row))
               present(at) = true
             else keys(at) = ""
             at += 1
@@ -1082,10 +1083,15 @@ private[scarlet] object WideOrder:
           if valid then
             column match
               case source: DictUtf8Column =>
-                codes(slot) = words.intern(source.dictionary(source.codes(local)))
+                val code = source.codes(local)
+                codes(slot) = words.intern(
+                  source.texts,
+                  code,
+                  DictUtf8Column.hashAt(source.hashesFor(count), source.texts, code),
+                )
               case _ => disagree()
         }
-        DictUtf8Column.of(words.toArray, codes, validity, count)
+        words.column(codes, validity, count)
       case _: UuidColumn =>
         val msbs = new Array[Long](count)
         val lsbs = new Array[Long](count)

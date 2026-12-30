@@ -41,19 +41,24 @@ private[sql] object SqlDerived:
         (name, rename(rows, alias))
       case _ => SqlConvert.unsupported(select)
 
-  /** A column list must match the inner width. The same names stay as they are. */
+  /**
+   * A column list longer than the inner width is refused. A shorter list renames only the leading
+   * columns; the rest keep their inner names. The same names stay as they are.
+   */
   private def rename(rows: Dataset[Row], alias: Alias): Dataset[Row] =
     val listed = alias.getAliasColumns
     val columns = Option(listed).map(_.asScala.toVector).getOrElse(Vector.empty[Alias.AliasColumn])
     if columns.isEmpty then rows
     else
       val fields = SqlConvert.fieldsOf(rows)
-      if columns.size != fields.size then
+      if columns.size > fields.size then
         throw ScarletFailure.user("the derived table names a different width")
       val spec = columns.zipWithIndex.map { (column, index) =>
         val renamed = column.name
         if renamed == null || renamed.isEmpty then SqlConvert.unsupported(alias)
         else (index, renamed)
+      } ++ fields.drop(columns.size).zipWithIndex.map { case (field, offset) =>
+        (columns.size + offset, field.name)
       }
       val same = spec.zipWithIndex.forall { case ((ordinal, renamed), index) =>
         ordinal == index && fields.lift(index).exists(_.name.equalsIgnoreCase(renamed))

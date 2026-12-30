@@ -63,7 +63,7 @@ private[scarlet] object StringHashCount extends HashCountCore:
 
   /** The dictionary the one key column actually carries. */
   protected override def refuseKeys(keys: DictUtf8Column, rows: Long): Unit =
-    refuse(rows, keys.dictionary.length.toLong, utf8Payload(keys.dictionary))
+    refuse(rows, keys.texts.length.toLong, utf8Payload(keys.dictionary))
 
   /** The value column is dropped before the selected partial-count, as in [[byKey]]. */
   protected override def keysOnlySelected(selected: Vector[Selected]): Vector[Selected] =
@@ -144,7 +144,7 @@ private[scarlet] object StringHashCount extends HashCountCore:
 
   /** Number of dictionary entries in the key column, including entries no row uses. */
   private[scarlet] def dictionaryEntries(batch: ColumnBatch): Int =
-    utf8At(batch, 0).dictionary.length
+    utf8At(batch, 0).texts.length
 
   /**
    * UTF-8 payload of every dictionary entry in the key column. A null key is an empty slot, not a

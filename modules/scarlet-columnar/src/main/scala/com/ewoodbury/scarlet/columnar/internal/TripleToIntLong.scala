@@ -49,9 +49,9 @@ private[scarlet] object TripleToIntLong:
       length: Int,
       mapper: TripleMap,
   ): ColumnBatch =
-    val (keys, leftValues, rightValues) = tripleColumns(batch, start, length)
+    val (keys, leftValues, rightValues) = PairKernel.tripleColumns(batch, start, length)
     if (length == 0) then emptyBatch
-    else if (present(keys, leftValues, rightValues, start, length)) then
+    else if (PairKernel.joinValuesPresent(keys, leftValues, rightValues, start, length)) then
       projectDense(keys, leftValues, rightValues, start, length, mapper)
     else decline("null component")
 
@@ -169,37 +169,6 @@ private[scarlet] object TripleToIntLong:
     )
 
   private def emptyBatch: ColumnBatch = ColumnBatches.emptyIntLongSum
-
-  private def present(
-      keys: Int32Column,
-      leftValues: Int32Column,
-      rightValues: Int32Column,
-      start: Int,
-      length: Int,
-  ): Boolean =
-    Validity.rangePresent(keys.validity, start, length) &&
-      Validity.rangePresent(leftValues.validity, start, length) &&
-      Validity.rangePresent(rightValues.validity, start, length)
-
-  private def tripleColumns(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-  ): (Int32Column, Int32Column, Int32Column) =
-    require(
-      batch.columns.length == 3,
-      s"triple batch expected 3 columns, got ${batch.columns.length}",
-    )
-    val keys = int32At(batch, 0)
-    val leftValues = int32At(batch, 1)
-    val rightValues = int32At(batch, 2)
-    require(leftValues.length == keys.length, "key and left value columns differ in length")
-    require(rightValues.length == keys.length, "key and right value columns differ in length")
-    Ranges.check(start, length, keys.length)
-    (keys, leftValues, rightValues)
-
-  private def int32At(batch: ColumnBatch, ordinal: Int): Int32Column =
-    ColumnKernel.asInt32(ColumnKernel.columnAt(batch, ordinal), ordinal)
 
   private def decline(found: String): Nothing =
     throw new ColumnarFallback(s"triple map did not stay (Int, Long): found $found")

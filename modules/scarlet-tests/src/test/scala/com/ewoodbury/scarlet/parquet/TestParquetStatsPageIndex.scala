@@ -286,12 +286,12 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
         .flatMap(_.statistics)
         .getOrElse(fail("expected statistics"))
       val orderKnown = meta.columnOrders.lift(0).contains(true)
-      val (low, high) = ParquetPredicateEval.usableText(chunk, orderKnown)
-      ParquetPredicateEval.groupMayMatch(
+      val (low, high) = ParquetPageEval.usableText(chunk, orderKnown)
+      ParquetPageEval.groupMayMatch(
         compare("s", TableCompareOp.Eq, Cell.Utf8(value)),
         schema,
         stats,
-        Vector(ParquetPredicateEval.TextBound("s", low, high)),
+        Vector(ParquetPageEval.TextBound("s", low, high)),
       )
     val valuesOnly = footer(valueStats(min, max, exactMin = true), None)
     valuesOnly.columnOrders.isEmpty shouldBe true
@@ -313,17 +313,17 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
     decide(truncated, "aardvark") shouldBe true
     val idStats = Vector(ColumnStatistics("id", 10L, Some(0L), Some(1L), Some(10L)))
     val both = Vector(ColumnField("s", ColumnKind.Utf8), ColumnField("id", ColumnKind.Int32))
-    val text = Vector(ParquetPredicateEval.TextBound("s", Some(min), Some(max)))
+    val text = Vector(ParquetPageEval.TextBound("s", Some(min), Some(max)))
     val mixed = TablePredicate.Or(
       compare("s", TableCompareOp.Eq, Cell.Utf8("mango")),
       compare("id", TableCompareOp.Eq, Cell.Int32(1)),
     )
-    ParquetPredicateEval.groupMayMatch(mixed, both, idStats ++ stats, text) shouldBe true
+    ParquetPageEval.groupMayMatch(mixed, both, idStats ++ stats, text) shouldBe true
     val neither = TablePredicate.Or(
       compare("s", TableCompareOp.Eq, Cell.Utf8("mango")),
       compare("id", TableCompareOp.Eq, Cell.Int32(50)),
     )
-    ParquetPredicateEval.groupMayMatch(neither, both, idStats ++ stats, text) shouldBe false
+    ParquetPageEval.groupMayMatch(neither, both, idStats ++ stats, text) shouldBe false
   }
 
   "a multi-group page file" should "return the same rows as a full filter" in {

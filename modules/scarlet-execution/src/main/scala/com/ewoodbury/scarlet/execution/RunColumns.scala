@@ -226,7 +226,6 @@ private[execution] object RunColumns:
   )(
       f: (Vector[ColumnField], ColumnBatch, Vector[Step], Int, Int) => Option[Long],
   ): Option[Long] =
-    val _ = query
     val fields = stream.schema
     val total = new AtomicLong(0L)
     val failed = new AtomicBoolean(false)
@@ -236,9 +235,10 @@ private[execution] object RunColumns:
       val batch = part.data match
         case columns: WideColumns => WideBatch.encode(columns)
         case _ => throw new IllegalStateException("a streamed scan batch must be wide columns")
-      val counted =
+      val counted = query.memory.holding(Iterator.single(batch)) {
         if steps.isEmpty then Some(batch.length.toLong)
         else f(fields, batch, steps, 0, batch.length)
+      }
       counted match
         case Some(value) => val _ = total.addAndGet(value)
         case None => val _ = failed.set(true)
@@ -844,9 +844,10 @@ private[execution] object RunColumns:
   private[execution] def countIntDistinct(tree: Tree, query: QueryContext): Option[Long] =
     tree match
       // Narrow steps over a scan: each scan piece filters and dedupes on the scheduler, as a count
-      // does, so only the small per-piece sets meet in the last dedupe.
+      // does, so only the small per-piece sets meet in the last dedupe. A streamed scan can be
+      // read only once, so what the steps give is known before.
       case Tree.Distinct(Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))))
-          if fusesAll(scan, steps) =>
+          if fusesAll(scan, steps) && givesInts(scan, steps) =>
         val pieces = inPieces(scan.partitions, query) { (slice, from, until) =>
           val out = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)._2
           if oneInt32(out) && out.length > 0 then DistinctKernel.ints(Vector(out), 1)
@@ -861,6 +862,11 @@ private[execution] object RunColumns:
       case Tree.Chain(input, pieces) if keepsRows(pieces) =>
         countIntDistinct(input, query)
       case _ => None
+
+  private def givesInts(scan: PhysicalOp.Scan, steps: Vector[Step]): Boolean =
+    scanFields(scan).exists(fields =>
+      oneInt32(NarrowPipeline.run(fields, emptyOf(fields), steps)._2),
+    )
 
   /** Whether any scan below `tree` is a one-shot streamed scan. */
   private def containsStreamed(tree: Tree): Boolean = tree match

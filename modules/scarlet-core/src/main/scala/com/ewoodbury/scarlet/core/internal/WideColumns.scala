@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
 private[scarlet] final class WideColumns private (
@@ -189,11 +190,17 @@ private[scarlet] final class WideBool private[scarlet] (
  */
 private[scarlet] final class Utf8Codes(
     private[scarlet] val codes: Array[Int],
-    private[scarlet] val dictionary: Array[String],
+    private[scarlet] val texts: Texts,
     private[scarlet] val hashes: DictHashes,
 ):
+  def this(codes: Array[Int], dictionary: Array[String], hashes: DictHashes) =
+    this(codes, Texts.of(dictionary), hashes)
+
   def this(codes: Array[Int], dictionary: Array[String]) =
     this(codes, dictionary, new DictHashes(dictionary))
+
+  /** Every entry as a string. */
+  private[scarlet] def dictionary: Array[String] = texts.all
 
 private[scarlet] object Utf8Codes:
   /**
@@ -223,7 +230,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
       case Some(view) =>
         val codes = new Array[Int](count)
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
-        Some(new Utf8Codes(codes, view.dictionary, view.hashes))
+        Some(new Utf8Codes(codes, view.texts, view.hashes))
       case None => None
     new WideUtf8(field, out, bits, all, kept)
 

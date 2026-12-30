@@ -41,6 +41,15 @@ private[scarlet] trait TaskScheduler:
   ): Seq[Partition[B]]
 
   /**
+   * [[submitWithRetry]] for tasks of the engine itself that have only a few rows between them. A
+   * scheduler may run them on the calling thread, as handing them over would take longer.
+   */
+  def submitFew[A, B](
+      tasks: Seq[RunnableTask[A, B]],
+      retryPolicy: RetryPolicy,
+  ): Seq[Partition[B]] = submitWithRetry(tasks, retryPolicy)
+
+  /**
    * Releases any resources (e.g., thread pools) associated with this scheduler.
    */
   def shutdown(): Unit

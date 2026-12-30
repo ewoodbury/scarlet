@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
  *
  * A compare is a closed set: a numeric column against a constant of the same kind, equality on a
  * bool, a decimal against a decimal constant, or a string column against a string literal. String
- * order is JVM `compareTo`. `LIKE` uses `%` and `_` and is case sensitive. Scales align by an
- * exact power of ten. A null does not pass, except inequality with false on a non-bool column,
+ * order is by Unicode code point. `LIKE` uses `%` and `_` and is case sensitive. Scales align by
+ * an exact power of ten. A null does not pass, except inequality with false on a non-bool column,
  * which keeps the null. A Float32 column compares with a Float32 literal, and equality also
  * accepts a list of them. A NaN does not pass an ordered compare or an equality compare. A null
  * string literal is refused. Equality against a list of the same kind keeps a present value that

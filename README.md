@@ -288,8 +288,9 @@ options)`, and `QueryOptions.using` around any action; every field defaults to t
 and pool workers inherit the bound options.
 
 The memory limit bounds the working set the engine accounts for a query — the group, sort, and
-live column-batch sets that reserve on the query's account. It is not a hard heap cap: driver-side
-collections and unreserved buffers are not counted. A reservation over the limit fails the query
+live column-batch sets that reserve on the query's account, decoded scan batches, and the rows of a
+collected result until the caller has them. It is not a hard heap cap: driver-side collections and
+unreserved buffers are not counted. A reservation over the limit fails the query
 with `MemoryLimitExceededException`, which names the limit and the observed bytes and is never
 retried. Cancellation is cooperative: checkpoints sit at query start, task attempts, and morsel
 dispatches, so a single long user function cannot be preempted. A cancelled query fails with

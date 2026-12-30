@@ -868,7 +868,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a regex replace" should "name the node" in {
     refused(
       "select regexp_replace(SearchPhrase, 'a', 'b') from hits",
-      "that function",
+      "regexp_replace is not supported",
       Map("hits" -> phraseHits()),
     )
   }
@@ -930,7 +930,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "sum distinct" should "name the node" in {
-    named("select sum(distinct id) from tiny", "that function")
+    named("select sum(distinct id) from tiny", "sum(distinct)")
   }
 
   "count distinct star" should "name the node" in {

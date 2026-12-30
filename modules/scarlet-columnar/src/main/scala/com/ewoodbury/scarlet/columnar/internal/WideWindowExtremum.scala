@@ -2,138 +2,137 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.internal.*
 
-/** `min` and `max` writers for [[WideWindow]], preserving the value kind. */
+/**
+ * `min`/`max` writers for [[WideWindow]], preserving the value kind. Each writer keeps `best` in a
+ * primitive field plus `hasBest`, reads validity/values directly from the source arrays, and so
+ * `add`/`write` allocate nothing and call no closure per row.
+ */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindowExtremum:
 
-  def writer(column: Column, length: Int, minimum: Boolean): WideWindow.Writer =
+  def writer(column: Column, length: Int, minimum: Boolean): WideWindowWriters.Writer =
     column match
       case ints: Int32Column =>
-        ExtremumWriter(
-          length,
-          row => if ints.isValid(row) then Some(ints.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
-          (values, validity, count) => Int32Column.of(values, validity, count),
-        )
+        IntWriter(ints.values, ints.validity, length, minimum, Int32Column.of)
       case longs: Int64Column =>
-        ExtremumWriter(
-          length,
-          row => if longs.isValid(row) then Some(longs.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
-          (values, validity, count) => Int64Column.of(values, validity, count),
-        )
+        LongWriter(longs.values, longs.validity, length, minimum, Int64Column.of)
       case reals: Float64Column =>
-        ExtremumWriter(
-          length,
-          row => if reals.isValid(row) then Some(reals.values(row)) else None,
-          if minimum then ((a, b) => java.lang.Double.compare(a, b) < 0)
-          else ((a, b) => java.lang.Double.compare(a, b) > 0),
-          (values, validity, count) => Float64Column.of(values, validity, count),
-        )
+        DoubleWriter(reals.values, reals.validity, length, minimum, Float64Column.of)
       case floats: Float32Column =>
-        ExtremumWriter(
-          length,
-          row => if floats.isValid(row) then Some(floats.values(row)) else None,
-          if minimum then ((a, b) => java.lang.Float.compare(a, b) < 0)
-          else ((a, b) => java.lang.Float.compare(a, b) > 0),
-          (values, validity, count) => Float32Column.of(values, validity, count),
-        )
+        FloatWriter(floats.values, floats.validity, length, minimum, Float32Column.of)
       case decimals: DecimalColumn =>
-        ExtremumWriter(
+        LongWriter(
+          decimals.values,
+          decimals.validity,
           length,
-          row => if decimals.isValid(row) then Some(decimals.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
+          minimum,
           (values, validity, count) =>
             DecimalColumn.of(decimals.precision, decimals.scale, values, validity, count),
         )
       case dates: DateColumn =>
-        ExtremumWriter(
-          length,
-          row => if dates.isValid(row) then Some(dates.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
-          (values, validity, count) => DateColumn.of(values, validity, count),
-        )
+        IntWriter(dates.values, dates.validity, length, minimum, DateColumn.of)
       case stamps: TimestampColumn =>
-        ExtremumWriter(
-          length,
-          row => if stamps.isValid(row) then Some(stamps.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
-          (values, validity, count) => TimestampColumn.of(values, validity, count),
-        )
+        LongWriter(stamps.values, stamps.validity, length, minimum, TimestampColumn.of)
       case times: TimeColumn =>
-        ExtremumWriter(
-          length,
-          row => if times.isValid(row) then Some(times.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
-          (values, validity, count) => TimeColumn.of(values, validity, count),
-        )
+        LongWriter(times.values, times.validity, length, minimum, TimeColumn.of)
       case bools: BoolColumn =>
-        ExtremumWriter(
-          length,
-          row => if bools.isValid(row) then Some(bools.values(row)) else None,
-          if minimum then (_ < _) else (_ > _),
-          (values, validity, count) => BoolColumn.of(values, validity, count),
-        )
+        BoolWriter(bools.values, bools.validity, length, minimum, BoolColumn.of)
       case texts: DictUtf8Column => Utf8ExtremumWriter(texts, minimum)
       case other =>
         throw new IllegalArgumentException(s"min or max of ${other.logicalType} is not supported")
 
-  private final class ExtremumWriter[A: scala.reflect.ClassTag](
-      length: Int,
-      read: Int => Option[A],
-      better: (A, A) => Boolean,
-      build: (Array[A], Validity, Int) => Column,
-  ) extends WideWindow.Writer:
-    private val values = new Array[A](length)
-    private val present = new Array[Boolean](length)
-    private var best: Option[A] = None
-    def reset(): Unit = best = None
-    def add(row: Int): Unit =
-      read(row).foreach { value =>
-        best match
-          case None => best = Some(value)
-          case Some(current) if better(value, current) => best = Some(value)
-          case _ => ()
-      }
+  private trait PrimitiveWriter[A: scala.reflect.ClassTag: Ordering](
+      protected val length: Int,
+      protected val minimum: Boolean,
+      protected val build: (Array[A], Validity, Int) => Column,
+  ) extends WideWindowWriters.Writer:
+    protected val out: Array[A] = new Array[A](length)
+    protected val present: Array[Boolean] = new Array[Boolean](length)
+    protected var best: A
+    protected def better(value: A, current: A): Boolean =
+      if minimum then implicitly[Ordering[A]].lt(value, current)
+      else implicitly[Ordering[A]].gt(value, current)
+    private var hasBest: Boolean = false
+    def reset(): Unit = hasBest = false
+    protected def consider(value: A): Unit =
+      if !hasBest || better(value, best) then best = value; hasBest = true
     def write(row: Int): Unit =
-      best.foreach { value =>
-        values(row) = value
+      if hasBest then
+        out(row) = best
         present(row) = true
-      }
     def column: Option[Column] =
-      Some(build(values, Validity.pack(length, row => present(row)), length))
+      Some(build(out, Validity.pack(length, row => present(row)), length))
+
+  private final class IntWriter(
+      values: Array[Int],
+      validity: Validity,
+      length: Int,
+      minimum: Boolean,
+      build: (Array[Int], Validity, Int) => Column,
+  ) extends PrimitiveWriter[Int](length, minimum, build):
+    protected var best: Int = 0
+    def add(row: Int): Unit =
+      if validity.isValid(row) then consider(values(row))
+
+  private final class LongWriter(
+      values: Array[Long],
+      validity: Validity,
+      length: Int,
+      minimum: Boolean,
+      build: (Array[Long], Validity, Int) => Column,
+  ) extends PrimitiveWriter[Long](length, minimum, build):
+    protected var best: Long = 0L
+    def add(row: Int): Unit =
+      if validity.isValid(row) then consider(values(row))
+
+  private final class DoubleWriter(
+      values: Array[Double],
+      validity: Validity,
+      length: Int,
+      minimum: Boolean,
+      build: (Array[Double], Validity, Int) => Column,
+  ) extends PrimitiveWriter[Double](length, minimum, build):
+    protected var best: Double = 0.0
+    override protected def better(value: Double, current: Double): Boolean =
+      if minimum then java.lang.Double.compare(value, current) < 0
+      else java.lang.Double.compare(value, current) > 0
+    def add(row: Int): Unit =
+      if validity.isValid(row) then consider(values(row))
+
+  private final class FloatWriter(
+      values: Array[Float],
+      validity: Validity,
+      length: Int,
+      minimum: Boolean,
+      build: (Array[Float], Validity, Int) => Column,
+  ) extends PrimitiveWriter[Float](length, minimum, build):
+    protected var best: Float = 0.0f
+    override protected def better(value: Float, current: Float): Boolean =
+      if minimum then java.lang.Float.compare(value, current) < 0
+      else java.lang.Float.compare(value, current) > 0
+    def add(row: Int): Unit =
+      if validity.isValid(row) then consider(values(row))
+
+  private final class BoolWriter(
+      values: Array[Byte],
+      validity: Validity,
+      length: Int,
+      minimum: Boolean,
+      build: (Array[Byte], Validity, Int) => Column,
+  ) extends PrimitiveWriter[Byte](length, minimum, build):
+    protected var best: Byte = 0.toByte
+    def add(row: Int): Unit =
+      if validity.isValid(row) then consider(values(row))
 
   private final class Utf8ExtremumWriter(source: DictUtf8Column, minimum: Boolean)
-      extends WideWindow.Writer:
-    private val length = source.length
-    private val values = new Array[Int](length)
-    private val present = new Array[Boolean](length)
-    private var best: Option[Int] = None
-    def reset(): Unit = best = None
+      extends PrimitiveWriter[Int](
+        source.length,
+        minimum,
+        (values, validity, count) => DictUtf8Column.of(source.texts, values, validity, count),
+      ):
+    protected var best: Int = 0
+    override protected def better(value: Int, current: Int): Boolean =
+      val order = TextRule.compare(source.texts(value), source.texts(current))
+      if minimum then order < 0 else order > 0
     def add(row: Int): Unit =
-      if source.isValid(row) then
-        val code = source.codes(row)
-        best match
-          case None => best = Some(code)
-          case Some(current)
-              if (if minimum then
-                    TextRule.compare(source.dictionary(code), source.dictionary(current)) < 0
-                  else
-                    TextRule.compare(source.dictionary(code), source.dictionary(current)) > 0
-              ) =>
-            best = Some(code)
-          case _ => ()
-    def write(row: Int): Unit =
-      best.foreach { code =>
-        values(row) = code
-        present(row) = true
-      }
-    def column: Option[Column] =
-      Some(
-        DictUtf8Column.of(
-          source.dictionary,
-          values,
-          Validity.pack(length, row => present(row)),
-          length,
-        ),
-      )
+      if source.isValid(row) then consider(source.codes(row))

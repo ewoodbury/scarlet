@@ -241,7 +241,7 @@ private[scarlet] object RuntimeFilter:
   private def absorbUtf8(column: DictUtf8Column, builder: Builder, row: Int = 0): Unit =
     if row < column.length then
       if Validity.isSet(column.validity.words, row) then
-        builder.addText(column.dictionary(column.codes(row)))
+        builder.addText(column.texts(column.codes(row)))
       absorbUtf8(column, builder, row + 1)
 
   @tailrec

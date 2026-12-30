@@ -142,13 +142,13 @@ private[io] object JdbcReaders:
             builder,
             rs =>
               tryObject(rs, column.ordinal, classOf[OffsetDateTime]) match
-                case Some(Some(value)) => builder.add(micros(value.toInstant, column))
-                case Some(None) => builder.addAbsent()
-                case None =>
+                case ObjectView.Present(value) => builder.add(micros(value.toInstant, column))
+                case ObjectView.Absent => builder.addAbsent()
+                case ObjectView.Unsupported =>
                   tryObject(rs, column.ordinal, classOf[Instant]) match
-                    case Some(Some(value)) => builder.add(micros(value, column))
-                    case Some(None) => builder.addAbsent()
-                    case None =>
+                    case ObjectView.Present(value) => builder.add(micros(value, column))
+                    case ObjectView.Absent => builder.addAbsent()
+                    case ObjectView.Unsupported =>
                       timestampOrAbsent(rs, column, builder)(timestamp =>
                         micros(timestamp.toInstant, column),
                       ),
@@ -158,9 +158,9 @@ private[io] object JdbcReaders:
             builder,
             rs =>
               tryObject(rs, column.ordinal, classOf[LocalDateTime]) match
-                case Some(Some(value)) => builder.add(localDateTimeMicros(value, column))
-                case Some(None) => builder.addAbsent()
-                case None =>
+                case ObjectView.Present(value) => builder.add(localDateTimeMicros(value, column))
+                case ObjectView.Absent => builder.addAbsent()
+                case ObjectView.Unsupported =>
                   timestampOrAbsent(rs, column, builder)(timestamp =>
                     localDateTimeMicros(timestamp.toLocalDateTime, column),
                   ),
@@ -173,10 +173,9 @@ private[io] object JdbcReaders:
         (
           builder,
           rs =>
-            read(rs, column.ordinal)(rs.getObject)(
-              value => addUuid(builder, value, column),
-              builder.addAbsent(),
-            ),
+            val value = rs.getObject(column.ordinal)
+            if rs.wasNull || value == null then builder.addAbsent()
+            else addUuid(builder, value, column),
         )
 
   /** A primitive JDBC getter: `wasNull` after the get, same order as the typed readers. */
@@ -199,7 +198,10 @@ private[io] object JdbcReaders:
   ): (ColumnBuilder, ResultSet => Unit) =
     (
       builder,
-      rs => read(rs, ordinal)(get(rs))(value => builder.add(store(value)), builder.addAbsent()),
+      rs =>
+        val value = get(rs)(ordinal)
+        if rs.wasNull || value == null then builder.addAbsent()
+        else builder.add(store(value)),
     )
 
   /** JDBC 4.2 object view, or the classic getter when the driver refuses that view. */
@@ -213,13 +215,12 @@ private[io] object JdbcReaders:
       builder,
       rs =>
         tryObject(rs, column.ordinal, cls) match
-          case Some(Some(value)) => builder.add(fromObject(value))
-          case Some(None) => builder.addAbsent()
-          case None =>
-            read(rs, column.ordinal)(get(rs))(
-              value => builder.add(fromJdbc(value)),
-              builder.addAbsent(),
-            ),
+          case ObjectView.Present(value) => builder.add(fromObject(value))
+          case ObjectView.Absent => builder.addAbsent()
+          case ObjectView.Unsupported =>
+            val fallback = get(rs)(column.ordinal)
+            if rs.wasNull || fallback == null then builder.addAbsent()
+            else builder.add(fromJdbc(fallback)),
     )
 
   private def timestampOrAbsent(
@@ -228,22 +229,8 @@ private[io] object JdbcReaders:
       builder: TimestampBuilder,
   )(fromTimestamp: java.sql.Timestamp => Long): Unit =
     val value = rs.getTimestamp(column.ordinal)
-    if rs.wasNull then builder.addAbsent()
-    else
-      Option(value) match
-        case Some(timestamp) => builder.add(fromTimestamp(timestamp))
-        case None => builder.addAbsent()
-
-  private def read[A](
-      rs: ResultSet,
-      ordinal: Int,
-  )(get: Int => A)(present: A => Unit, absent: => Unit): Unit =
-    val value = get(ordinal)
-    if rs.wasNull then absent
-    else
-      Option(value) match
-        case Some(found) => present(found)
-        case None => absent
+    if rs.wasNull || value == null then builder.addAbsent()
+    else builder.add(fromTimestamp(value))
 
   private def decimalUnscaled(
       value: java.math.BigDecimal,
@@ -271,16 +258,21 @@ private[io] object JdbcReaders:
       )
     unscaled
 
-  /** `None` when the driver does not support the typed object view, `Some(None)` for SQL NULL. */
+  /** The typed object view: unsupported, SQL NULL, or a present value, in getter order. */
+  private enum ObjectView[+A]:
+    case Unsupported
+    case Absent
+    case Present(value: A)
+
   private def tryObject[A](
       rs: ResultSet,
       ordinal: Int,
       cls: Class[A],
-  ): Option[Option[A]] =
+  ): ObjectView[A] =
     try
       val value = rs.getObject(ordinal, cls)
-      Some(if rs.wasNull then None else Option(value))
-    catch case _: SQLException | _: UnsupportedOperationException => None
+      if rs.wasNull || value == null then ObjectView.Absent else ObjectView.Present(value)
+    catch case _: SQLException | _: UnsupportedOperationException => ObjectView.Unsupported
 
   private def checkedDay(day: Long, column: JdbcColumn): Int =
     if day < Int.MinValue.toLong || day > Int.MaxValue.toLong then

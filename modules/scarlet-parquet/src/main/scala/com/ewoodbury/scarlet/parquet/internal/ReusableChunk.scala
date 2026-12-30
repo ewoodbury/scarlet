@@ -32,8 +32,8 @@ private[parquet] final class ReusableChunk(
   /**
    * PLAIN UTF-8 `LIKE` / `NOT LIKE` armed for this column. `likeRequested` asks the current
    * `decodeChunk` to match page bytes. `likeApply` is set only while that decode is inside one
-   * PLAIN page. `likeMasked` means `likeMask` is the predicate result and strings exist only for
-   * rows that passed.
+   * PLAIN page. `likeMasked` means `likeMask` is the predicate result and strings are made only
+   * for rows that passed.
    */
   var likeCount: Int = 0
   var likePatterns: Array[String] = Array.empty[String]
@@ -43,9 +43,6 @@ private[parquet] final class ReusableChunk(
   var likeMasked: Boolean = false
   var likeMask: Array[Boolean] = Array.emptyBooleanArray
 
-  /** Nothing but the `LIKE` reads this column, so no `String` is made for a row that passes. */
-  var likeOnly: Boolean = false
-
   /** Pattern `i` on the bytes of a value, when it can be matched there. */
   private var likeBytes: Array[Option[ByteLike]] = Array.empty[Option[ByteLike]]
 
@@ -54,7 +51,18 @@ private[parquet] final class ReusableChunk(
   var doubles: Array[Double] = Array.emptyDoubleArray
   var floats: Array[Float] = Array.emptyFloatArray
   var bools: Array[Boolean] = Array.emptyBooleanArray
-  var strings: Array[String] = Array.empty[String]
+  private var stringStore: Array[String] = Array.empty[String]
+
+  /**
+   * True when row `i` is the UTF-8 text of `textPage` from `textFrom(i)` until `textUntil(i)`. The
+   * page stays as it is until the next chunk of this column is decoded.
+   */
+  var inPage: Boolean = false
+  var textPage: Array[Byte] = Array.emptyByteArray
+  var textFrom: Array[Int] = Array.emptyIntArray
+  var textUntil: Array[Int] = Array.emptyIntArray
+  // Whether `stringStore` lacks the rows of `textPage`.
+  private var unread = false
   var binaries: Array[BinaryBytes] = Array.empty[BinaryBytes]
   var msbs: Array[Long] = Array.emptyLongArray
   var lssbs: Array[Long] = Array.emptyLongArray
@@ -67,6 +75,8 @@ private[parquet] final class ReusableChunk(
     decimalValidated = false
     likeApply = false
     likeMasked = false
+    inPage = false
+    unread = false
 
   /** Remembers `LIKE` / `NOT LIKE` literals. `negated(i)` is `NOT LIKE`. */
   def armUtf8Like(patterns: Array[String], negated: Array[Boolean]): Unit =
@@ -164,8 +174,58 @@ private[parquet] final class ReusableChunk(
     bools
 
   def ensureStrings(): Array[String] =
-    if strings.length < capacity then strings = new Array[String](capacity)
-    strings
+    if stringStore.length < capacity then stringStore = new Array[String](capacity)
+    stringStore
+
+  /** Every row as a string, made on the first call for a chunk that is [[inPage]]. */
+  def strings: Array[String] =
+    if unread then
+      unread = false
+      val out = ensureStrings()
+      var i = 0
+      while i < length do
+        val wanted = (allPresent || present(i)) && (!likeMasked || likeMask(i))
+        out(i) = if wanted then TextBytes.string(textPage, textFrom(i), textUntil(i)) else ""
+        i += 1
+    stringStore
+
+  /**
+   * Notes where the values of the whole chunk are in `page`, one after another from `at`. A row
+   * whose level is zero has none; `levels` is empty when each row has one. Returns where the last
+   * value ends.
+   */
+  def readTexts(
+      page: Array[Byte],
+      ready: Int,
+      at: Int,
+      levels: Array[Int],
+      hits: Array[Int],
+      where: String,
+  ): Int =
+    if textFrom.length < capacity then
+      textFrom = new Array[Int](capacity)
+      textUntil = new Array[Int](capacity)
+    val (starts, ends) = (textFrom, textUntil)
+    var pos = at
+    var row = 0
+    while row < length do
+      if levels.length > 0 && levels(row) == 0 then
+        starts(row) = 0
+        ends(row) = 0
+        if likeApply then likeMask(row) = false
+      else
+        val size = if pos > page.length - 4 then -1 else Rle.IntView.get(page, pos): Int
+        if size < 0 || size > page.length - pos - 4 then
+          throw new IllegalArgumentException(s"$where: a value has a length of $size")
+        starts(row) = pos + 4
+        pos += 4 + size
+        ends(row) = pos
+        if likeApply then likeMask(row) = likeKeep(page, ready, pos - size, size, hits)
+      row += 1
+    textPage = page
+    inPage = true
+    unread = true
+    pos
 
   def ensureBinaries(): Array[BinaryBytes] =
     if binaries.length < capacity then binaries = new Array[BinaryBytes](capacity)

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
 import com.ewoodbury.scarlet.core.ColumnField
-import com.ewoodbury.scarlet.core.internal.UuidRule
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, UuidRule}
 
 /**
  * One NDJSON line's worth of parsing. A line must be exactly one JSON object; each key is looked
@@ -27,6 +27,8 @@ private[io] final class NdjsonParser(
 ):
   private val ordinals: Map[String, Int] =
     schema.zipWithIndex.map { (field, index) => (field.name, index) }.toMap
+
+  private val names: Array[String] = schema.map(_.name).toArray
 
   private var line: String = ""
   private var at = 0
@@ -57,9 +59,9 @@ private[io] final class NdjsonParser(
           afterComma = true
         case '"' if !afterValue =>
           afterComma = false
-          val key = parseString()
+          val key = scanKey()
           skipSpaces()
-          if charAt() != ':' then fail(s"expected ':' after key '$key'")
+          if charAt() != ':' then fail(s"expected ':' after key '${key.name}'")
           at += 1
           valueOf(key)
           afterValue = true
@@ -72,19 +74,52 @@ private[io] final class NdjsonParser(
         case _ => ()
     }
 
-  private def valueOf(key: String): Unit =
-    ordinals.get(key) match
+  private def valueOf(key: KeyRef): Unit =
+    key.ordinal match
       case None => skipValue()
       case Some(ordinal) =>
         builders(ordinal) match
           case None => skipValue()
           case Some(builder) =>
-            if seen(ordinal) then fail(s"duplicate key '$key'")
+            if seen(ordinal) then fail(s"duplicate key '${key.name}'")
             seen(ordinal) = true
-            scalarValue(key, builder)
+            scalarValue(key.name, builder)
+
+  /** A key's lookup result; the name materializes only for an error message. */
+  private class KeyRef(nameThunk: () => String, val ordinal: Option[Int]):
+    def name: String = nameThunk()
+
+  /** Scans a quoted key without building a `String` when it has no escape. */
+  private def scanKey(): KeyRef =
+    if charAt() != '"' then fail("expected a quoted string")
+    val start = at
+    at += 1
+    var stop = -1
+    while stop < 0 do
+      val c = charAt()
+      at += 1
+      c match
+        case '"' => stop = at - 1
+        case '\\' =>
+          at = start
+          val key = parseString()
+          return KeyRef(() => key, ordinals.get(key))
+        case other =>
+          if other < ' ' then fail(s"control character ${other.toInt} inside a string")
+    KeyRef(() => line.substring(start + 1, stop), lookupRaw(start + 1, stop))
+
+  private def lookupRaw(start: Int, stop: Int): Option[Int] =
+    var index = 0
+    var found = -1
+    while index < names.length && found < 0 do
+      val name = names(index)
+      if stop - start == name.length && line.regionMatches(start, name, 0, name.length) then
+        found = index
+      index += 1
+    if found < 0 then None else Some(found)
 
   /** The value of a projected key, parsed into its builder for the column's kind. */
-  private def scalarValue(key: String, builder: ColumnBuilder): Unit =
+  private def scalarValue(key: => String, builder: ColumnBuilder): Unit =
     charAt() match
       case 'n' =>
         word("null")
@@ -120,13 +155,13 @@ private[io] final class NdjsonParser(
         numberValue(key, builder, start, stop)
       case other => fail(s"unexpected value '${escapeFor(other)}' for key '$key'")
 
-  private def boolValue(key: String, builder: ColumnBuilder, value: Boolean): Unit =
+  private def boolValue(key: => String, builder: ColumnBuilder, value: Boolean): Unit =
     builder match
       case typed: BoolBuilder => typed.add(value)
       case _ => refuse(key, "a boolean", builder)
 
   private def numberValue(
-      key: String,
+      key: => String,
       builder: ColumnBuilder,
       start: Int,
       stop: Int,
@@ -151,11 +186,11 @@ private[io] final class NdjsonParser(
   // NumberCodecs throws bare messages ("outside the Int32 range"); the CSV reader's
   // FieldConverter wraps them with the line and the column, and this makes the NDJSON reader
   // report the same shape. The codec messages themselves stay unchanged.
-  private def decodeNumber[T](key: String, start: Int, stop: Int)(thunk: => T): T =
+  private def decodeNumber[T](key: => String, start: Int, stop: Int)(thunk: => T): T =
     try thunk
     catch
       case error: IllegalArgumentException =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"line $lineNo, column '$key': ${preview(line.substring(start, stop), quoted = false)}: ${error.getMessage}",
           error,
         )
@@ -168,16 +203,16 @@ private[io] final class NdjsonParser(
   // The text codecs throw bare messages ("not a DATE, expected YYYY-MM-DD"); the CSV reader's
   // FieldConverter wraps them with the line and the column, and this makes the NDJSON reader
   // report the same shape for a temporal, uuid, or binary string.
-  private def decodeText[T](key: String, text: String)(thunk: => T): T =
+  private def decodeText[T](key: => String, text: String)(thunk: => T): T =
     try thunk
     catch
       case error: IllegalArgumentException =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"line $lineNo, column '$key': ${preview(text, quoted = true)}: ${error.getMessage}",
           error,
         )
 
-  private def refuse(key: String, found: String, builder: ColumnBuilder): Unit =
+  private def refuse(key: => String, found: String, builder: ColumnBuilder): Unit =
     fail(s"column '$key' is ${builder.field.kind}, found $found")
 
   /** Skips one value of any shape, including nested objects and arrays. */
@@ -291,4 +326,4 @@ private[io] final class NdjsonParser(
     else c.toString
 
   private def fail(message: String): Nothing =
-    throw new IllegalArgumentException(s"line $lineNo: $message")
+    throw ScarletFailure.user(s"line $lineNo: $message")

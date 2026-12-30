@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * Scan, filter, and project of a wide row.
@@ -243,7 +244,7 @@ private[scarlet] object WideBatch:
    * more to index than the rows do to intern, so it takes the text path.
    */
   private def utf8Column(column: WideUtf8): DictUtf8Column =
-    column.coded.filter(view => Utf8Codes.indexes(view.dictionary.length, column.length)) match
+    column.coded.filter(view => Utf8Codes.indexes(view.texts.length, column.length)) match
       case Some(view) =>
         DictCode
           .share(view, column.present, column.length, column.fullyPresent)
@@ -410,7 +411,7 @@ private[scarlet] object WideBatch:
         case (float32: Float32Column, ColumnKind.Float32) => Cell.Float32(float32.values(row))
         case (bool: BoolColumn, ColumnKind.Bool) => Cell.Bool(boolBit(bool.values(row)))
         case (utf8: DictUtf8Column, ColumnKind.Utf8) =>
-          Cell.Utf8(utf8.dictionary(utf8.codes(row)))
+          Cell.Utf8(utf8.texts(utf8.codes(row)))
         case (decimal: DecimalColumn, ColumnKind.Decimal(precision, scale))
             if decimal.precision == precision && decimal.scale == scale =>
           Cell.Decimal(precision, scale, decimal.values(row))

@@ -177,11 +177,19 @@ private[io] object NumberCodecs:
 
   /** Parses a `Float64` after [[numberShape]] accepted the span. */
   def double(bytes: Array[Byte], from: Int, until: Int): Double =
-    java.lang.Double.parseDouble(new String(bytes, from, until, StandardCharsets.UTF_8))
+    val bits = directDoubleBytes(bytes, from, until)
+    if bits == NoDirect then
+      // The `String` constructor takes a length, not an end index; callers pass `from = 0`, so
+      // the two agreed until a span with a nonzero start was parsed.
+      java.lang.Double.parseDouble(new String(bytes, from, until - from, StandardCharsets.UTF_8))
+    else java.lang.Double.longBitsToDouble(bits)
 
   /** Parses a `Float32` after [[numberShape]] accepted the span. */
   def float(bytes: Array[Byte], from: Int, until: Int): Float =
-    java.lang.Float.parseFloat(new String(bytes, from, until, StandardCharsets.UTF_8))
+    val bits = directDoubleBytes(bytes, from, until)
+    if bits == NoDirect then
+      java.lang.Float.parseFloat(new String(bytes, from, until - from, StandardCharsets.UTF_8))
+    else java.lang.Double.longBitsToDouble(bits).toFloat
 
   /** The char-span variants the NDJSON reader uses; the grammar is the same as the byte spans. */
   def int32(line: String, from: Int, until: Int): Int =
@@ -204,11 +212,147 @@ private[io] object NumberCodecs:
 
   /** Parses a `Float64` from a char span after [[jsonNumberShape]] accepted it. */
   def double(line: String, from: Int, until: Int): Double =
-    java.lang.Double.parseDouble(line.substring(from, until))
+    val bits = directDoubleChars(line, from, until)
+    if bits == NoDirect then java.lang.Double.parseDouble(line.substring(from, until))
+    else java.lang.Double.longBitsToDouble(bits)
 
   /** Parses a `Float32` from a char span after [[jsonNumberShape]] accepted it. */
   def float(line: String, from: Int, until: Int): Float =
-    java.lang.Float.parseFloat(line.substring(from, until))
+    val bits = directDoubleChars(line, from, until)
+    if bits == NoDirect then java.lang.Float.parseFloat(line.substring(from, until))
+    else java.lang.Double.longBitsToDouble(bits).toFloat
+
+  /**
+   * The exact value of a plain decimal span, without building a `String`: the digit run becomes
+   * one `Long` mantissa, scaled by a power of ten. A single multiply or divide by an exact power
+   * of ten (every `10^k` for `k <= 22` is exactly representable) is correctly rounded, so the
+   * result matches `parseDouble` bit for bit; converting that `Double` to `Float` is safe by the
+   * Burger-Dersch bound (`53 >= 2 * 24 + 2`). Anything else — whitespace, `NaN`, infinities, hex
+   * floats, suffixes, a mantissa past `2^53`, or an exponent past 22 — returns [[NoDirect]] and
+   * the caller falls back to the string parse, keeping results and errors identical. The byte and
+   * char scanners differ only in how they read a character; the mantissa and scaling arithmetic is
+   * shared, so neither scanner takes a closure or allocates per field.
+   */
+  private val NoDirect: Long = java.lang.Double.doubleToLongBits(java.lang.Double.NaN)
+
+  private def directDoubleBytes(bytes: Array[Byte], from: Int, until: Int): Long =
+    var index = from
+    var negative = false
+    if index < until then
+      val code = bytes(index) & 0xff
+      if code == '+' || code == '-' then
+        negative = code == '-'
+        index += 1
+    var mantissa = 0L
+    var digits = 0
+    while index < until && isDigit(bytes(index)) do
+      val next = accumulateMantissa(mantissa, (bytes(index) & 0xff) - '0')
+      if next == -1L then return NoDirect
+      mantissa = next
+      digits += 1
+      index += 1
+    var exponent = 0
+    if index < until && (bytes(index) & 0xff) == '.' then
+      index += 1
+      while index < until && isDigit(bytes(index)) do
+        val next = accumulateMantissa(mantissa, (bytes(index) & 0xff) - '0')
+        if next == -1L then return NoDirect
+        mantissa = next
+        digits += 1
+        exponent -= 1
+        index += 1
+    if digits == 0 then return NoDirect
+    if index < until && ((bytes(index) & 0xff) == 'e' || (bytes(index) & 0xff) == 'E') then
+      index += 1
+      var exponentNegative = false
+      if index < until && ((bytes(index) & 0xff) == '+' || (bytes(index) & 0xff) == '-') then
+        exponentNegative = (bytes(index) & 0xff) == '-'
+        index += 1
+      var written = 0
+      var exponentDigits = 0
+      while index < until && isDigit(bytes(index)) do
+        if written > 1000 then return NoDirect
+        written = written * 10 + ((bytes(index) & 0xff) - '0')
+        exponentDigits += 1
+        index += 1
+      if exponentDigits == 0 then return NoDirect
+      exponent += (if exponentNegative then -written else written)
+    if index != until then return NoDirect
+    finishDirect(mantissa, exponent, negative)
+
+  private def directDoubleChars(line: String, from: Int, until: Int): Long =
+    var index = from
+    var negative = false
+    if index < until then
+      val code = line.charAt(index)
+      if code == '+' || code == '-' then
+        negative = code == '-'
+        index += 1
+    var mantissa = 0L
+    var digits = 0
+    while index < until && isDigit(line.charAt(index)) do
+      val next = accumulateMantissa(mantissa, line.charAt(index) - '0')
+      if next == -1L then return NoDirect
+      mantissa = next
+      digits += 1
+      index += 1
+    var exponent = 0
+    if index < until && line.charAt(index) == '.' then
+      index += 1
+      while index < until && isDigit(line.charAt(index)) do
+        val next = accumulateMantissa(mantissa, line.charAt(index) - '0')
+        if next == -1L then return NoDirect
+        mantissa = next
+        digits += 1
+        exponent -= 1
+        index += 1
+    if digits == 0 then return NoDirect
+    if index < until && (line.charAt(index) == 'e' || line.charAt(index) == 'E') then
+      index += 1
+      var exponentNegative = false
+      if index < until && (line.charAt(index) == '+' || line.charAt(index) == '-') then
+        exponentNegative = line.charAt(index) == '-'
+        index += 1
+      var written = 0
+      var exponentDigits = 0
+      while index < until && isDigit(line.charAt(index)) do
+        if written > 1000 then return NoDirect
+        written = written * 10 + (line.charAt(index) - '0')
+        exponentDigits += 1
+        index += 1
+      if exponentDigits == 0 then return NoDirect
+      exponent += (if exponentNegative then -written else written)
+    if index != until then return NoDirect
+    finishDirect(mantissa, exponent, negative)
+
+  /** One mantissa digit, or `-1` when appending it would overflow a `Long`. */
+  private def accumulateMantissa(mantissa: Long, digit: Int): Long =
+    if mantissa > (Long.MaxValue - digit) / 10 then -1L else mantissa * 10 + digit
+
+  /**
+   * The bits of a scanned mantissa and exponent, or [[NoDirect]] when the mantissa is past `2^53`
+   * or the exponent past 22. A zero mantissa is exactly `±0.0` at any exponent.
+   */
+  private def finishDirect(mantissa0: Long, exponent0: Int, negative: Boolean): Long =
+    if mantissa0 == 0L then java.lang.Double.doubleToLongBits(if negative then -0.0 else 0.0)
+    else
+      var mantissa = mantissa0
+      var exponent = exponent0
+      while mantissa % 10L == 0L do
+        mantissa /= 10L
+        exponent += 1
+      if mantissa >= (1L << 53) || exponent.abs > 22 then NoDirect
+      else
+        val scaled =
+          if exponent >= 0 then mantissa.toDouble * powersOfTen(exponent)
+          else mantissa.toDouble / powersOfTen(-exponent)
+        java.lang.Double.doubleToLongBits(if negative then -scaled else scaled)
+
+  /** `10^k` for `k <= 22`, each exactly representable as a `Double`. */
+  private val powersOfTen: Array[Double] = Array(
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+  )
 
   /**
    * The decimal as a plain string: the unscaled value with the point inserted `scale` digits from

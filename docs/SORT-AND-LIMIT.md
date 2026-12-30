@@ -170,16 +170,20 @@ both as plain `OFFSET` and inside `LIMIT` names the node (`:225-235`, `:243-246`
 
 ## Spill
 
-`spillEnabled` defaults to false (`ScarletConf.scala:73`). `WideOrderSpill` leaves the
-in-memory gather sort in place and writes nothing when spill is off, or when the estimate is
-at or under the budget (`WideOrderSpill.scala:8-16`, `:36-37`). Over the budget with spill on,
-each child partition is sorted as one or more runs, sliced when a partition itself exceeds the
-budget, written through `SpillStore`, and merged `spillFanIn` files at a time. Ties break by
-the gather index, so the order matches concatenating the child partitions and then sorting
-stably (`:14-16`). `ColumnSort.run` asks `ColumnSpill.sort`, which calls that helper only when
-the estimate should spill (`ColumnSpill.scala:44-52`). The default path is `WideOrder.sort`
-and writes nothing. The budget and delete-on-exit rules are in
-[SPILL-AND-NULLS.md](SPILL-AND-NULLS.md) (`:61-62`).
+`spillEnabled` defaults to false, and the sort then always runs in memory with `WideOrder.sort`.
+
+With spill on, `ColumnSort.run` asks `SortSpill.sort` for the rows. It counts what the sort adds to
+its input: the sorted copy, the key values and two row numbers for each row. When that fits the
+budget, the sort runs in memory and writes nothing. Otherwise the input is cut into pieces that fit.
+`SortRuns` sorts each piece with `WideOrder.sort`, writes it as column batches, and merges
+`spillFanIn` files at a time, holding one batch of each. Pieces follow the input, and equal keys
+come from the earlier piece first, so the order is the one the sort in memory gives. The merged
+rows form one partition of several batches. When a limit stands above the sort, only that many rows
+are written and merged.
+
+`PhysicalPlanner` still sorts numbered rows with `WideOrderSpill.sort` when it runs a bound
+relation itself. The budget and delete-on-exit rules are in
+[SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
 ## Example
 

@@ -508,7 +508,7 @@ private[scarlet] object Utf8Pipeline:
     if (Validity.rangePresent(column.validity, start, length)) then
       while (row < end) {
         gate.present = false
-        val kept = step(column.dictionary(column.codes(row)), gate)
+        val kept = step(column.texts(column.codes(row)), gate)
         inline if (compact) then
           if (kept) then
             if (gate.present) then

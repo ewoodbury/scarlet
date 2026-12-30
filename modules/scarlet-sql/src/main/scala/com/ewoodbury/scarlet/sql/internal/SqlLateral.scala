@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import net.sf.jsqlparser.expression.Function
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.{AllColumns, LateralSubSelect, PlainSelect}
 
@@ -30,6 +31,7 @@ private[sql] object SqlLateral:
   /** The joined rows. The caller has already seen an outer column. */
   def rewrite(outer: SqlConvert.Frame, lateral: LateralSubSelect): Joined =
     val (plain, inner) = body(outer, lateral).getOrElse(SqlCorrelate.refuse())
+    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
     val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, outer, inner)
     if !SqlCorrelate.sameKind(
         SqlConvert.kindAt(outer, outerKey),
@@ -38,6 +40,7 @@ private[sql] object SqlLateral:
     then throw ScarletFailure.user("correlation needs the same int, long, or decimal")
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val (rows, keyAt, keyName, selectedKey) = project(filtered, plain, innerKey, outer, inner)
+    SqlClauses.refuseGroupedTail(plain)
     val name = aliasOf(lateral)
     val width = SqlConvert.schema(outer).size
     val joined = outer.rows.joinColumns(rows, outerKey, keyAt)
@@ -68,6 +71,10 @@ private[sql] object SqlLateral:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (Dataset[Row], Int, String, Boolean) =
+    if Option(plain.getGroupBy).isDefined || SqlConvert.itemsOf(plain).exists { item =>
+        SqlConvert.unwrap(SqlConvert.expressionOf(item)).isInstanceOf[Function]
+      }
+    then throw ScarletFailure.unsupported("an aggregate in a LATERAL body is not supported")
     val chosen = SqlConvert.itemsOf(plain).flatMap { item =>
       SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
         case _: AllColumns => SqlConvert.schema(frame).indices.toList

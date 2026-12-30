@@ -72,14 +72,16 @@ trait SqlQueryCheck extends Matchers:
       optimize: Boolean,
       columnar: Boolean = true,
   ): (List[Vector[Cell]], String) =
+    val saved = EngineConfig.get
     EngineConfig.set(EngineConfig.get.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case QueryResult.Rows(result) =>
-        val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case QueryResult.Value(Some(_), _) => fail("expected rows")
-
-      case QueryResult.Value(None, _) => fail("expected a scalar value")
+    try
+      Sql.run(sql, input) match
+        case QueryResult.Rows(result) =>
+          val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
+          (result.collect().toList.map(_.cells), lowered)
+        case QueryResult.Value(Some(_), _) => fail("expected rows")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
+    finally EngineConfig.set(saved)
   final def refused(
       sql: String,
       node: String,
