@@ -129,7 +129,11 @@ final class TestClassCacheGuide1212 extends AnyFlatSpec with Matchers:
       applicable.filter(_.label == "jdk17").foreach { _ =>
         val out =
           outputs.find(_._1.label == "jdk17").map(_._2).getOrElse(fail("jdk17 block did not run"))
-        out should include("Opened archive " + work.resolve("demo.jsa").toString)
+        val demoArchive = work.resolve("demo.jsa").toString
+        val openedDemo =
+          out.contains("Opened archive " + demoArchive) ||
+            out.contains("Opened shared archive file " + demoArchive)
+        openedDemo shouldBe true
         rows.forall(out.contains) shouldBe true
         Files.isRegularFile(work.resolve("demo.jsa")) shouldBe true
       }
@@ -139,7 +143,11 @@ final class TestClassCacheGuide1212 extends AnyFlatSpec with Matchers:
             .find(_._1.label == "jdk19")
             .map(_._2)
             .getOrElse(fail("jdk19 block did not run"))
-          out should include("Opened archive " + work.resolve("auto.jsa").toString)
+          val autoArchive = work.resolve("auto.jsa").toString
+          val openedAuto =
+            out.contains("Opened archive " + autoArchive) ||
+              out.contains("Opened shared archive file " + autoArchive)
+          openedAuto shouldBe true
           rows.forall(out.contains) shouldBe true
           Files.isRegularFile(work.resolve("auto.jsa")) shouldBe true
         }
