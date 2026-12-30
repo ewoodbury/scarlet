@@ -8,6 +8,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.parquet.RowGroupFilter
 
 /**

@@ -17,6 +17,8 @@ import com.ewoodbury.scarlet.core.internal.ScarletFailure
  */
 private[sql] object SqlParse:
 
+  Preload.start()
+
   private[sql] val Capacity: Int = 256
 
   private val calls = new AtomicLong

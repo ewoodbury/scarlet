@@ -3,10 +3,13 @@ package com.ewoodbury.scarlet.runtime
 /**
  * Logging on the JDK's built-in [[java.lang.System.Logger]], so the library needs no logging
  * dependency or backend. Messages are by-name: a disabled level never builds the message string.
- * The default JUL console handler prints INFO and above.
+ * The default JUL console handler prints INFO and above. The JDK sets up its logging on the first
+ * line, not when an object that can log is made.
  */
-private[scarlet] final class ScarletLogger(underlying: System.Logger):
+private[scarlet] final class ScarletLogger(name: String):
   import System.Logger.Level
+
+  private lazy val underlying: System.Logger = System.getLogger(name)
 
   def debug(message: => String): Unit = log(Level.DEBUG, message)
 
@@ -25,4 +28,4 @@ private[scarlet] final class ScarletLogger(underlying: System.Logger):
 private[scarlet] object ScarletLogger:
 
   /** A logger with the given name. */
-  def named(name: String): ScarletLogger = new ScarletLogger(System.getLogger(name))
+  def named(name: String): ScarletLogger = new ScarletLogger(name)
