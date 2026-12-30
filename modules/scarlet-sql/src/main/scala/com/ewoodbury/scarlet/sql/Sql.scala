@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.api.internal.{Products, RetainedQueryOptions}
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{QueryOptions, Row}
 import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
-import com.ewoodbury.scarlet.sql.internal.{SqlBind, SqlConvert, SqlParams}
+import com.ewoodbury.scarlet.sql.internal.{Preload, SqlBind, SqlConvert, SqlParams}
 
 /** A converted statement. A scalar carries the rows the aggregate read. */
 enum QueryResult:
@@ -38,6 +38,8 @@ object QueryResult:
  * message names the SQL construct.
  */
 object Sql:
+
+  Preload.start()
 
   /**
    * Parses `statement` once. Later [[PreparedQuery.run]] calls bind parameters without parsing

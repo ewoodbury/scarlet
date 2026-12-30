@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.core.internal
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**

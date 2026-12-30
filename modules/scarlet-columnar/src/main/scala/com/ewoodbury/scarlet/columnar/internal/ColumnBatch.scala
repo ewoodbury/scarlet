@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * A published batch. `length` is the row count every column shares. The batch does not copy column
  * buffers. Construction notes a batch on the installed [[MetricsSink]].
