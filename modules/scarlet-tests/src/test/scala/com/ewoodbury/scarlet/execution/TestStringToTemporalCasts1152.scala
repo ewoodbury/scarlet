@@ -220,8 +220,24 @@ final class TestStringToTemporalCasts1152 extends AnyFlatSpec with SqlBatch with
   }
 
   "cast of a date literal to timestamp" should "give midnight" in {
-    // Pending: Scarlet returns Int64(1705276800) seconds; DuckDB returns
-    // Timestamp(1705276800000000) microseconds. The literal-cast path lives in SqlExpr,
-    // on open PR #1445.
-    pending
+    agreePaths(
+      "select cast(date '2024-01-15' as timestamp) from t where id = 1",
+      List(Vector(Cell.Timestamp(1705276800000000L))),
+      input,
+    )
+    agreePaths(
+      "select cast(cast('2024-01-15' as date) as timestamp) from t where id = 1",
+      List(Vector(Cell.Timestamp(1705276800000000L))),
+      input,
+    )
+    agreePaths(
+      "select cast(date '1969-12-31' as timestamp) from t where id = 1",
+      List(Vector(Cell.Timestamp(-86400000000L))),
+      input,
+    )
+    agreePaths(
+      "select cast(cast(null as date) as timestamp) from t where id = 1",
+      List(Vector(Cell.Null)),
+      input,
+    )
   }
