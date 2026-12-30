@@ -222,6 +222,18 @@ private[scarlet] final class QueryContext private (
           case None => None
       case None => None
 
+  /**
+   * Fires the timeout of a query that began at `began` when it has elapsed. The watchdog's thread
+   * may wake late on a busy machine, and a query past its deadline must not give a result.
+   */
+  private def fireElapsed(began: Long): Unit =
+    for
+      after <- options.timeout
+      fireToken <- token
+      if System.nanoTime() - began >= after.toNanos
+    do
+      val _ = fireToken.fireTimeout(after)
+
 private[scarlet] object QueryContext:
 
   private val jobs = new AtomicLong(0L)
@@ -326,6 +338,7 @@ private[scarlet] object QueryContext:
     if ScarletJfr.queryStartEnabled then ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
     val result =
       try
+        val began = System.nanoTime()
         val watchdog = query.startWatchdog()
         try
           withOptions(query) {
@@ -342,6 +355,7 @@ private[scarlet] object QueryContext:
                       catch case released: Throwable => failed.addSuppressed(released)
                       throw failed
                 query.release()
+                query.fireElapsed(began)
                 checkToken(query)
                 value
               }
@@ -403,7 +417,7 @@ private[scarlet] object QueryContext:
       case None => body
 
   /** Runs each action; later exceptions are suppressed on the first failure. */
-  private def firstFailure(actions: (() => Unit)*): Option[Exception] =
+  private[execution] def firstFailure(actions: (() => Unit)*): Option[Exception] =
     actions.foldLeft(Option.empty[Exception]) { (seen, action) =>
       try
         action()

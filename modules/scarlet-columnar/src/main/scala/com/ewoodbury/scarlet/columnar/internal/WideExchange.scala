@@ -86,6 +86,10 @@ private[scarlet] object WideExchange:
     if (!conf.spillEnabled) then parts
     else parts.map(batches => holdOne(batches, longKey, conf))
 
+  /** Counts files that a join wrote instead of holding its sides here. */
+  private[scarlet] def noteFiles(count: Int): Unit =
+    val _ = filesWritten.addAndGet(count.toLong)
+
   /** Spill files published since the last [[resetForTest]]. */
   private[scarlet] def filesWrittenForTest: Long = filesWritten.get
 
