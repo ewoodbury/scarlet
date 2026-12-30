@@ -185,12 +185,14 @@ final class TestCrossJoinsFilters1102 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "a comma-form projection with aliases" should "stay refused at collect: project ordinals must be unique" in {
-    // DuckDB returns (1,3), (2,1), (4,2). WidePack.checked refuses the duplicated ordinals
-    // through PhysicalPlanner.fallback.
-    refusedAtCollect(
+  "a comma-form projection with aliases" should "match DuckDB" in {
+    agreePaths(
       "select a.id as x, b.id as y from a, b where a.k = b.k order by x, y",
-      "project ordinals must be unique",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(3)),
+        Vector(Cell.Int32(2), Cell.Int32(1)),
+        Vector(Cell.Int32(4), Cell.Int32(2)),
+      ),
       tables,
     )
   }

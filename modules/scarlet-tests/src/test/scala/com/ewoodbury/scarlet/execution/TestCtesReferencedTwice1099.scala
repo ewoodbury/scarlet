@@ -13,9 +13,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * CTE, and a join back to the base table, with NULL keys and an empty input included. A CTE
  * referenced through an `IN` subquery and a CTE that shadows a base table are covered too. Every
  * agreeing query runs through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. Shapes
- * Scarlet cannot evaluate — a recursive CTE, a global-aggregate CTE, an inequality join condition,
- * a comma join of two CTE references, and a self-join that projects the same column from both
- * sides — are pinned as named refusals with DuckDB's expected rows in the comments. Plain
+ * Scarlet cannot evaluate — a recursive CTE, a global-aggregate CTE, an inequality join condition
+ * and a comma join of two CTE references — are pinned as named refusals with DuckDB's expected rows in the comments. Plain
  * twice-referenced CTEs and nested filter chains are already covered by `TestCteReuseJoins956`.
  */
 final class TestCtesReferencedTwice1099 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -270,12 +269,14 @@ final class TestCtesReferencedTwice1099 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a self-join" should "refuse projecting the same column from both sides" in {
-    // DuckDB returns (1, 1), (2, 2), (3, 3).
-    refusedAtCollect(
+  "a self-join" should "project the same column from both sides" in {
+    agree(
       "with a as (select k, sum(v) as tot from t group by k) " +
         "select x.k, y.k from a x join a y on x.k = y.k order by x.k",
-      "column names must be unique",
-      tables,
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Int32(3), Cell.Int32(3)),
+      ),
     )
   }

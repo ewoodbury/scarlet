@@ -8,9 +8,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
- * Assignment 1101: self joins with aliases. Aggregated self joins agree with DuckDB, including
- * duplicate keys, null keys, and LEFT joins. Plain projections over a self join fail on duplicate
- * output column names (both sides carry `id`, `k`, `v`), and non-equi, inequality and CROSS joins
+ * Assignment 1101: self joins with aliases. Aggregated and plain self joins agree with DuckDB,
+ * including duplicate keys, null keys, and LEFT joins. Non-equi, inequality and CROSS joins
  * are refused; DuckDB's expected rows are recorded in the assignment Results.
  */
 final class TestSelfJoinsAliases1101 extends AnyFlatSpec with SqlQueryCheck:
@@ -60,25 +59,55 @@ final class TestSelfJoinsAliases1101 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse plain projections over a self join" in {
-    refusedAtCollect(
+  it should "agree on plain projections over a self join" in {
+    agreePaths(
       "select a.id, b.id from t a join t b on a.k = b.k order by a.id, b.id",
-      "column names must be unique",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(1), Cell.Int32(2)),
+        Vector(Cell.Int32(2), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Int32(3), Cell.Int32(3)),
+        Vector(Cell.Int32(5), Cell.Int32(5)),
+      ),
       input,
     )
-    refusedAtCollect(
+    agreePaths(
       "select a.id, b.id from t a left join t b on a.k = b.k order by a.id, b.id",
-      "column names must be unique",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(1), Cell.Int32(2)),
+        Vector(Cell.Int32(2), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Int32(3), Cell.Int32(3)),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Int32(5)),
+      ),
       input,
     )
-    refusedAtCollect(
+    agreePaths(
       "select a.id, b.id from t a join t b on a.id = b.id order by a.id",
-      "column names must be unique",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Int32(3), Cell.Int32(3)),
+        Vector(Cell.Int32(4), Cell.Int32(4)),
+        Vector(Cell.Int32(5), Cell.Int32(5)),
+      ),
       input,
     )
-    refusedAtCollect(
+    agreePaths(
       "select a.id, b.id, c.id from t a join t b on a.k = b.k join t c on b.k = c.k order by a.id, b.id, c.id limit 8",
-      "column names must be unique",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2)),
+        Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(1)),
+        Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Int32(2), Cell.Int32(1), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(1), Cell.Int32(2)),
+        Vector(Cell.Int32(2), Cell.Int32(2), Cell.Int32(1)),
+        Vector(Cell.Int32(2), Cell.Int32(2), Cell.Int32(2)),
+      ),
       input,
     )
   }
