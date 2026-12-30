@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.io.ByteArrayOutputStream
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * Data page version 2 (DATA_PAGE_V2) decoding, shaped for the v1 reader.
  *
@@ -30,30 +32,30 @@ private[parquet] object ParquetV2Pages:
       readBytes: (Long, Array[Byte], Int, Int, String) => Unit,
   ): Array[Byte] =
     if header.numValues < 0 || header.numRows < 0 || header.numNulls < 0 then
-      throw new IllegalArgumentException(s"$where: a v2 data page header is missing its counts")
+      throw ScarletFailure.user(s"$where: a v2 data page header is missing its counts")
     if header.numNulls > header.numValues then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: a v2 data page reports ${header.numNulls} nulls in ${header.numValues} values",
       )
     if header.numRows != header.numValues then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: a v2 data page holds ${header.numValues} values in ${header.numRows} rows; " +
           "nested columns are not supported",
       )
     if header.definitionLevelByteLength < 0 || header.repetitionLevelByteLength < 0 then
-      throw new IllegalArgumentException(s"$where: a v2 data page has a negative level length")
+      throw ScarletFailure.user(s"$where: a v2 data page has a negative level length")
     if !leaf.optional && header.definitionLevelByteLength != 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: a required leaf carries ${header.definitionLevelByteLength} definition-level bytes",
       )
     if leaf.optional && header.numValues > 0 && header.definitionLevelByteLength == 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: an optional leaf's v2 data page has no definition-level section",
       )
     val valuesSize = header.uncompressedSize - header.repetitionLevelByteLength -
       header.definitionLevelByteLength
     if valuesSize < 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: a v2 data page's level lengths exceed its uncompressed size " +
           s"${header.uncompressedSize}",
       )
@@ -87,7 +89,7 @@ private[parquet] object ParquetV2Pages:
     try Rle.decodeInts(bytes, 0, count, bitWidth)
     catch
       case _: IndexOutOfBoundsException =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"$where: a v2 data page's level section is truncated or malformed",
         )
 
@@ -96,7 +98,7 @@ private[parquet] object ParquetV2Pages:
     if bytes.nonEmpty then
       val levels = decodeLevels(where, bytes, numValues, 0)
       if levels.exists(_ != 0) then
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"$where: a v2 data page's repetition levels are not all zero; nested columns are " +
             "not supported",
         )
@@ -117,17 +119,17 @@ private[parquet] object ParquetV2Pages:
         if levels(index) == 0 then absent += 1
         else if levels(index) == 1 then present += 1
         else
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"$where: a v2 data page's definition level ${levels(index)} exceeds the maximum of 1",
           )
         index += 1
       if absent != header.numNulls then
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"$where: a v2 data page's definition levels mark $absent nulls, its header says " +
             s"${header.numNulls}",
         )
       if present + absent != header.numValues then
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"$where: a v2 data page's definition levels decode to ${present + absent} values, " +
             s"its header says ${header.numValues}",
         )
@@ -148,7 +150,7 @@ private[parquet] object ParquetV2Pages:
     val packedSize =
       header.compressedSize - header.repetitionLevelByteLength - header.definitionLevelByteLength
     if packedSize < 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: a v2 data page's level lengths exceed its compressed size ${header.compressedSize}",
       )
     val valuesAt = pageStart + header.repetitionLevelByteLength + header.definitionLevelByteLength
