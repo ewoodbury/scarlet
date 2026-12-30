@@ -61,6 +61,9 @@ object CorrectnessGen:
       sql: String,
       columns: Vector[ColumnData],
       settings: Settings,
+      parquet: Boolean = false,
+      rowGroupSize: Int = 8192,
+      dictionary: Boolean = true,
   ):
     def table: Dataset[Row] =
       Dataset.fromColumns(columns.map(scarletColumn))
@@ -82,9 +85,24 @@ object CorrectnessGen:
     val nullMode = rng.nextInt(6)
     val shape = pickShape(rng)
     val settings = pickSettings(rng)
+    // Drawn after the shape so `preview` and `ciSeeds` keep the same opening draws. One case in
+    // four reads a Parquet file written by DuckDB instead of an in-memory table.
+    val parquet = rng.nextInt(4) == 0
+    val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
+    val dictionary = rng.nextBoolean()
     val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
     val sql = statement(rng, shape, columns)
-    Generated(seed, rows, shape, sql, columns.toVector, settings)
+    Generated(
+      seed,
+      rows,
+      shape,
+      sql,
+      columns.toVector,
+      settings,
+      parquet,
+      rowGroupSize,
+      dictionary,
+    )
 
   /**
    * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search

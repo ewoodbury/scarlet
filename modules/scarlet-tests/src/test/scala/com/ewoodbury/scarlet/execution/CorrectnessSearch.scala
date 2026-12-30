@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import java.math.{BigDecimal as JBigDecimal, BigInteger}
+import java.nio.file.Files
 import java.sql.{DriverManager, ResultSet, ResultSetMetaData, Types}
 
 import scala.util.Using
@@ -112,7 +113,8 @@ object CorrectnessSearch:
       seed,
       status,
       generated.rows,
-      CorrectnessGen.shapeName(generated.shape),
+      if generated.parquet then "parquet-" + CorrectnessGen.shapeName(generated.shape)
+      else CorrectnessGen.shapeName(generated.shape),
       millis,
       generated.settings.text,
       generated.sql,
@@ -134,17 +136,47 @@ object CorrectnessSearch:
     )
 
   private def run(generated: CorrectnessGen.Generated): (Status, String, Boolean) =
-    scarletHeld(generated) match
+    if generated.parquet then
+      val path = Files.createTempFile("correctness-parquet-", ".parquet")
+      try
+        CorrectnessParquet.write(generated, path)
+        runParquet(generated, path)
+      finally
+        val _ = Files.deleteIfExists(path)
+    else
+      scarletHeld(generated) match
+        case Held.Stopped(status, detail) => (status, detail, false)
+        case Held.Refused(message, allowlisted) =>
+          duckHeld(generated) match
+            case Held.Table(_) => (Status.Refused, message, allowlisted)
+            case Held.Stopped(Status.DuckDbError, duckDetail) =>
+              (Status.DuckDbError, s"scarlet refused ($message); $duckDetail", false)
+            case Held.Stopped(status, detail) => (status, detail, false)
+            case Held.Refused(other, _) => (Status.Refused, other, allowlisted)
+        case Held.Table(rows) =>
+          duckHeld(generated) match
+            case Held.Stopped(status, detail) => (status, detail, false)
+            case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
+            case Held.Table(other) =>
+              val (status, detail) = compare(rows, other, floatTolerance = false)
+              (status, detail, false)
+
+  /** Both engines read the same Parquet file written by [[CorrectnessParquet]]. */
+  private def runParquet(
+      generated: CorrectnessGen.Generated,
+      path: java.nio.file.Path,
+  ): (Status, String, Boolean) =
+    scarletHeldParquet(generated, path) match
       case Held.Stopped(status, detail) => (status, detail, false)
       case Held.Refused(message, allowlisted) =>
-        duckHeld(generated) match
+        duckHeldParquet(generated, path) match
           case Held.Table(_) => (Status.Refused, message, allowlisted)
           case Held.Stopped(Status.DuckDbError, duckDetail) =>
             (Status.DuckDbError, s"scarlet refused ($message); $duckDetail", false)
           case Held.Stopped(status, detail) => (status, detail, false)
           case Held.Refused(other, _) => (Status.Refused, other, allowlisted)
       case Held.Table(rows) =>
-        duckHeld(generated) match
+        duckHeldParquet(generated, path) match
           case Held.Stopped(status, detail) => (status, detail, false)
           case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
           case Held.Table(other) =>
@@ -152,7 +184,29 @@ object CorrectnessSearch:
             (status, detail, false)
 
   private def scarletHeld(generated: CorrectnessGen.Generated): Held =
-    try Held.Table(scarletRows(generated))
+    try Held.Table(scarletRows(generated, generated.table))
+    catch
+      case failure: MemoryLimitExceededException =>
+        Held.Refused(
+          oneLine(Option(failure.getMessage).getOrElse("")),
+          allowlisted = generated.settings.spill,
+        )
+      case failure: ScarletUserException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ScarletUnsupportedException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ScarletResourceException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ClosedKernelRefusal =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: Throwable =>
+        Held.Stopped(Status.Error, oneLine(shown(failure)))
+
+  private def scarletHeldParquet(
+      generated: CorrectnessGen.Generated,
+      path: java.nio.file.Path,
+  ): Held =
+    try Held.Table(scarletRows(generated, CorrectnessParquet.dataset(generated, path)))
     catch
       case failure: MemoryLimitExceededException =>
         Held.Refused(
@@ -176,7 +230,19 @@ object CorrectnessSearch:
       case NonFatal(failure) =>
         Held.Stopped(Status.DuckDbError, "duck " + oneLine(shown(failure)))
 
-  private def scarletRows(generated: CorrectnessGen.Generated): Answer =
+  private def duckHeldParquet(
+      generated: CorrectnessGen.Generated,
+      path: java.nio.file.Path,
+  ): Held =
+    try Held.Table(duckQuery(CorrectnessParquet.duckSql(generated, path)))
+    catch
+      case NonFatal(failure) =>
+        Held.Stopped(Status.DuckDbError, "duck " + oneLine(shown(failure)))
+
+  private def scarletRows(
+      generated: CorrectnessGen.Generated,
+      table: com.ewoodbury.scarlet.api.Dataset[Row],
+  ): Answer =
     val settings = generated.settings
     val base = EngineConfig.get
     EngineConfig.withOverride(
@@ -189,7 +255,7 @@ object CorrectnessSearch:
         spillBudgetBytes = if settings.spill then settings.spillBudget else base.spillBudgetBytes,
       ),
     ) {
-      Sql.run(generated.sql, Map("t" -> generated.table)) match
+      Sql.run(generated.sql, Map("t" -> table)) match
         case QueryResult.Rows(found) =>
           val schemaNames = WideFields.known(found.plan).map(_.map(_.name))
           val rows = found.collect().toVector
@@ -216,9 +282,19 @@ object CorrectnessSearch:
         val _ = statement.execute(ddl(generated))
       }
       insert(connection, generated)
-      Using.resource(connection.createStatement()) { statement =>
-        Using.resource(statement.executeQuery(generated.sql))(read)
-      }
+      duckQueryOn(connection, generated.sql)
+    }
+
+  private def duckQuery(sql: String): Answer =
+    val _ = Class.forName("org.duckdb.DuckDBDriver")
+    Using.resource(DriverManager.getConnection("jdbc:duckdb:")) { connection =>
+      duckQueryOn(connection, sql)
+    }
+
+  /** Runs `sql` on an existing connection, whose in-memory tables `duckRows` just built. */
+  private def duckQueryOn(connection: java.sql.Connection, sql: String): Answer =
+    Using.resource(connection.createStatement()) { statement =>
+      Using.resource(statement.executeQuery(sql))(read)
     }
 
   private def ddl(generated: CorrectnessGen.Generated): String =
