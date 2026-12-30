@@ -272,3 +272,31 @@ ScarletEngine.create().use { engine ->
 
 Kotlin maps `java.util.Map` to `MutableMap`. `mutableMapOf("orders" to orders)` matches
 `Sql.run`. `mapOf` is read-only and does not.
+
+## Calling Java methods from SQL
+
+An immutable `SqlFunctions` set is built from `SqlFunction` values and passed to
+`Engine.create(functions)` or `Engine.create(executor, functions)`:
+
+```java
+SqlFunctions functions = SqlFunctions.builder()
+    .add("risk", SqlFunction.of(MethodHandles.lookup(), Fraud.class, "risk"))
+    .add("ageBand", SqlFunction.of(MethodHandles.lookup(), Fraud.class, "ageBand")
+        .acceptNulls())
+    .build();
+try (Engine engine = Engine.create(functions)) {
+    QueryResult result = engine.sql(
+        "select customer, risk(amount, country) as score from payments where risk(amount, country) > 0.9",
+        tables);
+}
+```
+
+`SqlFunction.of(handle)` accepts a bound instance method or Scala object method. Methods are called
+from several query threads at once. A null argument gives null without a call for primitives, and
+for objects unless `acceptNulls()` is set. Options are returned as new values: `acceptNulls()`,
+`notDeterministic()`, and `decimalResult(precision, scale)` (required for a `BigDecimal` result).
+The full rules, conversions, error wrapping, and `CASE`/`WHERE` behavior are in
+[SQL-REFERENCE.md](SQL-REFERENCE.md). A runnable Parquet example is
+`modules/scarlet-tests/src/test/java/externaluser/ScorePaymentsExample.java`; run it with
+`scripts/score-payments-example.sh`.
+

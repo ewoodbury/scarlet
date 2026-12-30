@@ -11,6 +11,7 @@ import com.ewoodbury.scarlet.api.internal.RetainedQueryOptions
 import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, ScarletFailure}
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
 import com.ewoodbury.scarlet.sql.internal.*
 
 /**
@@ -25,6 +26,7 @@ final class PreparedQuery private (
     private val parsed: Statement,
     private val slots: Vector[(Int, Boolean)],
     private val engine: Option[ScarletEngine],
+    private val functions: Option[SqlFunctions],
 ):
 
   /** Last converted result, keyed by table identity, parameters, and engine configuration. */
@@ -78,12 +80,15 @@ final class PreparedQuery private (
 
   private def converted(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): QueryResult =
     plans.rows(tables, params.toVector, fixed) {
-      SqlBind(SqlConvert.runParsed(parsed, tables))
+      functions match
+        case Some(active) => SqlBind(SqlConvert.runParsedWithFunctions(parsed, tables, active))
+        case None => SqlBind(SqlConvert.runParsed(parsed, tables))
     }
 
   /** Whether the statement means the same at any time. */
   private lazy val fixed: Boolean =
-    !SqlShared.volatile(parsed.synchronized(SqlMentions.of(parsed).rendering))
+    !functions.exists(active => !active.allDeterministic) &&
+      !SqlShared.volatile(parsed.synchronized(SqlMentions.of(parsed).rendering))
 
   /**
    * The cached result when the key is still the default configuration. The check runs again after
@@ -103,12 +108,14 @@ final class PreparedQuery private (
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
   ): Option[(CacheKey, EngineConfig)] =
-    val normalized = tables.toVector
-      .map((name, rows) => (name.toLowerCase(Locale.ROOT), rows))
-      .sortBy(_._1)
-    Option.when(normalized.forall((_, rows) => materialized(rows.plan)))(
-      (new CacheKey(normalized, params.toVector), EngineConfig.get),
-    )
+    if functions.exists(active => !active.allDeterministic) then None
+    else
+      val normalized = tables.toVector
+        .map((name, rows) => (name.toLowerCase(Locale.ROOT), rows))
+        .sortBy(_._1)
+      Option.when(normalized.forall((_, rows) => materialized(rows.plan)))(
+        (new CacheKey(normalized, params.toVector), EngineConfig.get),
+      )
 
   /** True when the table plan has no lazy table scan, so a cached scalar result stays valid. */
   private def materialized(plan: Plan[?]): Boolean = plan match
@@ -150,7 +157,10 @@ final class PreparedQuery private (
   private def described(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =
     scoped {
       SqlParams.bind(slots, params) {
-        SqlConvert.explainParsed(parsed, tables).explain()
+        val rows = functions match
+          case Some(active) => SqlConvert.explainParsedWithFunctions(parsed, tables, active)
+          case None => SqlConvert.explainParsed(parsed, tables)
+        rows.explain()
       }
     }
 
@@ -162,10 +172,17 @@ object PreparedQuery:
 
   /** Parses `statement` once. An empty statement or a syntax error is a user failure. */
   def prepare(statement: String): PreparedQuery =
-    build(statement, None)
+    build(statement, None, None)
 
   private[scarlet] def prepare(engine: ScarletEngine, statement: String): PreparedQuery =
-    build(statement, Some(engine))
+    build(statement, Some(engine), None)
+
+  private[scarlet] def prepare(
+      engine: ScarletEngine,
+      statement: String,
+      functions: SqlFunctions,
+  ): PreparedQuery =
+    build(statement, Some(engine), Some(functions))
 
   private val ctor: MethodHandle =
     MethodHandles
@@ -177,6 +194,7 @@ object PreparedQuery:
           classOf[Statement],
           classOf[Vector[?]],
           classOf[Option[?]],
+          classOf[Option[?]],
         ),
       )
 
@@ -184,15 +202,20 @@ object PreparedQuery:
       parsed: Statement,
       slots: Vector[(Int, Boolean)],
       engine: Option[ScarletEngine],
+      functions: Option[SqlFunctions],
   ): PreparedQuery =
-    ctor.invoke(parsed, slots, engine) match
+    ctor.invoke(parsed, slots, engine, functions) match
       case found: PreparedQuery => found
       case _ => throw new IllegalStateException("PreparedQuery constructor returned another type")
 
-  private def build(statement: String, engine: Option[ScarletEngine]): PreparedQuery =
+  private def build(
+      statement: String,
+      engine: Option[ScarletEngine],
+      functions: Option[SqlFunctions],
+  ): PreparedQuery =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     val parsed = SqlSubstring.parse(statement)
     val slots = SqlParams.placeholders(parsed)
     SqlParams.shape(slots)
-    construct(parsed, slots, engine)
+    construct(parsed, slots, engine, functions)

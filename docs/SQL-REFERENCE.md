@@ -671,3 +671,50 @@ object SqlReferenceOptions:
       case QueryResult.Rows(rows) => println(rows.count())
       case QueryResult.Value(total, _) => println(total)
 ```
+
+## Java user functions (assignment 1206)
+
+Java hosts can register `static` application methods and call them from SQL. The set is immutable,
+belongs to one `com.ewoodbury.scarlet.javaapi.sql.Engine`, and is supplied when the engine is
+created; there is no global registry.
+
+```java
+import java.lang.invoke.MethodHandles;
+import com.ewoodbury.scarlet.javaapi.sql.Engine;
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunction;
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions;
+
+SqlFunction risk = SqlFunction.of(MethodHandles.lookup(), Fraud.class, "risk");
+SqlFunctions functions = SqlFunctions.builder()
+    .add("risk", risk)
+    .build();
+try (Engine engine = Engine.create(functions)) {
+    QueryResult scores = engine.sql(
+        "select customer, risk(amount, country) as score from payments where risk(amount, country) > 0.9",
+        tables);
+}
+```
+
+`SqlFunction.of(lookup, owner, "method")` resolves an unoverloaded static method;
+`of(lookup, owner, "method", MethodType)` selects one overload; `of(MethodHandle)` accepts any
+bound handle, including an instance method bound to an object or a Scala object method. Names are
+case-insensitive and cannot collide with a built-in SQL name. Supported parameter and result types
+are `int`, `long`, `float`, `double`, `boolean`, `String`, `LocalDate`, `Instant`, `LocalTime`,
+`BigDecimal`, `UUID`, and `byte[]`; arity is zero through eight. A `BigDecimal` result requires
+`decimalResult(precision, scale)`.
+
+Options are immutable value methods on `SqlFunction`: `acceptNulls()` passes a Java null to
+object-typed parameters instead of skipping the call (it is refused when every parameter is
+primitive), and `notDeterministic()` prevents the planner from moving, merging, folding, or
+repeating the call. A primitive null argument always yields SQL null without calling the method.
+Argument conversions are checked when the statement is bound: the exact kind, `int` to `long`, and
+`int` to `double` are accepted; other mismatches name both types. An object result may be null.
+A thrown exception is wrapped with the function name and keeps the original as its cause; an
+`Error` is not swallowed.
+
+`CASE` uses selection-aware masks: a function in a `THEN` or `ELSE` arm runs only on rows that
+choose that arm, and conditions are evaluated only after earlier arms fail. In `WHERE` with `AND`,
+cheap built-in conjuncts run before a conjunct containing a user function, in either written order.
+`COALESCE` and `NULLIF` refuse user functions in this version. Text and binary results are ordinary
+columns and count against the query memory limit. `explain` lists every user function name in the
+plan. Two engines with different functions of the same name are independent.
