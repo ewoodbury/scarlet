@@ -429,6 +429,7 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     scalacOptions += "-Wconf:src=.*TestPhysicalPlan\\.scala&msg=unused import:s",
     libraryDependencies ++= Seq(
       scalatest % Test,
+      "org.scalacheck" %% "scalacheck" % "1.20.0" % Test,
       "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
     ),
     // Two forked JVMs. Suites inside a JVM stay sequential: ScarletConf is process-global,
