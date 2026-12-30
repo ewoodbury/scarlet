@@ -49,7 +49,10 @@ private[execution] object ColumnSliceInputs:
       presence: PresenceCache,
   ): Option[Vector[WideInput]] =
     if batches.exists(batch => batch.columns.length != fields.length) then None
-    else all(fields.zipWithIndex.map { (field, ordinal) => column(batches, field, ordinal, presence) })
+    else
+      all(fields.zipWithIndex.map { (field, ordinal) =>
+        column(batches, field, ordinal, presence)
+      })
 
   private def column(
       batches: Seq[ColumnBatch],
@@ -154,12 +157,15 @@ private[execution] object ColumnSliceInputs:
                   if dict.validity.isValid(row) then dict.texts(dict.codes(row)) else "",
               )
             case _ => None
-        }((values, present, dense) => WideInput.ownedCodedStrings(field.name, values, present, None, dense))
+        }((values, present, dense) =>
+          WideInput.ownedCodedStrings(field.name, values, present, None, dense),
+        )
       case ColumnKind.Date =>
         raw[Int](
           batches,
           ordinal,
-          (values, present, dense) => WideInput.ownedNullableDates(field.name, values, present, dense),
+          (values, present, dense) =>
+            WideInput.ownedNullableDates(field.name, values, present, dense),
           {
             case column: DateColumn => Some(column)
             case _ => None
@@ -218,7 +224,9 @@ private[execution] object ColumnSliceInputs:
                   else BinaryBytes.empty,
               )
             case _ => None
-        }((values, present, dense) => WideInput.ownedNullableBinaries(field.name, values, present, dense))
+        }((values, present, dense) =>
+          WideInput.ownedNullableBinaries(field.name, values, present, dense),
+        )
       case ColumnKind.Uuid => uuids(batches, ordinal, field.name, presence)
 
   /**
