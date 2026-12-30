@@ -246,10 +246,10 @@ object Latency:
   private def chosen(name: String, all: Vector[String]): Vector[String] =
     sys.env.get(name).fold(all) { text =>
       val wanted = text.split(",").map(_.trim).toVector
-      wanted.filterNot(name => all.exists(_ == name)).foreach { other =>
-        throw new IllegalArgumentException(s"$name: $other is not one of ${all.mkString(", ")}")
-      }
-      wanted
+      wanted.find(name => !all.exists(_ == name)) match
+        case Some(other) =>
+          throw new IllegalArgumentException(s"$name: $other is not one of ${all.mkString(", ")}")
+        case None => wanted
     }
 
   private def start(engine: String, what: String, file: Path): Vector[Double] =
