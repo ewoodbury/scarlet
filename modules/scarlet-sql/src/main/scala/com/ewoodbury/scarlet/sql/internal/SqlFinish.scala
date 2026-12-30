@@ -6,7 +6,7 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.Column
-import net.sf.jsqlparser.statement.select.{Fetch, Limit, Offset, OrderByElement, PlainSelect}
+import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
@@ -35,15 +35,15 @@ private[sql] object SqlFinish:
         if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
         refuseTail(plain)
         result
-      case SqlConvert.Prepared.Rows(rows, spec) =>
+      case SqlConvert.Prepared.Rows(rows, spec, origin) =>
         if isSelectDistinct(plain) then
           val projected = project(rows, spec)
           val unique = projected.distinct()
           val kept = outputSpec(unique, plain.getDistinct)
-          val ordered = order(plain, unique, kept, distinct = true)
+          val ordered = order(Tail(plain, kept, origin, Some(spec)), unique)
           QueryResult.Rows(limit(plain, project(ordered, kept)))
         else
-          val ordered = order(plain, rows, spec, distinct = false)
+          val ordered = order(Tail(plain, spec, origin, None), rows)
           QueryResult.Rows(limit(plain, project(ordered, spec)))
 
   private def refuseTail(plain: PlainSelect): Unit =
@@ -67,30 +67,49 @@ private[sql] object SqlFinish:
   ): Vector[(Int, String)] =
     SqlConvert.identitySpec(fieldsOf(rows, node))
 
-  private def order(
+  /** What a sort key resolves against. `listed` is the select list before DISTINCT moved it. */
+  private final case class Tail(
       plain: PlainSelect,
-      rows: Dataset[Row],
       spec: Vector[(Int, String)],
-      distinct: Boolean,
-  ): Dataset[Row] =
-    val elements = plain.getOrderByElements
+      origin: SqlConvert.Origin,
+      listed: Option[Vector[(Int, String)]],
+  ):
+    def distinct: Boolean = listed.isDefined
+
+    /**
+     * The sorted rows' ordinal of an input column, or None when they do not hold it. Rows that are
+     * still the input keep every column. A group or a DISTINCT keeps the ones the select lists.
+     */
+    def place(source: Int): Option[Int] =
+      (origin, listed) match
+        case (SqlConvert.Origin.Input(_), None) => Some(source)
+        case (SqlConvert.Origin.Input(_), Some(before)) => at(before.indexWhere(_._1 == source))
+        case (SqlConvert.Origin.Grouped(frame), _) =>
+          at(SqlConvert.itemsOf(plain).indexWhere { item =>
+            SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
+              case column: Column => SqlFrom.owned(frame, column).contains(source)
+              case _ => false
+          })
+
+    private def at(index: Int): Option[Int] = spec.lift(index).map(_._1)
+
+  private def order(tail: Tail, rows: Dataset[Row]): Dataset[Row] =
+    val elements = tail.plain.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
       val (ready, keys) = SqlOrder.sortKeys(elements.asScala.toVector, rows) {
         (element, current) =>
-          sortKey(plain, element, current, spec, distinct)
+          sortKey(tail, element, current)
       }
       applySort(ready, keys)
 
   private def sortKey(
-      plain: PlainSelect,
+      tail: Tail,
       element: OrderByElement,
       rows: Dataset[Row],
-      spec: Vector[(Int, String)],
-      distinct: Boolean,
   ): (Dataset[Row], (Int, Boolean)) =
     SqlOrder.refuseTail(element)
-    val (next, ordinal) = sortOrdinal(plain, element, rows, spec, distinct)
+    val (next, ordinal) = sortOrdinal(tail, element, rows)
     val fields = fieldsOf(next, element)
     fields.lift(ordinal).map(_.kind) match
       case Some(kind) if sortable(kind) => (next, (ordinal, !element.isAsc))
@@ -98,67 +117,116 @@ private[sql] object SqlFinish:
       case None => SqlConvert.unsupported(element)
 
   private def sortOrdinal(
-      plain: PlainSelect,
+      tail: Tail,
       element: OrderByElement,
       rows: Dataset[Row],
-      spec: Vector[(Int, String)],
-      distinct: Boolean,
   ): (Dataset[Row], Int) =
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
     val fields = fieldsOf(rows, element)
     SqlConvert.unwrap(expr) match
       case column: Column =>
-        val ordinal = aliasOrdinal(column, spec)
-          .orElse(columnOrdinal(column, fields))
-          .getOrElse(SqlConvert.unsupported(element))
-        (rows, ordinal)
+        SqlFrom.requireTable(tail.origin.frame, column)
+        val found = SqlFrom.qualified(tail.origin.frame, column) match
+          case Some(source) => tail.place(source)
+          case None if SqlFrom.isQualified(column) => None
+          case None =>
+            requireOneItem(tail, column)
+            aliasOrdinal(column, tail.spec)
+              .orElse(inputOrdinal(tail, column))
+              .orElse(columnOrdinal(column, fields))
+        (rows, found.getOrElse(SqlConvert.unsupported(element)))
       case function: Function =>
-        functionOrdinal(plain, element, function, rows, spec, distinct)
+        functionOrdinal(tail, element, function, rows)
       case value: LongValue =>
-        val index = SqlOrder.positionOrdinal(value, spec.size, element)
-        spec.lift(index).map(pair => (rows, pair._1)).getOrElse(SqlConvert.unsupported(element))
-      case _ if distinct =>
-        computedOrdinal(element, expr, rows)
-      case _ =>
-        val (bound, ordinal) =
-          SqlExpr.side(expr, SqlConvert.frameOf(rows, fieldsOf(rows, element)))
-        (bound.rows, ordinal)
+        val index = SqlOrder.positionOrdinal(value, tail.spec.size, element)
+        tail.spec
+          .lift(index)
+          .map(pair => (rows, pair._1))
+          .getOrElse(SqlConvert.unsupported(element))
+      case _ => computedOrdinal(tail, element, expr, rows)
 
   /**
-   * A function key over the DISTINCT projection: an aggregate or a listed select item, else a
-   * function computed on the projected rows. Anything that reads an unselected column is refused
-   * with ORDER BY named, not computed on the input.
+   * A function key is the select item that computes it, else a function computed on the rows a
+   * DISTINCT kept. Two sums have one name, so an aggregate is matched by what it reads. Anything
+   * that reads an unselected column is refused with ORDER BY named, not computed on the input.
    */
   private def functionOrdinal(
-      plain: PlainSelect,
+      tail: Tail,
       element: OrderByElement,
       function: Function,
       rows: Dataset[Row],
-      spec: Vector[(Int, String)],
-      distinct: Boolean,
   ): (Dataset[Row], Int) =
-    aggregateName(function) match
-      case Some(name) =>
-        val ordinal = SqlOrder
-          .namedOrdinal(fieldsOf(rows, element), name)
-          .getOrElse(SqlConvert.unsupported(element))
-        (rows, ordinal)
-      case None =>
-        SqlConvert.selectOrdinal(function, SqlConvert.itemsOf(plain), spec) match
-          case Some(ordinal) => (rows, ordinal)
-          case None if distinct => computedOrdinal(element, function, rows)
-          case None => SqlConvert.unsupported(element)
+    val items = SqlConvert.itemsOf(tail.plain)
+    SqlConvert
+      .selectOrdinal(function, items, tail.spec, tail.origin.frame)
+      .orElse(textOrdinal(function, items, tail.spec))
+      .orElse(hiddenOrdinal(tail, function, fieldsOf(rows, element))) match
+      case Some(ordinal) => (rows, ordinal)
+      case None if tail.distinct && !aggregate(function) =>
+        computedOrdinal(tail, element, function, rows)
+      case None => SqlConvert.unsupported(element)
 
+  /**
+   * An aggregate that only HAVING reads is a column of the group, under the aggregate's name. The
+   * name says which one it is only when nothing else in the statement uses it.
+   */
+  private def hiddenOrdinal(
+      tail: Tail,
+      function: Function,
+      fields: Vector[ColumnField],
+  ): Option[Int] =
+    val key = String.valueOf(function).toLowerCase(Locale.ROOT)
+    val call = s"${function.getName}(".toLowerCase(Locale.ROOT)
+    val having = String.valueOf(tail.plain.getHaving).toLowerCase(Locale.ROOT)
+    val others = SqlConvert.itemsOf(tail.plain).map(String.valueOf).mkString(" ")
+    val alone = having.contains(key) && !having.replace(key, "").contains(call) &&
+      !others.toLowerCase(Locale.ROOT).contains(call)
+    if alone && aggregate(function) then SqlOrder.namedOrdinal(fields, function.getName) else None
+
+  private def textOrdinal(
+      function: Function,
+      items: List[SelectItem[?]],
+      spec: Vector[(Int, String)],
+  ): Option[Int] =
+    items.zip(spec).collectFirst {
+      case (item, (ordinal, _)) if sameText(SqlConvert.expressionOf(item), function) => ordinal
+    }
+
+  /**
+   * An expression over the rows being sorted. Input rows still tell two inputs' columns apart.
+   * After a group or a DISTINCT only names are left, so a column whose name finds another one is
+   * refused.
+   */
   private def computedOrdinal(
+      tail: Tail,
       element: OrderByElement,
       expr: Expression,
       rows: Dataset[Row],
   ): (Dataset[Row], Int) =
-    try
-      val (bound, ordinal) = SqlExpr.side(expr, SqlConvert.frameOf(rows, fieldsOf(rows, element)))
-      (bound.rows, ordinal)
-    catch case _: IllegalArgumentException => SqlConvert.unsupported(element)
+    val fields = fieldsOf(rows, element)
+    val named = SqlConvert.frameOf(rows, fields)
+    val frame = (tail.origin, tail.distinct) match
+      case (SqlConvert.Origin.Input(input), false) =>
+        named.copy(names = input.names, scopes = input.scopes, keptKeys = input.keptKeys)
+      case _ =>
+        SqlFrom.columnsIn(expr).foreach { column =>
+          SqlFrom.requireTable(tail.origin.frame, column)
+          SqlFrom.qualified(tail.origin.frame, column).foreach { source =>
+            if tail.place(source) != columnOrdinal(column, fields) then
+              throw ScarletFailure.unsupported(
+                s"ORDER BY an expression on $column, which the select list drops or renames, " +
+                  "is not supported",
+              )
+          }
+        }
+        named
+    val bound =
+      if !tail.distinct then SqlExpr.side(expr, frame)
+      else
+        try SqlExpr.side(expr, frame)
+        catch case _: IllegalArgumentException => SqlConvert.unsupported(element)
+    (bound._1.rows, bound._2)
 
   private def sortable(kind: ColumnKind): Boolean = SqlConvert.sortableKind(kind)
 
@@ -167,24 +235,41 @@ private[sql] object SqlFinish:
     if name == null then None
     else spec.collectFirst { case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal }
 
+  /** Two select items that are different columns of one name are a tie, as in the select list. */
+  private def requireOneItem(tail: Tail, column: Column): Unit =
+    val name = column.getColumnName
+    val same = SqlConvert.itemsOf(tail.plain).flatMap { item =>
+      SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
+        case listed: Column if item.getAlias == null && name != null =>
+          if name.equalsIgnoreCase(listed.getColumnName) then
+            SqlFrom.owned(tail.origin.frame, listed)
+          else None
+        case _ => None
+    }
+    if same.distinct.sizeIs > 1 then
+      throw ScarletFailure.user(s"column $name is on both sides of the join")
+
+  /** An unqualified name both sides of a join have is refused, as it is in the select list. */
+  private def inputOrdinal(tail: Tail, column: Column): Option[Int] =
+    (tail.origin, tail.distinct) match
+      case (SqlConvert.Origin.Input(frame), false) => SqlFrom.owned(frame, column)
+      case _ => None
+
   private def columnOrdinal(column: Column, fields: Vector[ColumnField]): Option[Int] =
     Option(column.getColumnName).flatMap(name => SqlOrder.namedOrdinal(fields, name))
 
-  private def aggregateName(function: Function): Option[String] =
-    val name = function.getName
-    if name == null || (function.isUnique && !function.isDistinct) then None
-    else if function.isDistinct then
-      if name.equalsIgnoreCase("count") && !SqlConvert.countStar(function) &&
-        SqlConvert.arguments(function).size == 1
-      then Some("distinct")
-      else None
-    else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then Some("count")
-    else if SqlConvert.arguments(function).size != 1 then None
-    else if name.equalsIgnoreCase("sum") then Some("sum")
-    else if name.equalsIgnoreCase("min") then Some("min")
-    else if name.equalsIgnoreCase("max") then Some("max")
-    else if name.equalsIgnoreCase("avg") then Some("avg")
-    else None
+  /** `count(*)` has no column to compare. */
+  private def sameText(item: Expression, key: Function): Boolean = item match
+    case listed: Function if star(listed) => star(key)
+    case other => String.valueOf(other) == String.valueOf(key)
+
+  private def star(function: Function): Boolean =
+    "count".equalsIgnoreCase(function.getName) && SqlConvert.countStar(function)
+
+  private def aggregate(function: Function): Boolean =
+    Option(function.getName).exists { name =>
+      Set("count", "sum", "min", "max", "avg")(name.toLowerCase(Locale.ROOT))
+    }
 
   private def applySort(
       rows: Dataset[Row],

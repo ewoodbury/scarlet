@@ -1,0 +1,452 @@
+package com.ewoodbury.scarlet.execution
+
+import java.util.concurrent.{ConcurrentLinkedDeque, ConcurrentLinkedQueue}
+
+import scala.collection.mutable.ArrayBuffer
+import scala.jdk.CollectionConverters.*
+
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.{ChunkSpan, Partition, Reservation, WideInput}
+import com.ewoodbury.scarlet.core.{CancellationToken, ColumnField}
+import com.ewoodbury.scarlet.execution.Executor.{Piece, Step, Tree}
+import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
+
+/**
+ * Joins of a query that may spill. Each side is read into memory while it fits. When all sides do,
+ * the joins run as [[StreamedJoin]] and [[ColumnJoin]] run them. A side that does not fit goes to
+ * files split on the join key, and so does the other side of its join, and [[PairJoin]] joins them
+ * file by file. The joined rows go on to the next join, or into the group above, as they come.
+ *
+ * One instance runs one tree of joins, and owns all that has to be given back or deleted.
+ */
+private[execution] final class SpilledJoin private (query: QueryContext) extends AutoCloseable:
+
+  import SpilledJoin.Flow
+
+  private val owned = new ConcurrentLinkedDeque[AutoCloseable]
+  private val workers = math.max(query.conf.threadPoolSize, 1)
+
+  def close(): Unit =
+    QueryContext.firstFailure(
+      Iterator
+        .continually(Option(owned.pollFirst()))
+        .takeWhile(_.isDefined)
+        .flatten
+        .map(one => () => one.close())
+        .toVector*,
+    ) match
+      case Some(failure) => throw failure
+      case None => ()
+
+  private def owning[A <: AutoCloseable](one: A): A =
+    owned.addFirst(one)
+    one
+
+  /** The rows of `tree`, of which nothing is read yet but the sides of its joins. */
+  private def open(tree: Tree): Flow = tree match
+    case Tree.Scan(scan) if SpilledJoin.streams(tree) =>
+      scan.partitions match
+        case parts: TableScanStream.ScanPartitions =>
+          Flow.Scanned(scan, parts, ChunkPipe.of(parts.schema))
+        case _ => Flow.Ready(Executor.eval(tree, query))
+    case Tree.Chain(input, pieces)
+        if SpilledJoin.narrow(pieces) &&
+          (SpilledJoin.joins(input) || SpilledJoin.streams(input)) =>
+      pieces.foldLeft(open(input)) {
+        case (flow, Piece.Narrow(steps)) => narrowed(flow, steps)
+        case (flow, _) => flow
+      }
+    case join: Tree.Join => openJoin(join)
+    case other => Flow.Ready(Executor.eval(other, query))
+
+  private def narrowed(flow: Flow, steps: Vector[Step]): Flow = flow match
+    case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, pipe.narrow(steps))
+    case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, pipe.narrow(steps))
+    case Flow.Ready(parts) =>
+      Flow.Ready(query.memory.holding(ExecutorBounded.batchesOf(parts)) {
+        ExecutorBounded.narrowSlices(parts, steps, query)
+      })
+
+  private def openJoin(join: Tree.Join): Flow =
+    JoinFilters.leftFirst(join, query) match
+      case Some(target) =>
+        val flow = open(join.left)
+        val fields = flow.fields
+        val columns = leftColumns(join, fields.size)
+        val left =
+          side(flow, columns, join.leftKey, join.outer, None)((bytes, _) => bytes)
+        left match
+          case JoinSide.Held(parts, room) =>
+            // The group on the right needs the spill budget now.
+            room.pin()
+            JoinFilters.intoRight(target, parts, join.leftKey)
+          case files: JoinSide.Filed =>
+            withKeys(files, join.leftKey, fields)(JoinFilters.intoRight(target, _, 0))
+        val (right, rightFields) = rightSide(join, wantedBy(left))
+        (left, right) match
+          case (JoinSide.Held(rows, leftRoom), JoinSide.Held(found, rightRoom)) =>
+            leftRoom.close()
+            rightRoom.close()
+            Flow.Ready(Executor.joined(join, rows, found, query))
+          case _ =>
+            // A side that is still in memory is written now.
+            val wanted = if join.outer then None else wantedBy(right)
+            val leftFiles = filed(left, columns, join.leftKey, join.outer, wanted)
+            val rightFiles = filed(
+              right,
+              rightColumns(join, rightFields.size),
+              join.rightKey,
+              keepNulls = false,
+              wantedBy(left),
+            )
+            paired(join, leftFiles, rightFiles, fields, rightFields)
+      case None =>
+        val (right, rightFields) = rightSide(join, None)
+        val filters = !join.outer && (!SpilledJoin.streams(join.left) ||
+          JoinRuntimePushdown.probeScanInfo(join.left, join.leftKey).isDefined)
+        right match
+          case JoinSide.Held(found, room) =>
+            val filter =
+              if !filters then identity[Seq[Partition[ColumnSlice]]]
+              else JoinFilters.intoLeft(join, found, join.rightKey, query)
+            probed(join, open(join.left), found, room, filter)
+          case files: JoinSide.Filed =>
+            if filters then
+              withKeys(files, join.rightKey, rightFields) { keys =>
+                val _ = JoinFilters.intoLeft(join, keys, 0, query)
+              }
+            val flow = open(join.left)
+            val wanted = if join.outer then None else wantedBy(right)
+            val left =
+              written(flow, leftColumns(join, flow.fields.size), join.leftKey, join.outer, wanted)
+            paired(join, left, files, flow.fields, rightFields)
+
+  /**
+   * Reads back the join keys of a side in files, so that the scan of the other side can leave out
+   * rows that match none of them. Does nothing when even the keys do not fit in memory.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private def withKeys(side: JoinSide.Filed, key: Int, fields: Vector[ColumnField])(
+      body: Seq[Partition[ColumnSlice]] => Unit,
+  ): Unit =
+    val at = side.columns.indexOf(key)
+    val field = fields.lift(key).toVector
+    val keys = new ArrayBuffer[ColumnSlice]
+    val bytes = new HeldBytes
+    val room = new SpillReservation(query.memory)
+    try
+      // A filter that lacks one key would lose rows, so it is made of all of them or not at all.
+      val all = side.files.flatten.forall { file =>
+        val batches = file.batches()
+        try
+          batches.forall { batch =>
+            CancellationToken.checkCurrent()
+            val own = WideBatch.project(batch, Vector(at))
+            keys += ColumnSlice(field, own)
+            bytes.add(own)
+            room.fits(bytes.total)
+          }
+        finally batches.close()
+      }
+      if all && keys.nonEmpty then body(Seq(Partition(keys.toVector)))
+    finally room.close()
+
+  /** The join of `flow` with a right side that is in memory. */
+  private def probed(
+      join: Tree.Join,
+      flow: Flow,
+      found: Seq[Partition[ColumnSlice]],
+      room: SpillReservation,
+      filter: Seq[Partition[ColumnSlice]] => Seq[Partition[ColumnSlice]],
+  ): Flow =
+    def hashed(pipe: ChunkPipe): ChunkPipe =
+      // From here on the table reserves what it takes, beside the rows it is made of.
+      room.set(HeldBytes.of(ExecutorBounded.batchesOf(found)))
+      val held = new Reservation(Some(query.memory))
+      val _ = owning(new AutoCloseable { def close(): Unit = held.close() })
+      val probing = StreamedJoin.probed(pipe, join, found, held)
+      room.close()
+      probing
+    flow match
+      case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, hashed(pipe))
+      case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, hashed(pipe))
+      case Flow.Ready(parts) =>
+        room.close()
+        Flow.Ready(Executor.joined(join, filter(parts), found, query))
+
+  private def paired(
+      join: Tree.Join,
+      left: JoinSide.Filed,
+      right: JoinSide.Filed,
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+  ): Flow =
+    val pairs = new PairJoin(join, left, right, leftFields, rightFields, query)
+    Flow.Paired(pairs, ChunkPipe.of(pairs.fields))
+
+  /** The columns of a left side of `width` columns that its join reads. */
+  private def leftColumns(join: Tree.Join, width: Int): Vector[Int] =
+    // Which columns come from the left does not depend on how many the right side has.
+    val kept = join.keep.filter(_.nonEmpty).fold(Vector.range(0, width))(_.toVector)
+    (join.leftKey +: (kept.filter(_ < width) ++ join.sides.second.map(_._1))).distinct.sorted
+
+  private def rightColumns(join: Tree.Join, width: Int): Vector[Int] =
+    join.sides.names.map(_._1.size) match
+      case Some(left) =>
+        val kept = StreamedJoin.kept(join, left, width)._2
+        (join.rightKey +: (kept ++ join.sides.second.map(_._2))).distinct.sorted
+      case None => Vector.range(0, width)
+
+  /** The parts that a side in files has rows for. */
+  private def wantedBy(side: JoinSide): Option[Vector[Boolean]] = side match
+    case JoinSide.Filed(files, _) => Some(files.map(_.isDefined))
+    case JoinSide.Held(_, _) => None
+
+  private def rightSide(
+      join: Tree.Join,
+      wanted: Option[Vector[Boolean]],
+  ): (JoinSide, Vector[ColumnField]) =
+    val flow = open(join.right)
+    val fields = flow.fields
+    val need =
+      PairJoin.need(fields.lift(join.rightKey).map(_.kind), join.sides.second.isDefined)
+    (
+      side(flow, rightColumns(join, fields.size), join.rightKey, keepNulls = false, wanted)(need),
+      fields,
+    )
+
+  /** Reads `flow` to its end, into memory or into files split on column `key`. */
+  private def side(
+      flow: Flow,
+      columns: Vector[Int],
+      key: Int,
+      keepNulls: Boolean,
+      wanted: Option[Vector[Boolean]],
+  )(need: (Long, Int) => Long): JoinSide =
+    val sink = new SideSink(
+      flow.fields,
+      columns,
+      need,
+      () => parts(columns.indexOf(key), keepNulls, wanted),
+      query,
+    )
+    val done = flow match
+      case Flow.Ready(rows) => sink.keep(rows)
+      case other =>
+        into(other, sink)
+        sink.result()
+    done match
+      case JoinSide.Held(_, room) =>
+        val _ = owning(room)
+      case _ => ()
+    done
+
+  /** `side` in files, which it may be already. */
+  private def filed(
+      side: JoinSide,
+      columns: Vector[Int],
+      key: Int,
+      keepNulls: Boolean,
+      wanted: Option[Vector[Boolean]],
+  ): JoinSide.Filed = side match
+    case files: JoinSide.Filed => files
+    case JoinSide.Held(rows, room) =>
+      room.close()
+      written(Flow.Ready(rows), columns, key, keepNulls, wanted)
+
+  /** Reads `flow` to its end, into files split on column `key`. */
+  private def written(
+      flow: Flow,
+      columns: Vector[Int],
+      key: Int,
+      keepNulls: Boolean,
+      wanted: Option[Vector[Boolean]],
+  ): JoinSide.Filed =
+    val files = parts(columns.indexOf(key), keepNulls, wanted)
+    into(flow, new FileSink(files, columns, query))
+    JoinSide.Filed(SpilledJoin.published(files, query), columns)
+
+  /** Files for rows whose join key is column `key`. */
+  private def parts(key: Int, keepNulls: Boolean, wanted: Option[Vector[Boolean]]): SpillParts =
+    new SpillParts(
+      owning(SpilledJoin.store(query)),
+      SpillParts.byJoinKey(key, 0, keepNulls, wanted),
+    )
+
+  /** Runs `flow` and gives its rows to `sink`. */
+  private def into(flow: Flow, sink: RowSink): Unit = flow match
+    case Flow.Scanned(_, parts, pipe) => scanned(parts, pipe, sink)
+    case Flow.Paired(pairs, pipe) =>
+      spread(pairs.pairs, pairs.together, pipe, sink)((pair, out) => pairs.run(pair)(out))
+    case Flow.Ready(rows) =>
+      val batches = ExecutorBounded.batchesOf(rows).toVector
+      query.memory.holding(batches.iterator) {
+        spread(batches, workers, ChunkPipe.of(flow.fields), sink)((batch, out) => out(batch))
+      }
+
+  private final class Worker(pipe: ChunkPipe, sink: RowSink):
+    val runner: ChunkPipe.Runner = pipe.open()
+    val rows: RowSink.Worker = sink.open(pipe.held)
+
+    /** True when no array of `batch` is read again. */
+    def add(batch: ColumnBatch, at: Int): Boolean =
+      val out = runner.run(batch)
+      if out.length == 0 then
+        runner.reuse()
+        true
+      else
+        val free = runner.keep()
+        rows.add(out, at)
+        free
+
+  private def scanned(
+      parts: TableScanStream.ScanPartitions,
+      pipe: ChunkPipe,
+      sink: RowSink,
+  ): Unit =
+    val align = new ScanAlign(pipe.from, parts)
+    val opened = new ConcurrentLinkedQueue[Worker]
+    try
+      val _ = parts
+        .foldChunks(
+          align.names,
+          workers,
+          () =>
+            val worker = new Worker(pipe, sink)
+            val _ = opened.add(worker)
+            (worker, align.open())
+          ,
+          (state: (Worker, ScanAlign.Worker), inputs: Vector[WideInput], span: ChunkSpan) =>
+            state._1.add(state._2(inputs, span.rows), span.group),
+        )
+        .getOrElse(throw new IllegalStateException("a scan that could be streamed no longer can"))
+      finish(opened)
+    finally opened.forEach(_.rows.close())
+
+  /** Runs `body` for each item, `together` at once, and sends what it gives through `pipe`. */
+  private def spread[A](items: Vector[A], together: Int, pipe: ChunkPipe, sink: RowSink)(
+      body: (A, ColumnBatch => Unit) => Unit,
+  ): Unit =
+    val opened = new ConcurrentLinkedQueue[Worker]
+    val idle = new ConcurrentLinkedQueue[Worker]
+    try
+      val _ = query.mapMorsels(items, together) { (at, item) =>
+        val worker = Option(idle.poll()).getOrElse {
+          val made = new Worker(pipe, sink)
+          val _ = opened.add(made)
+          made
+        }
+        body(item, batch => { val _ = worker.add(batch, at) })
+        val _ = idle.add(worker)
+      }
+      finish(opened)
+    finally opened.forEach(_.rows.close())
+
+  private def finish(opened: ConcurrentLinkedQueue[Worker]): Unit =
+    val _ = query.mapMorsels(opened.asScala.toVector, workers)((_, worker) => worker.rows.finish())
+
+  private def collected(flow: Flow): Seq[Partition[ColumnSlice]] = flow match
+    case Flow.Ready(parts) => parts
+    case Flow.Scanned(_, parts, pipe) => StreamedJoin.collected(parts, pipe, query)
+    case Flow.Paired(_, _) =>
+      val sink = new CollectSink(flow.fields)
+      into(flow, sink)
+      sink.result
+
+  private def folded(tree: Tree, pieces: Vector[Piece]): (Int, Seq[Partition[ColumnSlice]]) =
+    open(tree) match
+      case Flow.Ready(parts) => (0, parts)
+      case Flow.Scanned(scan, parts, pipe) =>
+        StreamedJoin.finished(scan, parts, pipe, pieces, query)
+      case joined: Flow.Paired =>
+        val (steps, rest) = StreamedJoin.split(pieces)
+        val narrow = pieces.size - rest.size
+        val flow = narrowed(joined, steps)
+        val having = Executor.leadingFilters(rest.drop(1))
+        rest.headOption.flatMap(SpilledGroup.of(flow.fields, _, having, query)) match
+          case Some(group) =>
+            val _ = owning(group)
+            into(flow, group)
+            (narrow + 1, group.result())
+          case None => (narrow, collected(flow))
+
+private[execution] object SpilledJoin:
+
+  /** Rows that a join, or what comes before it, still has to give. */
+  private enum Flow:
+    /** What `pipe` makes of a scan. */
+    case Scanned(
+        scan: PhysicalOp.Scan,
+        parts: TableScanStream.ScanPartitions,
+        pipe: ChunkPipe,
+    )
+
+    /** What `pipe` makes of a join of files. */
+    case Paired(pairs: PairJoin, pipe: ChunkPipe)
+
+    /** Rows in memory. */
+    case Ready(parts: Seq[Partition[ColumnSlice]])
+
+    def fields: Vector[ColumnField] = this match
+      case Scanned(_, _, pipe) => pipe.fields
+      case Paired(_, pipe) => pipe.fields
+      case Ready(parts) => ColumnSlices.fields(parts, "wide join side has no schema")
+
+  /** The rows of a tree of joins, or None when `tree` is not one. */
+  def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
+    Option.when(joins(tree))(within(query)(run => run.collected(run.open(tree))))
+
+  /**
+   * Runs `tree` and the narrow and group pieces that `pieces` start with. Gives how many of the
+   * pieces it ran, or None, with nothing read, when `tree` is not a tree of joins.
+   */
+  def fold(
+      tree: Tree,
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): Option[(Int, Seq[Partition[ColumnSlice]])] =
+    Option.when(joins(tree))(within(query)(_.folded(tree, pieces)))
+
+  private def within[A](query: QueryContext)(body: SpilledJoin => A): A =
+    val run = new SpilledJoin(query)
+    try body(run)
+    finally run.close()
+
+  private def narrow(pieces: Vector[Piece]): Boolean = pieces.forall {
+    case Piece.Narrow(_) => true
+    case _ => false
+  }
+
+  private def joins(tree: Tree): Boolean = tree match
+    case _: Tree.Join => true
+    case Tree.Chain(input, pieces) => narrow(pieces) && joins(input)
+    case _ => false
+
+  /** Whether the rows of `tree` come out of a scan batch by batch. */
+  private def streams(tree: Tree): Boolean = tree match
+    case Tree.Scan(scan) =>
+      scan.partitions match
+        case parts: TableScanStream.ScanPartitions => parts.canFoldChunks
+        case _ => false
+    case Tree.Chain(input, pieces) => narrow(pieces) && streams(input)
+    case join: Tree.Join =>
+      streams(join.left) &&
+      JoinRuntimePushdown.groupScanInfo(join.right, join.rightKey).isEmpty &&
+      JoinRuntimePushdown.largeTable(join.right, join.rightKey, join.left).isEmpty
+    case _ => false
+
+  private[execution] def store(query: QueryContext): SpillStore =
+    val conf = query.conf
+    SpillStore.open(SpillStore.directory(conf), conf.spillMaxFiles, conf.spillMaxBytes)
+
+  /** Ends the files of `parts` and counts them. */
+  private[execution] def published(
+      parts: SpillParts,
+      query: QueryContext,
+  ): Vector[Option[SpillFile]] =
+    SpillPublish.using("join") {
+      val files = parts.finishAll()
+      files.flatten.foreach(file => query.metrics.spillPublished(file.size))
+      WideExchange.noteFiles(files.count(_.isDefined))
+      files
+    }

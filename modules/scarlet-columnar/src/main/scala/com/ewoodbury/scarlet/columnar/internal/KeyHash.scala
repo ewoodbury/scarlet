@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * One hash of every group key of a row, by content, so equal keys agree across batches and
@@ -27,6 +28,21 @@ private[scarlet] object KeyHash:
   def of(batch: ColumnBatch, keys: Vector[Int]): Int => Int =
     val parts = keys.map(at => part(WideGroup.columnAt(batch, at))).toArray
     row => finish(combine(parts, row, 0, Seed))
+
+  /**
+   * [[of]] for the key of a join. Decimals of two scales join by value, so equal values agree here
+   * whatever their scales.
+   */
+  def ofJoinKey(batch: ColumnBatch, key: Int): Int => Int =
+    WideGroup.columnAt(batch, key) match
+      case c: DecimalColumn =>
+        val words = c.validity.words
+        row =>
+          finish(
+            if Validity.isSet(words, row) then DecimalRules.hash(c.values(row), c.scale)
+            else NullPart,
+          )
+      case _ => of(batch, Vector(key))
 
   @tailrec
   private def combine(parts: Array[Int => Int], row: Int, at: Int, hash: Int): Int =

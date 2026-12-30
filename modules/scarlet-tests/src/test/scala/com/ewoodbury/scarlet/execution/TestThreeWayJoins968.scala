@@ -228,19 +228,17 @@ final class TestThreeWayJoins968 extends AnyFlatSpec with SqlBatch with SqlQuery
     )
   }
 
-  "IS NULL on a join key" should "currently keep only the null-keyed left row" in {
-    // KNOWN MISMATCH (see the assignment Results): DuckDB returns (4, Null), (5, Null),
-    // (6, Null) here, because every unmatched left row null-extends b. Scarlet instead
-    // carries the left key into b.k on null extension (b.k is 4 and 5, not null), so
-    // only the row whose left key is already null survives. The fix belongs to
-    // lead-owned join execution (WideJoin / ColumnJoin).
-    val (rows, _) =
-      samePaths(
-        "select a.id, b.w from a left join b on a.k = b.k where b.k is null order by a.id",
-        input,
-      )
-    rows shouldBe List(Vector(Cell.Int32(6), Cell.Null))
-    val (keys, _) = samePaths(
+  "IS NULL on a join key" should "keep every unmatched left row" in {
+    val _ = agreePaths(
+      "select a.id, b.w from a left join b on a.k = b.k where b.k is null order by a.id",
+      List(
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+        Vector(Cell.Int32(6), Cell.Null),
+      ),
+      input,
+    )
+    val (keys, _) = duckPaths(
       "select a.id, b.k as bk, b.w from a left join b on a.k = b.k order by a.id, b.w",
       input,
     )
@@ -249,8 +247,8 @@ final class TestThreeWayJoins968 extends AnyFlatSpec with SqlBatch with SqlQuery
       Vector(Cell.Int32(2), Cell.Int32(2), Cell.Int32(200)),
       Vector(Cell.Int32(3), Cell.Int32(3), Cell.Int32(300)),
       Vector(Cell.Int32(3), Cell.Int32(3), Cell.Int32(350)),
-      Vector(Cell.Int32(4), Cell.Int32(4), Cell.Null),
-      Vector(Cell.Int32(5), Cell.Int32(5), Cell.Null),
+      Vector(Cell.Int32(4), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(5), Cell.Null, Cell.Null),
       Vector(Cell.Int32(6), Cell.Null, Cell.Null),
     )
   }

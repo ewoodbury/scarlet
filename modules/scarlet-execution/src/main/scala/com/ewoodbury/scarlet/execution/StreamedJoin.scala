@@ -4,14 +4,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  ColumnBatches,
-  JoinProbe,
-  RuntimeFilter,
-  WideJoin,
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.{
+  ChunkSpan,
+  MemoryScope,
+  Partition,
+  Reservation,
+  WideInput,
 }
-import com.ewoodbury.scarlet.core.internal.{ChunkSpan, Partition, WideInput}
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Step, Tree}
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
@@ -48,33 +48,51 @@ private[execution] object StreamedJoin:
       pieces: Vector[Piece],
       query: QueryContext,
   ): Option[(Int, Seq[Partition[ColumnSlice]])] =
-    val (steps, rest) = pieces match
-      case Piece.Narrow(found) +: after => (found, after)
-      case all => (Vector.empty[Step], all)
-    val narrow = if steps.isEmpty then 0 else 1
-    val group = rest.headOption.filter {
+    if query.memory.enabled then SpilledJoin.fold(tree, pieces, query)
+    else
+      for
+        _ <- groupOf(pieces)
+        plan <- joinsOf(tree)
+      yield piped(plan, query)(finished(plan.scan, plan.parts, _, pieces, query))
+
+  private def groupOf(pieces: Vector[Piece]): Option[Piece] =
+    split(pieces)._2.headOption.filter {
       case Piece.GroupList(_, _) | Piece.Group(_, _, _, None, _) => true
       case _ => false
     }
-    for
-      wanted <- group
-      plan <- joinsOf(tree, query)
-    yield
-      val builds = buildsOf(plan, query)
-      val pipe = pipeOf(plan, builds).narrow(steps)
-      val having = Executor.leadingFilters(rest.drop(1))
-      val grouped = wanted match
-        case Piece.GroupList(keys, measures) =>
-          FusedScanGroup.foldPiped(plan.scan, pipe, keys, measures, having, query)
-        case Piece.Group(key, measure, key2, _, textMin) =>
-          FusedScanGroup
-            .foldPipedClassic(plan.scan, pipe, key, measure, key2, textMin, having, query)
-        case _ => None
-      grouped match
-        case Some(parts) =>
-          val _ = runs.incrementAndGet()
-          (narrow + 1, parts)
-        case None => (narrow, collected(plan, pipe, query))
+
+  /** The narrow steps that `pieces` start with, and the other pieces. */
+  private[execution] def split(pieces: Vector[Piece]): (Vector[Step], Vector[Piece]) =
+    pieces match
+      case Piece.Narrow(found) +: after => (found, after)
+      case all => (Vector.empty[Step], all)
+
+  /**
+   * Reads the scan through `joined`, and runs the narrow and group pieces that `pieces` start with
+   * on the way. Gives how many it ran.
+   */
+  private[execution] def finished(
+      scan: PhysicalOp.Scan,
+      parts: TableScanStream.ScanPartitions,
+      joined: ChunkPipe,
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): (Int, Seq[Partition[ColumnSlice]]) =
+    val (steps, rest) = split(pieces)
+    val narrow = pieces.size - rest.size
+    val pipe = joined.narrow(steps)
+    val having = Executor.leadingFilters(rest.drop(1))
+    val grouped = groupOf(pieces) match
+      case Some(Piece.GroupList(keys, measures)) =>
+        FusedScanGroup.foldPiped(scan, pipe, keys, measures, having, query)
+      case Some(Piece.Group(key, measure, key2, _, textMin)) =>
+        FusedScanGroup.foldPipedClassic(scan, pipe, key, measure, key2, textMin, having, query)
+      case _ => None
+    grouped match
+      case Some(groups) =>
+        val _ = runs.incrementAndGet()
+        (narrow + 1, groups)
+      case None => (narrow, collected(parts, pipe, query))
 
   private def planOf(tree: Tree): Option[Plan] = tree match
     case Tree.Scan(scan) =>
@@ -104,8 +122,10 @@ private[execution] object StreamedJoin:
     plan.stages
       .collect { case Stage.Probe(join) => join }
       .reverse
-      .map { join =>
-        val parts = Executor.eval(join.right, query)
+      .foldLeft(Vector.empty[Seq[Partition[ColumnSlice]]]) { (done, join) =>
+        val parts = query.memory.holding(done.iterator.flatMap(ExecutorBounded.batchesOf)) {
+          Executor.eval(join.right, query)
+        }
         val fields = ColumnSlices.fields(parts, "wide join right has no schema")
         for
           (scanned, field) <- JoinRuntimePushdown.probeScanInfo(join.left, join.leftKey)
@@ -118,38 +138,46 @@ private[execution] object StreamedJoin:
           )
         do
           val _ = TableScanRun.installRuntimeFilter(scanned, found, field.name)
-        parts
+        done :+ parts
       }
       .reverse
 
-  private def pipeOf(plan: Plan, builds: Vector[Seq[Partition[ColumnSlice]]]): ChunkPipe =
-    val start = (ChunkPipe.of(plan.parts.schema), builds)
-    plan.stages
-      .foldLeft(start) {
-        case ((pipe, left), Stage.Narrow(steps)) => (pipe.narrow(steps), left)
-        case ((pipe, left), Stage.Probe(join)) =>
-          (
-            probed(pipe, join, left.headOption.getOrElse(Vector.empty[Partition[ColumnSlice]])),
-            left.drop(1),
-          )
+  /**
+   * Runs `body` with the joins of `plan`, and keeps what they hold reserved until it is done. Each
+   * right side is let go as soon as it is hashed, because the probe has its own copy.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def piped[A](plan: Plan, query: QueryContext)(body: ChunkPipe => A): A =
+    var builds = buildsOf(plan, query)
+    val waiting = new Reservation(Some(query.memory))
+    val hashed = new Reservation(Some(query.memory))
+    def reserveWaiting(): Unit =
+      waiting.set(HeldBytes.of(builds.iterator.flatMap(ExecutorBounded.batchesOf)))
+    try
+      reserveWaiting()
+      val pipe = plan.stages.foldLeft(ChunkPipe.of(plan.parts.schema)) {
+        case (pipe, Stage.Narrow(steps)) => pipe.narrow(steps)
+        case (pipe, Stage.Probe(join)) =>
+          val build = builds.headOption.getOrElse(Vector.empty[Partition[ColumnSlice]])
+          builds = builds.drop(1)
+          reserveWaiting()
+          probed(pipe, join, build, hashed)
       }
-      ._1
+      body(pipe)
+    finally
+      waiting.close()
+      hashed.close()
 
   /** Adds one probe that gives the columns `join.keep` names, in ascending order. */
-  private def probed(
+  private[execution] def probed(
       pipe: ChunkPipe,
       join: Tree.Join,
       build: Seq[Partition[ColumnSlice]],
+      hashed: Reservation,
   ): ChunkPipe =
     val left = pipe.fields
     val right = ColumnSlices.fields(build, "wide join right has no schema")
-    val all = WideJoin.outputFields(left, right, join.rightKey)
-    val kept = join.keep.filter(_.nonEmpty).fold(all.indices.toVector)(_.toVector.sorted)
-    val (fromLeft, fromRight) = kept.partition(_ < left.size)
-    val rightOut = fromRight.map { output =>
-      val at = output - left.size
-      if at >= join.rightKey then at + 1 else at
-    }
+    val (fromLeft, rightOut) = kept(join, left.size, right.size)
     val probe = JoinProbe.of(
       ColumnSlices.batches(build),
       left,
@@ -159,29 +187,49 @@ private[execution] object StreamedJoin:
       join.sides.second,
       fromLeft,
       rightOut,
+      hashed,
+      join.outer,
     )
-    pipe.probe(probe, kept.flatMap(all.lift))
+    pipe.probe(probe, fromLeft.flatMap(left.lift) ++ rightOut.flatMap(right.lift))
+
+  /**
+   * The columns of the left and of the right side that `join` gives, by their ordinals there. The
+   * result has them in this order.
+   */
+  private[execution] def kept(
+      join: Tree.Join,
+      left: Int,
+      right: Int,
+  ): (Vector[Int], Vector[Int]) =
+    val outputs =
+      join.keep.filter(_.nonEmpty).fold(Vector.range(0, left + right - 1))(_.toVector.sorted)
+    val (fromLeft, fromRight) = outputs.partition(_ < left)
+    val fromInput = fromRight.map { output =>
+      val at = output - left
+      if at >= join.rightKey then at + 1 else at
+    }
+    (fromLeft, fromInput)
 
   /** The rows of a whole tree of joins over a scan, or None when `tree` is not one. */
   def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
-    joinsOf(tree, query).map(plan => collected(plan, pipeOf(plan, buildsOf(plan, query)), query))
+    if query.memory.enabled then SpilledJoin.collect(tree, query)
+    else joinsOf(tree).map(plan => piped(plan, query)(collected(plan.parts, _, query)))
 
-  private def joinsOf(tree: Tree, query: QueryContext): Option[Plan] =
-    if query.memory.enabled || query.conf.spillEnabled then None
-    else planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))
+  private def joinsOf(tree: Tree): Option[Plan] =
+    planOf(tree).filter(_.stages.exists(_.isInstanceOf[Stage.Probe]))
 
   /** The rows `pipe` gives, a partition for each row group that has any, in the file's order. */
-  private def collected(
-      plan: Plan,
+  private[execution] def collected(
+      parts: TableScanStream.ScanPartitions,
       pipe: ChunkPipe,
       query: QueryContext,
   ): Seq[Partition[ColumnSlice]] =
-    val align = new ScanAlign(pipe.from, plan.parts)
-    val workers = plan.parts
+    val align = new ScanAlign(pipe.from, parts)
+    val workers = parts
       .foldChunks(
         align.names,
         math.max(query.conf.threadPoolSize, 1),
-        () => new Collector(align.open(), pipe.open()),
+        () => new Collector(align.open(), pipe),
         (worker, inputs, span) => worker.add(inputs, span),
       )
       .getOrElse(throw new IllegalStateException("a scan that could be streamed no longer can"))
@@ -197,10 +245,15 @@ private[execution] object StreamedJoin:
   @SuppressWarnings(
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
   )
-  private final class Collector(align: ScanAlign.Worker, pipe: ChunkPipe.Runner):
+  private final class Collector(align: ScanAlign.Worker, whole: ChunkPipe):
+    private val pipe = whole.open()
     private val done = new ArrayBuffer[(Int, ColumnBatch)]
     private val small = new ArrayBuffer[ColumnBatch]
     private var smallRows = 0
+    private val bytes = new HeldBytes(whole.held)
+    // Batches often share one dictionary, so those that are done are counted together.
+    private val doneBytes = new HeldBytes(whole.held)
+    private val reserved = new Reservation(MemoryScope.current)
     private var group = -1
 
     /** True when no array of `inputs` is read again. */
@@ -215,6 +268,8 @@ private[execution] object StreamedJoin:
       else
         val free = pipe.keep()
         small += out
+        bytes.add(out)
+        reserved.set(doneBytes.total + bytes.total)
         smallRows += out.length
         if smallRows >= FullRows then join()
         free
@@ -229,7 +284,12 @@ private[execution] object StreamedJoin:
         ))
         small.clear()
         smallRows = 0
+        done.lastOption.foreach((_, batch) => doneBytes.add(batch))
+        bytes.clear()
+        reserved.set(doneBytes.total)
 
     def finish(): Vector[(Int, ColumnBatch)] =
       join()
+      // The caller reserves the rows for as long as it keeps them.
+      reserved.close()
       done.toVector

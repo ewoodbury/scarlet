@@ -111,7 +111,7 @@ JoinBuildBench) split in `c13`.
 | 914 | `Int64Pipeline.scala` | Structural | Leave until a sixth arity |
 | 907 | `TestColumnarSelection.scala` | Accretion | Selection cases |
 
-`PhysicalPlanner` dropped under 900 after earlier splits (854), and `DistCollection.scala` dropped
+`PhysicalPlanner` dropped under 900 after earlier splits (854), and `Dataset.scala` dropped
 under 900 after the #980 split (648).
 Next files under the line: `TestCrossEngineShapes.scala` 898,
 `TestColumnarContract.scala` 890, `BatchCodec.scala` 890, `StageBuilder.scala` 851,
@@ -143,7 +143,7 @@ Do not merge these. The bodies differ by primitive type, and each type has its o
 
 - `checkFileLength` fails above 1200. 1200 is allowed (`build.sbt:60`, `AGENTS.md:21`).
 - `commonSettings` keeps `Test / parallelExecution := false`. `scarlet-tests` forks two JVMs and sets `Test / parallelExecution := true` only to schedule those JVMs. `Test / testForkedParallel` stays false, so suites inside one JVM stay sequential. `Test / fork` stays false, so `runMain` stays in the sbt JVM.
-- `spillEnabled` defaults to false (`ScarletConf.scala:73`).
+- `spillEnabled` defaults to false (`EngineConfig.scala:73`).
 - `-Werror` is global with `-deprecation`, `-feature`, `-unchecked`, `-Wunused:all`, and Compile
   `-Wvalue-discard` / `-Wnonunit-statement` (`build.sbt:78`). `wartremoverErrors` covers
   `Wart.AsInstanceOf`, `Wart.Any`, and `warnedWarts` in every module (`build.sbt:108`), so any

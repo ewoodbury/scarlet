@@ -88,17 +88,19 @@ object NarrowPlan:
     private var fields = start
     private var filters = 0
 
-    /** Plans steps from `from`. Returns how many it took; 0 when the first is not fused. */
+    /**
+     * [[takeAny]], but 0 when the steps it took only choose columns. The plan has those steps all
+     * the same, so a caller that gets 0 must not execute it.
+     */
     def take(steps: Vector[Step], from: Int): Int =
+      val taken = takeAny(steps, from)
+      if picksOnly(steps.slice(from, from + taken), 0) then 0 else taken
+
+    /** Plans steps from `from`. Returns how many it took; 0 when the first is not fused. */
+    def takeAny(steps: Vector[Step], from: Int): Int =
       var at = from
-      var work = 0
-      var open = true
-      while open && at < steps.length do
-        if plan(steps(at)) then
-          if !steps(at).isInstanceOf[Step.Project] then work += 1
-          at += 1
-        else open = false
-      if work == 0 then 0 else at - from
+      while at < steps.length && plan(steps(at)) do at += 1
+      at - from
 
     private def kindAt(slot: Int): Int = slots.lift(slot).map(regs(_).kind).getOrElse(Other)
 

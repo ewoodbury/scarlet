@@ -19,7 +19,7 @@ frontend.
 
 ```text
 scarlet-sql (parse / bind only)
-scarlet-api (DistCollection; later optional Dataset / Encoder)
+scarlet-api (Dataset)
         |
         v
    Rel + Schema + Expr + ColumnKind     (scarlet-core)
@@ -60,7 +60,7 @@ silent refactor.
 **QueryContext.** A query owns its `ScarletConf`, scheduler, shuffle, broadcast, memory
 budget, metrics, and job id. The type now lives in `scarlet-execution`. Entry points
 (`DefaultExecutionService`, `PhysicalPlanner` try-paths, `DAGScheduler` / `StageBuilder`,
-`Executor`, and `QueryContext.mapMorsels`) accept a context. DistCollection, `Sql.run`, and
+`Executor`, and `QueryContext.mapMorsels`) accept a context. Dataset, `Sql.run`, and
 the public `ExecutionService` methods are unchanged: they use
 `QueryContext.compatibility`, which reads process-global `ScarletConf` live and resolves
 `ScarletRuntime` once at creation. During `lower` / `try*`, `batchSize`, `parallelism`, and

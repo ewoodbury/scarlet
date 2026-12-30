@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**

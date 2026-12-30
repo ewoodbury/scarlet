@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnExpr, ColumnLiteral, CompareOp}
 
 /**
@@ -69,7 +70,9 @@ private[scarlet] object NarrowPipeline:
       val plan =
         if whole && (!opens(names, steps(at)) || picksOnly(steps, at)) then null
         else new Plan(names, rows, start, end)
-      val taken = if plan == null then 0 else plan.take(steps, at)
+      // A piece is copied out in any case, so its plan also takes steps that only choose columns.
+      val taken =
+        if plan == null then 0 else if whole then plan.take(steps, at) else plan.takeAny(steps, at)
       val next =
         if taken > 0 then
           at += taken
@@ -276,7 +279,7 @@ private[scarlet] object NarrowPipeline:
     case Step.Project(_) => true
 
   /** True when the steps from `from` on only choose and rename columns. */
-  private def picksOnly(steps: Vector[Step], from: Int): Boolean =
+  private[scarlet] def picksOnly(steps: Vector[Step], from: Int): Boolean =
     steps.lastIndexWhere {
       case Step.Project(_) => false
       case Step.Filter(_, _) | Step.Compute(_, _) => true
@@ -356,6 +359,7 @@ private[scarlet] object NarrowPipeline:
       case ColumnExpr.IsNull(input) => kinds.lift(input).exists(_ != Other)
       case ColumnExpr.IsTrue(input) => at(input) == B
       case ColumnExpr.Half(input, _) => at(input) == L
+      case ColumnExpr.UserCall(_, _, _) => false
       case _ => false
 
   /** A scalar literal as (kind, bits). A double keeps its raw bits. */

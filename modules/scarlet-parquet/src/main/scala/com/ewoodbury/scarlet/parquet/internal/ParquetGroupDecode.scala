@@ -418,6 +418,19 @@ private[parquet] object ParquetGroupDecode:
                 ),
               )
 
+  /** The leaves a scan reads: those it gives, and those its filters look at. */
+  def readColumns(
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      bloomLeaf: Option[Int],
+  ): Vector[Int] =
+    val filtered = predicate.toVector
+      .flatMap(predicateNames)
+      .map(name => schema.indexWhere(_.name == name))
+      .filter(_ >= 0)
+    (indices ++ filtered ++ bloomLeaf).distinct
+
   /** The conjuncts of `predicate`, left to right. */
   private def conjuncts(predicate: TablePredicate): Vector[TablePredicate] = predicate match
     case TablePredicate.And(left, right) => conjuncts(left) ++ conjuncts(right)

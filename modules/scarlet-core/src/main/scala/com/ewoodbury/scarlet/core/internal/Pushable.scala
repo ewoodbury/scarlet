@@ -46,6 +46,7 @@ private[core] object Pushable:
         case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
             _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
           argFields.size == args.size && ColumnExpr.resultKind(op, argFields).isDefined
+        case _: ColumnExpr.UserCall => false
         case _ => false
       node && args.forall(safe(_, fields, literals))
 

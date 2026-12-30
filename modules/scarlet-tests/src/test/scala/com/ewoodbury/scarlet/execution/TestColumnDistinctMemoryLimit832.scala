@@ -42,9 +42,7 @@ class TestColumnDistinctMemoryLimit832 extends AnyFlatSpec with Matchers:
   }
 
   it should "match the oracle with no limit and with a generous limit" in {
-    // The grouped path emits one row per distinct key with its count.
-    val expected =
-      (0 until 7).toList.map(i => Vector(Cell.Int32(i), Cell.Int64(if i < 5 then 286L else 285L)))
+    val expected = (0 until 7).toList.map(i => Vector(Cell.Int32(i)))
     collect("select distinct k from t order by k") shouldBe expected
     collect(
       "select distinct k from t order by k",

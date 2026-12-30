@@ -8,34 +8,47 @@ import com.ewoodbury.scarlet.columnar.internal.SpillPublish
  * Zero-dependency Java Flight Recorder events for query and stage lifecycle, columnar fallbacks to
  * the row path, and spill writes.
  *
- * Every emit method checks the event type's `isEnabled` state before constructing an event, so a
- * process with no recording has no event allocation on these paths. Event classes stay internal to
- * `scarlet`; their names and fields are the JFR surface.
+ * Every emit method checks that a recorder exists and that the event type is enabled before it
+ * constructs an event, so a process with no recording has no event allocation on these paths.
+ * Event classes stay internal to `scarlet`; their names and fields are the JFR surface.
+ *
+ * Asking for an event type registers it by reflection, which loads about 150 classes. A process
+ * that never records does not pay for that in its first query: [[Types]] is first touched after a
+ * recording, a stream, or `jcmd JFR.start` has made the recorder. An event type that is registered
+ * after a recording started still takes the settings of that recording.
  */
 private[scarlet] object ScarletJfr:
 
-  private val queryStartType: EventType = EventType.getEventType(classOf[ScarletQueryStart])
-  private val queryEndType: EventType = EventType.getEventType(classOf[ScarletQueryEnd])
-  private val stageStartType: EventType = EventType.getEventType(classOf[ScarletStageStart])
-  private val stageEndType: EventType = EventType.getEventType(classOf[ScarletStageEnd])
-  private val fallbackType: EventType = EventType.getEventType(classOf[ScarletFallback])
-  private val spillWriteType: EventType = EventType.getEventType(classOf[ScarletSpillWrite])
+  private object Types:
+    val queryStart: EventType = EventType.getEventType(classOf[ScarletQueryStart])
+    val queryEnd: EventType = EventType.getEventType(classOf[ScarletQueryEnd])
+    val stageStart: EventType = EventType.getEventType(classOf[ScarletStageStart])
+    val stageEnd: EventType = EventType.getEventType(classOf[ScarletStageEnd])
+    val fallback: EventType = EventType.getEventType(classOf[ScarletFallback])
+    val spillWrite: EventType = EventType.getEventType(classOf[ScarletSpillWrite])
 
   installSpillHook()
 
-  def queryStartEnabled: Boolean = queryStartType.isEnabled
+  def queryStartEnabled: Boolean =
+    FlightRecorder.isInitialized && Types.queryStart.isEnabled
 
-  def queryEndEnabled: Boolean = queryEndType.isEnabled
+  def queryEndEnabled: Boolean =
+    FlightRecorder.isInitialized && Types.queryEnd.isEnabled
 
-  def stageStartEnabled: Boolean = stageStartType.isEnabled
+  def stageStartEnabled: Boolean =
+    FlightRecorder.isInitialized && Types.stageStart.isEnabled
 
-  def stageEndEnabled: Boolean = stageEndType.isEnabled
+  def stageEndEnabled: Boolean =
+    FlightRecorder.isInitialized && Types.stageEnd.isEnabled
+
+  private def spillWriteEnabled: Boolean =
+    FlightRecorder.isInitialized && Types.spillWrite.isEnabled
 
   def installSpillHook(): Unit =
     SpillPublish.install(new SpillHook)
 
   private final class SpillHook extends SpillPublish.Hook:
-    def enabled: Boolean = spillWriteType.isEnabled
+    def enabled: Boolean = spillWriteEnabled
     def note(queryId: String, kind: String, bytes: Long): Unit =
       spillWrite(queryId, kind, bytes)
 
@@ -69,7 +82,7 @@ private[scarlet] object ScarletJfr:
       operation: String,
       inputPartitions: Int,
   ): Unit =
-    if stageStartType.isEnabled then
+    if stageStartEnabled then
       val event = new ScarletStageStart
       event.queryId = queryId
       event.stageId = stageId
@@ -88,7 +101,7 @@ private[scarlet] object ScarletJfr:
       outcome: String,
       durationNanos: Long,
   ): Unit =
-    if stageEndType.isEnabled then
+    if stageEndEnabled then
       val event = new ScarletStageEnd
       event.queryId = queryId
       event.stageId = stageId
@@ -101,14 +114,14 @@ private[scarlet] object ScarletJfr:
       event.commit()
 
   def fallback(queryId: String, reason: String): Unit =
-    if fallbackType.isEnabled then
+    if FlightRecorder.isInitialized && Types.fallback.isEnabled then
       val event = new ScarletFallback
       event.queryId = queryId
       event.reason = reason
       event.commit()
 
   def spillWrite(queryId: String, kind: String, bytes: Long): Unit =
-    if spillWriteType.isEnabled then
+    if spillWriteEnabled then
       val event = new ScarletSpillWrite
       event.queryId = queryId
       event.kind = kind
