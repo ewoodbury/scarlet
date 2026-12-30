@@ -7,7 +7,9 @@ import org.scalatest.matchers.should.Matchers
 import userfunctions.UserFunctionFixtures
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.{Cell, Row, ScarletUserException}
+import java.time.LocalDate
+
+import com.ewoodbury.scarlet.core.{Cell, Row, ScarletException, ScarletUserException}
 import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.javaapi.sql.{SqlFunction, TableFunctions}
 import com.ewoodbury.scarlet.sql.*
@@ -149,7 +151,9 @@ final class TestDatasetFunctionColumns1206 extends AnyFunSuite with Matchers:
 
     intercept[IllegalArgumentException](table.withFunctionColumn(nullName, half, "count")) shouldBe
       a[ScarletUserException]
-    intercept[IllegalArgumentException](table.withFunctionColumn("x", nullFunction, "count")) shouldBe
+    intercept[IllegalArgumentException](
+      table.withFunctionColumn("x", nullFunction, "count"),
+    ) shouldBe
       a[ScarletUserException]
     intercept[IllegalArgumentException](table.withFunctionColumn("x", half, nullName)) shouldBe
       a[ScarletUserException]
@@ -158,14 +162,97 @@ final class TestDatasetFunctionColumns1206 extends AnyFunSuite with Matchers:
     intercept[IllegalArgumentException](table.filterFunction(positive, nullName)) shouldBe
       a[ScarletUserException]
 
-    intercept[IllegalArgumentException](TableFunctions.withColumn(nullTable, "x", half, "count")) shouldBe
+    intercept[IllegalArgumentException](
+      TableFunctions.withColumn(nullTable, "x", half, "count"),
+    ) shouldBe
       a[ScarletUserException]
-    intercept[IllegalArgumentException](TableFunctions.withColumn(t, "x", nullFunction, "count")) shouldBe
+    intercept[IllegalArgumentException](
+      TableFunctions.withColumn(t, "x", nullFunction, "count"),
+    ) shouldBe
       a[ScarletUserException]
     intercept[IllegalArgumentException](TableFunctions.withColumn(t, "x", half, nullName)) shouldBe
       a[ScarletUserException]
-    intercept[IllegalArgumentException](TableFunctions.filter(nullTable, positive, "amount")) shouldBe
+    intercept[IllegalArgumentException](
+      TableFunctions.filter(nullTable, positive, "amount"),
+    ) shouldBe
       a[ScarletUserException]
     intercept[IllegalArgumentException](TableFunctions.filter(t, nullFunction, "amount")) shouldBe
       a[ScarletUserException]
+  }
+
+  def failOnBool(value: Double): Boolean =
+    if value == 0.0 then throw new IllegalStateException("zero-filter")
+    else value > 0.0
+
+  test("object nulls skip by default on compiled and fallback paths and invoke with acceptNulls") {
+    val strictCompiled = function(classOf[UserFunctionFixtures], "nullAccepted")
+    val compiledResult = Dataset
+      .fromColumns(Vector(Column.nullableUtf8("s", Array("x", "y"), Array(true, false))))
+      .withFunctionColumn("n", strictCompiled, "s")
+      .collect()
+      .map(_.cells.lastOption)
+      .toVector
+    compiledResult shouldBe Vector(Some(Cell.Float64(1.0)), Some(Cell.Null))
+
+    val strictFallback = function(classOf[UserFunctionFixtures], "strictNextDate")
+    val fallbackResult = Dataset
+      .fromColumns(Vector(Column.nullableDate("d", Array(10, 20), Array(true, false))))
+      .withFunctionColumn("next_d", strictFallback, "d")
+      .collect()
+      .map(_.cells.lastOption)
+      .toVector
+    fallbackResult shouldBe Vector(Some(Cell.Date(11)), Some(Cell.Null))
+
+    val acceptFallback = function(classOf[UserFunctionFixtures], "nullableNextDate").acceptNulls()
+    val acceptResult = Dataset
+      .fromColumns(Vector(Column.nullableDate("d", Array(10, 20), Array(true, false))))
+      .withFunctionColumn("next_d", acceptFallback, "d")
+      .collect()
+      .map(_.cells.lastOption)
+      .toVector
+    acceptResult shouldBe Vector(
+      Some(Cell.Date(11)),
+      Some(Cell.Date(LocalDate.ofEpochDay(0).toEpochDay.toInt)),
+    )
+  }
+
+  test("user function failures wrap in ScarletException across Scala and Java APIs") {
+    val failing = function(classOf[UserFunctionFixtures], "failOn")
+    val colThrown = intercept[IllegalArgumentException] {
+      table.withFunctionColumn("bad", failing, "amount").collect()
+    }
+    colThrown shouldBe a[ScarletException]
+    colThrown shouldBe a[ScarletUserException]
+    colThrown.getMessage should include("bad")
+    colThrown.getCause shouldBe a[IllegalStateException]
+
+    val throwingFilter = SqlFunction.of(
+      MethodHandles
+        .lookup()
+        .findVirtual(
+          getClass,
+          "failOnBool",
+          java.lang.invoke.MethodType.methodType(java.lang.Boolean.TYPE, java.lang.Double.TYPE),
+        )
+        .bindTo(this),
+    )
+    val filterThrown = intercept[IllegalArgumentException] {
+      table.filterFunction(throwingFilter, "amount").collect()
+    }
+    filterThrown shouldBe a[ScarletException]
+    filterThrown shouldBe a[ScarletUserException]
+    filterThrown.getMessage should include("filter")
+    filterThrown.getCause shouldBe a[IllegalStateException]
+
+    val t = Table.builder().float64("amount", Array(10.0, 0.0)).build()
+    val engine = com.ewoodbury.scarlet.javaapi.ScarletEngine.create()
+    try
+      val javaThrown = intercept[IllegalArgumentException] {
+        engine.collect(TableFunctions.withColumn(t, "bad_java", failing, "amount"))
+      }
+      javaThrown shouldBe a[ScarletException]
+      javaThrown shouldBe a[ScarletUserException]
+      javaThrown.getMessage should include("bad_java")
+      javaThrown.getCause shouldBe a[IllegalStateException]
+    finally engine.close()
   }

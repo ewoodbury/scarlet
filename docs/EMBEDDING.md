@@ -57,7 +57,7 @@ node.
 
 ## Function columns
 
-`SqlFunction` values can compute wide-table columns without SQL. Build one from a static or bound
+`SqlFunction` values can compute table columns without SQL. Build one from a static or bound
 method (`com.ewoodbury.scarlet.javaapi.sql.SqlFunction`), then use the extensions in
 `com.ewoodbury.scarlet.sql` on a `Dataset[Row]`/`Table`:
 

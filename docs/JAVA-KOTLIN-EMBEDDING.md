@@ -292,7 +292,7 @@ try (Engine engine = Engine.create(functions)) {
 ```
 
 The same `SqlFunction` values are available to tables without SQL through
-`com.ewoodbury.scarlet.sql.TableFunctions.withColumn(table, name, function, columns...)` and
+`com.ewoodbury.scarlet.javaapi.sql.TableFunctions.withColumn(table, name, function, columns...)` and
 `TableFunctions.filter(table, function, columns...)`, or in Scala through the
 `withFunctionColumn` and `filterFunction` extensions in `com.ewoodbury.scarlet.sql`. The returned
 table is lazy, keeps the input columns, and runs the function in the same per-function column loop
