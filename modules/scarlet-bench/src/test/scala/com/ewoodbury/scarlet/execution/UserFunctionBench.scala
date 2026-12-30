@@ -166,7 +166,7 @@ object UserFunctionBench:
       }
       println(s"UFBENCH duckdb_java_function ms=${f(timing)}")
     catch
-      case failed: Throwable =>
+      case failed: Exception =>
         println(
           s"UFBENCH duckdb_java_function unsupported ${failed.getClass.getSimpleName}: " +
             Option(failed.getMessage).getOrElse(""),
