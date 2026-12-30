@@ -323,46 +323,57 @@ private[scarlet] object WideOrder:
     var batch = 0
     var at = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val current = atBatch(batches, batch)
+      val column = columnAt(current, ordinal)
+      val length = current.length
       column match
         case ints: Int32Column =>
+          val words = ints.validity.words
+          val values = ints.values
           var row = 0
           while row < length do
-            if ints.isValid(row) then
-              keys(at) = ints.values(row).toLong
+            if Validity.isSet(words, row) then
+              keys(at) = values(row).toLong
               present(at) = true
             at += 1
             row += 1
         case longs: Int64Column =>
+          val words = longs.validity.words
+          val values = longs.values
           var row = 0
           while row < length do
-            if longs.isValid(row) then
-              keys(at) = longs.values(row)
+            if Validity.isSet(words, row) then
+              keys(at) = values(row)
               present(at) = true
             at += 1
             row += 1
         case dates: DateColumn =>
+          val words = dates.validity.words
+          val values = dates.values
           var row = 0
           while row < length do
-            if dates.isValid(row) then
-              keys(at) = dates.values(row).toLong
+            if Validity.isSet(words, row) then
+              keys(at) = values(row).toLong
               present(at) = true
             at += 1
             row += 1
         case stamps: TimestampColumn =>
+          val words = stamps.validity.words
+          val values = stamps.values
           var row = 0
           while row < length do
-            if stamps.isValid(row) then
-              keys(at) = stamps.values(row)
+            if Validity.isSet(words, row) then
+              keys(at) = values(row)
               present(at) = true
             at += 1
             row += 1
         case times: TimeColumn =>
+          val words = times.validity.words
+          val values = times.values
           var row = 0
           while row < length do
-            if times.isValid(row) then
-              keys(at) = times.values(row)
+            if Validity.isSet(words, row) then
+              keys(at) = values(row)
               present(at) = true
             at += 1
             row += 1
