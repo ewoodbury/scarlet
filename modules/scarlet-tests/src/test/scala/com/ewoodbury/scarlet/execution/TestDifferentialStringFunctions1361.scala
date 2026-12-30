@@ -273,22 +273,17 @@ final class TestDifferentialStringFunctions1361
     )
   }
 
-  "trim in WHERE" should "be refused by name" in {
-    // Finding: a string-function expression on a WHERE comparison side is refused with
-    // "a string is not supported"; DuckDB answers `trim(s) = 'hi'` with ids 3 and 12.
-    refused(
+  "trim in WHERE" should "agree" in {
+    agree(
       "select id from t where trim(s) = 'hi' order by id",
-      "a string is not supported",
-      tables,
+      List(Vector(Cell.Int32(3)), Vector(Cell.Int32(12))),
     )
   }
 
-  "lower in WHERE" should "be refused by name" in {
-    // Finding: DuckDB answers `lower(s) = 'héllo'` with ids 4 and 11.
-    refused(
+  "lower in WHERE" should "agree" in {
+    agree(
       "select id from t where lower(s) = 'héllo' order by id",
-      "a string is not supported",
-      tables,
+      List(Vector(Cell.Int32(4)), Vector(Cell.Int32(11))),
     )
   }
 
@@ -305,30 +300,24 @@ final class TestDifferentialStringFunctions1361
     )
   }
 
-  "left in WHERE" should "be refused by name" in {
-    // Finding: DuckDB answers `left(s, 2) = '  '` with ids 3 and 9.
-    refused(
+  "left in WHERE" should "agree" in {
+    agree(
       "select id from t where left(s, 2) = '  ' order by id",
-      "a string is not supported",
-      tables,
+      List(Vector(Cell.Int32(3)), Vector(Cell.Int32(9))),
     )
   }
 
-  "reverse in WHERE" should "be refused by name" in {
-    // Finding: DuckDB answers `reverse(s) = 'b😀a'` with id 6.
-    refused(
+  "reverse in WHERE" should "agree" in {
+    agree(
       "select id from t where reverse(s) = 'b😀a' order by id",
-      "a string is not supported",
-      tables,
+      List(Vector(Cell.Int32(6))),
     )
   }
 
-  "concat in WHERE" should "be refused by name" in {
-    // Finding: DuckDB answers `concat(s, '!') = '!'` with ids 1 and 2 (CONCAT skips NULL).
-    refused(
+  "concat in WHERE" should "agree" in {
+    agree(
       "select id from t where concat(s, '!') = '!' order by id",
-      "a string is not supported",
-      tables,
+      List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2))),
     )
   }
 
