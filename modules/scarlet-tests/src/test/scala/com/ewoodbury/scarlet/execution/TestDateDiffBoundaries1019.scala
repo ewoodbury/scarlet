@@ -1,13 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.LocalDate
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `DATE_DIFF` at boundaries (month end, leap day, year end, before 1970), across joins,
@@ -15,12 +13,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * `MAKE_DATE`, and with nulls, verified with [[SqlQueryCheck.agreePaths]] against DuckDB.
  * The result counts part boundaries crossed, not elapsed whole units.
  */
+import DifferentialFixtures.{day, input}
+
 final class TestDateDiffBoundaries1019 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val a: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(

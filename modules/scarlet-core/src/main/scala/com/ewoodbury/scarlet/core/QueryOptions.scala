@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.core
 
 import scala.concurrent.duration.FiniteDuration
 
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{QueryOptionsAccess, SpillCaps}
 
 /**

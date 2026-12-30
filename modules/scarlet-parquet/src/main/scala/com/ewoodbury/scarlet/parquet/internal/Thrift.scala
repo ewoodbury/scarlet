@@ -168,7 +168,7 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
    * One struct, from the next byte through its stop byte. `body` sees each field's raw header and
    * must read or skip that field before it returns. The stop byte is not passed.
    */
-  def eachField(body: Int => Unit): Unit =
+  inline def eachField(inline body: Int => Unit): Unit =
     beginStruct()
     var done = false
     while !done do

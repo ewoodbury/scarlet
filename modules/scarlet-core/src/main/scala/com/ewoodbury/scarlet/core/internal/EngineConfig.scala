@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.core.internal
 
 import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * Centralized configuration for Scarlet runtime defaults.
  */
@@ -188,7 +190,7 @@ private[scarlet] object EngineConfig {
   private[core] def traceEnabled(value: Option[String]): Boolean = value.contains("1")
 
   @volatile private var current: EngineConfig =
-    EngineConfig(traceLowering = traceEnabled(sys.env.get("SCARLET_TRACE_LOWERING")))
+    EngineConfig(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))
 
   // A thread-scoped engine override. A ScarletEngine action installs the engine's conf here so
   // the direct EngineConfig.get reads across the modules see it on the calling thread;
