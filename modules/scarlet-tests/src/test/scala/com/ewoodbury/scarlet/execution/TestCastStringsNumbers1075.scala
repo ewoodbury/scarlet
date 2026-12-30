@@ -16,7 +16,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  *
  * Column rounding to a whole number now rounds ties to even, as DuckDB does for a column
  * (`WideTryCastSources`); a numeric literal rounds half away from zero, as DuckDB does there.
- * Shapes pinned as named refusals (`CAST is not supported`): anything to BOOLEAN, DOUBLE to
+<<<<<<< HEAD
+ * Shapes pinned as named refusals (`CAST is not supported`): an integer to BOOLEAN, DOUBLE to
  * INTEGER/VARCHAR, and CAST inside GROUP BY. One shape is pinned pending: a date-only literal cast
  * to TIMESTAMP, which Scarlet returns as int64 seconds where DuckDB returns a timestamp. DuckDB
  * expected rows for both are recorded in the assignment's `## Results`.
@@ -213,10 +214,10 @@ final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with Sq
     bothError("select k, cast('9999999999' as integer) as v from t order by k limit 1")
   }
 
-  "CAST to BOOLEAN" should "be refused by name" in {
-    refused("select k, cast(s as boolean) as v from t order by k")
-    refused("select k, try_cast(s as boolean) as v from t order by k")
-    refused("select k, cast('true' as boolean) as v from t order by k limit 1")
+  "CAST to BOOLEAN" should "agree with DuckDB for text, refuse an integer source" in {
+    bothError("select k, cast(s as boolean) as v from t order by k")
+    agree("select k, try_cast(s as boolean) as v from t order by k")
+    agree("select k, cast('true' as boolean) as v from t order by k limit 1")
     refused("select k, cast(n as boolean) as v from t order by k")
     refused("select k, try_cast(n as boolean) as v from t order by k")
   }

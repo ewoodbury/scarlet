@@ -620,6 +620,7 @@ private[scarlet] object ColumnExpr:
         ) =>
       Some(ColumnKind.Utf8)
     case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time) => Some(to)
+    case (ColumnKind.Utf8, ColumnKind.Bool) | (ColumnKind.Bool, ColumnKind.Bool) => Some(to)
     case (ColumnKind.Date, ColumnKind.Timestamp) => Some(to)
     case (ColumnKind.Timestamp, ColumnKind.Date) => Some(to)
     case (ColumnKind.Date, ColumnKind.Date) | (ColumnKind.Timestamp, ColumnKind.Timestamp) |

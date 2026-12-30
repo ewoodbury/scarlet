@@ -80,6 +80,8 @@ private[scarlet] object WideTryCast:
         TimestampColumn.of(new Array[Long](length), Validity.packed(absent), length)
       case ColumnKind.Time =>
         TimeColumn.of(new Array[Long](length), Validity.packed(absent), length)
+      case ColumnKind.Bool =>
+        BoolColumn.of(new Array[Byte](length), Validity.packed(absent), length)
       case _ => throw new IllegalArgumentException(s"cannot cast to $to")
 
   // -- Dictionary operands: parse each entry once, then fill by code. --------------------------
@@ -281,6 +283,27 @@ private[scarlet] object WideTryCast:
           row += 1
         }
         TimeColumn.of(out, Validity.packed(present), length)
+      case ColumnKind.Bool =>
+        val values = new Array[Byte](texts.dictionary.length)
+        val ok = new Array[Boolean](texts.dictionary.length)
+        var entry = 0
+        while (entry < texts.dictionary.length) {
+          texts.dictionary(entry).toLowerCase(java.util.Locale.ROOT) match
+            case "true" | "t" | "1" | "yes" => values(entry) = 1; ok(entry) = true
+            case "false" | "f" | "0" | "no" => ok(entry) = true
+            case _ => ()
+          entry += 1
+        }
+        val out = new Array[Byte](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while (row < length) {
+          if (live(row) && ok(texts.codes(row))) then
+            out(row) = values(texts.codes(row))
+            present(row) = true
+          row += 1
+        }
+        BoolColumn.of(out, Validity.packed(present), length)
       case _ => nullsOf(to, length)
 
   // -- Typed sources: one target match per batch, typed accessors in the row loop. -------------
@@ -675,6 +698,17 @@ private[scarlet] object WideTryCast:
           row += 1
         }
         Int64Column.of(out, Validity.packed(present), length)
+      case ColumnKind.Bool =>
+        val out = new Array[Byte](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) = values.values(row)
+            present(row) = true
+          row += 1
+        }
+        BoolColumn.of(out, Validity.packed(present), length)
       case ColumnKind.Utf8 =>
         val texts = new Array[String](length)
         var row = 0
