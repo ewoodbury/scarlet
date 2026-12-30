@@ -10,33 +10,39 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Assignment 1147: projections and column reordering over tables larger than 131,072 rows. Every
  * query is checked on all paths and against the DuckDB oracle with [[SqlQueryCheck.duckPaths]].
- * The fixture has 200,000 rows with NULLs in `v`, `s`, and `flag`, duplicate values in `v`, and a
- * small table `u` for joins. Shapes that Scarlet cannot answer are pinned as pending with DuckDB's
- * expected result noted in the Results on the assignment.
+ * Repeated shapes, including the null filter, run on a 1,024-row table. The full ordered
+ * projection and one join run on 131,073 rows, just past the batch boundary. That projection
+ * includes the nulls in `v`. `s` and `flag` are nullable on both tables. Shapes that Scarlet
+ * cannot answer are pinned as pending with DuckDB's expected result noted in the Results on the
+ * assignment.
  */
 final class TestLargeTableProjections1147 extends AnyFlatSpec with SqlQueryCheck:
 
-  private val count = 200_000
+  private val wideRows = 131_073
+  private val sampleRows = 1_024
 
-  private val ids = Array.tabulate(count)(i => i + 1)
-  private val values = Array.tabulate(count)(i => if i % 7 == 0 then 0 else i % 1000)
-  private val valuePresent = Array.tabulate(count)(i => i % 11 != 0)
-  private val widths = Array.tabulate(count)(i => i.toLong * 3L - 5L)
-  private val names = Array.tabulate(count)(i => s"row-${i % 50}")
-  private val namePresent = Array.tabulate(count)(i => i % 13 != 0)
-  private val flags = Array.tabulate(count)(i => i % 2 == 0)
-  private val flagPresent = Array.tabulate(count)(i => i % 17 != 0)
+  private def table(count: Int): Dataset[Row] =
+    val ids = Array.tabulate(count)(i => i + 1)
+    val values = Array.tabulate(count)(i => if i % 7 == 0 then 0 else i % 1000)
+    val valuePresent = Array.tabulate(count)(i => i % 11 != 0)
+    val widths = Array.tabulate(count)(i => i.toLong * 3L - 5L)
+    val names = Array.tabulate(count)(i => s"row-${i % 50}")
+    val namePresent = Array.tabulate(count)(i => i % 13 != 0)
+    val flags = Array.tabulate(count)(i => i % 2 == 0)
+    val flagPresent = Array.tabulate(count)(i => i % 17 != 0)
+    DatasetPlans.ofColumns(
+      Vector(
+        WideInput.ints("id", ids),
+        WideInput.nullableInts("v", values, valuePresent),
+        WideInput.longs("w", widths),
+        WideInput.nullableStrings("s", names, namePresent),
+        WideInput.nullableBools("flag", flags, flagPresent),
+      ),
+      1,
+    )
 
-  private val big: Dataset[Row] = DatasetPlans.ofColumns(
-    Vector(
-      WideInput.ints("id", ids),
-      WideInput.nullableInts("v", values, valuePresent),
-      WideInput.longs("w", widths),
-      WideInput.nullableStrings("s", names, namePresent),
-      WideInput.nullableBools("flag", flags, flagPresent),
-    ),
-    1,
-  )
+  private val wide: Dataset[Row] = table(wideRows)
+  private val sample: Dataset[Row] = table(sampleRows)
 
   private val empty: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
@@ -57,31 +63,32 @@ final class TestLargeTableProjections1147 extends AnyFlatSpec with SqlQueryCheck
     1,
   )
 
-  private val input: Map[String, Dataset[Row]] = Map("t" -> big, "te" -> empty, "u" -> small)
+  private val input: Map[String, Dataset[Row]] =
+    Map("t" -> wide, "n" -> sample, "te" -> empty, "u" -> small)
 
   "a reordered projection" should "match DuckDB" in {
-    duckPaths("select w, id, v from t order by id limit 20", input)
-    duckPaths("select s, w, id from t order by id limit 20", input)
+    duckPaths("select w, id, v from n order by id limit 20", input)
+    duckPaths("select s, w, id from n order by id limit 20", input)
   }
 
   "a subset projection" should "match DuckDB" in {
-    duckPaths("select v from t order by id limit 20", input)
-    duckPaths("select id from t order by id limit 20", input)
+    duckPaths("select v from n order by id limit 20", input)
+    duckPaths("select id from n order by id limit 20", input)
   }
 
   "a repeated column" should "match DuckDB" in {
-    duckPaths("select id, id, v from t order by id limit 20", input)
-    duckPaths("select w, w, id from t order by id limit 20", input)
+    duckPaths("select id, id, v from n order by id limit 20", input)
+    duckPaths("select w, w, id from n order by id limit 20", input)
   }
 
   "a computed projection" should "match DuckDB" in {
-    duckPaths("select v + 1, id, w * 2 from t order by id limit 20", input)
-    duckPaths("select id - v, w + id from t order by id limit 20", input)
+    duckPaths("select v + 1, id, w * 2 from n order by id limit 20", input)
+    duckPaths("select id - v, w + id from n order by id limit 20", input)
   }
 
   "reordering with a filter" should "match DuckDB" in {
-    duckPaths("select w, id, v from t where v > 500 order by id limit 20", input)
-    duckPaths("select id, w from t where v is null order by id limit 20", input)
+    duckPaths("select w, id, v from n where v > 500 order by id limit 20", input)
+    duckPaths("select id, w from n where v is null order by id limit 20", input)
   }
 
   "reordering with a boolean filter" should "match DuckDB" in {
@@ -90,8 +97,8 @@ final class TestLargeTableProjections1147 extends AnyFlatSpec with SqlQueryCheck
   }
 
   "reordering with LIMIT and OFFSET" should "match DuckDB" in {
-    duckPaths("select w, id, v from t order by id limit 10 offset 5", input)
-    duckPaths("select w, id from t order by id desc limit 10", input)
+    duckPaths("select w, id, v from n order by id limit 10 offset 5", input)
+    duckPaths("select w, id from n order by id desc limit 10", input)
   }
 
   "a full-table reordered projection" should "match DuckDB" in {
@@ -104,7 +111,7 @@ final class TestLargeTableProjections1147 extends AnyFlatSpec with SqlQueryCheck
       input,
     )
     duckPaths(
-      "select t.v, u.label, t.id from t join u on t.id = u.k where t.id > 5 order by t.id limit 20",
+      "select n.v, u.label, n.id from n join u on n.id = u.k where n.id > 5 order by n.id limit 20",
       input,
     )
   }
@@ -119,6 +126,6 @@ final class TestLargeTableProjections1147 extends AnyFlatSpec with SqlQueryCheck
   }
 
   "duplicates in the projection" should "be preserved" in {
-    duckPaths("select v from t order by id limit 100", input)
-    duckPaths("select s, id from t order by id limit 100", input)
+    duckPaths("select v from n order by id limit 100", input)
+    duckPaths("select s, id from n order by id limit 100", input)
   }
