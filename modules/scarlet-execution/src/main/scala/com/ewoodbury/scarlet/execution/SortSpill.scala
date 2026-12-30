@@ -21,25 +21,48 @@ private[execution] object SortSpill:
   def sort(input: Vector[ColumnBatch], keys: Vector[SortKey], limit: Int, query: QueryContext)(
       inMemory: => ColumnBatch,
   ): Vector[ColumnBatch] =
-    val rows = input.iterator.map(_.length.toLong).sum
-    val width = input.headOption.fold(0)(_.columns.size)
-    val estimate = WideOrderSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, width)
-    // A value and a flag for each key of a row, two row numbers, and the strings of text keys.
-    val order = rows * (9L * keys.size + 8L) + keyStrings(input, keys)
+    val rows = rowsOf(input)
+    val estimate = retained(input)
     if !query.memory.enabled || rows == 0L then
       // The sorted rows go on using the texts of the input.
-      val copy = HeldBytes.ofRows(input.iterator)
-      query.memory.withReservation(math.max(estimate, copy + order))(Vector(inMemory))
+      val need = HeldBytes.ofRows(input.iterator) + orderBytes(input, keys)
+      query.memory.withReservation(math.max(estimate, need))(Vector(inMemory))
     else
-      val need = math.max(estimate, HeldBytes.of(input.iterator) + order)
+      val need = needOf(input, keys)
       val own = new SpillReservation(query.memory)
       try
         if own.fits(need) then Vector(inMemory)
         else if need <= query.memory.leastSpill then
           own.set(need)
           Vector(inMemory)
-        else spill(input.filter(_.length > 0), keys, rows, need, limit, own, query)
+        else
+          val results = new SpilledRows(query)
+          try
+            spill(input, keys, need, limit, own, query)(results.add)
+            results.batches
+          finally results.close()
       finally own.close()
+
+  /** Sorts through files, and gives `emit` the rows a batch at a time, in order. */
+  def each(input: Vector[ColumnBatch], keys: Vector[SortKey], query: QueryContext)(
+      emit: ColumnBatch => Unit,
+  ): Unit =
+    val own = new SpillReservation(query.memory)
+    try spill(input, keys, needOf(input, keys), Int.MaxValue, own, query)(emit)
+    finally own.close()
+
+  private def rowsOf(input: Vector[ColumnBatch]): Long = input.iterator.map(_.length.toLong).sum
+
+  private def retained(input: Vector[ColumnBatch]): Long =
+    val width = input.headOption.fold(0)(_.columns.size)
+    WideOrderSpill.retainedBytes(math.min(rowsOf(input), Int.MaxValue.toLong).toInt, width)
+
+  private def needOf(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
+    math.max(retained(input), HeldBytes.of(input.iterator) + orderBytes(input, keys))
+
+  /** A value and a flag for each key of a row, two row numbers, and the strings of text keys. */
+  private def orderBytes(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
+    rowsOf(input) * (9L * keys.size + 8L) + keyStrings(input, keys)
 
   /** What the sort adds for text keys, which it compares as strings. */
   private def keyStrings(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
@@ -53,47 +76,42 @@ private[execution] object SortSpill:
       .sum
 
   private def spill(
-      input: Vector[ColumnBatch],
+      all: Vector[ColumnBatch],
       keys: Vector[SortKey],
-      rows: Long,
       need: Long,
       limit: Int,
       own: SpillReservation,
       query: QueryContext,
-  ): Vector[ColumnBatch] =
+  )(emit: ColumnBatch => Unit): Unit =
     val conf = query.conf
+    val input = all.filter(_.length > 0)
+    val rows = rowsOf(input)
     var want = need / 2L
     while want > query.memory.leastPart && !own.fits(want) do want /= 2L
     val share = math.ceil(rows.toDouble * want / need).toLong
     val runRows = math.min(math.max(share, LeastRows.toLong), Int.MaxValue.toLong).toInt
     val batchRows =
       math.min(math.max(runRows / conf.spillFanIn, LeastRows), math.max(conf.columnarBatchSize, 1))
-    val results = new Results(query)
-    try
-      SpillPublish.using("sort") {
-        SpillStore.withSpill(
-          SpillStore.directory(conf),
-          conf.spillMaxFiles,
-          conf.spillMaxBytes,
-        ) { store =>
-          val runs = new SortRuns(
-            store,
-            input.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector),
-            keys,
-            batchRows,
-            (need.toDouble / rows * runRows).toLong,
-            limit,
-            file => query.metrics.spillPublished(file.size),
-            own.set,
-            () => query.token.foreach(_.throwIfCancelled()),
-          )
-          runs.sort(cut(input, runRows), math.max(conf.threadPoolSize, 1), conf.spillFanIn)(
-            results.add,
-          )
-        }
+    SpillPublish.using("sort") {
+      SpillStore.withSpill(
+        SpillStore.directory(conf),
+        conf.spillMaxFiles,
+        conf.spillMaxBytes,
+      ) { store =>
+        val runs = new SortRuns(
+          store,
+          input.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector),
+          keys,
+          batchRows,
+          (need.toDouble / rows * runRows).toLong,
+          limit,
+          file => query.metrics.spillPublished(file.size),
+          own.set,
+          () => query.token.foreach(_.throwIfCancelled()),
+        )
+        runs.sort(cut(input, runRows), math.max(conf.threadPoolSize, 1), conf.spillFanIn)(emit)
       }
-      results.batches
-    finally results.close()
+    }
 
   /** The input in pieces of `rows` rows, in order. A piece is copied when it is asked for. */
   private def cut(input: Vector[ColumnBatch], rows: Int): Iterator[Vector[ColumnBatch]] =
@@ -112,21 +130,3 @@ private[execution] object SortSpill:
         }
         .toVector
     }
-
-  /** The merged rows, which cannot be written out again, so they stay reserved until the end. */
-  private final class Results(query: QueryContext) extends AutoCloseable:
-    private var made = Vector.empty[ColumnBatch]
-    private val bytes = new HeldBytes
-    private var reserved = 0L
-
-    def add(batch: ColumnBatch): Unit =
-      made = made :+ batch
-      bytes.add(batch)
-      val _ = query.memory.reserve(bytes.total - reserved)
-      reserved = bytes.total
-
-    def batches: Vector[ColumnBatch] = made
-
-    def close(): Unit =
-      val _ = query.memory.release(reserved)
-      reserved = 0L

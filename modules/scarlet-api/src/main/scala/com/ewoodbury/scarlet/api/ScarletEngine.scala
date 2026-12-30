@@ -1,10 +1,11 @@
 package com.ewoodbury.scarlet.api
 
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, ScarletFailure}
 
 /**
  * An isolated, closeable engine: one immutable
@@ -135,3 +136,20 @@ final class ScarletEngine private (
     throw new IllegalStateException(
       "this ScarletEngine is closed; an action cannot run after close",
     )
+
+/** Public factories for a Scala host. These use the default engine configuration. */
+object ScarletEngine:
+
+  /** Creates an engine over the default configuration. It owns its pools. */
+  def create(): ScarletEngine =
+    ScarletEngineAccess(EngineConfig())
+
+  /**
+   * Creates an engine that borrows `executor` for row tasks. The pool keeps running after
+   * [[ScarletEngine.close]].
+   */
+  def create(executor: ExecutorService): ScarletEngine =
+    val checked = Option(executor).getOrElse {
+      throw ScarletFailure.user("executor must not be null")
+    }
+    ScarletEngineAccess(EngineConfig(), checked)
