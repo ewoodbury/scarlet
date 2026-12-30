@@ -313,8 +313,9 @@ object CorrectnessGen:
       if seen then found else 0L
 
   private def lit(col: ColumnData, value: Long): String =
-    val safe = if value == Long.MinValue then 0L else value
-    if col.kind == GenKind.Int32 then s"${safe.toInt}" else s"$safe"
+    if col.kind == GenKind.Int32 then s"${value.toInt}"
+    else if value == Long.MinValue then "(-9223372036854775807 - 1)"
+    else s"$value"
 
   private def permute(count: Int, rng: Random, move: Boolean): Array[Int] =
     val idx = Array.tabulate(count)(identity)

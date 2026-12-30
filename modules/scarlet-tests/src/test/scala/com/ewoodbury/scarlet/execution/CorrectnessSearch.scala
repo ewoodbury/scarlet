@@ -1,12 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
+import java.math.{BigDecimal as JBigDecimal, BigInteger}
 import java.sql.{DriverManager, ResultSet, ResultSetMetaData, Types}
 
 import scala.util.Using
 
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.ClosedKernelRefusal
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideFields}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -14,16 +16,19 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  *
  * Unordered results are sorted before they are compared. Integers compare as numbers, so an
  * `Int32` and an `Int64` of the same value match. A matching number with a different kind is
- * `kind`, not a wrong answer and not an agreement. Names are compared only when the numbers match.
- * A wrong answer stops a range. Refusals and kind or name gaps do not.
+ * `Kind`, and differing column names are `Name`; both fail the range and CI test. A Scarlet
+ * refusal where DuckDB answers is `Refused` and fails unless it matches an explicit allowlisted
+ * refusal (currently only a memory-limit refusal under a drawn spill budget). A DuckDB failure is
+ * reported distinctly as `DuckDbError`.
  *
  * {{{
  * sbt -J-Xmx4g "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.CorrectnessSearch 1"
  * sbt -J-Xmx4g "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.CorrectnessSearch 1 50"
  * }}}
  *
- * The second form is inclusive. Exit 0 is no wrong answer and no error. Exit 2 is a wrong answer.
- * Exit 1 is an error. Exit 3 is a bad argument.
+ * The second form is inclusive. Exit 0 is all agreed (or allowlisted refusals). Exit 2 is a wrong
+ * answer. Exit 1 is any other failure (Kind, Name, disallowed Refused, Error, DuckDbError). Exit 3
+ * is a bad argument.
  */
 @SuppressWarnings(
   Array(
@@ -34,7 +39,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 object CorrectnessSearch:
 
   enum Status:
-    case Agreed, Refused, Wrong, Error, Kind, Name
+    case Agreed, Refused, Wrong, Error, DuckDbError, Kind, Name
 
   final case class Result(
       seed: Long,
@@ -45,14 +50,28 @@ object CorrectnessSearch:
       settings: String,
       sql: String,
       detail: String,
+      allowlisted: Boolean = false,
   )
+
+  private enum CompareCell:
+    case Scarlet(cell: Cell)
+    case HugeInt(value: BigInteger)
+    case BigDec(precision: Int, scale: Int, value: JBigDecimal)
+
+  private final case class Answer(names: Vector[String], rows: Vector[Vector[CompareCell]])
+
+  /** A finished answer, or a refusal or error that stops the comparison. */
+  private enum Held:
+    case Table(answer: Answer)
+    case Refused(message: String, allowlisted: Boolean)
+    case Stopped(status: Status, detail: String)
 
   def main(args: Array[String]): Unit =
     val code = args match
       case Array(one) =>
         val result = runSeed(one.toLong)
         printResult(result)
-        exitCode(result.status)
+        exitCode(result)
       case Array(from, until) =>
         runRange(from.toLong, until.toLong)
       case _ =>
@@ -62,7 +81,7 @@ object CorrectnessSearch:
         3
     sys.exit(code)
 
-  /** Inclusive. Stops at the first wrong answer. An earlier error still fails the range. */
+  /** Inclusive. Stops at the first wrong answer. Earlier Kind/Name/Refused/Error still fail. */
   def runRange(from: Long, until: Long): Int =
     var seed = from
     var code = 0
@@ -73,55 +92,88 @@ object CorrectnessSearch:
       if result.status == Status.Wrong then
         code = 2
         stop = true
-      else if result.status == Status.Error && code == 0 then code = 1
+      else if isFailure(result) && code == 0 then code = 1
       seed += 1
     code
+
+  def isFailure(result: Result): Boolean = result.status match
+    case Status.Agreed => false
+    case Status.Refused => !result.allowlisted
+    case Status.Wrong | Status.Error | Status.DuckDbError | Status.Kind | Status.Name => true
 
   def runSeed(seed: Long): Result =
     ExecutionModuleSupport.initialize()
     val generated = CorrectnessGen.generate(seed)
     val started = System.nanoTime()
-    val outcome = run(generated)
+    val (status, detail, allowlisted) = run(generated)
     val millis = (System.nanoTime() - started) / 1000000L
     Result(
       seed,
-      outcome._1,
+      status,
       generated.rows,
       CorrectnessGen.shapeName(generated.shape),
       millis,
       generated.settings.text,
       generated.sql,
-      outcome._2,
+      detail,
+      allowlisted,
     )
 
-  /** A finished answer, or a refusal or error that stops the comparison. */
-  private enum Held:
-    case Table(answer: Answer)
-    case Stopped(result: (Status, String))
+  private[execution] def compareForTest(
+      scarletNames: Vector[String],
+      scarletRows: Vector[Vector[Cell]],
+      duckNames: Vector[String],
+      duckRows: Vector[Vector[Cell]],
+      floatTolerance: Boolean = false,
+  ): (Status, String) =
+    compare(
+      Answer(scarletNames, scarletRows.map(_.map(CompareCell.Scarlet.apply))),
+      Answer(duckNames, duckRows.map(_.map(CompareCell.Scarlet.apply))),
+      floatTolerance,
+    )
 
-  private def run(generated: CorrectnessGen.Generated): (Status, String) =
+  private def run(generated: CorrectnessGen.Generated): (Status, String, Boolean) =
     scarletHeld(generated) match
-      case Held.Stopped(done) => done
+      case Held.Stopped(status, detail) => (status, detail, false)
+      case Held.Refused(message, allowlisted) =>
+        duckHeld(generated) match
+          case Held.Table(_) => (Status.Refused, message, allowlisted)
+          case Held.Stopped(Status.DuckDbError, duckDetail) =>
+            (Status.DuckDbError, s"scarlet refused ($message); $duckDetail", false)
+          case Held.Stopped(status, detail) => (status, detail, false)
+          case Held.Refused(other, _) => (Status.Refused, other, allowlisted)
       case Held.Table(rows) =>
         duckHeld(generated) match
-          case Held.Stopped(done) => done
-          case Held.Table(other) => compare(rows, other)
+          case Held.Stopped(status, detail) => (status, detail, false)
+          case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
+          case Held.Table(other) =>
+            val (status, detail) = compare(rows, other, floatTolerance = false)
+            (status, detail, false)
 
   private def scarletHeld(generated: CorrectnessGen.Generated): Held =
     try Held.Table(scarletRows(generated))
     catch
-      case failure: ScarletUserException => Held.Stopped(refused(failure))
-      case failure: ScarletUnsupportedException => Held.Stopped(refused(failure))
-      case failure: ScarletResourceException => Held.Stopped(refused(failure))
-      case failure: ClosedKernelRefusal => Held.Stopped(refused(failure))
+      case failure: MemoryLimitExceededException =>
+        Held.Refused(
+          oneLine(Option(failure.getMessage).getOrElse("")),
+          allowlisted = generated.settings.spill,
+        )
+      case failure: ScarletUserException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ScarletUnsupportedException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ScarletResourceException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ClosedKernelRefusal =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
       case failure: Throwable =>
-        Held.Stopped((Status.Error, oneLine(shown(failure))))
+        Held.Stopped(Status.Error, oneLine(shown(failure)))
 
   private def duckHeld(generated: CorrectnessGen.Generated): Held =
     try Held.Table(duckRows(generated))
     catch
       case failure: Throwable =>
-        Held.Stopped((Status.Error, "duck " + oneLine(shown(failure))))
+        Held.Stopped(Status.DuckDbError, "duck " + oneLine(shown(failure)))
 
   private def scarletRows(generated: CorrectnessGen.Generated): Answer =
     val settings = generated.settings
@@ -138,14 +190,22 @@ object CorrectnessSearch:
     ) {
       Sql.run(generated.sql, Map("t" -> generated.table)) match
         case QueryResult.Rows(found) =>
+          val schemaNames = WideFields.known(found.plan).map(_.map(_.name))
           val rows = found.collect().toVector
-          val names = rows.headOption.map(_.fields.map(_.name)).getOrElse(Vector.empty[String])
-          Answer(names, rows.map(_.cells))
-        case QueryResult.Value(value, _) =>
+          val names = schemaNames
+            .orElse(rows.headOption.map(_.fields.map(_.name)))
+            .getOrElse(Vector.empty[String])
+          Answer(names, rows.map(_.cells.map(CompareCell.Scarlet.apply)))
+        case QueryResult.Value(value, source) =>
           val cell = value match
             case Some(number) => Cell.Int64(number)
             case None => Cell.Null
-          Answer(Vector("value"), Vector(Vector(cell)))
+          val names = WideFields
+            .known(source.plan)
+            .map(_.map(_.name))
+            .filter(_.length == 1)
+            .getOrElse(Vector("value"))
+          Answer(names, Vector(Vector(CompareCell.Scarlet(cell))))
     }
 
   private def duckRows(generated: CorrectnessGen.Generated): Answer =
@@ -211,9 +271,9 @@ object CorrectnessSearch:
     val meta = results.getMetaData
     val width = meta.getColumnCount
     val names = Vector.tabulate(width)(ordinal => meta.getColumnLabel(ordinal + 1))
-    var rows = List.empty[Vector[Cell]]
+    var rows = List.empty[Vector[CompareCell]]
     while results.next() do
-      var cells = List.empty[Cell]
+      var cells = List.empty[CompareCell]
       var ordinal = width
       while ordinal >= 1 do
         cells = cellOf(results, meta, ordinal) :: cells
@@ -221,14 +281,19 @@ object CorrectnessSearch:
       rows = cells.toVector :: rows
     Answer(names, rows.reverse.toVector)
 
-  private def cellOf(results: ResultSet, meta: ResultSetMetaData, ordinal: Int): Cell =
+  private def cellOf(results: ResultSet, meta: ResultSetMetaData, ordinal: Int): CompareCell =
     val raw = results.getObject(ordinal)
-    if results.wasNull then Cell.Null
+    if results.wasNull then CompareCell.Scarlet(Cell.Null)
     else
       meta.getColumnType(ordinal) match
         case Types.INTEGER | Types.SMALLINT | Types.TINYINT =>
-          Cell.Int32(results.getInt(ordinal))
-        case Types.BIGINT => Cell.Int64(results.getLong(ordinal))
+          CompareCell.Scarlet(Cell.Int32(results.getInt(ordinal)))
+        case Types.BIGINT =>
+          CompareCell.Scarlet(Cell.Int64(results.getLong(ordinal)))
+        case Types.FLOAT | Types.REAL =>
+          CompareCell.Scarlet(Cell.Float32(results.getFloat(ordinal)))
+        case Types.DOUBLE =>
+          CompareCell.Scarlet(Cell.Float64(results.getDouble(ordinal)))
         case Types.DECIMAL | Types.NUMERIC => decimalCell(results.getBigDecimal(ordinal))
         case Types.OTHER => otherCell(raw)
         case other =>
@@ -237,20 +302,28 @@ object CorrectnessSearch:
           )
 
   /** DuckDB `sum` of a bigint comes back as a huge integer under JDBC type `OTHER`. */
-  private def otherCell(raw: AnyRef): Cell = raw match
-    case number: java.math.BigInteger => Cell.Int64(number.longValueExact)
-    case number: java.math.BigDecimal => decimalCell(number)
+  private def otherCell(raw: AnyRef): CompareCell = raw match
+    case number: BigInteger =>
+      if number.bitLength <= 63 then CompareCell.Scarlet(Cell.Int64(number.longValue))
+      else CompareCell.HugeInt(number)
+    case number: JBigDecimal => decimalCell(number)
     case _ =>
       throw new IllegalArgumentException(
         s"duckdb jdbc type ${Types.OTHER} class ${raw.getClass.getName}",
       )
 
-  private def decimalCell(value: java.math.BigDecimal): Cell =
+  private def decimalCell(value: JBigDecimal): CompareCell =
     val fixed = if value.scale < 0 then value.setScale(0) else value
     val scale = fixed.scale
-    val unscaled = fixed.unscaledValue.longValueExact
-    val precision = math.max(1, math.max(scale + 1, decimalDigits(unscaled)))
-    Cell.Decimal(math.min(18, precision), scale, unscaled)
+    val unscaled = fixed.unscaledValue
+    if unscaled.bitLength <= 63 then
+      val raw = unscaled.longValue
+      val precision = math.max(1, math.max(scale + 1, decimalDigits(raw)))
+      if precision <= 18 then CompareCell.Scarlet(Cell.Decimal(precision, scale, raw))
+      else CompareCell.BigDec(precision, scale, fixed)
+    else
+      val precision = math.max(scale + 1, fixed.precision)
+      CompareCell.BigDec(precision, scale, fixed)
 
   /** Digit count of a scaled long. `Long.MinValue` has 19 digits and does not negate. */
   private def decimalDigits(unscaled: Long): Int =
@@ -263,9 +336,7 @@ object CorrectnessSearch:
         count += 1
       count
 
-  private final case class Answer(names: Vector[String], rows: Vector[Vector[Cell]])
-
-  private def compare(left: Answer, right: Answer): (Status, String) =
+  private def compare(left: Answer, right: Answer, floatTolerance: Boolean): (Status, String) =
     val scarlet = sorted(left.rows)
     val duck = sorted(right.rows)
     if scarlet.length != duck.length then
@@ -274,92 +345,135 @@ object CorrectnessSearch:
         s"row count ${scarlet.length} vs ${duck.length}; ${sample(scarlet, duck)}",
       )
     else
-      firstValueDiff(scarlet, duck) match
+      firstValueDiff(scarlet, duck, floatTolerance) match
         case Some(detail) => (Status.Wrong, detail)
-        case None if left.names.nonEmpty && left.names != right.names =>
+        case None if left.names != right.names =>
           (Status.Name, s"names ${left.names.mkString(",")} vs ${right.names.mkString(",")}")
-        case None if kindDiff(scarlet, duck) =>
-          (Status.Kind, "same numbers, different kinds")
         case None =>
-          (Status.Agreed, s"rows ${scarlet.length}")
+          firstKindDiff(scarlet, duck) match
+            case Some(detail) => (Status.Kind, detail)
+            case None => (Status.Agreed, s"rows ${scarlet.length}")
 
   private def firstValueDiff(
-      scarlet: Vector[Vector[Cell]],
-      duck: Vector[Vector[Cell]],
+      scarlet: Vector[Vector[CompareCell]],
+      duck: Vector[Vector[CompareCell]],
+      floatTolerance: Boolean,
   ): Option[String] =
     var at = 0
     var found: Option[String] = None
     while at < scarlet.length && found.isEmpty do
-      if !sameRow(scarlet(at), duck(at)) then
+      if !sameRow(scarlet(at), duck(at), floatTolerance) then
         val note =
-          if swapped(scarlet(at), duck(at)) then " columns swapped" else ""
+          if swapped(scarlet(at), duck(at), floatTolerance) then " columns swapped" else ""
         found = Some(s"row $at scarlet ${show(scarlet(at))} duck ${show(duck(at))}$note")
       at += 1
     found
 
-  private def kindDiff(
-      scarlet: Vector[Vector[Cell]],
-      duck: Vector[Vector[Cell]],
-  ): Boolean =
+  private def firstKindDiff(
+      scarlet: Vector[Vector[CompareCell]],
+      duck: Vector[Vector[CompareCell]],
+  ): Option[String] =
     var at = 0
-    var differs = false
-    while at < scarlet.length && !differs do
+    var found: Option[String] = None
+    while at < scarlet.length && found.isEmpty do
       val left = scarlet(at)
       val right = duck(at)
       var column = 0
-      while column < left.length && column < right.length && !differs do
-        if kindTag(left(column)) != kindTag(right(column)) then differs = true
+      while column < left.length && column < right.length && found.isEmpty do
+        val lk = kindTag(left(column))
+        val rk = kindTag(right(column))
+        if lk != rk then found = Some(s"row $at col $column scarlet $lk vs duck $rk")
         column += 1
       at += 1
-    differs
+    found
 
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
+  private def sameRow(
+      left: Vector[CompareCell],
+      right: Vector[CompareCell],
+      floatTolerance: Boolean,
+  ): Boolean =
     left.length == right.length && {
       var at = 0
       var same = true
       while at < left.length && same do
-        if !sameValue(left(at), right(at)) then same = false
+        if !sameValue(left(at), right(at), floatTolerance) then same = false
         at += 1
       same
     }
 
-  private def sameValue(left: Cell, right: Cell): Boolean =
+  /**
+   * Floats are not drawn by [[CorrectnessGen]] yet; when they are, sums and averages compare
+   * within 1e-9 relative tolerance and other floats compare exactly with NaN equal to NaN.
+   */
+  private val FloatRelativeTolerance = 1e-9
+
+  private def sameValue(
+      left: CompareCell,
+      right: CompareCell,
+      floatTolerance: Boolean,
+  ): Boolean =
     (numberOf(left), numberOf(right)) match
       case (Some(a), Some(b)) => a.compareTo(b) == 0
       case _ =>
-        (left, right) match
-          case (Cell.Null, Cell.Null) => true
-          case _ => false
+        (floatOf(left), floatOf(right)) match
+          case (Some(a), Some(b)) => sameFloat(a, b, floatTolerance)
+          case _ =>
+            (left, right) match
+              case (CompareCell.Scarlet(Cell.Null), CompareCell.Scarlet(Cell.Null)) => true
+              case _ => false
 
-  private def swapped(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.length == 2 && right.length == 2 && sameValue(left(0), right(1)) &&
-      sameValue(left(1), right(0)) && !sameRow(left, right)
+  private def sameFloat(left: Double, right: Double, relative: Boolean): Boolean =
+    if left.isNaN && right.isNaN then true
+    else if left.isNaN || right.isNaN then false
+    else if left == right then true
+    else if !relative || left.isInfinite || right.isInfinite then false
+    else
+      val scale = math.max(math.abs(left), math.abs(right))
+      math.abs(left - right) <= FloatRelativeTolerance * scale
 
-  private def numberOf(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
+  private def swapped(
+      left: Vector[CompareCell],
+      right: Vector[CompareCell],
+      floatTolerance: Boolean,
+  ): Boolean =
+    left.length == 2 && right.length == 2 && sameValue(left(0), right(1), floatTolerance) &&
+      sameValue(left(1), right(0), floatTolerance) && !sameRow(left, right, floatTolerance)
+
+  private def numberOf(cell: CompareCell): Option[JBigDecimal] = cell match
+    case CompareCell.Scarlet(Cell.Int32(value)) => Some(JBigDecimal.valueOf(value.toLong))
+    case CompareCell.Scarlet(Cell.Int64(value)) => Some(JBigDecimal.valueOf(value))
+    case CompareCell.Scarlet(Cell.Decimal(_, scale, unscaled)) =>
+      Some(JBigDecimal.valueOf(unscaled, scale))
+    case CompareCell.HugeInt(value) => Some(new JBigDecimal(value))
+    case CompareCell.BigDec(_, _, value) => Some(value)
     case _ => None
 
-  private def kindTag(cell: Cell): String = cell match
-    case Cell.Null => "null"
-    case Cell.Int32(_) => "int32"
-    case Cell.Int64(_) => "int64"
-    case Cell.Decimal(precision, scale, _) => s"decimal($precision,$scale)"
-    case Cell.Float64(_) => "float64"
-    case Cell.Float32(_) => "float32"
-    case Cell.Bool(_) => "bool"
-    case Cell.Utf8(_) => "utf8"
-    case Cell.Date(_) => "date"
-    case Cell.Timestamp(_) => "timestamp"
-    case Cell.Time(_) => "time"
-    case Cell.Binary(_) => "binary"
-    case Cell.Uuid(_, _) => "uuid"
+  private def floatOf(cell: CompareCell): Option[Double] = cell match
+    case CompareCell.Scarlet(Cell.Float32(value)) => Some(value.toDouble)
+    case CompareCell.Scarlet(Cell.Float64(value)) => Some(value)
+    case _ => None
 
-  private def sorted(rows: Vector[Vector[Cell]]): Vector[Vector[Cell]] =
+  private def kindTag(cell: CompareCell): String = cell match
+    case CompareCell.Scarlet(Cell.Null) => "null"
+    case CompareCell.Scarlet(Cell.Int32(_)) => "int32"
+    case CompareCell.Scarlet(Cell.Int64(_)) => "int64"
+    case CompareCell.Scarlet(Cell.Decimal(precision, scale, _)) => s"decimal($precision,$scale)"
+    case CompareCell.Scarlet(Cell.Float64(_)) => "float64"
+    case CompareCell.Scarlet(Cell.Float32(_)) => "float32"
+    case CompareCell.Scarlet(Cell.Bool(_)) => "bool"
+    case CompareCell.Scarlet(Cell.Utf8(_)) => "utf8"
+    case CompareCell.Scarlet(Cell.Date(_)) => "date"
+    case CompareCell.Scarlet(Cell.Timestamp(_)) => "timestamp"
+    case CompareCell.Scarlet(Cell.Time(_)) => "time"
+    case CompareCell.Scarlet(Cell.Binary(_)) => "binary"
+    case CompareCell.Scarlet(Cell.Uuid(_, _)) => "uuid"
+    case CompareCell.HugeInt(_) => "hugeint"
+    case CompareCell.BigDec(precision, scale, _) => s"decimal($precision,$scale)"
+
+  private def sorted(rows: Vector[Vector[CompareCell]]): Vector[Vector[CompareCell]] =
     rows.sortWith((left, right) => compareRows(left, right) < 0)
 
-  private def compareRows(left: Vector[Cell], right: Vector[Cell]): Int =
+  private def compareRows(left: Vector[CompareCell], right: Vector[CompareCell]): Int =
     val width = math.min(left.length, right.length)
     var at = 0
     var found = 0
@@ -368,58 +482,72 @@ object CorrectnessSearch:
       at += 1
     if found != 0 then found else left.length.compare(right.length)
 
-  private def compareCells(left: Cell, right: Cell): Int =
+  private def compareCells(left: CompareCell, right: CompareCell): Int =
     (numberOf(left), numberOf(right)) match
       case (Some(a), Some(b)) =>
         val compared = a.compareTo(b)
         if compared != 0 then compared else kindTag(left).compare(kindTag(right))
       case (None, None) =>
-        (left, right) match
-          case (Cell.Null, Cell.Null) => 0
-          case (Cell.Null, _) => -1
-          case (_, Cell.Null) => 1
-          case _ => showCell(left).compare(showCell(right))
+        (floatOf(left), floatOf(right)) match
+          case (Some(a), Some(b)) =>
+            val compared = java.lang.Double.compare(a, b)
+            if compared != 0 then compared else kindTag(left).compare(kindTag(right))
+          case _ =>
+            (left, right) match
+              case (CompareCell.Scarlet(Cell.Null), CompareCell.Scarlet(Cell.Null)) => 0
+              case (CompareCell.Scarlet(Cell.Null), _) => -1
+              case (_, CompareCell.Scarlet(Cell.Null)) => 1
+              case _ => showCell(left).compare(showCell(right))
       case (Some(_), None) => -1
       case (None, Some(_)) => 1
 
   private def sample(
-      scarlet: Vector[Vector[Cell]],
-      duck: Vector[Vector[Cell]],
+      scarlet: Vector[Vector[CompareCell]],
+      duck: Vector[Vector[CompareCell]],
   ): String =
     s"first scarlet ${scarlet.headOption.map(show).getOrElse("none")} " +
       s"duck ${duck.headOption.map(show).getOrElse("none")}"
 
-  private def show(row: Vector[Cell]): String = row.map(showCell).mkString("[", ",", "]")
+  private def show(row: Vector[CompareCell]): String = row.map(showCell).mkString("[", ",", "]")
 
-  private def showCell(cell: Cell): String = cell match
-    case Cell.Null => "null"
-    case Cell.Int32(value) => s"$value"
-    case Cell.Int64(value) => s"$value"
-    case Cell.Decimal(precision, scale, unscaled) => s"d$precision,$scale,$unscaled"
-    case Cell.Bool(value) => s"$value"
-    case Cell.Float64(value) => s"$value"
-    case Cell.Float32(value) => s"$value"
-    case Cell.Utf8(value) => value
-    case Cell.Date(value) => s"date $value"
-    case Cell.Timestamp(value) => s"ts $value"
-    case Cell.Time(value) => s"time $value"
-    case Cell.Binary(_) => "binary"
-    case Cell.Uuid(msb, lsb) => s"uuid $msb,$lsb"
-
-  private def refused(failure: Throwable): (Status, String) =
-    (Status.Refused, oneLine(Option(failure.getMessage).getOrElse("")))
+  private def showCell(cell: CompareCell): String = cell match
+    case CompareCell.Scarlet(Cell.Null) => "null"
+    case CompareCell.Scarlet(Cell.Int32(value)) => s"$value"
+    case CompareCell.Scarlet(Cell.Int64(value)) => s"$value"
+    case CompareCell.Scarlet(Cell.Decimal(precision, scale, unscaled)) =>
+      s"d$precision,$scale,$unscaled"
+    case CompareCell.Scarlet(Cell.Bool(value)) => s"$value"
+    case CompareCell.Scarlet(Cell.Float64(value)) => s"$value"
+    case CompareCell.Scarlet(Cell.Float32(value)) => s"$value"
+    case CompareCell.Scarlet(Cell.Utf8(value)) => value
+    case CompareCell.Scarlet(Cell.Date(value)) => s"date $value"
+    case CompareCell.Scarlet(Cell.Timestamp(value)) => s"ts $value"
+    case CompareCell.Scarlet(Cell.Time(value)) => s"time $value"
+    case CompareCell.Scarlet(Cell.Binary(_)) => "binary"
+    case CompareCell.Scarlet(Cell.Uuid(msb, lsb)) => s"uuid $msb,$lsb"
+    case CompareCell.HugeInt(value) => s"huge $value"
+    case CompareCell.BigDec(precision, scale, value) => s"d$precision,$scale($value)"
 
   private def printResult(result: Result): Unit =
+    val tag = statusName(result)
     println(
-      s"${result.seed}\t${result.status}\t${result.rows}\t${result.shape}\t" +
+      s"${result.seed}\t$tag\t${result.rows}\t${result.shape}\t" +
         s"${result.millis}\t${result.settings}\t${result.detail}",
     )
-    if result.status == Status.Wrong || result.status == Status.Error then
-      println(s"sql ${result.sql}")
+    if isFailure(result) || result.status == Status.Refused then println(s"sql ${result.sql}")
 
-  private def exitCode(status: Status): Int = status match
+  private def statusName(result: Result): String = result.status match
+    case Status.Agreed => "Agreed"
+    case Status.Refused => if result.allowlisted then "Refused(allowlisted)" else "Refused"
+    case Status.Wrong => "Wrong"
+    case Status.Error => "Error"
+    case Status.DuckDbError => "DuckDbError"
+    case Status.Kind => "Kind"
+    case Status.Name => "Name"
+
+  private def exitCode(result: Result): Int = result.status match
     case Status.Wrong => 2
-    case Status.Error => 1
+    case _ if isFailure(result) => 1
     case _ => 0
 
   private def shown(failure: Throwable): String =
