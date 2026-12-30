@@ -386,10 +386,7 @@ private[scarlet] final class StageExecutor(
       total + task.leftData.size.toLong + task.rightData.size.toLong
     }
     query.memory.withReservation(rows * 96L) {
-      val done =
-      if few then scheduler.submitFew(tasks, query.retryPolicy)
-      else scheduler.submitWithRetry(tasks, query.retryPolicy)
-    done.asInstanceOf[Seq[Partition[?]]]
+      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
     }
   }
 
