@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import java.lang.management.ManagementFactory
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager}
 import java.util.Locale
@@ -78,7 +79,7 @@ object Latency:
     val warmUp = sys.env.get("LATENCY_WARM").flatMap(_.toIntOption).getOrElse(2000)
     val base = Vector(first, sinceJvm.toDouble, classes.toDouble, quantile(early, 0.5))
     val warm =
-      if warmUp <= 0 then Vector.empty
+      if warmUp <= 0 then Vector.empty[Double]
       else
         val _ = timed(query, EarlyRuns + 1, warmUp)
         val alone = timed(query, 0, 1000)
@@ -236,7 +237,7 @@ object Latency:
         val runs = turns.collect { case (key, numbers) if key == (engine, what) => numbers }
         val width = runs.map(_.length).foldLeft(Numbers.length)(math.min)
         val medians = (0 until width).map { column =>
-          show(quantile(runs.map(_(column)).toArray, 0.5))
+          show(quantile(runs.flatMap(_.lift(column)).toArray, 0.5))
         }
         println((engine +: what +: medians).mkString("\t"))
     finally
@@ -245,7 +246,7 @@ object Latency:
   private def chosen(name: String, all: Vector[String]): Vector[String] =
     sys.env.get(name).fold(all) { text =>
       val wanted = text.split(",").map(_.trim).toVector
-      wanted.filterNot(all.contains).foreach { other =>
+      wanted.filterNot(name => all.exists(_ == name)).foreach { other =>
         throw new IllegalArgumentException(s"$name: $other is not one of ${all.mkString(", ")}")
       }
       wanted
@@ -259,7 +260,7 @@ object Latency:
         Vector("-cp", System.getProperty("java.class.path"), "com.ewoodbury.scarlet.execution.Latency") ++
         Vector("child", engine, what, file.toAbsolutePath.toString)
     val process = new ProcessBuilder(command.asJava).redirectErrorStream(true).start()
-    val output = new String(process.getInputStream.readAllBytes())
+    val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
     if !process.waitFor(10, TimeUnit.MINUTES) then
       val _ = process.destroyForcibly()
     output.linesIterator
