@@ -76,6 +76,23 @@ private[scarlet] final class LocalTaskScheduler private (
       s"submitting ${tasks.length} tasks with explicit retry policy (maxRetries=${policy.maxRetries})",
     )
 
+  /**
+   * Runs the tasks one after another on the calling thread, with the same retries and checkpoints
+   * as on the pool. The thread has the query's locals already. A pool the host gave takes every
+   * task, because the host chose where work runs, and so does a pool that is shut down, which
+   * refuses them. An interrupted caller gets the exception that waiting for the pool gives it.
+   */
+  override def submitFew[A, B](
+      tasks: Seq[RunnableTask[A, B]],
+      policy: RetryPolicy,
+  ): Seq[Partition[B]] =
+    if !ownsPool || pool.isShutdown then submitWithRetry(tasks, policy)
+    else if Thread.currentThread().isInterrupted then
+      throw new InterruptedException("the thread of the query was interrupted")
+    else
+      val wrapper = TaskExecutionWrapper.withRetryPolicy(policy)
+      tasks.toVector.map(task => wrapper.executeWithRetry(task))
+
   private def submitWithPolicy[A, B](
       tasks: Seq[RunnableTask[A, B]],
       policy: RetryPolicy,

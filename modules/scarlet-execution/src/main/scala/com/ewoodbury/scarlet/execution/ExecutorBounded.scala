@@ -377,9 +377,25 @@ private[execution] object ExecutorBounded:
       wideOp = None,
       outputPartitioning = None,
     )
-    val executor = new StageExecutor(query, new JoinExecutor(query))
+    val executor = new StageExecutor(query, new JoinExecutor(query), few(tasks))
     // Named erasure boundary: the stage above returns partitions of `B`.
     executor.executeStage(info, tasks, Map.empty).map(_.asInstanceOf[Partition[B]])
+
+  /** A stage of at most this many rows takes less time than waking the threads of the pool. */
+  private[execution] val FewRows = 4096
+
+  /** Whether the tasks are known to have only a few rows between them, all held as columns. */
+  private def few(tasks: Seq[Partition[?]]): Boolean =
+    tasks.sizeIs <= FewRows && tasks.iterator
+      .map(_.data match
+        case table: WideColumns => table.length.toLong
+        case slices: Seq[?] =>
+          slices.iterator.map {
+            case slice: WideColumnExchange.ColumnSlice => slice.batch.length.toLong
+            case _ => Int.MaxValue.toLong
+          }.sum
+        case _ => Int.MaxValue.toLong)
+      .sum <= FewRows
 
   private[execution] def limitSlices(
       parts: Seq[Partition[?]],
