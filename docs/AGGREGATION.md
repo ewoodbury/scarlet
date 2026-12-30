@@ -3,28 +3,28 @@
 How a JVM host groups wide rows with `groupColumns`, chooses a `Measure`, and reads the related
 wide aggregates. Every claim cites the code on `origin/main` (`ae475c65`); docs only, this
 document adds no API. Citations without a module prefix are relative to
-`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`DistCollection.scala`,
+`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`Dataset.scala`,
 `GroupPlan.scala`), `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/` (`Measure.scala`,
-`GroupShape.scala`, `GroupList.scala`, `WideAggregate.scala`, `ScarletConf.scala`),
+`GroupShape.scala`, `GroupList.scala`, `WideAggregate.scala`, `EngineConfig.scala`),
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/` (`WideGroup.scala`,
 `WideGroupList.scala`), or
 `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/`
-(`ColumnLower.scala`, `ColumnGroup.scala`, `ColumnSpill.scala`, `WideGroupSpill.scala`,
+(`ColumnLower.scala`, `ColumnGroup.scala`, `ColumnSpill.scala`, `RowGroupSpill.scala`,
 `DefaultExecutionService.scala`, `WideExtremum.scala`, `WideDistinctCount.scala`), as named.
-The programmatic method catalog is [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md); keyed pair
+The programmatic method catalog is [DATASET-API.md](DATASET-API.md); keyed pair
 operations are [KEYED-OPERATIONS.md](KEYED-OPERATIONS.md); SQL `GROUP BY` and `HAVING` are
 [SQL-REFERENCE.md](SQL-REFERENCE.md); exchange spill is [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
 ## `groupColumns` forms and output columns
 
-All three are lazy `DistCollection[WideRow]` transformations that need `A =:= WideRow` evidence
-(`DistCollection.scala:86-114`). The arguments are column ordinals in the input wide row.
+All three are lazy `Dataset[Row]` transformations that need `A =:= Row` evidence
+(`Dataset.scala:86-114`). The arguments are column ordinals in the input wide row.
 
 | Call | Keys and measures | Output columns, in order | Source |
 | --- | --- | --- | --- |
-| `groupColumns(key: Int, measure: Int)` | One key column and one measure column | Numeric measure: key, `count`, `sum`, `min`, `max`. String, date, or timestamp measure: key, `count`, `min`, `max` (no `sum`) | `DistCollection.scala:86-93`; `GroupPlan.scala:13-14`, `:86-87`; `WideAggregate.scala:17-39`, `:94-126` |
-| `groupColumns(key: Int, key2: Int, measure: Int)` | Two distinct key columns and one measure column; equal ordinals are refused with `group keys must be different columns` | Same bundle with both keys first: `key`, `key2`, then `count`, `sum` (numeric only), `min`, `max` | `DistCollection.scala:105-114`; `GroupPlan.scala:16-18` |
-| `groupColumns(keys: Vector[Int], measures: Vector[Measure])` | An ordered list of distinct key ordinals and an ordered list of measures; duplicate keys are refused with `group keys must be different columns` | The key columns in key order, then `count: Int64`, then one column per measure in list order; names are `sum`, `min`, `max`, `distinct`, `present`, with duplicate stems suffixed `2`, `3`, … | `DistCollection.scala:95-103`; `GroupPlan.scala:70-77`; `GroupShape.scala:93-149` |
+| `groupColumns(key: Int, measure: Int)` | One key column and one measure column | Numeric measure: key, `count`, `sum`, `min`, `max`. String, date, or timestamp measure: key, `count`, `min`, `max` (no `sum`) | `Dataset.scala:86-93`; `GroupPlan.scala:13-14`, `:86-87`; `WideAggregate.scala:17-39`, `:94-126` |
+| `groupColumns(key: Int, key2: Int, measure: Int)` | Two distinct key columns and one measure column; equal ordinals are refused with `group keys must be different columns` | Same bundle with both keys first: `key`, `key2`, then `count`, `sum` (numeric only), `min`, `max` | `Dataset.scala:105-114`; `GroupPlan.scala:16-18` |
+| `groupColumns(keys: Vector[Int], measures: Vector[Measure])` | An ordered list of distinct key ordinals and an ordered list of measures; duplicate keys are refused with `group keys must be different columns` | The key columns in key order, then `count: Int64`, then one column per measure in list order; names are `sum`, `min`, `max`, `distinct`, `present`, with duplicate stems suffixed `2`, `3`, … | `Dataset.scala:95-103`; `GroupPlan.scala:70-77`; `GroupShape.scala:93-149` |
 
 The one-key and two-key forms store the classic bundle `Sum(measure), Min(measure), Max(measure)`
 (`GroupPlan.scala:86-87`); the classic kernel emits `count: Int64`, `sum`, `min`, and `max` in that
@@ -48,7 +48,7 @@ The group key schema accepts `Int32`, `Int64`, `Utf8`, `Decimal`, `Date`, and `T
 (`GroupShape.scala:161-166`; `GroupList.scala:52-64`, `:87-94`). `Float64`, `Bool`, and `Float32` are
 refused as keys (`GroupShape.scala:161-166`; `GroupList.scala:87-94`). The `Date` and `Timestamp`
 column kinds (`WideSchema.scala:21-23`, added in 140) became group keys in 141 (#1023). The
-one-key and two-key scaladocs name int, long, and string keys (`DistCollection.scala:87-88`,
+one-key and two-key scaladocs name int, long, and string keys (`Dataset.scala:87-88`,
 `:106-107`); decimal keys are accepted by the listed/fold schema and folded by `GroupList`
 (`GroupShape.scala:161-163`; `GroupList.scala:52-75`), including the two-key form. A duplicate
 key ordinal in the list form is refused (`GroupPlan.scala:70-72`). A decimal key uses the
@@ -79,7 +79,7 @@ stems get a numeric suffix (`sum2`, `min2`, …).
 
 - A null key component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and
   `(NULL, NULL)` are distinct groups, and an all-null key emits one group
-  (`DistCollection.scala:87-109`; `GroupList.scala:50-79`; `WideGroup.scala:14-15`). A group is
+  (`Dataset.scala:87-109`; `GroupList.scala:50-79`; `WideGroup.scala:14-15`). A group is
   identified by its keys; decimal keys use the canonical scaled identity (`GroupList.scala:72-75`).
 - A null measure increments the group's `count` but is skipped by `Sum`, `Min`, `Max`,
   `Distinct`, and `Present` (`WideGroup.scala:14-17`; `GroupList.scala:8-16`). A group whose
@@ -99,12 +99,12 @@ stems get a numeric suffix (`sum2`, `min2`, …).
 
 | API | Kind | Behavior | Source |
 | --- | --- | --- | --- |
-| `groupDistinct(key, measure, distinct)` and `groupDistinct(key, key2, measure, distinct)` | Transformation | Appends `Measure.Distinct(distinct)` after the classic bundle; the distinct column may differ from the measure. A null key folds into its own group; null distinct values are skipped; an empty string counts; `distinct` must be `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` for this helper | `DistCollection.scala:133-154`; `GroupPlan.scala:20-32`, `:120-140`; `WideAggregate.scala:68-73` |
-| `groupSum(key, measure, sum2, distinct)` | Transformation | Emits the key, count, sum, min, and max of `measure`, then the sum of a second `Int32`/`Int64` column, then an exact distinct count of `distinct`; `sum2` must differ from `measure`, and the key, measure, and second sum must all be int or long | `DistCollection.scala:178-184`; `GroupPlan.scala:50-68` |
-| `groupStringMin(key, measure, textMin)` / `groupStringMin(key, measure, textMin, distinct)` | Transformation | Keeps count, min, and max for a string measure and appends the minimum of one other string (`min2`), optionally followed by an exact distinct count; a null string is skipped | `DistCollection.scala:156-176`; `GroupPlan.scala:34-48`; `WideAggregate.scala:41-54`, `:111-126` |
-| `countDistinctColumn(ordinal)` | Action returning `Long` | Exact distinct count of one `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` column; nulls are skipped, an empty string counts, empty input and an all-null column return zero; this does not spill; any other kind fails with `distinct of <kind> is not supported` | `DistCollection.scala:116-129`; `WideDistinctCount.scala:7-20`; `DefaultExecutionService.scala:539-568` |
-| `sumLongColumn(ordinal)` | Action returning `Long` | Sums one `Int64` column; a null slot contributes nothing; the total wraps; a columnar plan adds the finished column without decoding rows | `DistCollection.scala:201-206`; `DefaultExecutionService.scala:497-517` |
-| `minIntColumn` / `maxIntColumn` / `minLongColumn` / `maxLongColumn` | Actions returning the column's number kind | Minimum or maximum of one numeric column; null slots are skipped; an empty column or a column of only nulls returns zero; a columnar plan reads that column and does not decode rows | `DistCollection.scala:208-225`; `DefaultExecutionService.scala:519-537`; `WideExtremum.scala:7-42` |
+| `groupDistinct(key, measure, distinct)` and `groupDistinct(key, key2, measure, distinct)` | Transformation | Appends `Measure.Distinct(distinct)` after the classic bundle; the distinct column may differ from the measure. A null key folds into its own group; null distinct values are skipped; an empty string counts; `distinct` must be `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` for this helper | `Dataset.scala:133-154`; `GroupPlan.scala:20-32`, `:120-140`; `WideAggregate.scala:68-73` |
+| `groupSum(key, measure, sum2, distinct)` | Transformation | Emits the key, count, sum, min, and max of `measure`, then the sum of a second `Int32`/`Int64` column, then an exact distinct count of `distinct`; `sum2` must differ from `measure`, and the key, measure, and second sum must all be int or long | `Dataset.scala:178-184`; `GroupPlan.scala:50-68` |
+| `groupStringMin(key, measure, textMin)` / `groupStringMin(key, measure, textMin, distinct)` | Transformation | Keeps count, min, and max for a string measure and appends the minimum of one other string (`min2`), optionally followed by an exact distinct count; a null string is skipped | `Dataset.scala:156-176`; `GroupPlan.scala:34-48`; `WideAggregate.scala:41-54`, `:111-126` |
+| `countDistinctColumn(ordinal)` | Action returning `Long` | Exact distinct count of one `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` column; nulls are skipped, an empty string counts, empty input and an all-null column return zero; this does not spill; any other kind fails with `distinct of <kind> is not supported` | `Dataset.scala:116-129`; `WideDistinctCount.scala:7-20`; `DefaultExecutionService.scala:539-568` |
+| `sumLongColumn(ordinal)` | Action returning `Long` | Sums one `Int64` column; a null slot contributes nothing; the total wraps; a columnar plan adds the finished column without decoding rows | `Dataset.scala:201-206`; `DefaultExecutionService.scala:497-517` |
+| `minIntColumn` / `maxIntColumn` / `minLongColumn` / `maxLongColumn` | Actions returning the column's number kind | Minimum or maximum of one numeric column; null slots are skipped; an empty column or a column of only nulls returns zero; a columnar plan reads that column and does not decode rows | `Dataset.scala:208-225`; `DefaultExecutionService.scala:519-537`; `WideExtremum.scala:7-42` |
 
 `groupedSum` on `(Int, Int)` pairs and typed `groupByKey`/`reduceByKey` are covered in
 [KEYED-OPERATIONS.md](KEYED-OPERATIONS.md); SQL `GROUP BY`, `HAVING`, and the aggregate function
@@ -122,19 +122,16 @@ first-seen only inside its partition (`PhysicalOp.scala:220-221`, `:232-235`). D
 cross-partition key order or on a sorted order.
 
 Spill is opt-in and off by default: `spillEnabled` defaults to `false` and `spillBudgetBytes`
-defaults to 64 MiB (`ScarletConf.scala:73`, `:106`). `ColumnSpill.group` estimates retained bytes
+defaults to 64 MiB (`EngineConfig.scala:73`, `:106`). `ColumnSpill.group` estimates retained bytes
 from rows and width; with spill off or an estimate at or under the query's budget it runs the
-in-memory fold under a memory reservation and writes nothing (`ColumnSpill.scala:22-31`). Over
-budget it decodes the bucket to numbered rows and calls `WideGroupSpill.fold`
-(`ColumnSpill.scala:32-42`). `WideGroupSpill` then splits a keyed bucket per morsel through
-`HashExchange` into spill files, folds pieces, and re-splits an over-budget piece up to depth 8;
-a single hot key is stream-folded when its measures are mergeable, otherwise refused with
-`SpillHotKeyException` (`WideGroupSpill.scala:8-17`, `:44-55`, `:195-243`). A global group is
-written as one multi-batch file and its partial rows are merged; `Distinct` partials cannot be
-merged across pieces (`WideGroupSpill.scala:15-17`, `:44-55`, `:434-485`). Stores are opened with
-`SpillStore.withSpill` and job-tagged (`WideGroupSpill.scala:16-17`, `:67-70`); the spill output is
-encoded after sorting by the numbered first-seen index (`ColumnSpill.scala:103-113`;
-`WideGroupSpill.scala:452-461`).
+in-memory fold under a memory reservation and writes nothing. Over budget, `RowGroupSpill` splits
+the rows of a keyed bucket on a hash of the keys into spill files, folds each file, and splits a
+file that is still over budget again on other bits of the hash. A single hot key whose measures
+cannot be merged is refused with `SpillHotKeyException`. Without keys, each distinct count goes
+through files on its own, and the other measures are folded a slice of the rows at a time. Most
+keyed groups do not get here: when every measure merges, `GroupSpill` writes partial groups.
+Stores are opened with `SpillStore.withSpill` and job-tagged. The groups of a spilled bucket come
+in no order. See [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
 ## Example
 
@@ -145,26 +142,25 @@ run against the built modules (JDK 17); the actual output follows.
 ```scala
 package example159
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, Measure, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, Measure}
 
 object AggregationExample:
   def main(args: Array[String]): Unit =
-    val orders = DistCollection.ofColumns(
+    val orders = Dataset.fromColumns(
       Vector(
-        WideInput.strings("customer", Array("ada", "ada", "grace", "grace", "linus")),
-        WideInput.nullableInts(
+        Column.utf8("customer", Array("ada", "ada", "grace", "grace", "linus")),
+        Column.nullableInt32(
           "amount",
           Array(10, 20, 0, 15, 0),
           Array(true, true, false, true, false),
         ),
-        WideInput.nullableStrings(
+        Column.nullableUtf8(
           "sku",
           Array("a", "b", "a", "c", ""),
           Array(true, true, true, true, false),
         ),
-      ),
-      2,
+      )
     )
     val grouped = orders.groupColumns(
       Vector(0),

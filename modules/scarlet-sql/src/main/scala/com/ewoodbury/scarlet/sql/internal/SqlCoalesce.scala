@@ -3,7 +3,13 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DecimalRules,
+  ScarletFailure,
+}
 
 /**
  * `COALESCE` of two or more arguments and `NULLIF` of two arguments, lowered onto
@@ -26,6 +32,10 @@ private[sql] object SqlCoalesce:
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
+    if SqlConvert.arguments(function).exists(SqlUserCall.contains) then
+      throw ScarletFailure.unsupported(
+        s"${function.getName.toLowerCase(java.util.Locale.ROOT)} with a user function is not supported",
+      )
     val name = function.getName
     if SqlString.named(name, "coalesce") then coalesce(function, frame)
     else if SqlString.named(name, "nullif") then nullIf(function, frame)

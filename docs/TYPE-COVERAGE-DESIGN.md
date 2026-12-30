@@ -16,7 +16,7 @@ Nested row and list/struct types are out of scope (see "Out of scope").
   `DecimalRules.check`.
 - `enum Cell` — same file, lines 211-219 (doc comment `:210`): one cell of a wide row —
   `Int32(Int), Int64(Long), Float64(Double), Bool(Boolean), Utf8(String), Float32(Float),
-  Decimal(precision, scale, Long), Null`. `WideRow(fields, cells)` (`:221`) pairs them.
+  Decimal(precision, scale, Long), Null`. `Row(fields, cells)` (`:221`) pairs them.
   `Cell.Null` is "a clear validity bit, not a stored zero" (`:210`).
 - `enum ColumnLiteral` — `WideSchema.scala:55-67`: scalar and in-list forms for Int32, Int64,
   Float64, Bool, Decimal, Utf8 — **no Float32 literal**. The file header (`:14`) states the rule:
@@ -227,13 +227,12 @@ Files mentioning `ColumnKind` in main sources: scarlet-sql 22, scarlet-execution
   (`:69-71`); mismatch refusal `:92-95`; `presence` `:77-83` is an **exhaustive match on the six
   sealed `WideColumn` subtypes, no wildcard**. `fromRows` `:102-121` builds via
   `WideInput.ofCells`.
-- `WideColumn` hierarchy — `modules/scarlet-core/.../WideColumns.scala:517-650`: sealed trait
-  `:517-523`, `WideInt32` `:525`, `WideInt64` `:552` (its `cell()` `:559-564` maps a `Decimal`
-  field kind to `Cell.Decimal`, wildcard to `Cell.Int64`), `WideFloat64` `:580`, `WideBool` `:604`,
-  `WideUtf8` `:627` (`Array[String]` + `Array[Boolean]` present flags), `WideFloat32` `:650`;
-  `WideInput.ofCells` `:93-123` is an **exhaustive match on `ColumnKind`, no wildcard**, with
-  per-kind cell pickers `:125-151`; decimal storage rides `WideInt64` with a `Decimal` field
-  (`DecimalInput` `:505-514`). Pair-array storage types already exist in core:
+- `WideColumn` hierarchy — `modules/scarlet-core/.../core/internal/WideInput.scala`: the sealed
+  `WideColumn` subtypes are built there by the `WideInput` factories (`ints`, `longs`, `strings`,
+  and the other kind builders). `WideInput.ofCells` (`WideInput.scala:20`) delegates to
+  `WideInputCells.ofCells` (`WideInputCells.scala:14`), an **exhaustive match on `ColumnKind`,
+  no wildcard**; decimal storage rides `WideInt64` with a `Decimal` field (`DecimalInput`
+  `WideInput.scala:804`). Pair-array storage types already exist in core:
   `IntPairArrays.scala`, `LongPairArrays.scala`.
 - `ColumnarCursor` — `modules/scarlet-core/.../ColumnarCursor.scala:12`:
   `trait ColumnarCursor extends Iterator[ColumnarBatch] with AutoCloseable` — no kind dispatch;
@@ -250,7 +249,7 @@ Adding one `ColumnKind` case fails compilation at these sites (each verified by 
 | 3 | `ParquetReader.scala:104-111` (parquet) | `describe` |
 | 4 | `ParquetWriter.scala:104-145` (parquet) | `writeColumnChunk` |
 | 5 | `ParquetWriter.scala:371-378` (parquet) | `physicalOf` |
-| 6 | `WideColumns.scala:93-123` (core) | `WideInput.ofCells` |
+| 6 | `WideInputCells.scala:14` (core) | `WideInputCells.ofCells` |
 | 7 | `GroupShape.scala:161-186` (core) | `groupKey`, `summed`, `comparable`, `presentKind`, `distinctKind` (5 matches) |
 | 8 | `WideAggregate.scala:67-118` (core) | `distinctKind`, `groupKey`, `summed` (3 matches) |
 | 9 | `ColumnExpr.scala:316-320` (core) | `decimalPartner` |

@@ -242,7 +242,6 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     val samples = Vector(
       "delete from items" -> "DELETE is not supported",
       "select cast(id as varchar(3)) from items" -> "CAST is not supported",
-      "select count(*) from items limit 1" -> "LIMIT is not supported",
       "select sum(distinct id) from items" -> "sum(distinct) is not supported",
       "select id from (select id from items)" -> "a parenthesized query is not supported",
     )
@@ -253,6 +252,13 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       thrown.getMessage shouldBe expected
       refuseLeaks(thrown.getMessage)
     }
+  }
+
+  "a limited value" should "run" in {
+    Sql.run("select count(*) from items limit 1", tables) match
+      case QueryResult.Rows(rows) =>
+        rows.collect().toList.map(_.cells) shouldBe List(Vector(Cell.Int64(3L)))
+      case _ => fail("expected rows")
   }
 
   private def runIds(prepared: PreparedQuery, id: Int): List[Vector[Cell]] =

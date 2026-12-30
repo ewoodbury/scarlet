@@ -547,8 +547,19 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  "a fetch" should "name the node" in {
-    named("select count(*) from tiny fetch first 1 row only", "FETCH")
+  "a fetch" should "count the rows" in {
+    val (cells, _) = listed(
+      "select count(*) from tiny fetch first 1 row only",
+      columnar = true,
+      Map("tiny" -> tiny()),
+    )
+    val (rows, _) = listed(
+      "select count(*) from tiny fetch first 1 row only",
+      columnar = false,
+      Map("tiny" -> tiny()),
+    )
+    cells.map(_.cells) shouldBe rows.map(_.cells)
+    cells.map(_.cells) shouldBe List(Vector(Cell.Int64(4L)))
   }
 
   "a top" should "name the node" in {
@@ -770,8 +781,13 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     named("select count(*) from tiny order by id", "ORDER BY")
   }
 
-  "a limited value" should "name the node" in {
-    named("select count(*) from tiny limit 1", "LIMIT")
+  "a limited value" should "count the rows" in {
+    val (cells, _) =
+      listed("select count(*) from tiny limit 1", columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) =
+      listed("select count(*) from tiny limit 1", columnar = false, Map("tiny" -> tiny()))
+    cells.map(_.cells) shouldBe rows.map(_.cells)
+    cells.map(_.cells) shouldBe List(Vector(Cell.Int64(4L)))
   }
 
   "a string order" should "count the rows below the literal" in {

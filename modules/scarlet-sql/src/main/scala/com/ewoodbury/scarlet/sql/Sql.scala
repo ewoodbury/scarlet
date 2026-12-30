@@ -7,6 +7,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.{Products, RetainedQueryOptions}
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{QueryOptions, Row}
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
 import com.ewoodbury.scarlet.sql.internal.{Preload, SqlBind, SqlConvert, SqlParams}
 
 /** A converted statement. A scalar carries the rows the aggregate read. */
@@ -77,6 +78,36 @@ object Sql:
         case scalar => scalar
     }
 
+  /** Runs `statement` with one engine's user functions active during binding. */
+  private[scarlet] def runWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      params: Seq[SqlParam],
+      options: QueryOptions,
+  ): QueryResult =
+    withParams(statement, params) {
+      val result =
+        QueryOptions.using(options)(
+          SqlBind(SqlConvert.runWithFunctions(statement, tables, functions)),
+        )
+      result match
+        case QueryResult.Rows(rows) =>
+          RetainedQueryOptions.attach(rows.plan, options)
+          result
+        case scalar => scalar
+    }
+
+  /** Like [[runWithFunctions]] without parameters and options. */
+  private[scarlet] def runWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+  ): QueryResult =
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
+    SqlBind(SqlConvert.runWithFunctions(statement, tables, functions))
+
   /**
    * Introspection: Returns the stable, readable description of what `statement` will run — the
    * plan, and the path the planner chooses for it (columnar with its physical operator tree, or
@@ -99,6 +130,17 @@ object Sql:
       params: Seq[SqlParam],
   ): String =
     withParams(statement, params)(explain(statement, tables))
+
+  /** Like [[explain]], with one engine's user functions active during binding. */
+  private[scarlet] def explainWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      params: Seq[SqlParam],
+  ): String =
+    withParams(statement, params) {
+      SqlConvert.explainableWithFunctions(statement, tables, functions).explain()
+    }
 
   private def withParams[A](statement: String, params: Seq[SqlParam])(body: => A): A =
     if statement.isEmpty then

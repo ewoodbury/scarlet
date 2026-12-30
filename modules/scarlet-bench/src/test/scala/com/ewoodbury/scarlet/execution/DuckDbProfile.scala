@@ -61,7 +61,6 @@ object DuckDbProfile:
   )
 
   final case class NamedSql(name: String, sql: String)
-
   final case class Timed(
       name: String,
       scarletMs: String,
@@ -117,6 +116,7 @@ object DuckDbProfile:
         runSuite(settings, "embedded")(embedded(connection, settings))
         runSuite(settings, "tpch")(tpch(connection, settings))
         runSuite(settings, "click")(click(connection, settings))
+        if UserFunctionBench.wanted(settings) then UserFunctionBench.run(settings, connection)
         if matchGate && !gatePassed(settings) then sys.exit(1)
       finally connection.close()
     finally
@@ -740,7 +740,7 @@ object DuckDbProfile:
   private def cellsAgree(left: String, right: String): Boolean =
     ProfileCompare.cellsAgree(left, right)
 
-  private def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
+  private[execution] def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
     val quoted = sqlPath(path.toAbsolutePath)
     val rich =
       "SELECT name, type, CASE WHEN COALESCE(converted_type, '') <> '' THEN converted_type " +

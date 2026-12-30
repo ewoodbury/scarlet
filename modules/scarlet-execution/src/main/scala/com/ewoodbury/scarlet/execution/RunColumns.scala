@@ -869,7 +869,7 @@ private[execution] object RunColumns:
     )
 
   /** Whether any scan below `tree` is a one-shot streamed scan. */
-  private def containsStreamed(tree: Tree): Boolean = tree match
+  private[execution] def containsStreamed(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
     case Tree.Chain(input, _) => containsStreamed(input)
     case Tree.Join(left, right, _, _, _, _, _, _) =>

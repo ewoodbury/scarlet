@@ -84,7 +84,10 @@ object PeakRss:
    * or the child fails. `suite` is `tpch` or `click`.
    */
   def duckPeakText(suite: String, sql: String, settings: DuckDbProfile.Settings): String =
-    if sys.env.get("PROFILE_DUCK_PEAK").forall(_.trim != "1") then ""
+    // The user-function lineitem run measures its own DuckDB function; the child JVM for the
+    // memory column would run on the benchmark CPUs outside this process and trip the harness.
+    if sys.env.get("PROFILE_DUCK_PEAK").forall(_.trim != "1") || settings.query.contains("UF") then
+      ""
     else duckPeakKb(suite, sql, settings).fold("")(_.toString)
 
   def jarNote(entries: Seq[String]): String =
