@@ -4,6 +4,7 @@ import java.math.{BigDecimal as JBigDecimal, BigInteger}
 import java.sql.{DriverManager, ResultSet, ResultSetMetaData, Types}
 
 import scala.util.Using
+import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.ClosedKernelRefusal
@@ -172,7 +173,7 @@ object CorrectnessSearch:
   private def duckHeld(generated: CorrectnessGen.Generated): Held =
     try Held.Table(duckRows(generated))
     catch
-      case failure: Throwable =>
+      case NonFatal(failure) =>
         Held.Stopped(Status.DuckDbError, "duck " + oneLine(shown(failure)))
 
   private def scarletRows(generated: CorrectnessGen.Generated): Answer =
