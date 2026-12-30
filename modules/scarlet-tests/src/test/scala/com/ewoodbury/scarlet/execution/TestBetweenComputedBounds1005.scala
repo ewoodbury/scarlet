@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.LocalDate
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -14,12 +12,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). Bounds are computed
  * from other columns, reversed, null, and used in filters, `JOIN ON`, `CASE`, and `HAVING`.
  */
+import DifferentialFixtures.{day, input}
+
 final class TestBetweenComputedBounds1005 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val a: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
