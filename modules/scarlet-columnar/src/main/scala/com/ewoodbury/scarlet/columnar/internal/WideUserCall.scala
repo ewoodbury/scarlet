@@ -105,36 +105,71 @@ private[scarlet] object WideUserCall:
         }
 
   private def templateFor(function: UserFunction): Option[Class[?]] =
-    if function.resultDecimal.isDefined then None
-    else
-      (function.arguments, function.result) match
-        case (Vector(UserType.Double, UserType.Double), UserType.Double) =>
-          Some(classOf[UserCallTemplates.D2D])
-        case (Vector(UserType.Double), UserType.Double) =>
-          Some(classOf[UserCallTemplates.D1D])
-        case (Vector(UserType.Long, UserType.Long), UserType.Long) =>
-          Some(classOf[UserCallTemplates.L2L])
-        case (Vector(UserType.Long), UserType.Long) =>
-          Some(classOf[UserCallTemplates.L1L])
-        case (Vector(UserType.Text), UserType.Text) =>
-          Some(classOf[UserCallTemplates.S1S])
-        case (Vector(UserType.Double, UserType.Text), UserType.Double) =>
-          Some(classOf[UserCallTemplates.DSD])
-        case (Vector(UserType.Text, UserType.Double), UserType.Double) =>
-          Some(classOf[UserCallTemplates.SDD])
-        case (Vector(UserType.Long, UserType.Double), UserType.Double) =>
-          Some(classOf[UserCallTemplates.LDD])
-        case (Vector(UserType.Double, UserType.Long), UserType.Double) =>
-          Some(classOf[UserCallTemplates.DLD])
-        case (Vector(UserType.Text), UserType.Long) =>
-          Some(classOf[UserCallTemplates.S1L])
-        case (Vector(UserType.Text), UserType.Double) =>
-          Some(classOf[UserCallTemplates.S1D])
-        case (Vector(UserType.Double), UserType.Bool) =>
-          Some(classOf[UserCallTemplates.D1B])
-        case (Vector(UserType.Double, UserType.Double), UserType.Bool) =>
-          Some(classOf[UserCallTemplates.D2B])
-        case _ => None
+    (function.arguments, function.result) match
+      case (Vector(UserType.Decimal), UserType.Decimal) if function.resultDecimal.isDefined =>
+        Some(classOf[UserCallTemplates3.DecimalToDecimal])
+      case (_, _) if function.resultDecimal.isDefined => None
+      case (Vector(UserType.Double, UserType.Double), UserType.Double) =>
+        Some(classOf[UserCallTemplates.D2D])
+      case (Vector(UserType.Double), UserType.Double) =>
+        Some(classOf[UserCallTemplates.D1D])
+      case (Vector(UserType.Long, UserType.Long), UserType.Long) =>
+        Some(classOf[UserCallTemplates.L2L])
+      case (Vector(UserType.Long), UserType.Long) =>
+        Some(classOf[UserCallTemplates.L1L])
+      case (Vector(UserType.Text), UserType.Text) =>
+        Some(classOf[UserCallTemplates.S1S])
+      case (Vector(UserType.Double, UserType.Text), UserType.Double) =>
+        Some(classOf[UserCallTemplates.DSD])
+      case (Vector(UserType.Text, UserType.Double), UserType.Double) =>
+        Some(classOf[UserCallTemplates.SDD])
+      case (Vector(UserType.Long, UserType.Double), UserType.Double) =>
+        Some(classOf[UserCallTemplates.LDD])
+      case (Vector(UserType.Double, UserType.Long), UserType.Double) =>
+        Some(classOf[UserCallTemplates.DLD])
+      case (Vector(UserType.Text), UserType.Long) =>
+        Some(classOf[UserCallTemplates.S1L])
+      case (Vector(UserType.Text), UserType.Double) =>
+        Some(classOf[UserCallTemplates.S1D])
+      case (Vector(UserType.Double), UserType.Bool) =>
+        Some(classOf[UserCallTemplates.D1B])
+      case (Vector(UserType.Double, UserType.Double), UserType.Bool) =>
+        Some(classOf[UserCallTemplates.D2B])
+      case (Vector(UserType.Int), UserType.Int) =>
+        Some(classOf[UserCallTemplates2.I1I])
+      case (Vector(UserType.Int, UserType.Int), UserType.Int) =>
+        Some(classOf[UserCallTemplates2.I2I])
+      case (Vector(UserType.Int), UserType.Long) =>
+        Some(classOf[UserCallTemplates2.I1L])
+      case (Vector(UserType.Int), UserType.Double) =>
+        Some(classOf[UserCallTemplates2.I1D])
+      case (Vector(UserType.Int), UserType.Bool) =>
+        Some(classOf[UserCallTemplates2.I1B])
+      case (Vector(UserType.Int, UserType.Int), UserType.Bool) =>
+        Some(classOf[UserCallTemplates2.I2B])
+      case (Vector(UserType.Long), UserType.Bool) =>
+        Some(classOf[UserCallTemplates2.L1B])
+      case (Vector(UserType.Long, UserType.Long), UserType.Bool) =>
+        Some(classOf[UserCallTemplates2.L2B])
+      case (Vector(UserType.Text), UserType.Bool) =>
+        Some(classOf[UserCallTemplates2.S1B])
+      case (Vector(UserType.Float), UserType.Float) =>
+        Some(classOf[UserCallTemplates2.F1F])
+      case (Vector(UserType.Float, UserType.Float), UserType.Float) =>
+        Some(classOf[UserCallTemplates2.F2F])
+      case (Vector(UserType.Bool), UserType.Bool) =>
+        Some(classOf[UserCallTemplates2.B1B])
+      case (Vector(UserType.Date), UserType.Date) =>
+        Some(classOf[UserCallTemplates3.DateToDate])
+      case (Vector(UserType.Timestamp), UserType.Timestamp) =>
+        Some(classOf[UserCallTemplates3.TimestampToTimestamp])
+      case (Vector(UserType.Time), UserType.Time) =>
+        Some(classOf[UserCallTemplates3.TimeToTime])
+      case (Vector(UserType.Binary), UserType.Binary) =>
+        Some(classOf[UserCallTemplates3.BinaryToBinary])
+      case (Vector(UserType.Uuid), UserType.Uuid) =>
+        Some(classOf[UserCallTemplates3.UuidToUuid])
+      case _ => None
 
   private def defineLoop(
       function: UserFunction,
@@ -147,7 +182,14 @@ private[scarlet] object WideUserCall:
       val bytes =
         try resource.readAllBytes()
         finally resource.close()
-      val config = new UserCallTemplates.Config(function.handle, function.acceptNulls)
+      val (resultPrecision, resultScale) = function.resultDecimal.getOrElse((0, 0))
+      val config =
+        new UserCallTemplates.Config(
+          function.handle,
+          function.acceptNulls,
+          resultPrecision,
+          resultScale,
+        )
       val lookup = MethodHandles.lookup().defineHiddenClassWithClassData(bytes, config, true)
       val ctor = lookup.findConstructor(
         lookup.lookupClass(),
