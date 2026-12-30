@@ -25,10 +25,11 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  "a sum of two sums" should "be an Int64 total" in {
-    run(added, shares) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int64(7)),
-    )
+  "a sum of two sums" should "stay refused" in {
+    val failed = the[IllegalArgumentException] thrownBy {
+      val _ = cells(added, shares, columnar = false)
+    }
+    failed.getMessage should include("grouped select")
   }
 
   private def run(

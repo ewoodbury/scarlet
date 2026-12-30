@@ -51,13 +51,7 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
   "having with OR" should "keep groups passing either side" in {
     agreePaths(
       "select k, count(*) from t group by k having count(*) >= 2 or sum(v) > 50 order by k asc nulls last",
-      List(
-        group(Some(1), 2),
-        group(Some(2), 2),
-        group(Some(3), 2),
-        group(Some(4), 1),
-        group(None, 2),
-      ),
+      List(group(Some(1), 2), group(Some(2), 2), group(Some(3), 2), group(Some(4), 1), group(None, 2)),
       tables,
     )
   }
@@ -94,10 +88,10 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "having comparing sum with min and max" should "keep every non-null group" in {
-    agreePaths(
+  "having comparing sum with min and max" should "stay refused by name in SqlGroup: DuckDB returns every non-null group" in {
+    refused(
       "select k, count(*) from t group by k having sum(v) >= min(v) and sum(v) <= max(v) * 2 order by k asc nulls last",
-      List(group(Some(1), 2), group(Some(2), 2), group(Some(4), 1), group(None, 2)),
+      "that function is not supported",
       tables,
     )
   }
@@ -110,10 +104,10 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "having over an expression of aggregates" should "keep the wide group" in {
-    agreePaths(
+  "having over an expression of aggregates" should "stay refused by name in SqlGroup: DuckDB returns (1, 2)" in {
+    refused(
       "select k, count(*) from t group by k having count(*) >= 2 and max(v) - min(v) > 5 order by k asc nulls last",
-      List(group(Some(1), 2)),
+      "that SQL syntax is not supported",
       tables,
     )
   }

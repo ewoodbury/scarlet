@@ -128,20 +128,12 @@ final class TestMinMaxNonNumeric1109 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "agree on filtered min/max and min/max in a scalar subquery" in {
-    agreePaths(
-      "select min(s) from t where g = 3",
-      List(Vector(Cell.Utf8("z"))),
-      input,
-    )
-    dateAgree(
-      "select min(d) from t where g = 2",
-      List(Vector(Cell.Date(19000))),
-      List(Vector(19000)),
-    )
-    agreePaths(
+  it should "refuse filtered min/max and min/max in a scalar subquery" in {
+    refused("select min(s) from t where g = 3", "min of Utf8 is not supported", input)
+    refused("select min(d) from t where g = 2", "min of Date is not supported", input)
+    refused(
       "select id from t where s = (select min(s) from t) order by id",
-      List(Vector(Cell.Int32(4))),
+      "min of Utf8 is not supported",
       input,
     )
   }

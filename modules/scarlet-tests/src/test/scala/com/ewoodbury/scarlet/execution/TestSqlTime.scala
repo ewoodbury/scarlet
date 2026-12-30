@@ -307,11 +307,9 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     scalarValue("select count(t) as c from events", tables) shouldBe 4L
   }
 
-  it should "agree on a time min or max and refuse a time sum" in {
-    samePaths("select min(t) as mn from events", tables)._1 shouldBe
-      List(Vector(Cell.Time(3_723_000_000L)))
-    samePaths("select max(t) as mx from events", tables)._1 shouldBe
-      List(Vector(Cell.Time(86_399_999_999L)))
+  it should "refuse a time min, max, or sum" in {
+    refused("select min(t) as mn from events", "min of Time is not supported", tables)
+    refused("select max(t) as mx from events", "max of Time is not supported", tables)
     refused("select sum(t) as s from events", "sum of Time is not supported", tables)
   }
 

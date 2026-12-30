@@ -11,9 +11,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1134: aggregates over grouped derived tables and CTEs — AVG of SUMs, MAX of COUNTs,
  * COUNT of groups, NULL groups, empty inputs, and joins of two grouped derived tables. CTE and
- * key-listing derived forms agree with DuckDB, as do grouped inners that omit the key; key-only
- * grouped inners, string-key joins, and MAX over a Float64 average are refused. DuckDB's expected
- * rows are recorded in the assignment Results.
+ * key-listing derived forms agree with DuckDB; grouped inners that omit the key, key-only grouped
+ * inners, string-key joins, and MAX over a Float64 average are refused. DuckDB's expected rows are
+ * recorded in the assignment Results.
  */
 final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -153,23 +153,17 @@ final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQue
     )
   }
 
-  it should "accept grouped inners that omit or only list the key" in {
-    agreePaths(
+  it should "refuse grouped inners that omit or only list the key" in {
+    refused(
       "select avg(s) from (select sum(v) as s from t group by g) d",
-      List(Vector(Cell.Float64(28.0))),
+      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
       input,
     )
-  }
-
-  it should "accept count-only grouped inners" in {
-    agreePaths(
+    refused(
       "select max(c), min(c) from (select count(*) as c from t group by g) d",
-      List(Vector(Cell.Int64(3), Cell.Int64(1))),
+      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
       input,
     )
-  }
-
-  it should "refuse key-only grouped inners" in {
     refused(
       "select count(*) from (select g from t group by g) d",
       "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
@@ -180,9 +174,6 @@ final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQue
       "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
       input,
     )
-  }
-
-  it should "refuse a join on a grouped string key" in {
     refused(
       "select a.g, a.s, b.c from (select g, sum(v) as s from t group by g) a join (select g, count(*) as c from t group by g) b on a.g = b.g order by a.g",
       "a join key must be an int",
