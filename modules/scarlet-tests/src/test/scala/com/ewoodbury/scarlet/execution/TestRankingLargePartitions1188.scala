@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1188: `ROW_NUMBER`, `RANK`, and `DENSE_RANK` over ties, NULL ordering keys, and
