@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group
+    case Project, Filter, Group, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -115,6 +115,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Order => "order"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -142,10 +143,11 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  private def pickShape(rng: Random): Shape = rng.nextInt(5) match
+  private def pickShape(rng: Random): Shape = rng.nextInt(6) match
     case 0 | 1 => Shape.Project
     case 2 | 3 => Shape.Filter
-    case _ => Shape.Group
+    case 4 => Shape.Group
+    case _ => Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -219,6 +221,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Order =>
+        CorrectnessOrder.statement(rng, columns)
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()
