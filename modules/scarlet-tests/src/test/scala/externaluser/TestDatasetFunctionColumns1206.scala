@@ -1,14 +1,13 @@
 package externaluser
 
 import java.lang.invoke.MethodHandles
+import java.time.LocalDate
 
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import userfunctions.UserFunctionFixtures
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import java.time.LocalDate
-
 import com.ewoodbury.scarlet.core.{Cell, Row, ScarletException, ScarletUserException}
 import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.javaapi.sql.{SqlFunction, TableFunctions}
