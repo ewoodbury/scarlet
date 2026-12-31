@@ -755,8 +755,10 @@ private[sql] object SqlFrom:
         if body == null then SqlConvert.unsupported(select) else body
       case other => SqlConvert.unsupported(other)
     if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+    // An explicit join stays refused. A comma join is planned with the outer key removed.
     val joins = plain.getJoins
-    val joined = joins != null && !joins.isEmpty
+    val joined = joins != null && !joins.isEmpty && joins.asScala.forall(commaJoin)
+    if joins != null && !joins.isEmpty && !joined then SqlConvert.unsupported(joins.get(0))
     if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
     if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
     val ordering = plain.getOrderByElements
