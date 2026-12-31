@@ -274,17 +274,17 @@ class TestIntegerDivisionModuloSigns978 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "the // operator" should "be refused, since the parser reads it as a comment" in {
-    // `select a // 2 from sym` parses as `select a`, the rest of the line being a comment, so
-    // the query loses its source and is refused. A by-name `//` refusal belongs to 898.
+  "the // operator" should "be refused by name before parsing" in {
+    // `SqlDoubleSlash` refuses `//` outside strings and comments; the rest of the line is no
+    // longer dropped as a comment.
     refused(
       "select a, a // 2 as q from sym order by a asc nulls last",
-      "is not supported",
+      "//",
       tables,
     )
     refused(
       "select a from sym where a // 2 = -2 order by a asc nulls last",
-      "is not supported",
+      "//",
       tables,
     )
   }

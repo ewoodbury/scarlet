@@ -4,10 +4,14 @@ Scarlet is a single-node data processing engine written in Scala 3. It is inspir
 execution model: lazy, immutable datasets, shuffle-based wide transformations, vectorized
 column kernels, and SQL over the same plans.
 
+Documentation is live at [scarletdev.com](https://scarletdev.com): start with the
+[quickstart](https://scarletdev.com/docs/quickstart.html) and the
+[SQL page](https://scarletdev.com/docs/sql.html).
+
 ## Requirements
 
 - JDK 17 or newer. The build is exercised on JDK 17 and JDK 25; CI runs on 17 and 25.
-- Scala 3.10.1 (set in `build.sbt`).
+- Scala 3.9.0 (set in `build.sbt`); 3.10.1 is a forward-compatibility build.
 - sbt 1.10.11 (set in `project/build.properties`).
 
 ## Build and test

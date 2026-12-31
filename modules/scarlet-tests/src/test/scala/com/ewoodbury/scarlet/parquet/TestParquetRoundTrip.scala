@@ -205,11 +205,12 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
     }
   }
 
-  it should "refuse an empty collection, whose schema nothing can derive" in {
+  it should "write an empty collection with a schema on its plan" in {
     val empty = DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
     withTempPath { path =>
-      val failure = intercept[IllegalArgumentException](ParquetWriter.write(empty, path))
-      failure.getMessage should include("empty collection")
+      ParquetWriter.write(empty, path)
+      cellsOf(ParquetReader.read(path, Vector(ColumnField("n", ColumnKind.Int32)))) shouldBe
+        Vector.empty[Vector[Cell]]
     }
   }
 
