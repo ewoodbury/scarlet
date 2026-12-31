@@ -34,6 +34,9 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   private val sql =
     "SELECT k, d, SUM(v), COUNT(*), COUNT(v), MIN(v), MAX(v) FROM t GROUP BY k, d ORDER BY k, d"
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private var seenCuts = (0, 0)
+
   /** The rows of `sql` from the columnar engine, the row engine, and the clustered runs seen. */
   private def both(
       keys: Int => Long,
@@ -62,6 +65,7 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       FusedScanGroup.resetFusedRunsForTest()
       val found = run(path, columnar = true, query)
       val seen = FusedScanGroup.clusteredRunsForTest
+      seenCuts = FusedScanGroup.cutRunsForTest
       (found, run(path, columnar = false, query), seen)
     finally
       val _ = Files.deleteIfExists(path)
@@ -101,7 +105,90 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
-  it should "stay right when the order breaks after the sample" in {
+  /** Each filter as SQL, and as a check of a group's sum, rows and least value. */
+  private val filters = Vector[(String, (Option[Long], Long, Option[Long]) => Boolean)](
+    ("COUNT(*) >= 7", (_, rows, _) => rows >= 7),
+    ("COUNT(*) < 7", (_, rows, _) => rows < 7),
+    ("SUM(v) > 200", (sum, _, _) => sum.exists(_ > 200)),
+    ("COUNT(*) > 20", (_, rows, _) => rows > 20),
+    ("MIN(v) < 0", (_, _, least) => least.exists(_ < 0)),
+  )
+
+  /**
+   * How often groups were dropped early, and how often that was undone, for each filter. The rows
+   * are compared with groups made here, because the row engine reads such a file the same way.
+   */
+  private def cuts(
+      keys: Int => Long,
+      present: Int => Boolean,
+      rows: Int,
+      by: String,
+  ): Vector[(Int, Int)] =
+    val groups = (0 until rows)
+      .groupBy(row => Option.when(present(row))(keys(row)))
+      .toVector
+      .sortBy(_._1)
+      .map { (key, members) =>
+        val values = members.filter(_ % 13 != 0).map(row => (row % 101).toLong - 50L)
+        (key, values.reduceOption(_ + _), members.size.toLong, values.minOption)
+      }
+    filters.map { (having, passes) =>
+      val query =
+        s"SELECT $by, SUM(v), COUNT(*), MIN(v) FROM t GROUP BY $by HAVING $having ORDER BY $by"
+      val (found, _, _) = both(keys, present, rows, group = 30000, query)
+      val expected = groups.collect {
+        case (key, sum, count, least) if passes(sum, count, least) => (key, sum, count, least)
+      }
+      val got = found.map { cells =>
+        def long(at: Int): Option[Long] = cells.lift(at).collect { case Cell.Int64(v) => v }
+        val from = cells.size - 3
+        (long(0), long(from), long(from + 1).getOrElse(0L), long(from + 2))
+      }
+      withClue(s"$by, $having: ")(got.toSet shouldBe expected.toSet)
+      withClue(s"$by, $having: ")(got.size shouldBe expected.size)
+      seenCuts
+    }
+
+  it should "drop the groups that fail a filter while it reads" in {
+    cuts(i => i / 7L, i => i % 991 != 0, 200000, "k").distinct shouldBe Vector((1, 0))
+    cuts(i => i / 7L, _ => true, 200000, "k, d").distinct shouldBe Vector((1, 0))
+    // Gaps between the keys, and keys below zero.
+    cuts(i => (i / 7L) * 32L - 400000L, _ => true, 200000, "k").distinct shouldBe Vector((1, 0))
+  }
+
+  it should "start again when a group that it dropped has rows elsewhere" in {
+    // One row near the end of a row group, where no sample reads, has a key of the one before.
+    val late = (i: Int) => if i == 178000 then 21000L else i / 7L
+    cuts(late, _ => true, 200000, "k").distinct shouldBe Vector((1, 1))
+    // Pairs of rows that are 40 keys apart, so that each table reaches into the next one.
+    val near = (i: Int) => if i > 60000 && i % 2 == 0 then i / 7L + 40L else i / 7L
+    // A sample of the first two row groups is in order, and one of the others is not.
+    Vector((1, 1), (0, 0)) should contain allElementsOf cuts(near, _ => true, 200000, "k").distinct
+  }
+
+  it should "keep one key that spans whole row groups under a filter" in {
+    val keys = (i: Int) => if i >= 70000 && i < 135000 then 10000L else i / 7L
+    val _ = cuts(keys, _ => true, 200000, "k")
+  }
+
+  "KeyRanges.meetAtEnds" should "say whether a key in two ranges is an end of each" in {
+    val random = new Random(23L)
+    val seen = (0 until 2000).map { _ =>
+      val ranges = Vector.fill(random.nextInt(5)) {
+        val low = random.nextInt(24).toLong
+        KeyRanges.Range(low, low + random.nextInt(7))
+      }
+      val expected = (0L until 32L).forall { key =>
+        val having = ranges.filter(range => range.low <= key && key <= range.high)
+        having.sizeIs < 2 || having.forall(range => key == range.low || key == range.high)
+      }
+      withClue(s"$ranges: ")(KeyRanges.meetAtEnds(ranges) shouldBe expected)
+      expected
+    }
+    seen.distinct.size shouldBe 2
+  }
+
+  "a clustered key" should "stay right when the order breaks after the sample" in {
     // The first groups look clustered. The rest repeat their keys, so the merge must take over.
     val (found, expected, _) =
       both(i => (if i < 90000 then i else i % 90000) / 7L, _ => true, 270000, 30000, sql)
