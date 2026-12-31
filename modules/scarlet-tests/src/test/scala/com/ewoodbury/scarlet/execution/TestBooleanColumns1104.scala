@@ -6,6 +6,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1104: boolean columns in groups, aggregates and ordering. A plain projection agrees
@@ -59,7 +60,7 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     )
     refused(
       "select id, flag from t order by flag asc nulls first",
-      "ORDER BY is not supported",
+      "sort by Bool is not supported",
       input,
     )
   }
@@ -115,8 +116,10 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse boolean aggregates" in {
-    refused("select count(flag) from t", "does not apply to", input)
+  it should "count non-null booleans and refuse other boolean aggregates" in {
+    Sql.run("select count(flag) from t", input) match
+      case QueryResult.Value(Some(value: Number), _) => value.longValue() shouldBe 5L
+      case other => fail(s"expected a count of non-null flags, got $other")
     refused("select min(flag), max(flag) from t", "min of Bool is not supported", input)
     refused("select bool_and(flag) from t", "that function is not supported", input)
     refused("select bool_or(flag) from t", "that function is not supported", input)

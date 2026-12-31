@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `NULLS LAST` on an expression, a select alias, and an ordinal matches DuckDB and the same query
- * without the clause, for both directions. `NULLS FIRST` on those forms stays refused, as it does
- * for a plain column.
+ * without the clause, for both directions. `NULLS FIRST` on those forms puts nulls first in both
+ * directions (assignment 1217).
  */
 import DifferentialFixtures.input
 
@@ -100,9 +100,9 @@ final class TestOrderNullsExpressions877 extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "NULLS FIRST" should "stay refused on an expression, alias, and ordinal" in {
-    refused("select x + 1 as e, y, v from t order by x + 1 nulls first", "is not supported", t)
-    refused("select x as e, y, v from t order by e nulls first", "is not supported", t)
-    refused("select x, y, v from t order by 1 nulls first", "is not supported", t)
-    refused("select x, y, v from t order by 1 desc nulls first", "is not supported", t)
+  "NULLS FIRST" should "put nulls first on an expression, alias, and ordinal" in {
+    val _ = duckPaths("select x + 1 as e, y, v from t order by x + 1 nulls first, y, v", t)
+    val _ = duckPaths("select x as e, y, v from t order by e nulls first, y, v", t)
+    val _ = duckPaths("select x, y, v from t order by 1 nulls first, y, v", t)
+    val _ = duckPaths("select x, y, v from t order by 1 desc nulls first, y, v", t)
   }

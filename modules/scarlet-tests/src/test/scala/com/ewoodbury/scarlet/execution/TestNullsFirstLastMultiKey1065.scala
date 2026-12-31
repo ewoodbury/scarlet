@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
  * Multi-key `ORDER BY` mixing `ASC`/`DESC` with `NULLS LAST` on every key, after `GROUP BY`,
- * joins, and in window `ORDER BY`. `NULLS LAST` asks for the order Scarlet already produces, so
- * it matches DuckDB through all paths. `NULLS FIRST` asks for a different order and stays refused
- * by name in `SqlFinish`/`SqlWindow` (via `SqlOrder.refuseTail`).
+ * joins, and in window `ORDER BY`. `NULLS LAST` asks for the order Scarlet already produces, so it
+ * matches DuckDB through all paths. `NULLS FIRST` puts nulls before present values in either
+ * direction (assignment 1217) and matches DuckDB through the same paths.
  */
 final class TestNullsFirstLastMultiKey1065 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -268,47 +268,39 @@ final class TestNullsFirstLastMultiKey1065 extends AnyFlatSpec with SqlBatch wit
     )
   }
 
-  "NULLS FIRST on the first key" should "stay refused, in SqlFinish" in {
-    refused("select a, b, v from m order by a asc nulls first, b, v", "is not supported", tables)
+  "NULLS FIRST on the first key" should "put nulls first, in SqlFinish" in {
+    val _ = duckPaths("select a, b, v from m order by a asc nulls first, b, v", tables)
   }
 
-  "NULLS FIRST on the second key" should "stay refused, in SqlFinish" in {
-    refused(
-      "select a, b, v from m order by a asc, b desc nulls first, v",
-      "is not supported",
-      tables,
-    )
+  "NULLS FIRST on the second key" should "put nulls first, in SqlFinish" in {
+    val _ = duckPaths("select a, b, v from m order by a asc, b desc nulls first, v", tables)
   }
 
-  "NULLS FIRST after a GROUP BY" should "stay refused, in SqlFinish" in {
-    refused(
+  "NULLS FIRST after a GROUP BY" should "put nulls first, in SqlFinish" in {
+    val _ = duckPaths(
       "select a, count(*) as c from m group by a order by a asc nulls first",
-      "is not supported",
       tables,
     )
   }
 
-  "NULLS FIRST on a join" should "stay refused, in SqlFinish" in {
-    refused(
+  "NULLS FIRST on a join" should "put nulls first, in SqlFinish" in {
+    val _ = duckPaths(
       "select m.a, r.k, m.v from m join r on m.a = r.k order by m.a desc nulls first, m.v",
-      "is not supported",
       tables,
     )
   }
 
-  "NULLS FIRST in a window ORDER BY" should "stay refused, in SqlWindow" in {
-    refused(
+  "NULLS FIRST in a window ORDER BY" should "put nulls first, in SqlWindow" in {
+    val _ = duckPaths(
       "select a, b, v, row_number() over (partition by a order by b asc nulls first, v) as rn " +
-        "from m",
-      "is not supported",
+        "from m order by a asc nulls last, b asc nulls first, v",
       tables,
     )
   }
 
-  "NULLS FIRST on the last of three keys" should "stay refused, in SqlFinish" in {
-    refused(
+  "NULLS FIRST on the last of three keys" should "put nulls first, in SqlFinish" in {
+    val _ = duckPaths(
       "select a, b, v from m order by a asc nulls last, b asc nulls last, v desc nulls first",
-      "is not supported",
       tables,
     )
   }

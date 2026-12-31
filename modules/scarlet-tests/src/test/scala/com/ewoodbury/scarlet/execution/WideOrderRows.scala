@@ -22,8 +22,8 @@ private[execution] object WideOrderRows:
           val compared = keys.foldLeft(0) { (state, key) =>
             if state != 0 then state
             else
-              val SortKey(ordinal, descending) = key
-              order(left, right, ordinal, descending)
+              val SortKey(ordinal, descending, nullsFirst) = key
+              order(left, right, ordinal, descending, nullsFirst)
           }
           if compared != 0 then compared < 0 else leftAt < rightAt
         }
@@ -49,13 +49,19 @@ private[execution] object WideOrderRows:
         s"expected a wide limit, found ${other.getClass.getSimpleName}",
       )
 
-  private def order(left: Row, right: Row, ordinal: Int, descending: Boolean): Int =
+  private def order(
+      left: Row,
+      right: Row,
+      ordinal: Int,
+      descending: Boolean,
+      nullsFirst: Boolean,
+  ): Int =
     val leftCell = cellAt(left, ordinal)
     val rightCell = cellAt(right, ordinal)
     (leftCell, rightCell) match
       case (Cell.Null, Cell.Null) => 0
-      case (Cell.Null, _) => 1
-      case (_, Cell.Null) => -1
+      case (Cell.Null, _) => if nullsFirst then -1 else 1
+      case (_, Cell.Null) => if nullsFirst then 1 else -1
       case (presentLeft, presentRight) =>
         val compared = present(presentLeft, presentRight)
         if descending then -compared else compared
