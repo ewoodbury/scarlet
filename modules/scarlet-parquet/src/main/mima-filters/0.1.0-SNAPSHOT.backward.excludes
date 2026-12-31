@@ -8,3 +8,8 @@
 # Category (c) implementation-facing types are filtered here, never silently
 # ignored: the filter names the class and the PR that added it.
 # No filters are needed yet: the baseline is the commit that introduced MiMa.
+
+# 1052 (#1753) made ParquetReaderInternal.openBatches take an optional limit
+# parameter, which removes the old eight-parameter signature. This internal
+# helper is implementation-facing; the caller passes the limit named.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openBatches(java.nio.file.Path,scala.collection.immutable.Vector,scala.Option,scala.Option,scala.Function2,scala.Option,scala.Option,scala.collection.immutable.Vector)java.lang.AutoCloseable")
