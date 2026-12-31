@@ -88,15 +88,15 @@ class TestCountByGroupRoute
   it should "lower to the SQL group operator for filter-countbykey" in {
     route(
       filtered.countByKey,
-      "select k, count(*) from t where k - k / 3 * 3 <> 0 and v >= 0 group by k",
+      "select k, count(*) from t where k - k // 3 * 3 <> 0 and v >= 0 group by k",
     )
   }
 
   it should "lower to the SQL group operator for filter-keymod" in {
     route(
       filtered.mapIntKey((key: Int) => key % 100).countByKey,
-      "select k - k / 100 * 100, count(*) from t where k - k / 3 * 3 <> 0 and v >= 0 " +
-        "group by k - k / 100 * 100",
+      "select k - k // 100 * 100, count(*) from t where k - k // 3 * 3 <> 0 and v >= 0 " +
+        "group by k - k // 100 * 100",
     )
   }
 

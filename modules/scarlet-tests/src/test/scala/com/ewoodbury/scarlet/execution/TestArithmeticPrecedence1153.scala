@@ -41,11 +41,6 @@ final class TestArithmeticPrecedence1153 extends AnyFlatSpec with SqlQueryCheck:
 
   private val input: Map[String, Dataset[Row]] = Map("t" -> t, "te" -> te)
 
-  private def rows(sql: String): List[Vector[Cell]] =
-    Sql.run(sql, input) match
-      case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
-      case other => fail(s"expected rows, got $other")
-
   "precedence, parentheses, and unary minus" should "agree with DuckDB" in {
     agreePaths(
       "select id, 2 + 3 * 4 as r from t order by id",
@@ -169,40 +164,11 @@ final class TestArithmeticPrecedence1153 extends AnyFlatSpec with SqlQueryCheck:
       case other => fail(s"expected count 0, got $other")
   }
 
-  "division" should "pin Scarlet's current kinds, pending the SqlExpr fix (898)" in {
-    // DuckDB: `/` is always Float64 — 7/2 -> 3.5, v/2 -> 5.0, 10.0, 15.0, NULL, 3.5.
-    // Scarlet truncates integer division and binds decimal-literal division to DECIMAL(18,4).
-    rows("select id, 7 / 2 as r from t order by id") shouldBe
-      List.tabulate(5)(i => Vector(Cell.Int32(i + 1), Cell.Int32(3)))
-    rows("select id, 7.0 / 2 as r from t order by id") shouldBe
-      List.tabulate(5)(i => Vector(Cell.Int32(i + 1), Cell.Decimal(18, 4, 35000L)))
-    rows("select id, v / 2 as r from t order by id") shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int32(5)),
-      Vector(Cell.Int32(2), Cell.Int32(10)),
-      Vector(Cell.Int32(3), Cell.Int32(15)),
-      Vector(Cell.Int32(4), Cell.Null),
-      Vector(Cell.Int32(5), Cell.Int32(3)),
-    )
-    rows("select id, v / 2.0 as r from t order by id") shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 4, 50000L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 4, 100000L)),
-      Vector(Cell.Int32(3), Cell.Decimal(18, 4, 150000L)),
-      Vector(Cell.Int32(4), Cell.Null),
-      Vector(Cell.Int32(5), Cell.Decimal(18, 4, 35000L)),
-    )
-    rows("select id, w / 100.0 as r from t order by id") shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 4, 10000L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 4, 20000L)),
-      Vector(Cell.Int32(3), Cell.Decimal(18, 4, 30000L)),
-      Vector(Cell.Int32(4), Cell.Decimal(18, 4, 40000L)),
-      Vector(Cell.Int32(5), Cell.Decimal(18, 4, 50000L)),
-    )
-    // DuckDB: v * 2 + w / 10 -> Float64 30.0, 60.0, 90.0, NULL, 64.0.
-    rows("select id, v * 2 + w / 10 as r from t order by id") shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int64(30L)),
-      Vector(Cell.Int32(2), Cell.Int64(60L)),
-      Vector(Cell.Int32(3), Cell.Int64(90L)),
-      Vector(Cell.Int32(4), Cell.Null),
-      Vector(Cell.Int32(5), Cell.Int64(64L)),
-    )
+  "division" should "be a float, like DuckDB" in {
+    duckPaths("select id, 7 / 2 as r from t order by id", input)
+    duckPaths("select id, 7.0 / 2 as r from t order by id", input)
+    duckPaths("select id, v / 2 as r from t order by id", input)
+    duckPaths("select id, v / 2.0 as r from t order by id", input)
+    duckPaths("select id, w / 100.0 as r from t order by id", input)
+    duckPaths("select id, v * 2 + w / 10 as r from t order by id", input)
   }

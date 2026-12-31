@@ -169,7 +169,7 @@ class TestGroupByOrdinalsAliases979 extends AnyFlatSpec with SqlQueryCheck:
     // reaches the same refusal.
     refused(
       "select grp as name, count(*) from g group by name order by 1",
-      "a grouped select lists the keys",
+      "must be in the GROUP BY or inside an aggregate",
       tables,
     )
   }

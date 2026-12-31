@@ -13,3 +13,10 @@
 # parameter, which removes the old eight-parameter signature. This internal
 # helper is implementation-facing; the caller passes the limit named.
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openBatches(java.nio.file.Path,scala.collection.immutable.Vector,scala.Option,scala.Option,scala.Function2,scala.Option,scala.Option,scala.collection.immutable.Vector)java.lang.AutoCloseable")
+
+# 2061 made ParquetReaderInternal.openCursor private and gave it the list of files in place of one
+# path. Only ParquetTable in the same object called it.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$6")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$7")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$8")

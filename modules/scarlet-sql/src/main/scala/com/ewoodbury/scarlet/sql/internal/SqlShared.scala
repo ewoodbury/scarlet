@@ -142,7 +142,11 @@ private[sql] object SqlShared:
   )(convert: => QueryResult): Dataset[Row] =
     rows(select, tables, SqlConvert.explaining.value)(convert) match
       case QueryResult.Rows(built) => built
-      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
+      case QueryResult.Value(_, _) =>
+        // The same text was read as a scalar before, so its kept answer is not a table.
+        convert match
+          case QueryResult.Rows(built) => built
+          case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
 
   /**
    * The resolved bindings the select can reference, by dataset identity, sorted by name. Bindings

@@ -207,7 +207,9 @@ private[sql] object SqlFinish:
       .orElse(textOrdinal(function, items, tail.spec))
       .orElse(hiddenOrdinal(tail, function, fieldsOf(rows, element))) match
       case Some(ordinal) => (rows, ordinal)
-      case None if tail.distinct && !aggregate(function) =>
+      case None
+          if (tail.distinct && !aggregate(function)) ||
+            (!tail.distinct && tail.origin.frame.groups.isDefined) =>
         computedOrdinal(tail, element, function, rows)
       case None => SqlConvert.unsupported(element)
 
@@ -261,7 +263,15 @@ private[sql] object SqlFinish:
     val named = SqlConvert.frameOf(rows, fields)
     val frame = (tail.origin, tail.distinct) match
       case (SqlConvert.Origin.Input(input), false) =>
-        named.copy(names = input.names, scopes = input.scopes, keptKeys = input.keptKeys)
+        named.copy(
+          names = input.names,
+          scopes = input.scopes,
+          keptKeys = input.keptKeys,
+          tables = input.tables,
+          windows = input.windows,
+          groups = input.groups,
+          windowed = input.windowed,
+        )
       case _ =>
         SqlFrom.columnsIn(expr).foreach { column =>
           SqlFrom.requireTable(tail.origin.frame, column)

@@ -37,23 +37,14 @@ final class TestWindowsOverAggregates1200 extends AnyFlatSpec with SqlQueryCheck
   )
   private val input: Map[String, Dataset[Row]] = Map("t" -> t, "big" -> big)
 
-  private val groupedRefusal =
-    "a grouped select lists the keys, then count, sum, min, max, and count(distinct)"
-
-  "a window over an aggregate in one grouped select" should "be refused by name" in {
-    refused(
-      "select g, sum(v), sum(sum(v)) over () as s from t group by g order by g",
-      groupedRefusal,
-      input,
-    )
-    refused(
+  "a window over an aggregate in one grouped select" should "agree with DuckDB" in {
+    duckPaths("select g, sum(v), sum(sum(v)) over () as s from t group by g order by g", input)
+    duckPaths(
       "select g, sum(v), rank() over (order by sum(v) desc) as r from t group by g order by g",
-      groupedRefusal,
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as n, rank() over (order by sum(v) desc) as r from big group by g order by g",
-      groupedRefusal,
       input,
     )
   }
