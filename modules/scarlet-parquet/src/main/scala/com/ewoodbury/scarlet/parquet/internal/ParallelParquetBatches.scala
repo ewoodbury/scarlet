@@ -214,9 +214,6 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         thread
       })
 
-  @scala.annotation.nowarn(
-    "id=E235",
-  ) // The reader waits for this thread, so it must hear of any end.
   private def runWorker(): Unit =
     val opened = new AtomicReference[Option[ParquetFileReader]](None)
     try
