@@ -116,8 +116,13 @@ object DuckDbProfile:
         runSuite(settings, "embedded")(embedded(connection, settings))
         runSuite(settings, "tpch")(tpch(connection, settings))
         runSuite(settings, "click")(click(connection, settings))
-        if UserFunctionBench.wanted(settings) then UserFunctionBench.run(settings, connection)
-        if matchGate && !gatePassed(settings) then sys.exit(1)
+        if sys.env.get("PROFILE_FRESH_CHILD").exists(_.trim == "1") then
+          println(
+            s"SCARLET_PEAK_KB=${PeakRss.peakKb().fold("")(_.toString)}\nSCARLET_HEAP_KB=${PeakRss.heapPeakKb()}",
+          )
+        else
+          if UserFunctionBench.wanted(settings) then UserFunctionBench.run(settings, connection)
+          if matchGate && !gatePassed(settings) then sys.exit(1)
       finally connection.close()
     finally
       try scheduler.shutdown()
@@ -529,6 +534,12 @@ object DuckDbProfile:
                 val duckMs = time(0, settings.rounds) { () =>
                   consumeDuck(connection, query.sql)
                 }
+                // Fresh process per query gives a per-query VmHWM; fall back
+                // to the in-process figures when the fresh child cannot run.
+                val (scarletPeak, scarletHeap) =
+                  PeakRss.scarletFreshPeak(suite, query.name, settings)
+                    .map((peak, heap) => (peak.toString, heap.toString))
+                    .getOrElse((PeakRss.processPeakText(), scarlet.queryHeapKb.toString))
                 Timed(
                   query.name,
                   ms(scarlet.medianMs),
@@ -541,8 +552,8 @@ object DuckDbProfile:
                   String.format(Locale.ROOT, "%.2f", Double.box(scarlet.allocMbPerRound)),
                   scarlet.gcPauses.toString,
                   java.lang.String.format(Locale.ROOT, "%.1f", Double.box(scarlet.maxGcMs)),
-                  PeakRss.processPeakText(),
-                  scarlet.queryHeapKb.toString,
+                  scarletPeak,
+                  scarletHeap,
                   PeakRss.duckPeakText(suite, query.sql, settings),
                 )
               } match

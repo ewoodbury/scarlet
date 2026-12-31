@@ -23,6 +23,10 @@ import scala.util.Try
  * empty unless `PROFILE_DUCK_PEAK=1`, so a timing pass does not start that process. The cluster
  * harness (`bench/cluster/run.sh`) sets the flag to 1 by default; local runs leave it unset. Spark
  * is reported only when `SPARK_HOME` or `spark-submit` is on the machine.
+ *
+ * With `PROFILE_FRESH_PEAK=1`, `processPeakKb` and `queryHeapKb` for a query come from a fresh
+ * `DuckDbProfile` process that ran only that query, so `processPeakKb` is that query's own
+ * `VmHWM`, not the running process peak. The fresh child runs no DuckDB peak child of its own.
  */
 object PeakRss:
 
@@ -38,7 +42,9 @@ object PeakRss:
 
   /** One banner fragment: what the peaks mean, packaged `scarlet-*.jar` sizes, and Spark. */
   def bannerNote(): String =
-    s"processPeak=VmHWM queryHeap=pool-peak-since-reset ${jarNote(classPathEntries())} ${sparkNote()}"
+    s"processPeak=VmHWM${
+        if freshPeakWanted("tpch") then "-fresh-process" else ""
+      } queryHeap=pool-peak-since-reset ${jarNote(classPathEntries())} ${sparkNote()}"
 
   /** Parses the `VmHWM` line of a `/proc/<pid>/status` dump, in KiB. */
   def parse(text: String): Option[Long] =
@@ -56,6 +62,18 @@ object PeakRss:
         case line if line.startsWith("DUCK_PEAK_KB=") => line.drop(13).toLongOption
       }
       .flatten
+
+  /** Parses the `SCARLET_PEAK_KB` and `SCARLET_HEAP_KB` lines of a fresh-process child. */
+  def parseFreshReported(text: String): Option[(Long, Long)] =
+    val lines = text.linesIterator.map(_.trim).toVector
+    def value(prefix: String): Option[Long] =
+      lines.collectFirst {
+        case line if line.startsWith(prefix) => line.drop(prefix.length).toLongOption
+      }.flatten
+    for
+      peak <- value("SCARLET_PEAK_KB=")
+      heap <- value("SCARLET_HEAP_KB=")
+    yield (peak, heap)
 
   /** The `VmHWM` of `pid` in KiB, or `None` where `/proc` cannot be read. */
   def peakKb(pid: Long = ProcessHandle.current().pid()): Option[Long] =
@@ -89,6 +107,30 @@ object PeakRss:
     if sys.env.get("PROFILE_DUCK_PEAK").forall(_.trim != "1") || settings.query.contains("UF") then
       ""
     else duckPeakKb(suite, sql, settings).fold("")(_.toString)
+
+  /** True when a fresh process per query should supply the Scarlet peak columns. */
+  def freshPeakWanted(suite: String): Boolean =
+    suite != "embedded" &&
+      sys.env.get("PROFILE_FRESH_PEAK").exists(_.trim == "1") &&
+      sys.env.get("PROFILE_FRESH_CHILD").forall(_.trim != "1")
+
+  /**
+   * `(VmHWM, heap-peak)` KiB for one query from a fresh `DuckDbProfile` process that ran only that
+   * query, or `None` when the child fails. `suite` is `tpch` or `click`.
+   */
+  def scarletFreshPeak(
+      suite: String,
+      queryName: String,
+      settings: DuckDbProfile.Settings,
+  ): Option[(Long, Long)] =
+    if !freshPeakWanted(suite) then None
+    else
+      Try(
+        runChild(
+          launchArgFile("com.ewoodbury.scarlet.execution.DuckDbProfile", Vector.empty),
+          env => fillScarletChildEnv(env, suite, queryName, settings),
+        ),
+      ).toOption.flatten.flatMap(parseFreshReported)
 
   def jarNote(entries: Seq[String]): String =
     val parts = entries.flatMap { entry =>
@@ -124,32 +166,42 @@ object PeakRss:
       settings: DuckDbProfile.Settings,
   ): Option[Long] =
     val sqlFile = Files.createTempFile("scarlet-duck-peak", ".sql")
-    val launched = Try(prepareLaunch(sqlFile, sql))
-    launched match
-      case scala.util.Failure(_) =>
-        val _ = Files.deleteIfExists(sqlFile)
+    val output =
+      Try {
+        Files.writeString(sqlFile, sql)
+        runChild(
+          launchArgFile(
+            "com.ewoodbury.scarlet.execution.PeakRss",
+            Vector(sqlFile.toAbsolutePath.toString),
+          ),
+          env => fillChildEnv(env, suite, settings),
+        )
+      }.toOption.flatten
+    val _ = Files.deleteIfExists(sqlFile)
+    output.flatMap(parseReported)
+
+  /** Runs a child JVM from an `@argfile` launch, returning its stdout, or `None` on failure. */
+  private def runChild(
+      launched: (Vector[String], Path),
+      fillEnv: java.util.Map[String, String] => Unit,
+  ): Option[String] =
+    val (command, argFile) = launched
+    try
+      val started = new ProcessBuilder(command*)
+      fillEnv(started.environment())
+      started.redirectError(ProcessBuilder.Redirect.INHERIT)
+      val running = started.start()
+      if !running.waitFor(10, TimeUnit.MINUTES) then
+        running.destroyForcibly()
         None
-      case scala.util.Success((command, argFile)) =>
-        try
-          val started = new ProcessBuilder(command*)
-          fillChildEnv(started.environment(), suite, settings)
-          started.redirectError(ProcessBuilder.Redirect.INHERIT)
-          val running = started.start()
-          val finished = running.waitFor(10, TimeUnit.MINUTES)
-          if !finished then
-            running.destroyForcibly()
-            None
-          else
-            val output = new String(running.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
-            if running.exitValue() != 0 then None else parseReported(output)
-        catch case _: Exception => None
-        finally
-          val _ = Files.deleteIfExists(sqlFile)
-          val _ = Files.deleteIfExists(argFile)
+      else if running.exitValue() != 0 then None
+      else Some(new String(running.getInputStream.readAllBytes(), StandardCharsets.UTF_8))
+    catch case _: Exception => None
+    finally
+      val _ = Files.deleteIfExists(argFile)
 
   /** Java `@argfile`, so a long classpath stays one file instead of one argv string. */
-  private def prepareLaunch(sqlFile: Path, sql: String): (Vector[String], Path) =
-    Files.writeString(sqlFile, sql)
+  private def launchArgFile(mainClass: String, args: Seq[String]): (Vector[String], Path) =
     val argFile = Files.createTempFile("scarlet-duck-peak", ".args")
     val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString
     val flags = ManagementFactory.getRuntimeMXBean.getInputArguments.asScala.toVector.filter {
@@ -157,12 +209,7 @@ object PeakRss:
         arg.startsWith("-Xmx") || arg.startsWith("-Xms") || arg.contains("UseG1GC") ||
         arg.contains("UseParallelGC") || arg.contains("UseZGC")
     }
-    val lines = flags ++ Vector(
-      "-cp",
-      System.getProperty("java.class.path"),
-      "com.ewoodbury.scarlet.execution.PeakRss",
-      sqlFile.toAbsolutePath.toString,
-    )
+    val lines = flags ++ Vector("-cp", System.getProperty("java.class.path"), mainClass) ++ args
     Files.writeString(argFile, lines.map(quoteArg).mkString("\n") + "\n")
     (Vector(java, "@" + argFile.toAbsolutePath.toString), argFile)
 
@@ -183,6 +230,18 @@ object PeakRss:
     env.put("PROFILE_HITS", settings.hits.toString)
     sys.env.get("PROFILE_HITS_PATH").foreach(path => env.put("PROFILE_HITS_PATH", path))
     val _ = env.remove("PROFILE_DUCK_PEAK")
+
+  /** `fillChildEnv` plus the single-query fresh-child flags for `DuckDbProfile`. */
+  private def fillScarletChildEnv(
+      env: java.util.Map[String, String],
+      suite: String,
+      queryName: String,
+      settings: DuckDbProfile.Settings,
+  ): Unit =
+    fillChildEnv(env, suite, settings)
+    env.put("PROFILE_QUERY", queryName)
+    env.put("PROFILE_FRESH_CHILD", "1")
+    val _ = env.remove("PROFILE_FRESH_PEAK")
 
   private def classPathEntries(): Seq[String] =
     System.getProperty("java.class.path", "").split(java.io.File.pathSeparator).toSeq
