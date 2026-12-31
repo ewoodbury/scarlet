@@ -220,15 +220,14 @@ private[sql] object SqlWindow:
       case Some(elements) =>
         elements.asScala.toVector.foldLeft((frame, Vector.empty[SortKey])) {
           case ((current, keys), element) =>
-            // Nulls already sort last for ascending and descending keys, so NULLS LAST asks for
-            // the order Scarlet already produces. NULLS FIRST stays refused.
-            if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) ||
-              element.isMysqlWithRollup
-            then SqlConvert.unsupported(element)
+            SqlOrder.refuseTail(element)
             val expr = element.getExpression
             if expr == null then SqlConvert.unsupported(element)
             val (next, ordinal) = SqlExpr.side(expr, current)
-            (next, keys :+ SortKey(ordinal, descending = !element.isAsc))
+            (
+              next,
+              keys :+ SortKey(ordinal, descending = !element.isAsc, SqlOrder.nullsFirst(element)),
+            )
         }
 
   private def partitionsOf(

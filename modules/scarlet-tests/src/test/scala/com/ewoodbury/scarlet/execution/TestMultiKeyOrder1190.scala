@@ -13,9 +13,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1190: `ORDER BY` over two to four keys mixing `ASC`/`DESC` and `NULLS FIRST`/`NULLS
  * LAST` over int, double, string and date columns, over joins and grouped results, with `LIMIT`,
  * every ordering made total with a final `k` key, through [[SqlQueryCheck.agreePaths]] against the
- * DuckDB oracle. `NULLS LAST` and plain directions agree; every `NULLS FIRST` ordering is refused
- * by name (the `SqlUnion` sort-key refusal from 1000). Single-key `NULLS LAST` and expression
- * orderings are covered by 766 and 877.
+ * DuckDB oracle. `NULLS FIRST` and `NULLS LAST` both agree with DuckDB. Single-key `NULLS LAST`
+ * and expression orderings are covered by 766 and 877.
  */
 final class TestMultiKeyOrder1190 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -229,46 +228,22 @@ final class TestMultiKeyOrder1190 extends AnyFlatSpec with SqlBatch with SqlQuer
     )
   }
 
-  "NULLS FIRST in any key" should "be refused by name" in {
-    // DuckDB puts the NULL rows first in each of these; Scarlet refuses NULLS FIRST.
-    refusedAtCollect(
-      "select k, n from t order by n asc nulls first, k",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, n, x, s from t order by n desc nulls first, x asc nulls last, k",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, n, x, s, d from t order by s asc, n desc nulls first, d asc nulls last, k",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, d, s from t order by d desc nulls first, s asc nulls last, k",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, n from t order by n desc nulls first, k limit 4",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, x, n from t order by x asc nulls last, n desc nulls first, k",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, s, n from t order by s desc nulls first, n asc, k limit 5",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k, n from empty order by n asc nulls first, k",
-      "ORDER BY is not supported",
-      tables,
-    )
+  "NULLS FIRST in any key" should "match DuckDB" in {
+    // The JDBC oracle returns a DATE as epoch days. Compare those days, not the cell tag.
+    def days(rows: List[Vector[Cell]]): List[Vector[Cell]] =
+      rows.map(_.map {
+        case Cell.Date(value) => Cell.Int32(value)
+        case cell => cell
+      })
+    def check(sql: String): Unit =
+      val (scarlet, _) = samePaths(sql, tables)
+      days(scarlet) shouldBe days(DuckConformance.query(sql, tables))
+    check("select k, n from t order by n asc nulls first, k")
+    check("select k, n, x, s from t order by n desc nulls first, x asc nulls last, k")
+    check("select k, n, x, s, d from t order by s asc, n desc nulls first, d asc nulls last, k")
+    check("select k, d, s from t order by d desc nulls first, s asc nulls last, k")
+    check("select k, n from t order by n desc nulls first, k limit 4")
+    check("select k, x, n from t order by x asc nulls last, n desc nulls first, k")
+    check("select k, s, n from t order by s desc nulls first, n asc, k limit 5")
+    check("select k, n from empty order by n asc nulls first, k")
   }

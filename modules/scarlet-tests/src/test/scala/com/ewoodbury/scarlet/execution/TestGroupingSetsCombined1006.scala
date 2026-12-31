@@ -226,7 +226,7 @@ final class TestGroupingSetsCombined1006 extends AnyFlatSpec with SqlBatch with 
   "a derived table with LIMIT over a ROLLUP" should "match DuckDB" in {
     agreePaths(
       "select * from (select g, count(*) as c from sales group by rollup(g) " +
-        "order by g nulls last limit 3) d order by g nulls last, c",
+        "order by g nulls last, count(*) limit 3) d order by g nulls last, c",
       List(
         Vector(Cell.Utf8("x"), Cell.Int64(3)),
         Vector(Cell.Utf8("y"), Cell.Int64(2)),
