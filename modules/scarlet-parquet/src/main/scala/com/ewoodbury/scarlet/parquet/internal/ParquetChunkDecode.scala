@@ -434,8 +434,8 @@ private[parquet] object ParquetChunkDecode:
 
   /**
    * Builds a per-dictionary boolean mask for a set of Compare conjuncts on `field`. Returns `None`
-   * if any conjunct cannot be decided purely on dictionary entries (e.g. NaN, IsNull, absence
-   * compare, unsupported op), so the caller falls back to materialized evaluation.
+   * if any conjunct cannot be decided purely on dictionary entries (e.g. IsNull, absence compare,
+   * unsupported op), so the caller falls back to materialized evaluation.
    */
   private def buildDictMask(
       field: ColumnField,
@@ -549,11 +549,11 @@ private[parquet] object ParquetChunkDecode:
       compares: Vector[(TableCompareOp, Cell)],
   ): Option[Array[Boolean]] =
     val parsed = compares.map {
-      case (op, Cell.Float64(lit)) if isOrderedOp(op) && !java.lang.Double.isNaN(lit) =>
+      case (op, Cell.Float64(lit)) if isOrderedOp(op) =>
         Some((op, lit))
       case _ => None
     }
-    if parsed.exists(_.isEmpty) || values.exists(java.lang.Double.isNaN) then None
+    if parsed.exists(_.isEmpty) then None
     else
       val checks = parsed.flatten.toArray
       val mask = new Array[Boolean](values.length)
@@ -575,11 +575,11 @@ private[parquet] object ParquetChunkDecode:
       compares: Vector[(TableCompareOp, Cell)],
   ): Option[Array[Boolean]] =
     val parsed = compares.map {
-      case (op, Cell.Float32(lit)) if isOrderedOp(op) && !java.lang.Float.isNaN(lit) =>
+      case (op, Cell.Float32(lit)) if isOrderedOp(op) =>
         Some((op, lit.toDouble))
       case _ => None
     }
-    if parsed.exists(_.isEmpty) || values.exists(java.lang.Float.isNaN) then None
+    if parsed.exists(_.isEmpty) then None
     else
       val checks = parsed.flatten.toArray
       val mask = new Array[Boolean](values.length)
@@ -631,12 +631,12 @@ private[parquet] object ParquetChunkDecode:
     case _ => false
 
   private def matchDouble(op: TableCompareOp, v: Double, lit: Double): Boolean = op match
-    case TableCompareOp.Eq => v == lit
-    case TableCompareOp.Ne => v != lit
-    case TableCompareOp.Lt => v < lit
-    case TableCompareOp.Le => v <= lit
-    case TableCompareOp.Gt => v > lit
-    case TableCompareOp.Ge => v >= lit
+    case TableCompareOp.Eq => FloatOrder.same(v, lit)
+    case TableCompareOp.Ne => !FloatOrder.same(v, lit)
+    case TableCompareOp.Lt => FloatOrder.above(lit, v)
+    case TableCompareOp.Le => FloatOrder.atLeast(lit, v)
+    case TableCompareOp.Gt => FloatOrder.above(v, lit)
+    case TableCompareOp.Ge => FloatOrder.atLeast(v, lit)
     case _ => false
 
   private[parquet] def matchString(op: TableCompareOp, v: String, lit: String): Boolean = op match

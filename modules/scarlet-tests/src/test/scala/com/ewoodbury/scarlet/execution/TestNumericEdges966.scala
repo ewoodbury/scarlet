@@ -279,12 +279,12 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "doubles above 1.5" should "include plus infinity and both 2.0s, nan excluded" in {
-    // Mismatch with DuckDB, pinned to the Scarlet paths only: DuckDB treats `NaN` as greater
-    // than every value, so `d > 1.5` also returns the `NaN` rows (ids 1 and 11). Scarlet treats
-    // `NaN` comparisons as false. Recorded in the assignment's `## Results`.
-    val (columnar, _) = samePaths("select id from t where d > 1.5 order by id", tables)
-    columnar shouldBe List(id(2), id(9), id(10))
+  "doubles above 1.5" should "include plus infinity, both 2.0s and nan" in {
+    agreePaths(
+      "select id from t where d > 1.5 order by id",
+      List(id(1), id(2), id(9), id(10), id(11)),
+      tables,
+    )
   }
 
   "doubles below -1.5" should "find only minus infinity" in {
@@ -303,12 +303,12 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "d = d" should "keep every non-null double except nan" in {
-    // Mismatch with DuckDB, pinned to the Scarlet paths only: DuckDB treats `NaN` as equal
-    // to itself, so `d = d` also returns the `NaN` rows (ids 1 and 11). Scarlet uses IEEE
-    // equality, under which `NaN = NaN` is false. Recorded in the assignment's `## Results`.
-    val (columnar, _) = samePaths("select id from t where d = d order by id", tables)
-    columnar shouldBe List(id(2), id(3), id(4), id(5), id(6), id(7), id(9), id(10))
+  "d = d" should "keep every non-null double" in {
+    agreePaths(
+      "select id from t where d = d order by id",
+      List(id(1), id(2), id(3), id(4), id(5), id(6), id(7), id(9), id(10), id(11)),
+      tables,
+    )
   }
 
   "group by a double key" should "stay refused by name" in {
@@ -448,8 +448,8 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
         Vector(Cell.Int32(9), Cell.Float64(2.0)),
         Vector(Cell.Int32(10), Cell.Float64(2.0)),
         Vector(Cell.Int32(6), Cell.Float64(1.5)),
-        Vector(Cell.Int32(5), Cell.Float64(0.0)),
         Vector(Cell.Int32(4), Cell.Float64(-0.0)),
+        Vector(Cell.Int32(5), Cell.Float64(0.0)),
         Vector(Cell.Int32(7), Cell.Float64(-1.5)),
         Vector(Cell.Int32(3), Cell.Float64(Double.NegativeInfinity)),
         Vector(Cell.Int32(8), Cell.Null),

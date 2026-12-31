@@ -208,11 +208,17 @@ private[scarlet] object WideTryCastSources:
     val body = trimmed(text)
     if body.isEmpty then throw ScarletFailure.user(s"$text is not a number")
     else
-      body.toLowerCase(java.util.Locale.ROOT) match
-        case "inf" | "+inf" | "infinity" | "+infinity" => Double.PositiveInfinity
-        case "-inf" | "-infinity" => Double.NegativeInfinity
-        case "nan" => Double.NaN
-        case _ => java.lang.Double.parseDouble(WideNumberText.dropUnderscores(body))
+      named(body).getOrElse(
+        java.lang.Double.parseDouble(WideNumberText.dropUnderscores(body)),
+      )
+
+  /** The value of a word for infinity or NaN, in any case. */
+  def named(body: String): Option[Double] =
+    body.toLowerCase(java.util.Locale.ROOT) match
+      case "inf" | "+inf" | "infinity" | "+infinity" => Some(Double.PositiveInfinity)
+      case "-inf" | "-infinity" => Some(Double.NegativeInfinity)
+      case "nan" => Some(Double.NaN)
+      case _ => None
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def trimmed(text: String): String =

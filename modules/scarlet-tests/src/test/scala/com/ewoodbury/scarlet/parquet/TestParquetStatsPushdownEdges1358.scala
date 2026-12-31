@@ -20,8 +20,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * [[ParquetReader.source]] and is checked against DuckDB's own `read_parquet` answer on the same
  * file. DuckDB's COPY has no statistics-disable option ("Unrecognized option statistics"), so the
  * no-statistics file the assignment asked for is not written; the statistic-present file covers
- * the pruning edges. Mismatches are recorded as `pending` with DuckDB's answer; main code is
- * untouched.
+ * the pruning edges.
  */
 final class TestParquetStatsPushdownEdges1358
     extends AnyFlatSpec
@@ -150,11 +149,6 @@ final class TestParquetStatsPushdownEdges1358
   }
 
   it should "agree on d > 8.0 and d >= 9.0" in {
-    // Finding (1358): same NaN-ordering mismatch as `d > 100` below; DuckDB answers 3072
-    // (the 2048 rows of group 4 plus the 512 +Infinity and 512 NaN rows), Scarlet answers
-    // 2560. The `d between 1.0 and 5.0` case above agrees because NaN is excluded from
-    // both bounds there.
-    pending
     withFile { path =>
       agreeCount(path, "d > 8.0") shouldBe 3072L
       agreeCount(path, "d >= 9.0") shouldBe 3072L
@@ -162,10 +156,6 @@ final class TestParquetStatsPushdownEdges1358
   }
 
   it should "agree on d > 100" in {
-    // Finding (1358): DuckDB counts NaN as greater than any number, so `d > 100` matches the
-    // 512 +Infinity rows plus the 512 NaN rows (1024); Scarlet answers 512. The `d < 0.0`
-    // case above (-Infinity only) agrees.
-    pending
     withFile { path => agreeCount(path, "d > 100") shouldBe 1024L }
   }
 
@@ -225,9 +215,6 @@ final class TestParquetStatsPushdownEdges1358
   }
 
   it should "agree on s = 'abc' and d > 100" in {
-    // Finding (1358): same NaN-ordering mismatch as `d > 100` above; DuckDB answers 1024
-    // (the +Infinity and NaN rows of group 1), Scarlet answers 512.
-    pending
     withFile { path => agreeCount(path, "s = 'abc' and d > 100") shouldBe 1024L }
   }
 

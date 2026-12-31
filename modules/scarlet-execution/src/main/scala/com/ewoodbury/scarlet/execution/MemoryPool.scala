@@ -24,10 +24,18 @@ private[scarlet] final class MemoryPool(val capacity: Long, patience: Long):
   def running: Int = synchronized(queries)
 
   /**
-   * Waits for room to start one more query, and calls `check` now and then, which throws when the
-   * query was cancelled meanwhile. A query always starts when no other one runs.
+   * What each query holds from its start. Readers and kernels use some memory before they reserve
+   * any, and a little that nobody counts, so many queries that hold nothing yet can fill the heap.
+   * One that finds less room than this takes what there is.
    */
-  def enter(check: () => Unit): Unit = synchronized {
+  private val least = math.min(MemoryPool.Least, capacity / MemoryPool.Starters)
+
+  /**
+   * Waits for room to start one more query, and calls `check` now and then, which throws when the
+   * query was cancelled meanwhile. A query always starts when no other one runs. Gives the bytes
+   * that the query holds from now on.
+   */
+  def enter(check: () => Unit): Long = synchronized {
     val until = System.nanoTime() + patience * 1000000L
     while queries > 0 && full && System.nanoTime() < until do
       wait(math.min(MemoryPool.CheckMillis, math.max(patience, 1L)))
@@ -40,6 +48,9 @@ private[scarlet] final class MemoryPool(val capacity: Long, patience: Long):
           s"and none made room within $patience ms",
       )
     queries += 1
+    val taken = math.max(math.min(least, capacity - used), 0L)
+    used += taken
+    taken
   }
 
   /** Counts a query that runs inside another one. It must not wait, for that one waits for it. */
@@ -84,6 +95,14 @@ private[scarlet] object MemoryPool:
 
   /** What a query takes at once, so that few reservations reach the pool. */
   val Step: Long = 1L << 20
+
+  /** The most that a query holds from its start. */
+  private val Least = 16L << 20
+
+  /**
+   * A small pool lets this many queries start at once, if they hold no more than at their start.
+   */
+  private val Starters = 32L
 
   /** How often a waiting query looks whether it was cancelled. */
   private val CheckMillis = 50L

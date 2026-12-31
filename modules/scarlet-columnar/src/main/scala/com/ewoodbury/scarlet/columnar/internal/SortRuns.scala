@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey, TextRule}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, FloatOrder, SortKey, TextRule}
 
 /**
  * Sorted runs on disk and the merge that reads them back in order, one batch of each run at a
@@ -233,7 +233,7 @@ private[scarlet] object SortRuns:
       case a: Float64Column =>
         right match
           case b: Float64Column =>
-            java.lang.Double.compare(a.values(leftRow), b.values(rightRow))
+            FloatOrder.compare(a.values(leftRow), b.values(rightRow))
           case _ => disagree()
       case a: DecimalColumn =>
         right match

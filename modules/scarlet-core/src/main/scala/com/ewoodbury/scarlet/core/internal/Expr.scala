@@ -50,7 +50,7 @@ private[scarlet] object Expr:
     case Call(_, args) => args.flatMap(columns).toSet
     case Opaque(_, inputs, _, _) => inputs.flatMap(columns).toSet
 
-  /** Float32 or Float64. NaN fails every compare, so these kinds stay under `NOT`. */
+  /** Float32 or Float64. */
   def floating(kind: ColumnKind): Boolean =
     kind == ColumnKind.Float32 || kind == ColumnKind.Float64
 

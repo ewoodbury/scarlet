@@ -17,6 +17,7 @@ import com.ewoodbury.scarlet.core.internal.*
     "org.wartremover.warts.SeqApply",
     "org.wartremover.warts.AsInstanceOf",
     "org.wartremover.warts.Any",
+    "org.wartremover.warts.Null",
   ),
 )
 private[parquet] object ParquetChunkFold:
@@ -42,6 +43,7 @@ private[parquet] object ParquetChunkFold:
       workers: Int,
       newState: () => S,
       consume: (S, Vector[WideInput], ChunkSpan) => Boolean,
+      onWorker: Int => Unit = _ => (),
   ): Vector[S] =
     val schema = files.fields
     val indices = ParquetReaderInternal.projected(schema, projection)
@@ -63,13 +65,25 @@ private[parquet] object ParquetChunkFold:
         val workerCount = room.workers
         val nextClaim = new AtomicInteger(0)
         val stopping = new AtomicBoolean(false)
-        val failure = new AtomicReference[Option[Throwable]](None)
+        // The throwable itself, so that a worker without memory can still store it.
+        val failure = new AtomicReference[Throwable]()
+        // Workers that came to their end. One that is missing took its rows with it.
+        val ended = new AtomicInteger(0)
         val results = new Array[AnyRef](workerCount)
 
         @scala.annotation.nowarn(
           "id=E235",
         ) // The reader waits for this thread, so it must hear of any end.
         def runWorker(slot: Int): Unit =
+          try
+            fold(slot)
+            val _ = ended.incrementAndGet()
+          catch
+            case error: Throwable =>
+              stopping.set(true)
+              val _ = failure.compareAndSet(null, error)
+
+        def fold(slot: Int): Unit =
           val groups = scan.reader((_, _) => ParquetPages.note())
           val held = new Reservation(MemoryScope.current)
           try
@@ -145,10 +159,6 @@ private[parquet] object ParquetChunkFold:
               if !stopping.get() then gather.flush()
               group = claim()
             results(slot) = state.asInstanceOf[AnyRef]
-          catch
-            case error: Throwable =>
-              val _ = failure.compareAndSet(None, Some(error))
-              stopping.set(true)
           finally
             held.close()
             try groups.close()
@@ -160,25 +170,38 @@ private[parquet] object ParquetChunkFold:
           val snapshot = WorkerLocals.snapshot()
           val threads = (0 until workerCount).map { slot =>
             val thread = new Thread(
-              () => WorkerLocals.using(snapshot)(runWorker(slot)),
+              () =>
+                onWorker(slot)
+                WorkerLocals.using(snapshot)(runWorker(slot))
+              ,
               s"scarlet-parquet-fused-$slot",
             )
             thread.setDaemon(true)
-            thread.start()
             thread
           }
-          // The workers write into states that the caller closes, so all of them end first.
-          val interrupted = threads.foldLeft(false) { (before, thread) =>
-            joined(thread, () => stopping.set(true)) || before
-          }
+          val started = new AtomicInteger(0)
+          var interrupted = false
+          try
+            threads.foreach { thread =>
+              thread.start()
+              started.incrementAndGet()
+            }
+          finally
+            if started.get() < workerCount then stopping.set(true)
+            // The workers write into states that the caller closes, so all of them end first.
+            interrupted = threads.foldLeft(false) { (before, thread) =>
+              joined(thread, () => stopping.set(true)) || before
+            }
           if interrupted then
             Thread.currentThread().interrupt()
             val _ = failure.compareAndSet(
-              None,
-              Some(new ScarletCancellationException("the thread of the query was interrupted")),
+              null,
+              new ScarletCancellationException("the thread of the query was interrupted"),
             )
 
-        failure.get().foreach(throw _)
+        Option(failure.get()).foreach(throw _)
+        if ended.get() < workerCount then
+          throw new IllegalStateException("a thread of the scan ended before its rows were read")
         (0 until workerCount).iterator
           .flatMap(slot => Option(results(slot)).map(_.asInstanceOf[S]))
           .toVector
