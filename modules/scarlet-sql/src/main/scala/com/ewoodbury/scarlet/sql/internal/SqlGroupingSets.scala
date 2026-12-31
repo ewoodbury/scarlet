@@ -44,6 +44,8 @@ private[sql] object SqlGroupingSets:
         plainList.exists(isRollupOrCube)
     if !special then None
     else
+      if SqlFrom.hasJoins(plain) then
+        throw ScarletFailure.user("grouping sets over a join are not supported")
       val fullExprs = dedupe(plainList.flatMap(expand) ++ groupingSets.flatten, scoped)
       val (keyed, ordinals, resolved) =
         SqlConvert.keys(plain, new ExpressionList[Expression](fullExprs.asJava), scoped)

@@ -47,16 +47,23 @@ final class TestCountDistinctExpressions1095 extends AnyFlatSpec with SqlBatch w
   private val tables: Map[String, Dataset[Row]] = Map("t" -> t, "u" -> u)
 
   private def scalarLong(sql: String, expected: Long): Unit =
+    scalarLongOn(sql, expected, tables)
+
+  private def scalarLongOn(
+      sql: String,
+      expected: Long,
+      input: Map[String, Dataset[Row]],
+  ): Unit =
     val saved = EngineConfig.get
     try
       List((true, true), (false, true), (true, false)).foreach { case (optimize, columnar) =>
         EngineConfig.set(saved.copy(optimize = optimize, columnarExecution = columnar))
-        Sql.run(sql, tables) match
+        Sql.run(sql, input) match
           case QueryResult.Value(Some(value: Number), _) => value.longValue() shouldBe expected
           case other => fail(s"expected a scalar value, got $other")
       }
     finally EngineConfig.set(saved)
-    DuckConformance.query(sql, tables, Set.empty) shouldBe List(Vector(Cell.Int64(expected)))
+    DuckConformance.query(sql, input, Set.empty) shouldBe List(Vector(Cell.Int64(expected)))
 
   "a plain distinct count" should "skip the null key" in {
     scalarLong("select count(distinct k) from t", 4L)
@@ -127,13 +134,54 @@ final class TestCountDistinctExpressions1095 extends AnyFlatSpec with SqlBatch w
 
   "a distinct count after an inner join" should "see only the joined keys" in {
     scalarLong("select count(distinct t.k) from t join u on u.k = t.k", 3L)
-    // Joined names are apple, Apple, banana, Banana, cherry, date = 6 distinct; Scarlet returns
-    // 5. Pinned pending, DuckDB expects 6.
-    pending
+    scalarLong("select count(distinct t.name) from t join u on u.k = t.k", 5L)
   }
 
   "a distinct count after a left join" should "keep the unmatched keys" in {
     scalarLong("select count(distinct t.k) from t left join u on u.k = t.k", 4L)
+    // Left join keeps the unmatched `date` (id 7) and the NULL name (id 8) row: distinct
+    // non-null names are apple, Apple, banana, Banana, cherry, date = 6.
+    scalarLong("select count(distinct t.name) from t left join u on u.k = t.k", 6L)
+  }
+
+  "a grouped distinct count after an inner join" should "count per joined key" in {
+    // u.k = 1 joins apple / Apple (NULL name on id 8 excluded), 2 joins banana / Banana,
+    // 3 joins cherry.
+    agreePaths(
+      "select u.k, count(distinct t.name) from t join u on u.k = t.k group by u.k order by u.k",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2L)),
+        Vector(Cell.Int32(2), Cell.Int64(2L)),
+        Vector(Cell.Int32(3), Cell.Int64(1L)),
+      ),
+      tables,
+    )
+  }
+
+  "a distinct count after a join over empty and repeated text" should "count each value once" in {
+    // w: k=1 -> "", "x"; k=2 -> "". The u.k = 1 duplicate doubles the first two rows, and
+    // the empty string is a real distinct value, not a null.
+    val w: Dataset[Row] = DatasetPlans.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 2)),
+        WideInput.nullableStrings(
+          "name",
+          Array("", "x", ""),
+          Array(true, true, true),
+        ),
+      ),
+      1,
+    )
+    val joined = Map("w" -> w, "u" -> u)
+    scalarLongOn("select count(distinct w.name) from w join u on u.k = w.k", 2L, joined)
+    agreePaths(
+      "select w.k, count(distinct w.name) from w join u on u.k = w.k group by w.k order by w.k",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2L)),
+        Vector(Cell.Int32(2), Cell.Int64(1L)),
+      ),
+      joined,
+    )
   }
 
   "a distinct count over an empty filter" should "be zero" in {

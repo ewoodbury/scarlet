@@ -1,0 +1,87 @@
+#!/bin/sh
+# Render job-memory.yaml from one queue file. Prints the manifest on stdout.
+#   memory-render.sh <queue-file>
+set -eu
+
+file=${1:?queue file}
+HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+template=$HERE/job-memory.yaml
+
+item_id=""
+item_base=""
+item_head=""
+item_query=""
+item_queued=""
+item_engine=""
+item_memory=""
+item_settings=""
+item_xmx=""
+item_pool=""
+item_duck_mem=""
+item_duck_threads=""
+item_spark_parts=""
+item_run=""
+item_spill=""
+item_warm=""
+item_build=""
+item_mode=""
+
+while IFS='=' read -r key value; do
+  case $key in
+    id) item_id=$value ;;
+    base) item_base=$value ;;
+    head) item_head=$value ;;
+    query) item_query=$value ;;
+    queued_at) item_queued=$value ;;
+    mode) item_mode=$value ;;
+    engine) item_engine=$value ;;
+    memory) item_memory=$value ;;
+    settings) item_settings=$value ;;
+    xmx_pct) item_xmx=$value ;;
+    pool_pct) item_pool=$value ;;
+    duck_mem_pct) item_duck_mem=$value ;;
+    duck_threads) item_duck_threads=$value ;;
+    spark_partitions) item_spark_parts=$value ;;
+    run_n) item_run=$value ;;
+    spill_cap) item_spill=$value ;;
+    warm) item_warm=$value ;;
+    build) item_build=$value ;;
+    part)
+      [ "$value" = tpch-sf10 ] || { echo "memory-render: part must be tpch-sf10" >&2; exit 1; }
+      ;;
+    starting|job) ;;
+    ""|\#*) ;;
+    *) echo "memory-render: bad key $key" >&2; exit 1 ;;
+  esac
+done < "$file"
+
+[ "$item_mode" = memory ] || { echo "memory-render: mode is not memory" >&2; exit 1; }
+[ -n "$item_id" ] && [ -n "$item_base" ] && [ -n "$item_head" ] || {
+  echo "memory-render: incomplete item" >&2
+  exit 1
+}
+[ "$item_spill" = 64Gi ] || { echo "memory-render: spill cap must be 64Gi" >&2; exit 1; }
+case $item_memory in
+  512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;;
+  *) echo "memory-render: bad memory" >&2; exit 1 ;;
+esac
+
+sed \
+  -e "s|__BASE__|${item_base}|g" \
+  -e "s|__HEAD__|${item_head}|g" \
+  -e "s|__QUERY__|${item_query}|g" \
+  -e "s|__ID__|${item_id}|g" \
+  -e "s|__QUEUED_AT__|${item_queued}|g" \
+  -e "s|__ENGINE__|${item_engine}|g" \
+  -e "s|__MEMORY__|${item_memory}|g" \
+  -e "s|__SETTINGS__|${item_settings}|g" \
+  -e "s|__XMX_PCT__|${item_xmx}|g" \
+  -e "s|__POOL_PCT__|${item_pool}|g" \
+  -e "s|__DUCK_MEM_PCT__|${item_duck_mem}|g" \
+  -e "s|__DUCK_THREADS__|${item_duck_threads}|g" \
+  -e "s|__SPARK_PARTITIONS__|${item_spark_parts}|g" \
+  -e "s|__RUN_N__|${item_run}|g" \
+  -e "s|__SPILL_CAP__|${item_spill}|g" \
+  -e "s|__WARM__|${item_warm}|g" \
+  -e "s|__BUILD__|${item_build}|g" \
+  "$template"

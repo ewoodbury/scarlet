@@ -209,9 +209,6 @@ final class TestAggregateHavingDifferential_709
   }
 
   "global string MIN and MAX" should "agree with DuckDB" in {
-    // Finding: global min/max of Utf8 is refused ("min of Utf8 is not supported") while DuckDB
-    // returns the lexicographic extremes; grouped MIN/MAX(s) do agree (see grouped aggregates).
-    pending
     agree("SELECT MIN(s) AS m FROM g", g)
     agree("SELECT MAX(s) AS m FROM g", g)
   }
@@ -347,18 +344,15 @@ final class TestAggregateHavingDifferential_709
     agree("SELECT k, COUNT(*) AS c FROM g GROUP BY k ORDER BY c DESC, k LIMIT 1", g)
   }
 
-  "GROUPING SETS" should "agree with DuckDB" in { // Finding: refused with "a group needs a column"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "GROUPING SETS" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY GROUPING SETS ((k), ()) ORDER BY k", g)
   }
 
-  "ROLLUP" should "agree with DuckDB" in { // Finding: refused with "that function is not supported"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "ROLLUP" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY ROLLUP(k) ORDER BY k", g)
   }
 
-  "CUBE" should "agree with DuckDB" in { // Finding: refused with "that function is not supported"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "CUBE" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY CUBE(k) ORDER BY k", g)
   }
 

@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * DELTA_BINARY_PACKED decoding for INT32 and INT64 values.
  *
@@ -16,7 +18,7 @@ private[parquet] object ParquetDeltaBinary:
 
   def decodeInts(where: String, page: Array[Byte], from: Int, count: Int): Array[Int] =
     if count < 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED asked for a negative value count $count",
       )
     if count == 0 then Array.emptyIntArray
@@ -31,7 +33,7 @@ private[parquet] object ParquetDeltaBinary:
 
   def decodeLongs(where: String, page: Array[Byte], from: Int, count: Int): Array[Long] =
     if count < 0 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED asked for a negative value count $count",
       )
     if count == 0 then Array.emptyLongArray
@@ -44,7 +46,7 @@ private[parquet] object ParquetDeltaBinary:
     if leaf.physical == ParquetFormat.TypeInt32 then 32
     else if leaf.physical == ParquetFormat.TypeInt64 then 64
     else
-      throw new IllegalArgumentException(
+      throw ScarletFailure.unsupported(
         s"$where: DELTA_BINARY_PACKED values of physical type ${leaf.physical} are not supported",
       )
 
@@ -111,7 +113,7 @@ private[parquet] object ParquetDeltaBinary:
   ): Array[Long] =
     if count == 0 then return Array.emptyLongArray
     if from < 0 || from > page.length then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED starts at $from, past the end of its page",
       )
     val reader = new Reader(page, from, where)
@@ -119,16 +121,16 @@ private[parquet] object ParquetDeltaBinary:
     val numMiniblocks = headerCount(reader, where, "miniblock count")
     val total = headerCount(reader, where, "total value count")
     if blockSize <= 0L || numMiniblocks <= 0L then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED block size $blockSize with $numMiniblocks miniblocks is " +
           "not a positive shape",
       )
     if total != count.toLong then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED declares $total values, the page holds $count",
       )
     if blockSize % numMiniblocks != 0L then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED block size $blockSize is not a multiple of its " +
           s"$numMiniblocks miniblocks",
       )
@@ -153,7 +155,7 @@ private[parquet] object ParquetDeltaBinary:
         while slot < take do
           widths(slot) = reader.byte()
           if widths(slot) > width then
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"$where: DELTA_BINARY_PACKED bit width ${widths(slot)} is above $width",
             )
           slot += 1
@@ -174,7 +176,7 @@ private[parquet] object ParquetDeltaBinary:
   private def headerCount(reader: Reader, where: String, name: String): Long =
     val value = reader.unsignedVarint()
     if value < 0L || value > Int.MaxValue.toLong then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: DELTA_BINARY_PACKED $name $value is outside the Int range",
       )
     value
@@ -187,7 +189,7 @@ private[parquet] object ParquetDeltaBinary:
     private var bitPos = 0
 
     private def fail(reason: String): Nothing =
-      throw new IllegalArgumentException(s"$where: DELTA_BINARY_PACKED data is $reason")
+      throw ScarletFailure.user(s"$where: DELTA_BINARY_PACKED data is $reason")
 
     def unsignedVarint(): Long =
       var value = 0L

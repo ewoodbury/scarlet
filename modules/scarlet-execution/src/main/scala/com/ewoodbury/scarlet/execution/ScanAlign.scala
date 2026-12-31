@@ -36,15 +36,23 @@ private[execution] object ScanAlign:
     private var blankRows = -1
 
     def apply(inputs: Vector[WideInput], rows: Int): ColumnBatch =
-      val read = WideBatch.encode(WideColumns(inputs))
-      if asRead then read
-      else
+      if inputs.isEmpty then
+        // No column was read: every output column is null in every row.
         if rows != blankRows then
           val zeros = AbsentColumns.atLeast(rows)
           blanks = schema.map(field => zeros.ofKind(field.kind, rows))
           blankRows = rows
-        val all = blanks.zipWithIndex.map { (blank, at) =>
-          val slot = slots(at)
-          if slot >= 0 then read.columns(slot) else blank
-        }
-        new ColumnBatch(all.map(_.logicalType), all, rows)
+        new ColumnBatch(blanks.map(_.logicalType), blanks, rows)
+      else
+        val read = WideBatch.encode(WideColumns(inputs))
+        if asRead then read
+        else
+          if rows != blankRows then
+            val zeros = AbsentColumns.atLeast(rows)
+            blanks = schema.map(field => zeros.ofKind(field.kind, rows))
+            blankRows = rows
+          val all = blanks.zipWithIndex.map { (blank, at) =>
+            val slot = slots(at)
+            if slot >= 0 then read.columns(slot) else blank
+          }
+          new ColumnBatch(all.map(_.logicalType), all, rows)
