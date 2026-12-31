@@ -4,6 +4,8 @@ import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 
+import scala.util.control.NonFatal
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -100,7 +102,7 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
             started.countDown()
             val _ = release.await(30L, TimeUnit.SECONDS)
           finally store.close()
-        catch case thrown: Throwable => failure.set(Some(thrown))
+        catch case NonFatal(thrown) => failure.set(Some(thrown))
       )
     }
     try
