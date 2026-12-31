@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.core.Row
  * lengths sit on the engine's chunk boundaries. The same seed builds the same case on every
  * machine. `java.util.Random` is the only source of choices.
  *
- * Not drawn yet, so a run cannot speak for them: set operations, subqueries, Parquet, text,
- * dates, timestamps, times, decimals, floats, bools, binary, uuid, and a memory limit. Rows
- * above 1,000,000 are not drawn. Of the 300,000 to 1,000,000 band, seven tenths stay at or
- * below 400,000.
+ * Not drawn yet, so a run cannot speak for them: set operations, subqueries, Parquet, text, dates,
+ * timestamps, times, decimals, floats, bools, binary, uuid, and a memory limit. Rows above
+ * 1,000,000 are not drawn. Of the 300,000 to 1,000,000 band, seven tenths stay at or below
+ * 400,000.
  */
 @SuppressWarnings(
   Array(
@@ -28,18 +28,28 @@ import com.ewoodbury.scarlet.core.Row
 object CorrectnessGen:
 
   enum GenKind:
-    case Int32, Int64
+    case Int32, Int64, Utf8, Decimal, Date, Float64
 
   enum Shape:
-    case Project, Filter, Group, Subqueries, SetOps, Join, Window, Order
+    case Project, Filter, Group, Subqueries, SetOps, Join, Window, Order, Types
 
-  final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
+  final case class ColMeta(
+      index: Int,
+      name: String,
+      kind: GenKind,
+      pattern: Int,
+      precision: Int = 0,
+      scale: Int = 0,
+  )
 
   final case class ColumnData(
       name: String,
       kind: GenKind,
       values: Array[Long],
       present: Array[Boolean],
+      precision: Int = 0,
+      scale: Int = 0,
+      texts: Array[String] = Array.empty[String],
   )
 
   final case class Settings(
@@ -66,6 +76,7 @@ object CorrectnessGen:
       dictionary: Boolean = true,
       secondColumns: Vector[ColumnData] = Vector.empty,
       secondRows: Int = 0,
+      tolerantOrdinals: Vector[Int] = Vector.empty,
   ):
     def table: Dataset[Row] =
       Dataset.fromColumns(columns.map(scarletColumn))
@@ -96,35 +107,54 @@ object CorrectnessGen:
     val nullMode = rng.nextInt(6)
     val shape = pickShape(rng, seed)
     val settings = pickSettings(rng)
-    val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
-    if shape == Shape.Join then CorrectnessJoins.generate(seed, rng, rows, settings, columns)
-    else
-      val sql = statement(rng, shape, columns)
-      // Drawn last so each seed keeps its previous columns and statement. One case in four reads a
-      // Parquet file written by DuckDB instead of an in-memory table.
-      val parquet = rng.nextInt(4) == 0
-      val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
-      val dictionary = rng.nextBoolean()
+    if shape == Shape.Types then
+      val typed = CorrectnessTypes.columns(rng, rows, nullMode, settings.batch)
+      val (statement, tolerantOrdinals) = CorrectnessTypes.statement(rng, typed)
       Generated(
         seed,
         rows,
         shape,
-        sql,
-        columns.toVector,
+        statement,
+        typed.toVector,
         settings,
-        parquet,
-        rowGroupSize,
-        dictionary,
+        tolerantOrdinals = tolerantOrdinals,
       )
+    else
+      val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
+      if shape == Shape.Join then CorrectnessJoins.generate(seed, rng, rows, settings, columns)
+      else
+        val sql = statement(rng, shape, columns)
+        // Drawn last so each seed keeps its previous columns and statement. One case in four reads
+        // a Parquet file written by DuckDB instead of an in-memory table.
+        val parquet = rng.nextInt(4) == 0
+        val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
+        val dictionary = rng.nextBoolean()
+        Generated(
+          seed,
+          rows,
+          shape,
+          sql,
+          columns.toVector,
+          settings,
+          parquet,
+          rowGroupSize,
+          dictionary,
+        )
 
   /**
-   * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search
-   * stops at seed 4000 if those counts are not met.
+   * Eight seeds of at most 1,024 rows, four project seeds in (131072, 262145], and two `types`
+   * seeds of at most 1,024 rows. The search stops at seed 4000 if those counts are not met.
    */
   def ciSeeds: Vector[Long] =
     @tailrec
-    def collect(seed: Long, small: Vector[Long], large: Vector[Long]): Vector[Long] =
-      if small.length >= 8 && large.length >= 4 then small ++ large
+    def collect(
+        seed: Long,
+        small: Vector[Long],
+        large: Vector[Long],
+        types: Vector[Long],
+    ): Vector[Long] =
+      if small.length >= 8 && large.length >= 4 && types.length >= 2 then
+        (small ++ large ++ types).distinct
       else if seed > 4000L then
         throw new IllegalStateException(
           s"ci seeds stopped at $seed with ${small.length} small and ${large.length} large",
@@ -140,8 +170,11 @@ object CorrectnessGen:
             seen.shape == "project"
           then large :+ seed
           else large
-        collect(seed + 1L, nextSmall, nextLarge)
-    collect(1L, Vector.empty[Long], Vector.empty[Long])
+        val nextTypes =
+          if types.length < 2 && seen.rows <= 1024 && seen.shape == "types" then types :+ seed
+          else types
+        collect(seed + 1L, nextSmall, nextLarge, nextTypes)
+    collect(1L, Vector.empty[Long], Vector.empty[Long], Vector.empty[Long])
 
   def shapeName(shape: Shape): String = shape match
     case Shape.Project => "project"
@@ -152,6 +185,7 @@ object CorrectnessGen:
     case Shape.Join => "join"
     case Shape.Window => "window"
     case Shape.Order => "order"
+    case Shape.Types => "types"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -179,16 +213,15 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
-  // them between Join, SetOps, Subqueries, Window and the previous Group/Order occupants,
-  // without consuming the main draw, so existing seeds keep their previous shape. Each draw
-  // uses a different shift, so Window only splits the seeds that remain Order in bucket 5;
-  // bucket 4 keeps main's Join/Group decision.
+  // Buckets 4 and 5 are shared by the later shapes. Seed-derived side draws split them
+  // without consuming the main draw, so a seed keeps its previous shape unless its own side
+  // says otherwise. Types splits only the seeds that remain Order.
   private def pickShape(rng: Random, seed: Long): Shape =
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
     val setOpsSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
     val subquerySide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
     val windowSide = ((seed * 1099511628211L) >>> 13) % 2 == 0
+    val typesSide = ((seed * 2862933555777941757L) >>> 1) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
@@ -198,6 +231,7 @@ object CorrectnessGen:
         else if setOpsSide then Shape.SetOps
         else if subquerySide then Shape.Subqueries
         else if windowSide then Shape.Window
+        else if typesSide then Shape.Types
         else Shape.Order
 
   private def pickSettings(rng: Random): Settings =
@@ -282,6 +316,8 @@ object CorrectnessGen:
         CorrectnessWindows.sql(rng, columns)
       case Shape.Order =>
         CorrectnessOrder.statement(rng, columns)
+      case Shape.Types =>
+        throw new IllegalStateException("Types statements are built by CorrectnessTypes")
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()
@@ -413,6 +449,22 @@ object CorrectnessGen:
       case GenKind.Int64 =>
         if filled then Column.int64(col.name, col.values)
         else Column.nullableInt64(col.name, col.values, col.present)
+      case GenKind.Utf8 =>
+        if filled then Column.utf8(col.name, col.texts)
+        else Column.nullableUtf8(col.name, col.texts, col.present)
+      case GenKind.Decimal =>
+        if filled then Column.decimal(col.name, col.precision, col.scale, col.values)
+        else Column.nullableDecimal(col.name, col.precision, col.scale, col.values, col.present)
+      case GenKind.Date =>
+        val days = Array.tabulate(col.values.length)(row => col.values(row).toInt)
+        if filled then Column.date(col.name, days)
+        else Column.nullableDate(col.name, days, col.present)
+      case GenKind.Float64 =>
+        val values = Array.tabulate(col.values.length)(row =>
+          java.lang.Double.longBitsToDouble(col.values(row)),
+        )
+        if filled then Column.float64(col.name, values)
+        else Column.nullableFloat64(col.name, values, col.present)
 
   private def allPresent(bits: Array[Boolean]): Boolean =
     var at = 0
