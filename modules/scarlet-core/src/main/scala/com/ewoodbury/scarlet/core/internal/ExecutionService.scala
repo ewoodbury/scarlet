@@ -16,6 +16,15 @@ private[scarlet] trait ExecutionService {
   def execute[A](plan: Plan[A]): Seq[A]
 
   /**
+   * Consumes a wide-row plan one batch of rows at a time, without collecting the whole result.
+   * Each iterator is valid only while `consume` runs, and a caller that stops early lets the rest
+   * of the plan be dropped when the call returns. The default materializes the plan through
+   * [[execute]] for services that do not stream.
+   */
+  def foreachRowBatch(plan: Plan[Row])(consume: Iterator[Row] => Unit): Unit =
+    consume(execute(plan).iterator)
+
+  /**
    * Executes a plan and returns the results partitioned as the engine produced them. Preserving
    * partition boundaries enables partition-aware actions such as aggregate.
    */

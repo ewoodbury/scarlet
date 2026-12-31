@@ -55,6 +55,15 @@ private[scarlet] object DatasetPlans:
   def ofColumns(inputs: Vector[WideInput], numPartitions: Int): Dataset[Row] =
     DatasetSource.ofColumns(inputs, numPartitions)
 
+  /**
+   * Runs a wide-row plan and hands `consume` each batch of rows as it is produced, without
+   * collecting the whole result. The iterators are valid only during their call.
+   */
+  def foreachRowBatch(dataset: Dataset[Row])(consume: Iterator[Row] => Unit): Unit =
+    retained(dataset) {
+      DatasetService.get.foreachRowBatch(DatasetHandles.plan(dataset))(consume)
+    }
+
   extension [A](dataset: Dataset[A])
     /** The logical plan. Visible to Scarlet code, not as a member of [[Dataset]]. */
     def plan: Plan[A] = DatasetHandles.plan(dataset)
