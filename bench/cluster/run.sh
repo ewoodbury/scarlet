@@ -34,14 +34,14 @@ TRIES="${BENCH_TRIES:-3}"
 QUIET_WAIT="${BENCH_QUIET_WAIT:-600}"
 REPO="${BENCH_REPO:-https://github.com/ewoodbury/scarlet.git}"
 PROFILE_SRC=modules/scarlet-bench/src/test/scala/com/ewoodbury/scarlet/execution
-PROFILE_ROOTS="DuckDbProfile.scala ProfileCompare.scala"
+PROFILE_ROOTS="DuckDbProfile.scala ProfileCompare.scala TestDuckDbProfile1440.scala"
 
 case $MODE in
-  full|check|target) ;;
+  full|check|target|first-run) ;;
   *) echo "bad BENCH_MODE $MODE" >&2; exit 1 ;;
 esac
 case $PART in
-  all|tpch|click|tpch-sf10|click-10m) ;;
+  all|tpch|click|tpch-sf10|click-10m|click-100m) ;;
   *) echo "bad PROFILE_PART $PART" >&2; exit 1 ;;
 esac
 case $QUERY in
@@ -52,7 +52,7 @@ if [ "$MODE" = "target" ] && [ -z "$QUERY" ]; then
   exit 1
 fi
 
-if [ "$MODE" = "check" ]; then
+if [ "$MODE" = "check" ] || [ "$MODE" = "first-run" ]; then
   WARMUP=0
   ROUNDS=1
 else
@@ -74,7 +74,11 @@ if [ "$PART" = "tpch-sf10" ]; then
 else
   export PROFILE_SF=1
 fi
-if [ "$PART" = "click-10m" ]; then
+if [ "$PART" = "click-100m" ]; then
+  # ClickBench at 100 million rows: the 100M file only, never the 10M or 1M file.
+  export PROFILE_HITS=100000000
+  export PROFILE_HITS_PATH="$ROOT/data/hits100m.parquet"
+elif [ "$PART" = "click-10m" ]; then
   # ClickBench at 10 million rows: the 10M file only, never the 1M file.
   export PROFILE_HITS=10000000
   export PROFILE_HITS_PATH="$ROOT/data/hits10m.parquet"
@@ -223,7 +227,12 @@ kv queue_s "$QUEUE_S"
   "$JAVA" -version 2>&1 | head -n 1 || true
 } | tee "$OUT/meta.txt"
 
-if [ "$PART" = "click-10m" ]; then
+if [ "$PART" = "click-100m" ]; then
+  if [ ! -r "$ROOT/data/hits100m.parquet" ]; then
+    echo "click-100m data missing: $ROOT/data/hits100m.parquet" >&2
+    exit 1
+  fi
+elif [ "$PART" = "click-10m" ]; then
   if [ ! -r "$ROOT/data/hits10m.parquet" ]; then
     echo "click-10m data missing: $ROOT/data/hits10m.parquet" >&2
     exit 1
@@ -490,9 +499,12 @@ wait_quiet() {
 write_java_args() {
   args=$2
   cp_text=$(cat "$ROOT/cache/builds/$1/classpath.txt")
+  # The pod holds 24 GiB. Full ClickBench at 100M rows uses 16G so DuckDB and
+  # Scarlet do not fight over the heap; every other part keeps 8G.
+  if [ "$PART" = "click-100m" ]; then heap=16G; else heap=8G; fi
   {
-    echo "-Xms8G"
-    echo "-Xmx8G"
+    echo "-Xms$heap"
+    echo "-Xmx$heap"
     echo "-XX:+UseG1GC"
     echo "-XX:MaxMetaspaceSize=1g"
     echo "-XX:+ExitOnOutOfMemoryError"
@@ -647,6 +659,138 @@ run_pass() {
     try=$((try + 1))
   done
 }
+
+if [ "$MODE" = "first-run" ]; then
+  # A new JVM for every query, every engine, every repetition: five runs of
+  # TPC-H Q3, Q9 and Q13 at SF10 and five of ClickBench Q00-Q04, against
+  # DuckDB in its own new process. No warmup, no steady median: the first
+  # run is the measurement. A query that does not finish is still a
+  # repetition, recorded with its reason; the run only exits non-zero when
+  # the CPUs stayed busy (2) or a launch never happened.
+  mkdir -p "$OUT/first-run"
+  : > "$OUT/first-run.tsv"
+  saved_part=$PROFILE_PART
+  saved_query=$PROFILE_QUERY
+  first_suite() {
+    # $1 part, $2 query list, $3 revision label, $4 revision tree
+    f_part=$1
+    f_queries=$2
+    f_rev=$3
+    f_tree=$4
+    oldifs=$IFS
+    IFS=','
+    for q in $f_queries; do
+      for rep in 1 2 3 4 5; do
+        for engine in scarlet duck; do
+          key="first-$f_part-$q-$engine-$rep"
+          if ! wait_quiet "$key" "$OUT/.t/$key.pre"; then
+            INTERFERED=1
+          fi
+          label="first-$f_rev-$q-$engine-$rep"
+          args="$OUT/.t/$label.args"
+          write_java_args "$f_tree" "$args"
+          export PROFILE_FIRST_RUN=1 PROFILE_FIRST_ENGINE=$engine \
+            PROFILE_PART=$f_part PROFILE_QUERY=$q PROFILE_WARMUP=0 PROFILE_ROUNDS=1
+          set +e
+          taskset -c "$CPUS" "$JAVA" @"$args" > "$OUT/first-run/$label.log" 2>&1
+          jrc=$?
+          set -e
+          first_line=$(grep '^FIRST ' "$OUT/first-run/$label.log" | head -n 1 || true)
+          if [ -n "$first_line" ]; then
+            # FIRST <suite> <query> <engine> <ms> <status...>
+            f_suite=$(printf '%s' "$first_line" | cut -d' ' -f2)
+            f_ms=$(printf '%s' "$first_line" | cut -d' ' -f5)
+            f_status=$(printf '%s' "$first_line" | cut -d' ' -f6-)
+            case $f_ms in
+              *[!0-9.]*) f_ms= f_status="no-time $f_status" ;;
+            esac
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+              "$f_rev" "$f_suite" "$q" "$engine" "$rep" "$f_ms" "$f_status" >> "$OUT/first-run.tsv"
+          else
+            printf '%s\t%s\t%s\t%s\t%s\t\tcrash rc=%s\n' \
+              "$f_rev" "$f_part" "$q" "$engine" "$rep" "$jrc" >> "$OUT/first-run.tsv"
+          fi
+        done
+      done
+    done
+    IFS=$oldifs
+  }
+  first_pick() {
+    # Print the part's default queries, narrowed by PROFILE_QUERY when set.
+    case $1 in
+      tpch-sf10) defaults="Q3,Q9,Q13" ;;
+      *) defaults="Q00,Q01,Q02,Q03,Q04" ;;
+    esac
+    if [ -z "$saved_query" ]; then
+      printf '%s' "$defaults"
+    else
+      oldifs=$IFS
+      IFS=','
+      picked=""
+      for q in $defaults; do
+        case ",$saved_query," in
+          *",$q,"*) picked="${picked:+$picked,}$q" ;;
+        esac
+      done
+      IFS=$oldifs
+      printf '%s' "$picked"
+    fi
+  }
+  if [ "$BASE" = "$HEAD" ]; then
+    first_revs="head"
+  else
+    first_revs="base head"
+  fi
+  for rev in $first_revs; do
+    case $rev in
+      base) first_sha=$BASE first_tree=$BASE_TREE ;;
+      head) first_sha=$HEAD first_tree=$HEAD_TREE ;;
+    esac
+    case $saved_part in
+      tpch|tpch-sf10)
+        first_suite tpch-sf10 "$(first_pick tpch-sf10)" "$rev" "$first_tree" ;;
+      click|click-10m|click-100m)
+        first_suite "$saved_part" "$(first_pick click)" "$rev" "$first_tree" ;;
+      *)
+        first_suite tpch-sf10 "$(first_pick tpch-sf10)" "$rev" "$first_tree"
+        first_suite click-100m "$(first_pick click)" "$rev" "$first_tree" ;;
+    esac
+  done
+  export PROFILE_PART="$saved_part" PROFILE_QUERY="$saved_query"
+  unset PROFILE_FIRST_RUN PROFILE_FIRST_ENGINE
+  awk -F '\t' '
+    function fmt(x) { return sprintf("%.1f", x) }
+    NF == 7 && $6 != "" {
+      key = $1 SUBSEP $2 SUBSEP $3 SUBSEP $4
+      vals[key]++; v[key SUBSEP vals[key]] = $6 + 0
+      if (!(key in lo) || $6 + 0 < lo[key]) lo[key] = $6 + 0
+      if (!(key in hi) || $6 + 0 > hi[key]) hi[key] = $6 + 0
+      if (!(key in seen)) { seen[key] = 1; order[++n] = key }
+    }
+    NF == 7 && $6 == "" { bad[$1 SUBSEP $2 SUBSEP $3 SUBSEP $4]++ }
+    END {
+      print "# First-run results (median and spread of five fresh JVMs)"
+      print ""
+      print "| revision | suite | query | engine | n | median ms | min ms | max ms | spread ms | unfinished |"
+      print "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"
+      for (i = 1; i <= n; i++) {
+        split(order[i], k, SUBSEP)
+        # Insertion sort the samples, then take the middle one.
+        for (a = 1; a <= vals[order[i]]; a++) for (b = a + 1; b <= vals[order[i]]; b++) \
+          if (v[order[i] SUBSEP b] < v[order[i] SUBSEP a]) { t = v[order[i] SUBSEP a]; v[order[i] SUBSEP a] = v[order[i] SUBSEP b]; v[order[i] SUBSEP b] = t }
+        med = v[order[i] SUBSEP int((vals[order[i]] + 1) / 2)]
+        printf "| %s | %s | %s | %s | %d | %s | %s | %s | %s | %d |\n", k[1], k[2], k[3], k[4], vals[order[i]], fmt(med), fmt(lo[order[i]]), fmt(hi[order[i]]), fmt(hi[order[i]] - lo[order[i]]), bad[order[i]] + 0
+      }
+      if (n == 0) print "No FIRST lines were collected."
+    }
+  ' "$OUT/first-run.tsv" > "$OUT/first-run.md"
+  cat "$OUT/first-run.md"
+  cp "$OUT/first-run.md" "$OUT/decision.txt"
+  if [ "$INTERFERED" -eq 1 ]; then
+    exit 2
+  fi
+  exit 0
+fi
 
 BAD_ATTEMPT=0
 STOPPED=""
