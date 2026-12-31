@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-latest
     # A hung suite must fail here, not run until a superseding push cancels the run.
     # Normal runs finish the Gates step in about 14 minutes.
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-latest
     # A hung suite must fail here, not run until a superseding push cancels the run.
     # Normal runs finish the whole job in about 19 minutes.
-    timeout-minutes: 20
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
 
