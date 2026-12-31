@@ -4,12 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  ScanColumnCompare,
-  WideColumn,
-  WideColumns,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.internal.{ScanColumnCompare, WideColumn, WideColumns, WideInput}
 import com.ewoodbury.scarlet.parquet.internal.ParquetPredicateEval
 
 /**
@@ -24,8 +19,11 @@ final class TestParquetPredicateEvalTwins869 extends AnyFlatSpec with Matchers:
     val table = WideColumns(inputs.toVector)
     (table.columns.map(column => column.field.name -> column).toMap, table.length)
 
-  private def kept(predicate: TablePredicate, columns: Map[String, WideColumn], length: Int)
-      : Vector[Int] =
+  private def kept(
+      predicate: TablePredicate,
+      columns: Map[String, WideColumn],
+      length: Int,
+  ): Vector[Int] =
     val rows = new Array[Int](length)
     rows.take(ParquetPredicateEval.select(predicate, columns, rows, length)).toVector
 
@@ -139,7 +137,7 @@ final class TestParquetPredicateEvalTwins869 extends AnyFlatSpec with Matchers:
     )
   }
 
-  "compiled compareEval" should "return Unknown for NaN float comparisons" in {
+  "compiled compareEval" should "put NaN above every other number" in {
     val (columns, _) = columnsOf(
       WideInput.nullableDoubles("x", Array(1.0, Double.NaN, 3.0), Array(true, true, false)),
       WideInput.nullableFloats("y", Array(1.0f, Float.NaN, 3.0f), Array(true, true, false)),
@@ -150,7 +148,7 @@ final class TestParquetPredicateEvalTwins869 extends AnyFlatSpec with Matchers:
     )
     Vector.tabulate(3)(doubleEval.eval) shouldBe Vector(
       ParquetPredicateEval.False,
-      ParquetPredicateEval.Unknown,
+      ParquetPredicateEval.True,
       ParquetPredicateEval.False,
     )
     val floatEval = ParquetPredicateEval.compiled(
@@ -159,7 +157,7 @@ final class TestParquetPredicateEvalTwins869 extends AnyFlatSpec with Matchers:
     )
     Vector.tabulate(3)(floatEval.eval) shouldBe Vector(
       ParquetPredicateEval.True,
-      ParquetPredicateEval.Unknown,
+      ParquetPredicateEval.False,
       ParquetPredicateEval.False,
     )
   }
