@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.core.Row
  * lengths sit on the engine's chunk boundaries. The same seed builds the same case on every
  * machine. `java.util.Random` is the only source of choices.
  *
- * Not drawn yet, so a run cannot speak for them: windows, set operations, subqueries, `ORDER BY`,
- * Parquet, text, dates, timestamps, times, decimals, floats, bools, binary, uuid, and a memory
- * limit. Rows above 1,000,000 are not drawn. Of the 300,000 to 1,000,000 band, seven tenths stay
- * at or below 400,000.
+ * Not drawn yet, so a run cannot speak for them: set operations, subqueries, Parquet, text,
+ * dates, timestamps, times, decimals, floats, bools, binary, uuid, and a memory limit. Rows
+ * above 1,000,000 are not drawn. Of the 300,000 to 1,000,000 band, seven tenths stay at or
+ * below 400,000.
  */
 @SuppressWarnings(
   Array(
@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, Join, Order
+    case Project, Filter, Group, Join, Window, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -148,6 +148,7 @@ object CorrectnessGen:
     case Shape.Filter => "filter"
     case Shape.Group => "group"
     case Shape.Join => "join"
+    case Shape.Window => "window"
     case Shape.Order => "order"
 
   private val edges: Array[Int] =
@@ -176,16 +177,22 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
+  // Buckets 4 and 5 are shared by the Join and Window shapes: a seed-derived side draw
+  // splits them three ways without consuming the main draw, so existing seeds keep
+  // their previous shape (0 = Join, 1 = the previous Group/Order occupant, 2 = Window).
   private def pickShape(rng: Random, seed: Long): Shape =
-    // Buckets 4 and 5 are shared by the second engine's shapes: a seed-derived side draw
-    // splits them between Join and the previous Group/Order occupant, without consuming
-    // the main draw, so existing seeds keep their previous shape.
-    val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
+    val side = ((seed * 1099511628211L) >>> 21) % 3
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
-      case 4 => if joinSide then Shape.Join else Shape.Group
-      case _ => if joinSide then Shape.Join else Shape.Order
+      case 4 => side match
+          case 0 => Shape.Join
+          case 1 => Shape.Group
+          case _ => Shape.Window
+      case _ => side match
+          case 0 => Shape.Join
+          case 1 => Shape.Order
+          case _ => Shape.Window
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -261,6 +268,8 @@ object CorrectnessGen:
         groupSql(rng, columns)
       case Shape.Join =>
         throw new IllegalStateException("join shapes build their own statement")
+      case Shape.Window =>
+        CorrectnessWindows.sql(rng, columns)
       case Shape.Order =>
         CorrectnessOrder.statement(rng, columns)
 

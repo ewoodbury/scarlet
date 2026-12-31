@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.tailrec
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -14,10 +16,28 @@ class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
 
   "generated seeds" should "match DuckDB on the fixed list" in {
     val bad =
-      CorrectnessGen.ciSeeds.map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
+      (CorrectnessGen.ciSeeds ++ windowCiSeeds)
+        .map(CorrectnessSearch.runSeed)
+        .filter(CorrectnessSearch.isFailure)
     bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
       Vector.empty[String]
   }
+
+  /** Two windows of at most 1,024 rows. Preview only; the rows themselves are not built. */
+  private def windowCiSeeds: Vector[Long] =
+    @tailrec
+    def collect(seed: Long, found: Vector[Long]): Vector[Long] =
+      if found.length == 2 then found
+      else if seed > 4000L then
+        throw new IllegalStateException(
+          s"window ci seeds stopped at $seed with ${found.length}",
+        )
+      else
+        val seen = CorrectnessGen.preview(seed)
+        val next =
+          if seen.shape == "window" && seen.rows <= 1024 then found :+ seed else found
+        collect(seed + 1L, next)
+    collect(1L, Vector.empty)
 
   "join seeds" should "match DuckDB on two fixed join cases" in {
     val bad =
