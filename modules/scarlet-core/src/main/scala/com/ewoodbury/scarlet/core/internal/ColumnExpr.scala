@@ -156,6 +156,26 @@ private[scarlet] enum ColumnExpr:
    */
   case ToTimestamp(input: Int)
 
+  /** Field `place` of a struct. A null struct has null fields. */
+  case Field(input: Int, place: Int)
+
+  /**
+   * The element at a place of a list. The first one is 1, and -1 is the last one. A place outside
+   * the list, 0, and a null side are null.
+   */
+  case Element(input: Int, index: Int)
+
+  /** The value of a key of a map. A key that is not there and a null side are null. */
+  case Lookup(input: Int, key: Int)
+
+  /** How many elements a list or entries a map has, as a long. A null one is null. */
+  case Size(input: Int)
+
+  /**
+   * Whether a list has an element equal to `value`. A null side is null, but for an empty list.
+   */
+  case HasElement(input: Int, value: Int)
+
   /**
    * One call to a registered user function over `args`. `mask`, when set, names a bool column:
    * only rows whose mask cell is present and true call the function; the other output cells are
@@ -238,6 +258,11 @@ private[scarlet] object ColumnExpr:
     case LastDay(i) => LastDay(at(i))
     case MicrosOf(i) => MicrosOf(at(i))
     case ToTimestamp(i) => ToTimestamp(at(i))
+    case Field(i, place) => Field(at(i), place)
+    case Element(i, index) => Element(at(i), at(index))
+    case Lookup(i, key) => Lookup(at(i), at(key))
+    case Size(i) => Size(at(i))
+    case HasElement(i, value) => HasElement(at(i), at(value))
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
@@ -390,6 +415,34 @@ private[scarlet] object ColumnExpr:
             case _ => false,
         )
         .map(_ => ColumnKind.Timestamp)
+    case ColumnExpr.Field(input, place) =>
+      field(fields, input)
+        .map(_.kind)
+        .collect { case ColumnKind.Struct(inner) =>
+          inner.lift(place).map(_.kind)
+        }
+        .flatten
+    case ColumnExpr.Element(input, index) =>
+      for
+        case ColumnKind.List(element) <- field(fields, input).map(_.kind)
+        _ <- field(fields, index).filter(column => integerKind(column.kind))
+      yield element
+    case ColumnExpr.Lookup(input, key) =>
+      for
+        case ColumnKind.Map(held, value) <- field(fields, input).map(_.kind)
+        wanted <- field(fields, key)
+        if comparable(held, wanted.kind)
+      yield value
+    case ColumnExpr.Size(input) =>
+      field(fields, input).map(_.kind).collect { case ColumnKind.List(_) | ColumnKind.Map(_, _) =>
+        ColumnKind.Int64
+      }
+    case ColumnExpr.HasElement(input, value) =>
+      for
+        case ColumnKind.List(element) <- field(fields, input).map(_.kind)
+        wanted <- field(fields, value)
+        if comparable(element, wanted.kind)
+      yield ColumnKind.Bool
     case ColumnExpr.UserCall(function, args, mask) =>
       val argumentsFit =
         args.length == function.arguments.length &&
@@ -420,6 +473,11 @@ private[scarlet] object ColumnExpr:
             s"$expr does not apply to ${fields.map(_.kind).mkString("[", ",", "]")}",
           ),
     )
+
+  /** Whether `=` takes these two kinds. */
+  private def comparable(left: ColumnKind, right: ColumnKind): Boolean =
+    val sides = Vector(ColumnField("left", left), ColumnField("right", right))
+    resultKind(Compare(CompareOp.Eq, 0, 1), sides).isDefined
 
   /** The kind of a struct, list or map that `expr` reads. */
   private def nestedOperand(expr: ColumnExpr, fields: Vector[ColumnField]): Option[ColumnKind] =

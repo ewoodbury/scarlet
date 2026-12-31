@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * buffer with a slot for each place where a value could be. The offsets and nulls of the groups
  * around the leaves are counted from the levels at the end.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.SeqApply", "org.wartremover.warts.Var"))
 private[parquet] final class NestedBuffer(
     field: ColumnField,
     kind: ColumnKind.Nested,
@@ -16,9 +16,10 @@ private[parquet] final class NestedBuffer(
 ) extends ColumnBuffer:
 
   private val leaves = shape.leaves.map(new NestedLeaf(_))
+  private val read = leaves.filter(_.isRead)
 
   def name: String = field.name
-  def rows: Int = leaves.headOption.fold(0)(_.rows)
+  def rows: Int = read.headOption.fold(0)(_.rows)
 
   def addAbsent(): Unit =
     throw new IllegalStateException(s"column '$name' takes no single rows")
@@ -30,7 +31,7 @@ private[parquet] final class NestedBuffer(
         s"row group $group, column '$name': the file has ${chunk.parts.size} of its " +
           s"${leaves.size} parts",
       )
-    leaves.zip(chunk.parts).foreach { (leaf, part) =>
+    leaves.zip(chunk.parts).filter(_._1.isRead).foreach { (leaf, part) =>
       DamagedFile.guard(leaf.where(group))(leaf.read(file, part, group))
       if leaf.rows.toLong != expected then
         throw ScarletFailure.user(
@@ -46,8 +47,9 @@ private[parquet] final class NestedBuffer(
   private def column: WideColumn = build(field, shape, 0, 0, 0, rows)
 
   /**
-   * The column of `part`, whose first leaf is `leaves(first)`. A slot for it is an entry with a
-   * definition level from `exists` and a repetition level up to `repetition`. There are `slots`.
+   * The column of `part`, whose first leaf is `leaves(first)`, or nulls when none of it is read. A
+   * slot for it is an entry with a definition level from `exists` and a repetition level up to
+   * `repetition`. There are `slots`.
    */
   private def build(
       as: ColumnField,
@@ -57,7 +59,20 @@ private[parquet] final class NestedBuffer(
       repetition: Int,
       slots: Int,
   ): WideColumn =
-    val leaf = leaves.drop(first).headOption.getOrElse(disagree())
+    part.shown.fold(WideInput.allNull(as, slots).toColumn) { at =>
+      build(as, part, leaves(first + at), first, exists, repetition, slots)
+    }
+
+  /** `leaf` is one that is read, and has the levels of `part`. */
+  private def build(
+      as: ColumnField,
+      part: NestedShape,
+      leaf: NestedLeaf,
+      first: Int,
+      exists: Int,
+      repetition: Int,
+      slots: Int,
+  ): WideColumn =
     part match
       case _: NestedShape.Leaf =>
         val column = leaf.column(as.name)
@@ -126,6 +141,8 @@ private[parquet] final class NestedBuffer(
 /** The levels and values of one leaf of a nested column. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private final class NestedLeaf(shape: NestedShape.Leaf):
+
+  def isRead: Boolean = shape.read
 
   private val leaf = shape.schema
   private val values = ColumnBuffer.of(ColumnField(leaf.name, leaf.kind), leaf)

@@ -67,6 +67,7 @@ private[scarlet] object Optimize:
             ),
           )
         case join: Rel.Join => prunedJoin(join, spec)
+        case unnest: Rel.Unnest => prunedUnnest(unnest, spec)
         // UNION ALL keeps every row, so each arm can drop the same columns. A Distinct, an
         // intersect, or an except compares whole tuples, so a project stays above those.
         case Rel.Union(left, right) =>
@@ -116,6 +117,10 @@ private[scarlet] object Optimize:
           pushedGroup(inner, keys, measures, column, compare)
         case Rel.Sort(inner, keys, None) =>
           simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
+        // Each element has the other columns of its row, so a test of those can run on the row.
+        case Rel.Unnest(inner, list, keep, outer) if keep.isDefinedAt(column) =>
+          val source = keep.lift(column).getOrElse(column)
+          simplify(Rel.Unnest(Rel.Filter(inner, source, compare), list, keep, outer))
         case Rel.Union(left, right) =>
           simplify(
             Rel.Union(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare)),
@@ -177,6 +182,8 @@ private[scarlet] object Optimize:
       Rel.Except(simplify(left), simplify(right), all)
     case Rel.Window(input, partitions, keys, calls, frame) =>
       Rel.Window(simplify(input), partitions, keys, calls, frame)
+    case Rel.Unnest(input, column, keep, outer) =>
+      Rel.Unnest(simplify(input), column, keep, outer)
     case scan: Rel.Scan => scan
 
   /**
@@ -281,7 +288,9 @@ private[scarlet] object Optimize:
               false
             case _ => true)
         case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
-            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
+            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue | _: ColumnExpr.Field |
+            _: ColumnExpr.Element | _: ColumnExpr.Lookup | _: ColumnExpr.Size |
+            _: ColumnExpr.HasElement =>
           true
         case _: ColumnExpr.UserCall => false
         case _ => false
@@ -507,6 +516,22 @@ private[scarlet] object Optimize:
           else simplify(Rel.Project(newJoin, newOuter))
       case _ => Rel.Project(join, outer)
 
+  /** Repeats only the columns that `spec` reads, and reads only those and the list. */
+  private def prunedUnnest(unnest: Rel.Unnest, spec: Vector[(Expr, String)]): Rel =
+    val Rel.Unnest(input, list, keep, outer) = unnest
+    val used = spec.flatMap(o => Expr.columns(o._1)).toSet
+    val places = keep.indices.filter(used.contains).toVector
+    val kept = places.flatMap(keep.lift(_))
+    val needed = keptOrdinals(kept.toSet + list, width(input).getOrElse(0))
+    if kept.size == keep.size && width(input).contains(needed.size) then Rel.Project(unnest, spec)
+    else if used.exists(o => o < 0 || o > keep.size) || !needed.contains(list) then
+      Rel.Project(unnest, spec)
+    else
+      val (pruned, at) = pruneInput(input, needed)
+      val small = Rel.Unnest(simplify(pruned), at(list), kept.map(at), outer)
+      def moved(o: Int): Int = if o == keep.size then kept.size else places.indexOf(o)
+      Rel.Project(small, spec.map((e, n) => Expr.substitute(e, o => Expr.Col(moved(o))) -> n))
+
   private def keptOrdinals(used: Set[Int], inputWidth: Int): Vector[Int] =
     (0 until inputWidth).filter(used.contains).toVector
 
@@ -609,7 +634,11 @@ private[scarlet] object Optimize:
     case Rel.Distinct(input) => literals(input)
     case other => width(other).map(size => Vector.fill(size)(None))
 
-  private[core] def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
+  private[scarlet] def rightOrdinal(
+      joinedIndex: Int,
+      droppedKey: Int,
+      rightWidth: Int,
+  ): Option[Int] =
     if joinedIndex < 0 || droppedKey < 0 || droppedKey >= rightWidth then None
     else
       val source = if joinedIndex < droppedKey then joinedIndex else joinedIndex + 1
@@ -639,3 +668,4 @@ private[scarlet] object Optimize:
     case Rel.Intersect(left, _, _) => width(left)
     case Rel.Except(left, _, _) => width(left)
     case Rel.Window(input, _, _, calls, _) => width(input).map(_ + calls.size)
+    case Rel.Unnest(_, _, keep, _) => Some(keep.size + 1)

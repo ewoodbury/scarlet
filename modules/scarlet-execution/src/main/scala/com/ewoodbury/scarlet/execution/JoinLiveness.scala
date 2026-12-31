@@ -56,6 +56,7 @@ private[execution] object JoinLiveness:
   private def widthAfter(piece: Piece, width: Int): Option[Int] = piece match
     case Piece.Limit(_, _) | Piece.Sort(_) | Piece.Top(_, _) => Some(width)
     case Piece.Narrow(steps) => Some(steps.foldLeft(width)(widthAfterStep))
+    case Piece.Unnest(_, keep, _) => Some(keep.size + 1)
     case Piece.Group(_, _, _, _, _) | Piece.GroupList(_, _) | Piece.Pair(_) => None
 
   private def widthAfterStep(width: Int, step: Step): Int = step match
@@ -258,6 +259,9 @@ private[execution] object JoinLiveness:
         if keys.exists(key => at(key) < 0) || measures.exists(measure => at(measure.source) < 0)
         then None
         else Some((Piece.GroupList(keys.map(at), measures.map(_.moved(at))), inPlace))
+      case Piece.Unnest(column, keep, outer) =>
+        if at(column) < 0 || keep.exists(at(_) < 0) then None
+        else Some((Piece.Unnest(at(column), keep.map(at), outer), inPlace))
       case Piece.Narrow(steps) => remapSteps(steps.toArray, 0, moved)
       case Piece.Pair(_) => None
 
@@ -368,6 +372,7 @@ private[execution] object JoinLiveness:
     case Piece.GroupList(keys, measures) =>
       Some(keys.toSet ++ measures.map(_.source))
     case Piece.Pair(_) => None
+    case Piece.Unnest(column, keep, _) => Some(keep.toSet + column)
     case Piece.Narrow(steps) =>
       val widths = steps.scanLeft(width)((before, step) => before.map(widthAfterStep(_, step)))
       steps.zip(widths).reverse.foldLeft(required) { case (req, (step, before)) =>
