@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TextBytes}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -83,6 +83,8 @@ private[io] object FieldConverter:
           of(
             builder,
             (bytes, from, until) =>
+              if !TextBytes.wellFormed(bytes, from, until) then
+                throw new IllegalArgumentException("invalid UTF-8")
               builder.add(new String(bytes, from, until, StandardCharsets.UTF_8)),
           ),
         )

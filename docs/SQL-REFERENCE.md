@@ -268,9 +268,12 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
 ## Set operations, CTEs, and derived tables
 
 - **Set operations.** `UNION ALL`, `UNION` (distinct), `INTERSECT [ALL]`, and `EXCEPT [ALL]` of two
-  or more compatible selects (`SqlUnion.scala:27-48`, `:50-55`). Column kinds must match by
-  ordinal — `union columns disagree` and `union column kinds disagree` (`SqlUnion.scala:113-127`) —
-  and names come from the first arm. `UNION` distinct keeps the first copy of each tuple, nulls
+  or more compatible selects (`SqlUnion.scala:27-48`, `:50-55`). Column kinds widen by ordinal:
+  int beside long becomes Int64, int beside decimal takes that decimal widened to hold the int,
+  two decimals take the wider scale and integer width, and any float beside an int, long,
+  decimal, or the other float kind becomes Float64; any other pair is `union column kinds
+  disagree` and a width mismatch is `union columns disagree` (`SqlUnion.scala:113-127`,
+  `:155-160`, `:181-210`) — and names come from the first arm. `UNION` distinct keeps the first copy of each tuple, nulls
   compare equal; `INTERSECT`/`EXCEPT` keep first-seen left tuples that do or do not appear on the
   right; the `ALL` forms keep or subtract copies by multiplicity, in left order
   (`SqlUnion.scala:12-19`, `:57-69`). An arm that is a scalar becomes one row of that long, named
@@ -317,9 +320,14 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   divides the grouped sum by the non-null count (`MinMatch.scala:23-24`). `min` and `max` accept
   date and timestamp columns; `sum` and `average` refuse them (`MinMatch.scala:319-330`). Any other
   correlated shape names the node (`MinMatch.scala:238-239`).
-- **IN of a subquery.** One key — a column or one expression the binder places; the subquery may
-  group, and a grouped subquery applies one aggregate `HAVING` (`count`, `sum`, `min`, `max`) whose
-  key is the `IN` key (`SqlSubquery.scala:15-24`, `:30-44`, `:208-222`, `:360-405`). `NOT IN` of
+- `IN` lists fold constant arithmetic in their members: a decimal member such as `1.0 + 1.0`
+  or `2.0 * 3.0` is folded and rescaled to the column's decimal, and an integer beside a decimal
+  folds the same way. A number in a date, timestamp, or time list is refused by name — `a number
+  is not a date` and its kin — rather than cast (`SqlIn.scala:282-320`).
+- **IN of a subquery.** One key — a column or one expression the binder places; the subquery's
+  `FROM` may be a derived table, and a grouped subquery applies
+  one aggregate `HAVING` (`count`, `sum`, `min`, `max`) whose key is the `IN` key
+  (`SqlSubquery.scala:15-24`, `:30-44`, `:208-222`, `:241-250`, `:360-405`). `NOT IN` of
   an uncorrelated subquery matches nothing when the key contains a null; otherwise it keeps the
   left join's unmatched partner (`SqlSubquery.scala:19-21`, `:302-326`). A correlated `NOT IN`
   keeps an outer row whose subquery is empty, and a null on the equality key never joins, so it
@@ -403,6 +411,7 @@ specific name is not classified as `length` (`SqlExpr.scala:123-152`).
 
 | Function | Accepted form | Notes | Source |
 | --- | --- | --- | --- |
+| `date_diff`/`datediff(part, start, end)` | part literal `day`, `month`, or `year`; two dates | counts part boundaries crossed from start to end, an Int64, negative when end is before start; a timestamp side is cast to its day; a null side is null | `SqlDateDiff.scala:16-19`, `:50-59` |
 | `date_trunc('minute', col)` | exactly this unit; Int64 epoch input | `minute of <kind> is not supported` names another input | `SqlExpr.scala:159-178` |
 | `regexp_replace(col, pattern, replacement)` | the exact host pattern and replacement strings; Utf8 only | `replace of <kind> is not supported` | `SqlExpr.scala:180-200` |
 | `length(col)` | one argument | UTF-16 length | `SqlExpr.scala:202-212` |
@@ -516,6 +525,8 @@ The generic refusal names the JSQLParser node: `<Node> is not supported`
 `ScarletUserFailure` or, when the message contains `not supported`, a `ScarletUnsupportedFailure`;
 both are `IllegalArgumentException`s
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletException.scala:82-101`).
+The `SqlRel` refusals — a computed column needs known input columns, group keys, a wide sort
+schema, and a column ordinal within the width — are all `ScarletUserFailure`s (`SqlRel.scala:31-88`).
 The named refusals the converter raises deliberately:
 
 | Message | Raised when | Source |
@@ -718,3 +729,31 @@ cheap built-in conjuncts run before a conjunct containing a user function, in ei
 `COALESCE` and `NULLIF` refuse user functions in this version. Text and binary results are ordinary
 columns and count against the query memory limit. `explain` lists every user function name in the
 plan. Two engines with different functions of the same name are independent.
+
+## Vectorized function columns in Dataset and Table APIs
+
+The same `SqlFunction` values can compute columns in a Scala `Dataset[Row]` (a `Table`) without
+writing SQL. The import is `com.ewoodbury.scarlet.sql.*`:
+
+```scala
+import com.ewoodbury.scarlet.sql.*
+val scored = payments.withFunctionColumn("score", risk, "amount", "country")
+val kept = scored.filterFunction(positive, "score")
+```
+
+`withFunctionColumn(name, function, columns...)` appends one column to the input schema. Input
+columns are matched by exact name. `filterFunction(function, columns...)` keeps rows where the
+function returns true and drops false or null results; its function must return `boolean`. Both
+plans use the same `ColumnExpr.UserCall` node, per-function hidden loop, argument checks, null
+rules, exception wrapping, and memory accounting as SQL user functions. `explain()` lists the
+function under the output column name. A missing column, wrong arity, unconvertible argument, or
+repeated output name is refused when the plan is built, before an action runs. The input schema
+must be known (for example `Dataset.fromRecords`, `Dataset.fromColumns`, a Parquet source, or a
+prior function column).
+
+For Java tables, `com.ewoodbury.scarlet.javaapi.sql.TableFunctions` provides the same operations:
+
+```java
+Table scored = TableFunctions.withColumn(payments, "score", risk, "amount", "country");
+Table kept = TableFunctions.filter(scored, positive, "score");
+```

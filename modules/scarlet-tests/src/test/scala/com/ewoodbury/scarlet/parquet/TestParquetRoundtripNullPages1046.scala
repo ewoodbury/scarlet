@@ -18,8 +18,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * Assignment 1046: Parquet round trips of all-null and sparse-null columns across many row groups.
  * Every fixture is written with Scarlet at several `rowGroupRows` values, read back with Scarlet
  * and DuckDB, and queried with counts, sums, and `IS NULL` / equality filters. All agree with
- * DuckDB, so the test pins the round trip; only the empty-input write is Scarlet-only, since the
- * writer refuses it by name (the schema comes from the first row).
+ * DuckDB, so the test pins the round trip; an empty input with a schema on its plan writes a valid
+ * zero-row file.
  */
 final class TestParquetRoundtripNullPages1046
     extends AnyFlatSpec
@@ -187,7 +187,7 @@ final class TestParquetRoundtripNullPages1046
     )
   }
 
-  it should "refuse to write an empty collection" in {
+  it should "write an empty collection with a known schema" in {
     val empty = fixture(
       Array.empty[Int],
       Array.empty[Int],
@@ -199,9 +199,8 @@ final class TestParquetRoundtripNullPages1046
     )
     val path = Files.createTempFile("nullpages1046-empty", ".parquet")
     try
-      val thrown = intercept[IllegalArgumentException] {
-        ParquetWriter.write(empty, path, 2)
-      }
-      thrown.getMessage should include("cannot write an empty collection")
+      ParquetWriter.write(empty, path, 2)
+      ParquetReader.read(path, schema).collect().toVector shouldBe Vector.empty[Row]
+      duckRows(path, "select count(*) from read_parquet(@FILE@)") shouldBe Vector(Vector("0"))
     finally Files.deleteIfExists(path)
   }

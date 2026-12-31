@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.nio.charset.StandardCharsets
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * Byte-span parsers for the CSV field kinds that used to build a `String` per field: booleans,
  * dates, timestamps, times, and UUIDs. Each accepts exactly the text [[TemporalCodec]] and
@@ -15,7 +17,7 @@ private[io] object FieldText:
     if span(bytes, from, until, "true") then true
     else if span(bytes, from, until, "false") then false
     else
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"'${text(bytes, from, until)}' is not true or false",
       )
 
@@ -35,7 +37,7 @@ private[io] object FieldText:
     val seconds = epoch(bytes, from, baseEnd) match
       case Some(value) => value
       case None =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           "not a TIMESTAMP, expected YYYY-MM-DDTHH:MM:SS[.ffffff]",
         )
     if dot < 0 then seconds * 1_000_000L
@@ -43,7 +45,7 @@ private[io] object FieldText:
       val fraction = fractionMicros(bytes, dot + 1, until) match
         case Some(value) => value
         case None =>
-          throw new IllegalArgumentException("a TIMESTAMP fraction must be 1 to 6 digits")
+          throw ScarletFailure.user("a TIMESTAMP fraction must be 1 to 6 digits")
       seconds * 1_000_000L + fraction
 
   /** The microseconds since midnight of a `HH:MM:SS[.ffffff]` span, or a refusal. */
@@ -81,7 +83,7 @@ private[io] object FieldText:
         val value = hex(bytes(from + index)) match
           case Some(found) => found
           case None =>
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"'${(bytes(from + index) & 0xff).toChar}' is not a hex digit in a UUID text",
             )
         if digit < 16 then msb = (msb << 4) | value
@@ -194,12 +196,12 @@ private[io] object FieldText:
     (era.toLong * 146097L + dayOfEra.toLong - 719468L).toInt
 
   private def refuseDate(): Nothing =
-    throw new IllegalArgumentException("not a DATE, expected YYYY-MM-DD")
+    throw ScarletFailure.user("not a DATE, expected YYYY-MM-DD")
 
   private def refuseTime(): Nothing =
-    throw new IllegalArgumentException("not a TIME, expected HH:MM:SS[.ffffff]")
+    throw ScarletFailure.user("not a TIME, expected HH:MM:SS[.ffffff]")
 
   private def refuseUuid(bytes: Array[Byte], from: Int, until: Int): Nothing =
-    throw new IllegalArgumentException(
+    throw ScarletFailure.user(
       s"'${text(bytes, from, until)}' is not a canonical UUID text",
     )

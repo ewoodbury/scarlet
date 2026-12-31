@@ -38,6 +38,9 @@ private[scarlet] object HashAggregate:
    */
   final case class Int32Aggs(sum: Boolean, count: Boolean, min: Boolean, max: Boolean)
 
+  /** The open-addressed group table, moved to the sibling `HashAggregateGroupTable`. */
+  private type GroupTable = HashAggregateGroupTable.GroupTable
+
   /** Keeps a group whose values are all null, and leaves its sum null. */
   def sumInt32(batch: ColumnBatch, keyOrdinal: Int, valueOrdinal: Int): ColumnBatch =
     val keys = ColumnHash.int32At(batch, keyOrdinal)
@@ -83,7 +86,7 @@ private[scarlet] object HashAggregate:
     require(keys.length == values.length, "key and value columns differ in length")
     if (keys.length == 0) then ColumnBatches.emptyIntLongSum
     else
-      val table = new HashAggregateScans.GroupTable(ColumnHash.tableSize(keys.length), SumOnly)
+      val table = new GroupTable(ColumnHash.tableSize(keys.length), SumOnly)
       val slot = new PairSlot
       val planned = steps.toArray
       val end = keys.length
@@ -255,7 +258,7 @@ private[scarlet] object HashAggregate:
     require(keys.length == values.length, "key and value columns differ in length")
     if (keys.length == 0) then ColumnBatches.emptyIntLongSum
     else
-      val table = new HashAggregateScans.GroupTable(ColumnHash.tableSize(keys.length), SumOnly)
+      val table = new GroupTable(ColumnHash.tableSize(keys.length), SumOnly)
       if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
         HashAggregateScans.scanSumLongDense(table, keys, values)
       else HashAggregateScans.scanSumLongSparse(table, keys, values)
@@ -285,7 +288,7 @@ private[scarlet] object HashAggregate:
     if (partials.isEmpty) then ColumnBatches.emptyIntLongSum
     else
       val batches = partials.toArray
-      val table = new HashAggregateScans.GroupTable(mergeSeed(widestPartial(batches)), SumOnly)
+      val table = new GroupTable(mergeSeed(widestPartial(batches)), SumOnly)
       var index = 0
       val count = batches.length
       while (index < count) {
@@ -378,14 +381,13 @@ private[scarlet] object HashAggregate:
   private val SumOnly = Int32Aggs(sum = true, count = false, min = false, max = false)
 
   /**
-   * Smallest power of two `HashAggregateScans.GroupTable` accepts. The worker table grows from
-   * here.
+   * Smallest power of two `GroupTable` accepts. The worker table grows from here.
    */
   private[columnar] val SumTableStart: Int = 16
 
   private final class SumWorker:
-    val table: HashAggregateScans.GroupTable =
-      new HashAggregateScans.GroupTable(SumTableStart, SumOnly)
+    val table: GroupTable =
+      new GroupTable(SumTableStart, SumOnly)
     val slot: PairSlot = new PairSlot
     val dense: DenseSum.Accumulator = new DenseSum.Accumulator
 
@@ -423,7 +425,7 @@ private[scarlet] object HashAggregate:
     ColumnHash.tableSize(widest << 1)
 
   private def foldSumPartial(
-      table: HashAggregateScans.GroupTable,
+      table: GroupTable,
       partial: ColumnBatch,
       keyOrdinal: Int,
       valueOrdinal: Int,
@@ -474,7 +476,7 @@ private[scarlet] object HashAggregate:
       table.compact()
     finally table.release()
 
-  private def withSumTable(body: (HashAggregateScans.GroupTable, PairSlot) => Unit): ColumnBatch =
+  private def withSumTable(body: (GroupTable, PairSlot) => Unit): ColumnBatch =
     val worker = sumWorkers.get()
     val table = worker.table
     // The next range clears before it reads, including a range that follows a failed scan.
@@ -509,7 +511,7 @@ private[scarlet] object HashAggregate:
     require(keys.length == values.length, "key and value columns differ in length")
     if (keys.length == 0) then ColumnBatches.emptyIntLongSum
     else
-      val table = new HashAggregateScans.GroupTable(capacity, SumOnly)
+      val table = new GroupTable(capacity, SumOnly)
       val end = keys.length
       if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
         if (filtered) then scanSumDenseFiltered(table, keys, values, keep, map, 0, end)
@@ -533,7 +535,7 @@ private[scarlet] object HashAggregate:
       require(keys.length == values.length, "key and value columns differ in length")
       if (keys.length == 0) then empty(schema(aggs))
       else
-        val table = new HashAggregateScans.GroupTable(capacity, aggs)
+        val table = new GroupTable(capacity, aggs)
         if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(values)) then
           if (filtered) then
             HashAggregateScans.scanMeasureDenseFiltered(table, keys, values, keep, map)
@@ -542,7 +544,7 @@ private[scarlet] object HashAggregate:
         table.compact()
 
   private def scanSumDense(
-      table: HashAggregateScans.GroupTable,
+      table: GroupTable,
       keys: Int32Column,
       values: Int32Column,
       start: Int,
@@ -557,7 +559,7 @@ private[scarlet] object HashAggregate:
     }
 
   private def scanSumDenseFiltered(
-      table: HashAggregateScans.GroupTable,
+      table: GroupTable,
       keys: Int32Column,
       values: Int32Column,
       keep: ColumnKernel.Int32Predicate,
@@ -575,7 +577,7 @@ private[scarlet] object HashAggregate:
     }
 
   private def scanSumSparse(
-      table: HashAggregateScans.GroupTable,
+      table: GroupTable,
       keys: Int32Column,
       values: Int32Column,
       filtered: Boolean,
@@ -610,7 +612,7 @@ private[scarlet] object HashAggregate:
     var kept: Boolean = false
 
   private def scanSumDenseSteps(
-      table: HashAggregateScans.GroupTable,
+      table: GroupTable,
       keys: Int32Column,
       values: Int32Column,
       steps: Array[PairStep],
@@ -628,7 +630,7 @@ private[scarlet] object HashAggregate:
     }
 
   private def scanSumSparseSteps(
-      table: HashAggregateScans.GroupTable,
+      table: GroupTable,
       keys: Int32Column,
       values: Int32Column,
       steps: Array[PairStep],

@@ -350,6 +350,20 @@ private[execution] object Executor:
     }
 
   /**
+   * Runs a wide physical tree into public columnar batches without decoding rows. The partition
+   * count, row order, and schema match [[run]].
+   */
+  def columnarBatches(op: PhysicalOp, query: QueryContext): Option[Vector[ColumnarBatch]] =
+    compiled(op).map(JoinLiveness.annotate).map { tree =>
+      scoped(query) {
+        val finished = eval(tree, query)
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          ColumnarResult.of(finished, WideLowering.fieldsOf(op), query)
+        }
+      }
+    }
+
+  /**
    * Tag shuffle writes with the active job, or bind and release this query's job when the caller
    * has no scope (direct tests).
    */
@@ -413,7 +427,7 @@ private[execution] object Executor:
     case PhysicalOp.Union(left, right) =>
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
-      compiled(child).map(tree => Tree.Distinct(tree))
+      compiled(child).map(ColumnDistinct.tree(child, _))
     case PhysicalOp.WideSetOp(left, right, all, intersect) =>
       compiled(left).flatMap(l =>
         compiled(right).map(r =>
@@ -828,7 +842,7 @@ private[execution] object Executor:
         query.memory.holding(
           ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
-          ColumnSetOp.intersect(leftParts, rightParts, all)
+          ColumnSetOp.intersect(leftParts, rightParts, all, query)
         }
       case Tree.Except(left, right, all) =>
         val leftParts = eval(left, query)
@@ -836,12 +850,12 @@ private[execution] object Executor:
         query.memory.holding(
           ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
-          ColumnSetOp.except(leftParts, rightParts, all)
+          ColumnSetOp.except(leftParts, rightParts, all, query)
         }
       case Tree.Window(input, partitions, keys, calls, frame) =>
         val parts = eval(input, query)
         query.memory.holding(ExecutorBounded.batchesOf(parts)) {
-          ColumnWindow.rank(parts, partitions, keys, calls, frame)
+          ColumnWindow.rank(parts, partitions, keys, calls, frame, query)
         }
 
   /** [[eval]] while the finished `held` waits for it, so that both are reserved. */
