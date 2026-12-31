@@ -42,4 +42,6 @@ private[scarlet] object Schema:
           ColumnKind.Decimal(rightPrecision, rightScale),
         ) =>
       leftPrecision == rightPrecision && leftScale == rightScale
+    case (ColumnKind.Unsupported(leftReason), ColumnKind.Unsupported(rightReason)) =>
+      leftReason.equals(rightReason)
     case _ => false

@@ -140,19 +140,32 @@ private[parquet] object ParquetMeta:
   def parse(bytes: Array[Byte]): FileMeta =
     val reader = ThriftReader(bytes)
     var numRows = 0L
-    var leaves = Vector.empty[LeafSchema]
+    var columns = Vector.empty[TopColumn]
     var groups = Vector.empty[RowGroupMeta]
     var orders = Vector.empty[Boolean]
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => reader.skip(Thrift.I32) // version
-        case 2 => leaves = leavesOf(nested(reader)(parseSchemaElements))
+        case 2 => columns = columnsOf(nested(reader)(parseSchemaElements))
         case 3 => numRows = reader.zigZagLong()
         case 4 => groups = nested(reader)(parseRowGroups)
         case 7 => orders = nested(reader)(parseColumnOrders)
         case _ => reader.skip(header & 0x0f)
     }
-    FileMeta(numRows, leaves, groups, alignOrders(orders, leaves.length))
+    val leaves = columns.map(_.leaf)
+    val known = alignOrders(orders, columns.map(_.chunks).sum)
+    val asStored = columns.forall { column =>
+      column.leaf.physical >= 0 && column.leaf.stored == StoredForm.AsIs
+    }
+    if asStored then FileMeta(numRows, leaves, groups, known)
+    else
+      FileMeta(
+        numRows,
+        leaves,
+        groups.map(aligned(_, columns)),
+        if known.isEmpty then known
+        else columns.map(column => known.lift(column.from).contains(true)),
+      )
 
   /** Runs `body` as a nested struct, restoring this struct's delta state afterwards. */
   private inline def nested[A](reader: ThriftReader)(inline body: ThriftReader => A): A =
@@ -174,43 +187,131 @@ private[parquet] object ParquetMeta:
       precision: Option[Int],
       logical: Option[Int],
       timestampUnit: Option[Int],
+      unsignedBits: Option[Int],
   )
 
-  /** The flattened schema's leaves in order; a nested group is a refusal, flat or nothing. */
-  private def leavesOf(elements: Vector[SchemaEle]): Vector[LeafSchema] =
-    elements.zipWithIndex.foreach { (element, index) =>
-      if index > 0 && element.numChildren > 0 then
-        throw ScarletFailure.unsupported(
-          s"nested schema group '${element.name}' is not supported; this reader reads flat schemas",
+  /** One column of the table: what it is, and which of the file's chunks belong to it. */
+  private final case class TopColumn(leaf: LeafSchema, from: Int, chunks: Int)
+
+  /**
+   * The columns below the root, in order. A group is one column that cannot be read yet, and the
+   * chunks of all its leaves belong to it.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.SeqApply"))
+  private def columnsOf(elements: Vector[SchemaEle]): Vector[TopColumn] =
+    var out = Vector.empty[TopColumn]
+    var at = if elements.headOption.exists(_.physical < 0) then 1 else 0
+    var chunk = 0
+    while at < elements.length do
+      val top = elements(at)
+      var open = 1L
+      var chunks = 0
+      while open > 0L do
+        if at >= elements.length then
+          throw ScarletFailure.user(s"the Parquet schema ends inside the group '${top.name}'")
+        val element = elements(at)
+        if element.numChildren > 0 then open += element.numChildren.toLong
+        else if element.physical >= 0 then chunks += 1
+        open -= 1L
+        at += 1
+      out = out :+ TopColumn(leafOf(top), chunk, chunks)
+      chunk += chunks
+    out
+
+  private def leafOf(element: SchemaEle): LeafSchema =
+    val stored = storedOf(element)
+    val plain = LeafSchema(
+      element.name,
+      element.physical,
+      !element.repetition.contains(ParquetFormat.RepetitionRequired),
+      element.typeLength,
+      element.converted,
+      element.logical,
+      element.precision,
+      element.scale,
+      element.timestampUnit,
+      refusalOf(element),
+    )
+    stored match
+      case StoredForm.Int96 | StoredForm.Nanos =>
+        plain.copy(
+          physical = ParquetFormat.TypeInt64,
+          converted = Some(ParquetFormat.ConvertedTimestampMicros),
+          logical = None,
+          stored = stored,
         )
-    }
-    elements.filter(_.physical >= 0).foreach { element =>
-      element.converted match
-        case Some(11 | 12 | 13 | 14) =>
-          val name = element.converted.get match
-            case 11 => "UINT_8"
-            case 12 => "UINT_16"
-            case 13 => "UINT_32"
-            case _ => "UINT_64"
-          throw ScarletFailure.unsupported(
-            s"column '${element.name}' is an unsigned integer ($name), which this reader does not map; " +
-              "unsigned values above the signed range cannot be represented",
-          )
-        case _ => ()
-    }
-    elements.filter(_.physical >= 0).map { element =>
-      LeafSchema(
-        element.name,
-        element.physical,
-        element.repetition.contains(ParquetFormat.RepetitionOptional),
-        element.typeLength,
-        element.converted,
-        element.logical,
-        element.precision,
-        element.scale,
-        element.timestampUnit,
-      )
-    }
+      case StoredForm.Unsigned32 | StoredForm.Unsigned64 =>
+        plain.copy(
+          physical = ParquetFormat.TypeInt64,
+          converted = None,
+          logical = None,
+          stored = stored,
+        )
+      case StoredForm.AsIs if unsignedBits(element).isDefined =>
+        // The values of 8 and 16 bits are the same as signed numbers of 32.
+        plain.copy(converted = None, logical = None)
+      case StoredForm.AsIs => plain
+
+  /** The width of an unsigned integer, from either of its annotations. */
+  private def unsignedBits(element: SchemaEle): Option[Int] = element.converted match
+    case Some(11) => Some(8)
+    case Some(12) => Some(16)
+    case Some(13) => Some(32)
+    case Some(14) => Some(64)
+    case _ => element.unsignedBits
+
+  private def storedOf(element: SchemaEle): StoredForm =
+    element.physical match
+      case ParquetFormat.TypeInt96 => StoredForm.Int96
+      case ParquetFormat.TypeInt64
+          if element.logical.contains(ParquetFormat.LogicalTimestamp) &&
+            element.timestampUnit.contains(ParquetFormat.UnitNanos) =>
+        StoredForm.Nanos
+      case ParquetFormat.TypeInt64 if unsignedBits(element).isDefined => StoredForm.Unsigned64
+      case ParquetFormat.TypeInt32 if unsignedBits(element).contains(32) => StoredForm.Unsigned32
+      case _ => StoredForm.AsIs
+
+  /** Why a column cannot be read, when its own annotations do not say it. */
+  private def refusalOf(element: SchemaEle): Option[String] =
+    val name = element.name
+    if element.numChildren > 0 || element.physical < 0 then
+      val shape = (element.converted, element.logical) match
+        case (Some(ConvertedList), _) | (_, Some(LogicalList)) => "a list"
+        case (Some(ConvertedMap | ConvertedMapKeyValue), _) | (_, Some(LogicalMap)) => "a map"
+        case _ if element.repetition.contains(ParquetFormat.RepetitionRepeated) => "a list"
+        case _ => "a struct"
+      Some(s"column '$name' is $shape, and nested columns are not supported")
+    else if element.repetition.contains(ParquetFormat.RepetitionRepeated) then
+      Some(s"column '$name' is a list, and nested columns are not supported")
+    else None
+
+  private val ConvertedMap = 1
+  private val ConvertedMapKeyValue = 2
+  private val ConvertedList = 3
+  private val LogicalMap = 2
+  private val LogicalList = 3
+
+  /** Stands for the chunks of a nested column, which no scan opens. */
+  private val NoChunk =
+    ColumnChunkMeta(-1, ParquetFormat.Uncompressed, 0L, 0L, 0L, 0L, None, None)
+
+  /** One chunk for each column, so a column's place is also the place of its chunk. */
+  private def aligned(group: RowGroupMeta, columns: Vector[TopColumn]): RowGroupMeta =
+    group.copy(chunks = columns.flatMap { column =>
+      if column.leaf.physical < 0 then List(NoChunk)
+      else
+        val chunk = group.chunks.lift(column.from)
+        // The bounds are in the stored form. Without them, no filter and no `min` uses them.
+        (if column.leaf.stored == StoredForm.AsIs then chunk
+         else
+           chunk.map { found =>
+             found.copy(
+               statistics = found.statistics.map(_.copy(minBytes = None, maxBytes = None)),
+               pageIndex = None,
+             )
+           }
+        ).toList
+    })
 
   private def parseSchemaElements(reader: ThriftReader): Vector[SchemaEle] =
     structList(reader, "the Parquet schema is not a list of structs")(parseSchemaElement)
@@ -226,6 +327,7 @@ private[parquet] object ParquetMeta:
     var precision = Option.empty[Int]
     var logical = Option.empty[Int]
     var timestampUnit = Option.empty[Int]
+    var unsignedBits = Option.empty[Int]
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => physical = reader.zigZagInt()
@@ -237,9 +339,10 @@ private[parquet] object ParquetMeta:
         case 7 => scale = Some(reader.zigZagInt())
         case 8 => precision = Some(reader.zigZagInt())
         case 10 =>
-          val (member, unit) = parseLogicalType(reader)
-          logical = Some(member)
-          timestampUnit = unit
+          val found = parseLogicalType(reader)
+          logical = Some(found.member)
+          timestampUnit = found.unit
+          unsignedBits = found.unsignedBits
         case _ => reader.skip(header & 0x0f)
     }
     SchemaEle(
@@ -253,7 +356,15 @@ private[parquet] object ParquetMeta:
       precision,
       logical,
       timestampUnit,
+      unsignedBits,
     )
+
+  /** The member of a LogicalType, a TIMESTAMP's unit, and the width of an unsigned INTEGER. */
+  private final case class LogicalMember(
+      member: Int,
+      unit: Option[Int] = None,
+      unsignedBits: Option[Int] = None,
+  )
 
   /**
    * The LogicalType union's member id, and the TIMESTAMP member's unit when the union's bytes
@@ -268,12 +379,12 @@ private[parquet] object ParquetMeta:
    * struct kind; the byte after the field header tells them apart. That form gives the member id
    * only, so its unit reads as none and a TIMESTAMP leaf there is refused by name.
    */
-  private def parseLogicalType(reader: ThriftReader): (Int, Option[Int]) =
+  private def parseLogicalType(reader: ThriftReader): LogicalMember =
     val header = reader.fieldHeader()
     val kind = header & 0x0f
     if kind != Thrift.StructType then
       reader.skip(kind)
-      (-1, None)
+      LogicalMember(-1)
     else if reader.peekKind() == Thrift.StructType then
       val saved = reader.lastFieldId
       var member = -1
@@ -283,23 +394,43 @@ private[parquet] object ParquetMeta:
         reader.skip(b & 0x0f)
       }
       reader.restoreFieldId(saved)
-      (member, None)
+      LogicalMember(member)
     else
       val member = (header >>> 4) & 0x0f
       val saved = reader.lastFieldId
       var unit = Option.empty[Int]
+      var bits = Option.empty[Int]
+      var signed = true
       reader.eachField { b =>
         val kind = b & 0x0f
         val id = reader.fieldId(b)
         val integer = kind == Thrift.I16 || kind == Thrift.I32 || kind == Thrift.I64
         if member == ParquetFormat.LogicalTimestamp && id == 1 && integer then
           unit = Some(reader.zigZagInt())
+        else if member == ParquetFormat.LogicalTimestamp && id == 2 && kind == Thrift.StructType
+        then unit = parseTimeUnit(reader)
+        else if member == ParquetFormat.LogicalInteger && id == 1 && kind == Thrift.ByteType then
+          bits = Some(reader.unsignedByte())
+        else if member == ParquetFormat.LogicalInteger && id == 2 && kind == Thrift.BooleanFalse
+        then signed = false
         else reader.skip(kind)
       }
       reader.restoreFieldId(saved)
       // The member's value struct ended at the stop above; the union struct ends at the next one.
       val _ = reader.fieldHeader()
-      (member, unit)
+      LogicalMember(member, unit, if signed then None else bits)
+
+  /** The TimeUnit union: its one member is an empty struct, and the member's id is the unit. */
+  private def parseTimeUnit(reader: ThriftReader): Option[Int] =
+    var unit = Option.empty[Int]
+    nested(reader) { inner =>
+      inner.eachField { header =>
+        val id = inner.fieldId(header)
+        if unit.isEmpty then unit = Some(id - 1)
+        inner.skip(header & 0x0f)
+      }
+    }
+    unit
 
   private def parseRowGroups(reader: ThriftReader): Vector[RowGroupMeta] =
     structList(reader, "the Parquet row groups are not a list of structs")(parseRowGroup)
@@ -477,7 +608,7 @@ private[parquet] object ParquetMeta:
           definitionLevelByteLength = v2.definitionLevelByteLength
           repetitionLevelByteLength = v2.repetitionLevelByteLength
           isCompressed = v2.isCompressed
-        case other => reader.skip(other & 0x0f)
+        case _ => reader.skip(header & 0x0f)
     }
     if pageType == ParquetFormat.DataPageV2 && numRows < 0 then
       throw ScarletFailure.user("a v2 data page header has no data_page_header_v2")
@@ -530,7 +661,7 @@ private[parquet] object ParquetMeta:
               throw ScarletFailure.user(
                 s"a v2 data page header's is_compressed is not a boolean (kind $other)",
               )
-        case other => reader.skip(other & 0x0f)
+        case _ => reader.skip(header & 0x0f)
     }
     if numValues < 0 || numNulls < 0 || numRows < 0 then
       throw ScarletFailure.user(
@@ -554,7 +685,7 @@ private[parquet] object ParquetMeta:
       reader.fieldId(header) match
         case 1 => numValues = reader.zigZagInt()
         case 2 => encoding = reader.zigZagInt()
-        case other => reader.skip(other & 0x0f)
+        case _ => reader.skip(header & 0x0f)
     }
     (numValues, encoding)
 

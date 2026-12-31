@@ -34,14 +34,6 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 private[sql] object SqlWindow:
 
-  def orSide(
-      expr: Expression,
-      frame: SqlConvert.Frame,
-  ): (SqlConvert.Frame, Int) =
-    SqlConvert.unwrap(expr) match
-      case analytic: AnalyticExpression => bind(analytic, frame)
-      case _ => SqlExpr.side(expr, frame)
-
   def windowsOf(
       plain: net.sf.jsqlparser.statement.select.PlainSelect,
   ): Map[String, WindowDefinition] =
@@ -58,10 +50,11 @@ private[sql] object SqlWindow:
 
   def bind(
       analytic: AnalyticExpression,
-      frame: SqlConvert.Frame,
+      outer: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     refuseExtras(analytic)
-    val (withArg, raw) = functionOf(analytic, frame)
+    // A window inside another window is refused.
+    val (withArg, raw) = functionOf(analytic, outer.copy(windowed = false))
     val fn = withIgnoreNulls(analytic, raw)
     refuseOffsetDefault(analytic, fn)
     val named = namedWindow(analytic, withArg)
@@ -73,7 +66,7 @@ private[sql] object SqlWindow:
     refuseRangeOffset(analytic, windowFrame, keys, SqlConvert.schema(ordered))
     val call = WindowCall(fn, s"${fn.defaultName}_${ordered.next}")
     val rows = ordered.rows.windowColumns(partitions, keys, Vector(call), windowFrame)
-    val next = ordered.copy(rows = rows, next = ordered.next + 1)
+    val next = ordered.copy(rows = rows, next = ordered.next + 1, windowed = outer.windowed)
     val ordinal = WideFields
       .known(rows.plan)
       .map(_.size - 1)

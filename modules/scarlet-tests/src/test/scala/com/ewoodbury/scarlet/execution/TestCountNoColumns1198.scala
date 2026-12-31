@@ -74,7 +74,7 @@ final class TestCountNoColumns1198 extends AnyFlatSpec with SqlQueryCheck:
   "grouped count(*) without the keys" should "agree with DuckDB" in {
     duckPathsUnordered("select count(*) from t group by k", table(3))
     duckPathsUnordered("select count(*) from t group by k, id", table(3))
-    refused("select count(*) from t group by rollup(k)", "a grouped select lists the keys", table(3))
+    duckPathsUnordered("select count(*) from t group by rollup(k)", table(3))
     refused("select count(*) from t group by ()", "a group needs a column", table(3))
   }
 

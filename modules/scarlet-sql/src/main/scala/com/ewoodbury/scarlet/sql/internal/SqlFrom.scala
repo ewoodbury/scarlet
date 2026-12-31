@@ -56,6 +56,12 @@ private[sql] object SqlFrom:
   /** The joined rows, and the where clause after a comma join took its equality. */
   private[sql] final case class Read(frame: SqlConvert.Frame, where: Option[Expression])
 
+  private val FirstOrdinals = Vector.range(0, 1024)
+
+  /** 0 until `count`. Every statement asks for the ordinals of its first table. */
+  private def ordinals(count: Int): Vector[Int] =
+    if count <= FirstOrdinals.size then FirstOrdinals.take(count) else Vector.range(0, count)
+
   /**
    * The same joins. A comma join consumes one where-clause equality, and that equality is not
    * applied again after its right key is dropped. A join or an alias publishes each input's
@@ -71,7 +77,7 @@ private[sql] object SqlFrom:
     val (leftName, left, leftAliased) = opened(from, tables)
     val start = Chain(
       SqlConvert.Frame(left, 0, Set(leftName), tables),
-      Vector(Side(leftName, SqlConvert.fieldsOf(left).indices.toVector, leftAliased)),
+      Vector(Side(leftName, ordinals(SqlConvert.fieldsOf(left).size), leftAliased)),
       reads,
     )
     val list = if joins == null then Nil else joins.asScala.toList
@@ -955,7 +961,8 @@ private[sql] object SqlFrom:
   private[sql] def isQualified(column: Column): Boolean = qualifier(column).isDefined
 
   /** A column written with a table that FROM does not have is refused, not read by its name. */
-  private[sql] def requireTable(frame: SqlConvert.Frame, column: Column): Unit =
+  private[sql] def requireTable(from: SqlConvert.Frame, column: Column): Unit =
+    val frame = from.groups.fold(from)(_.input)
     val known = frame.scopes.map(_._1) ++ frame.names
     qualifier(column).foreach { table =>
       if known.nonEmpty && !known.exists(_.equalsIgnoreCase(table)) then
@@ -1110,6 +1117,8 @@ private[sql] object SqlFrom:
   private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
     val name = column.getColumnName
     if name == null then None
+    else if frame.groups.isDefined then
+      frame.groups.flatMap(groups => owned(groups.input, column).flatMap(groups.key))
     else if frame.scopes.nonEmpty then scoped(frame, column, name)
     else
       val qualifier = Option(column.getTable).flatMap(t => Option(t.getName))

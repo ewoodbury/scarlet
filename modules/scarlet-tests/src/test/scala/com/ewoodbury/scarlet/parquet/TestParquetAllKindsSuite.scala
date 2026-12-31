@@ -372,8 +372,10 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
         None,
         None,
       )
-      val leafFailure = intercept[IllegalArgumentException](timeLeaf.kind)
-      leafFailure.getMessage should include("TIME")
+      val leafReason = timeLeaf.kind match
+        case ColumnKind.Unsupported(reason) => reason
+        case other => fail(s"expected an unsupported kind, got $other")
+      leafReason should include("TIME")
       val bufferFailure = intercept[IllegalArgumentException](
         ColumnBuffer.of(ColumnField("clock", ColumnKind.Time), timeLeaf),
       )

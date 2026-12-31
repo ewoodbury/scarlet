@@ -132,6 +132,7 @@ private[execution] object DuckConformance:
         throw new IllegalArgumentException(s"$cell is not supported")
 
   private def typeSql(kind: ColumnKind): String = kind match
+    case ColumnKind.Unsupported(reason) => throw new IllegalArgumentException(reason)
     case ColumnKind.Int32 => "INTEGER"
     case ColumnKind.Int64 => "BIGINT"
     case ColumnKind.Float64 => "DOUBLE"

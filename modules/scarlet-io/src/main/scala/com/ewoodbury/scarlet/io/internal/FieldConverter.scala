@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TextBytes}
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TextBytes, UnsupportedColumn}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -27,6 +27,7 @@ private[io] object FieldConverter:
    */
   def projected(field: ColumnField): (ColumnBuilder, FieldConverter) =
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case ColumnKind.Int32 =>
         val builder = new Int32Builder(field)
         (

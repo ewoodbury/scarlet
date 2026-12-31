@@ -27,7 +27,7 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
       (Array(Int.MinValue, -1000003, -24, -17, -10, -3, -1, 0, 1, 3, 10, Int.MaxValue)
         ++ Array.tabulate(300)(row => row * 31 - 4650)).distinct
     val source = table(2)(WideInput.ints("k", keys))
-    val sql = "select k from t where k - k / 7 * 7 = -3 order by k"
+    val sql = "select k from t where k - k // 7 * 7 = -3 order by k"
     columnarRows(sql, source) shouldBe
       keys.sorted
         .filter(key => key % 7 == -3)
@@ -40,11 +40,11 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
       (Array(Int.MinValue, -1000003, -7, -1, 0, 1, 7, Int.MaxValue)
         ++ Array.tabulate(300)(row => row * 37 - 7400)).distinct
     val source = table(2)(WideInput.ints("k", keys))
-    columnarRows("select k from t where k - k / 1 * 1 <> 0 order by k", source) shouldBe
+    columnarRows("select k from t where k - k // 1 * 1 <> 0 order by k", source) shouldBe
       keys.sorted.filter(key => key - key / 1 * 1 != 0).map(key => Vector(Cell.Int32(key))).toList
     // `Int.MinValue / -1` overflows, so the -1 case leaves `Int.MinValue` out.
     columnarRows(
-      "select k from t where k - k / (-1) * (-1) <> 0 order by k",
+      "select k from t where k - k // (-1) * (-1) <> 0 order by k",
       table(2)(WideInput.ints("k", keys.filter(_ != Int.MinValue))),
     ) shouldBe keys
       .filter(_ != Int.MinValue)
@@ -54,14 +54,14 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
       .toList
     the[IllegalArgumentException] thrownBy
       columnarRows(
-        "select k from t where k - k / (-1) * (-1) <> 0 order by k",
+        "select k from t where k - k // (-1) * (-1) <> 0 order by k",
         table(2)(WideInput.ints("k", Array(Int.MinValue))),
       ) should have message "integer overflow"
   }
 
   "a per-row divide by zero" should "still fail, while a zero-free divisor does not" in {
     val keys = Array(10, 20, 30, 40)
-    val sql = "select k, k / v as r from t order by k"
+    val sql = "select k, k // v as r from t order by k"
     val zeroed = table(2)(WideInput.ints("k", keys), WideInput.ints("v", Array(2, 0, 5, 10)))
     the[IllegalArgumentException] thrownBy columnarRows(sql, zeroed) should
       have message "divide by zero"
@@ -78,7 +78,7 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
       (Array(Int.MinValue, -9, -4, -1, 0, 1, 4, 6, 9, 11, Int.MaxValue)
         ++ Array.tabulate(300)(row => row * 29 - 4350)).distinct
     val source = table(2)(WideInput.ints("k", keys))
-    val sql = "select k from t where k - k / 5 * 5 = 1 or k - k / 5 * 5 = 4 order by k"
+    val sql = "select k from t where k - k // 5 * 5 = 1 or k - k // 5 * 5 = 4 order by k"
     columnarRows(sql, source) shouldBe
       keys.sorted
         .filter(key => key % 5 == 1 || key % 5 == 4)

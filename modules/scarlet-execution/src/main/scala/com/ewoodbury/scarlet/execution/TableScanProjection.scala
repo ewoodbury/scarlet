@@ -198,6 +198,8 @@ private[execution] object TableScanProjection:
     }
 
   private def widthRank(kind: ColumnKind): Int = kind match
+    // Last, so that a scan which only counts rows never picks it.
+    case ColumnKind.Unsupported(_) => 4
     case ColumnKind.Bool => 0
     case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Float32 => 1
     case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Float64 |

@@ -351,7 +351,7 @@ private[sql] object SqlIn:
           case (ConstantValue.TextConst(a), ConstantValue.TextConst(b)) =>
             Some(ConstantValue.TextConst(a + b))
           case _ => None
-      case "+" | "-" | "*" | "/" | "%" => arithmetic(op, left, right)
+      case "+" | "-" | "*" | "/" | "%" | "DIV" => arithmetic(op, left, right)
       case _ => None
 
   private def arithmetic(
@@ -368,6 +368,11 @@ private[sql] object SqlIn:
             case "*" => Some(ConstantValue.IntConst(Math.multiplyExact(a, b)))
             case "/" =>
               if b == 0 then throw ScarletFailure.user("division by zero in an IN list constant")
+              // A float, as everywhere else. One without a fraction still fits an integer column.
+              if a % b == 0 then Some(ConstantValue.IntConst(a / b))
+              else Some(ConstantValue.DoubleConst(a.toDouble / b.toDouble))
+            case "DIV" =>
+              if b == 0 then throw ScarletFailure.user("division by zero in an IN list constant")
               Some(ConstantValue.IntConst(a / b))
             case "%" =>
               if b == 0 then throw ScarletFailure.user("division by zero in an IN list constant")
@@ -382,7 +387,7 @@ private[sql] object SqlIn:
   private def doubleOp(op: String, a: Double, b: Double): Option[ConstantValue] =
     if op == "/" && b == 0.0 then
       throw ScarletFailure.user("division by zero in an IN list constant")
-    else if op == "%" then None
+    else if op == "%" || op == "DIV" then None
     else
       Some(
         ConstantValue.DoubleConst(
@@ -432,6 +437,7 @@ private[sql] object SqlIn:
       case _ => Some(literal)
 
   private def refusedNumber(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Unsupported(_) => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Decimal(_, _) =>
       false
@@ -440,6 +446,7 @@ private[sql] object SqlIn:
       true
 
   private def kindPhrase(kind: ColumnKind): String = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
     case ColumnKind.Int32 => "an int"
     case ColumnKind.Int64 => "a long"
     case ColumnKind.Float64 => "a double"
@@ -475,6 +482,7 @@ private[sql] object SqlIn:
         ),
       )
     kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case ColumnKind.Int32 =>
         ColumnLiteral.Int32s(cast { case ColumnLiteral.Int32(value) => value })
       case ColumnKind.Int64 =>

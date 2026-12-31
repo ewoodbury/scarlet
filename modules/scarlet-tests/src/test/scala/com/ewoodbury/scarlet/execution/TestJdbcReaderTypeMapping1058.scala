@@ -341,12 +341,11 @@ final class TestJdbcReaderTypeMapping1058 extends AnyFlatSpec with SqlBatch with
     agreeJdbc("select i from t order by i", List.empty, Array.empty)
   }
 
-  "a filter on a boolean column" should "be refused by name" in {
+  "a filter on a boolean column" should "keep the rows that are true" in {
     // DuckDB: (10, 100), (Null, 400) for the kept rows.
-    refused(
+    agreeJdbc(
       "select small, i from t where flag order by i",
-      "a column is not supported",
-      jdbcTables(rows),
+      List(Vector(Cell.Int32(10), Cell.Int32(100)), Vector(Cell.Null, Cell.Int32(400))),
     )
   }
 
