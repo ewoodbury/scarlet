@@ -5,10 +5,10 @@ import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Turns finished column slices of one wide plan into public [[ColumnarBatch]] values without
- * decoding rows. A partition whose slices cannot be rebuilt column by column, including one with
- * outer-join absence marks or repeated names, decodes through [[ResultRows]] and keeps the old row
- * encoding. Output arrays are held against the query memory account while they are built, and text
- * characters are charged too.
+ * decoding rows. A width, kind, or decimal mismatch still decodes through [[ResultRows]]. An
+ * outer-join absence mark stays here: the row decoder reads validity, and a null placeholder is
+ * written on a copy. A repeated name is built by ordinal. Output arrays are held against the query
+ * memory account while they are built, and text characters are charged too.
  */
 private[execution] object ColumnarResult:
 
@@ -31,15 +31,15 @@ private[execution] object ColumnarResult:
                 Vector.empty[ColumnField],
               )
             if fields.isEmpty then BatchAccess.create(Vector.empty)
-            else if fields.map(_.name).distinct.size != fields.size then
-              ColumnarBatch.fromRows(decode(slices, rows), fields)
             else
-              ColumnSliceInputs.inputs(slices.map(_.batch), fields) match
+              ColumnSliceInputs.inputs(slices.map(_.batch), fields, allowAbsence = true) match
                 case Some(inputs) =>
-                  val table = WideColumns(inputs)
+                  val unique = fields.map(_.name).distinct.size == fields.size
+                  val table =
+                    if unique then WideColumns(inputs) else WideColumns.positional(inputs)
                   held.add(table)
                   textBytes += reserveText(table, query)
-                  table.columnar
+                  if unique then table.columnar else BatchAccess.positional(inputs)
                 case None =>
                   ColumnarBatch.fromRows(decode(slices, rows), fields)
           }.toVector

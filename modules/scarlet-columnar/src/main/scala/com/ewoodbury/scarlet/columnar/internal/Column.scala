@@ -57,6 +57,9 @@ private[scarlet] final class Int32Column private (
     require(row >= 0 && row < length, s"row $row outside column length $length")
     absence.exists(_.isValid(row))
 
+  /** True when any row has no join partner. An empty bitmap is not stored. */
+  private[scarlet] def anyAbsent: Boolean = absence.isDefined
+
 private[scarlet] object Int32Column:
 
   def apply(values: Seq[Int]): Int32Column =
@@ -123,6 +126,9 @@ private[scarlet] final class Int64Column private (
   def isAbsent(row: Int): Boolean =
     require(row >= 0 && row < length, s"row $row outside column length $length")
     absence.exists(_.isValid(row))
+
+  /** True when any row has no join partner. An empty bitmap is not stored. */
+  private[scarlet] def anyAbsent: Boolean = absence.isDefined
 
 private[scarlet] object Int64Column:
 
