@@ -208,7 +208,7 @@ object Row:
             out(ordinal) = java.lang.Float.valueOf(rawFloats(batch, ordinal)(index))
           case ColumnKind.Bool =>
             out(ordinal) = java.lang.Boolean.valueOf(rawBools(batch, ordinal)(index))
-          case ColumnKind.Utf8 => out(ordinal) = rawStrings(batch, ordinal)(index)
+          case ColumnKind.Utf8 => out(ordinal) = utf8At(batch, ordinal, index)
           case ColumnKind.Decimal(_, _) =>
             BatchAccess.column(batch, ordinal) match
               case wide: WideInt128 =>
@@ -248,7 +248,7 @@ object Row:
             case ColumnKind.Float64 => Cell.Float64(rawDoubles(batch, ordinal)(index))
             case ColumnKind.Float32 => Cell.Float32(rawFloats(batch, ordinal)(index))
             case ColumnKind.Bool => Cell.Bool(rawBools(batch, ordinal)(index))
-            case ColumnKind.Utf8 => Cell.Utf8(rawStrings(batch, ordinal)(index))
+            case ColumnKind.Utf8 => Cell.Utf8(utf8At(batch, ordinal, index))
             case ColumnKind.Decimal(precision, scale) =>
               BatchAccess.column(batch, ordinal) match
                 case wide: WideInt128 => wide.cell(index)
@@ -301,9 +301,13 @@ object Row:
       case found: WideBool => found.values
       case other => throw new IllegalArgumentException(s"column $ordinal is not Bool: $other")
 
-  private def rawStrings(batch: ColumnarBatch, ordinal: Int): Array[String] =
+  private def utf8At(batch: ColumnarBatch, ordinal: Int, index: Int): String =
     BatchAccess.column(batch, ordinal) match
-      case found: WideUtf8 => found.values
+      case found: WideUtf8 =>
+        found.coded match
+          case Some(view) if found.values.length != view.codes.length =>
+            view.texts(view.codes(index))
+          case _ => found.values(index)
       case other => throw new IllegalArgumentException(s"column $ordinal is not Utf8: $other")
 
   private def rawDates(batch: ColumnarBatch, ordinal: Int): Array[Int] =

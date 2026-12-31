@@ -265,21 +265,39 @@ private[scarlet] final class WideUtf8 private[scarlet] (
 ) extends WideColumn:
   def length: Int = coded.fold(values.length)(_.codes.length)
   def isPresent(row: Int): Boolean = present(row)
-  def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
+  def cell(row: Int): Cell =
+    if !present(row) then Cell.Null
+    else
+      coded match
+        case Some(view) => Cell.Utf8(view.texts(view.codes(row)))
+        case None => Cell.Utf8(values(row))
+
   def renamed(name: String): WideColumn =
     new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[String](count)
     val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
-    val kept = coded match
-      case Some(view) =>
+    coded match
+      case Some(view) if values.length != view.codes.length =>
         val codes = new Array[Int](count)
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
-        Some(new Utf8Codes(codes, view.texts, view.hashes))
-      case None => None
-    new WideUtf8(field, out, bits, all, kept)
+        val all = ColumnCopy.gatherPresent(present, rows, count, bits)
+        new WideUtf8(
+          field,
+          Array.empty[String],
+          bits,
+          all,
+          Some(new Utf8Codes(codes, view.texts, view.hashes)),
+        )
+      case kept =>
+        val out = new Array[String](count)
+        val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
+        val codedOut = kept.map { view =>
+          val codes = new Array[Int](count)
+          ColumnCopy.gatherCodes(view.codes, rows, count, codes)
+          new Utf8Codes(codes, view.texts, view.hashes)
+        }
+        new WideUtf8(field, out, bits, all, codedOut)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
     val field: ColumnField,
@@ -449,6 +467,23 @@ private object ColumnCopy:
       bits: Array[Boolean],
   ): Boolean =
     gather(values, present, rows, count, out, bits)
+
+  /** Presence bits of the selected rows, without reading values. */
+  inline def gatherPresent(
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      bits: Array[Boolean],
+  ): Boolean =
+    var index = 0
+    var all = true
+    while (index < count) {
+      val bit = present(rows(index))
+      bits(index) = bit
+      if !bit then all = false
+      index += 1
+    }
+    all
 
   /** One code per selected row. An absent row's code is copied and carries no meaning. */
   inline def gatherCodes(

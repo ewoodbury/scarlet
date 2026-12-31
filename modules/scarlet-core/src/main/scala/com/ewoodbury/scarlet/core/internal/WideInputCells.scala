@@ -157,12 +157,27 @@ private[scarlet] object WideInputCells:
               WideInput.nullableBools(field.name, values, present),
             )
           case source: WideUtf8 =>
-            val present = source.present
-            column(source.values, present) { values =>
-              val cleaned =
-                Array.tabulate(values.length)(row => if present(row) then values(row) else "")
-              WideInput.ownedNullableStrings(field.name, cleaned, present.clone())
-            }
+            source.coded match
+              case Some(view)
+                  if source.values.length != view.codes.length &&
+                    source.length == batch.length &&
+                    source.present.length == batch.length =>
+                Some(
+                  WideInput.codedText(
+                    field.name,
+                    view,
+                    source.values,
+                    source.present,
+                    source.fullyPresent,
+                  ),
+                )
+              case _ =>
+                val present = source.present
+                column(source.values, present) { values =>
+                  val cleaned =
+                    Array.tabulate(values.length)(row => if present(row) then values(row) else "")
+                  WideInput.ownedNullableStrings(field.name, cleaned, present.clone())
+                }
           case source: WideDate =>
             val present = source.present
             column(source.values, present)(values =>

@@ -372,7 +372,7 @@ private[execution] object TableScanStream:
       case found: WideFloat64 => cells(found.values, found.present)(Cell.Float64.apply)
       case found: WideFloat32 => cells(found.values, found.present)(Cell.Float32.apply)
       case found: WideBool => cells(found.values, found.present)(Cell.Bool.apply)
-      case found: WideUtf8 => cells(found.values, found.present)(Cell.Utf8.apply)
+      case found: WideUtf8 => Vector.tabulate(batch.length)(found.cell)
       case found: WideDate => cells(found.values, found.present)(Cell.Date.apply)
       case found: WideTimestamp => cells(found.values, found.present)(Cell.Timestamp.apply)
       case found: WideTime => cells(found.values, found.present)(Cell.Time.apply)

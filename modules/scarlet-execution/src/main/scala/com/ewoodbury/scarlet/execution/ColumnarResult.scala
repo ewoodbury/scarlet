@@ -38,6 +38,7 @@ private[execution] object ColumnarResult:
                 fields,
                 presence,
                 allowAbsence = true,
+                lazyText = true,
               ) match
                 case Some(inputs) =>
                   val unique = fields.map(_.name).distinct.size == fields.size

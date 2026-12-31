@@ -49,20 +49,27 @@ private[execution] object ColumnSliceInputs:
   def inputs(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
-      allowAbsence: Boolean = false,
   ): Option[Vector[WideInput]] =
-    inputs(batches, fields, new PresenceCache, allowAbsence)
+    inputs(batches, fields, new PresenceCache, false, false)
+
+  def inputs(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      allowAbsence: Boolean,
+  ): Option[Vector[WideInput]] =
+    inputs(batches, fields, new PresenceCache, allowAbsence, false)
 
   def inputs(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       presence: PresenceCache,
       allowAbsence: Boolean,
+      lazyText: Boolean = false,
   ): Option[Vector[WideInput]] =
     if batches.exists(batch => batch.columns.length != fields.length) then None
     else
       all(fields.zipWithIndex.map { (field, ordinal) =>
-        column(batches, field, ordinal, presence, allowAbsence)
+        column(batches, field, ordinal, presence, allowAbsence, lazyText)
       })
 
   private def column(
@@ -71,6 +78,7 @@ private[execution] object ColumnSliceInputs:
       ordinal: Int,
       presence: PresenceCache,
       allowAbsence: Boolean,
+      lazyText: Boolean,
   ): Option[WideInput] =
     field.kind match
       case ColumnKind.Int32 =>
@@ -156,7 +164,7 @@ private[execution] object ColumnSliceInputs:
           presence,
         )
       case ColumnKind.Bool => bools(batches, ordinal, field.name, presence)
-      case ColumnKind.Utf8 => utf8s(batches, ordinal, field.name, presence)
+      case ColumnKind.Utf8 => utf8s(batches, ordinal, field.name, presence, lazyText)
       case ColumnKind.Date =>
         raw[Int](
           batches,
@@ -313,12 +321,16 @@ private[execution] object ColumnSliceInputs:
       WideInput.ownedBools(name, out, present, dense)
     }
 
-  /** A dictionary text column: expand codes to texts with a plain loop per batch. */
+  /**
+   * A dictionary text column. A result keeps the codes and the dictionary, and decodes a string
+   * when a reader asks. Every other caller still expands each present row.
+   */
   private def utf8s(
       batches: Seq[ColumnBatch],
       ordinal: Int,
       name: String,
       cache: PresenceCache,
+      lazyText: Boolean,
   ): Option[WideInput] =
     all(
       batches.map(batch =>
@@ -329,18 +341,63 @@ private[execution] object ColumnSliceInputs:
     ).map { found =>
       val dense = found.forall(fullyPresent)
       val present = presenceOf(found, dense, cache)
-      val out = new Array[String](found.iterator.map(_.length).sum)
+      if lazyText && sharedDictionary(found) then codedUtf8(name, found, present, dense)
+      else expandedUtf8(name, found, present, dense)
+    }
+
+  /** One dictionary, by reference, across every batch of the column. */
+  private def sharedDictionary(found: Seq[DictUtf8Column]): Boolean =
+    found.headOption match
+      case Some(first) =>
+        val texts = first.texts
+        found.forall(column => (column.texts eq texts))
+      case None => false
+
+  /** Codes over the first batch's dictionary. A single exact array is shared. */
+  private def codedUtf8(
+      name: String,
+      found: Seq[DictUtf8Column],
+      present: Array[Boolean],
+      dense: Boolean,
+  ): WideInput =
+    val codes = codesOf(found)
+    found.headOption match
+      case Some(first) =>
+        WideInput.codedText(name, first.view(codes), Array.empty[String], present, dense)
+      case None => expandedUtf8(name, found, present, dense)
+
+  private def codesOf(found: Seq[DictUtf8Column]): Array[Int] =
+    if found.lengthCompare(1) == 0 then
+      found.headOption match
+        case Some(single) if single.codes.length == single.length => single.codes
+        case Some(single) => Arrays.copyOf(single.codes, single.length)
+        case None => Array.empty[Int]
+    else
+      val out = new Array[Int](found.iterator.map(_.length).sum)
       val _ = found.foldLeft(0) { (at, column) =>
-        var row = 0
-        while (row < column.length) {
-          out(at + row) =
-            if column.validity.isValid(row) then column.texts(column.codes(row)) else ""
-          row += 1
-        }
+        System.arraycopy(column.codes, 0, out, at, column.length)
         at + column.length
       }
-      WideInput.ownedCodedStrings(name, out, present, None, dense)
+      out
+
+  /** One string per row. Present rows are decoded; absent rows store `""`. */
+  private def expandedUtf8(
+      name: String,
+      found: Seq[DictUtf8Column],
+      present: Array[Boolean],
+      dense: Boolean,
+  ): WideInput =
+    val out = new Array[String](found.iterator.map(_.length).sum)
+    val _ = found.foldLeft(0) { (at, column) =>
+      var row = 0
+      while (row < column.length) {
+        out(at + row) =
+          if column.validity.isValid(row) then column.texts(column.codes(row)) else ""
+        row += 1
+      }
+      at + column.length
     }
+    WideInput.ownedCodedStrings(name, out, present, None, dense)
 
   /** A binary column: copy each present row's slice with a plain loop per batch. */
   private def binaries(

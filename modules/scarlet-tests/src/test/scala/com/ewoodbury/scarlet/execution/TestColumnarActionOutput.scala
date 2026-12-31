@@ -54,15 +54,20 @@ class TestColumnarActionOutput extends AnyFunSuite with Matchers:
 
   test("collectColumns charges text and binary result values against the memory limit") {
     val n = 1000
-    val text = Dataset.fromColumns(
+    val repeated = Dataset.fromColumns(
       Vector(Column.utf8("s", Array.fill(n)("abcdefghij"))),
+    )
+    val distinct = Dataset.fromColumns(
+      Vector(Column.utf8("s", Array.tabulate(n)(row => "abcdefghij" + row.toString))),
     )
     val binary = Dataset.fromColumns(
       Vector(Column.binary("b", Array.fill(n)(BinaryBytes(Array.fill[Byte](64)(1))))),
     )
     val limit = QueryOptions(memoryLimitBytes = Some(20000L))
+    // One shared dictionary is retained once, so the repeated text fits. Distinct entries do not.
+    noException should be thrownBy rows(repeated, "select s from t").collectColumns(limit)
     an[MemoryLimitExceededException] should be thrownBy
-      rows(text, "select s from t").collectColumns(limit)
+      rows(distinct, "select s from t").collectColumns(limit)
     an[MemoryLimitExceededException] should be thrownBy
       rows(binary, "select b from t").collectColumns(limit)
   }

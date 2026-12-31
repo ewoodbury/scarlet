@@ -288,6 +288,10 @@ private[scarlet] final class DictUtf8Column private (
   /** Every entry as a string. The same array each time. */
   def dictionary: Array[String] = texts.all
 
+  /** Codes over this dictionary. The entries stay bytes until a reader asks for one. */
+  private[scarlet] def view(codes: Array[Int]): Utf8Codes =
+    new Utf8Codes(codes, texts, hashStore)
+
   /** `String.hashCode` of each dictionary entry. Made once for all columns that share it. */
   private[columnar] def hashes: Array[Int] = hashStore.values
 

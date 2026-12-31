@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.internal.*
 
 /**
@@ -71,9 +73,15 @@ final class ColumnarBatch private (private val stored: Vector[WideColumn]):
     case found: WideBool => copyOf(found.values)
     case other => mismatch(ordinal, other, "Bool")
 
-  /** A copy of the `Utf8` values of a column. */
+  /**
+   * A copy of the `Utf8` values of a column. A dictionary column decodes each present row into
+   * this copy. The column itself keeps the codes.
+   */
   def strings(ordinal: Int): Array[String] = column(ordinal) match
-    case found: WideUtf8 => copyOf(found.values)
+    case found: WideUtf8 =>
+      found.coded match
+        case Some(view) => copiedText(found.length, found.present, view)
+        case None => copyOf(found.values)
     case other => mismatch(ordinal, other, "Utf8")
 
   /** A copy of the `Date` values of a column: days since 1970-01-01. */
@@ -120,6 +128,20 @@ final class ColumnarBatch private (private val stored: Vector[WideColumn]):
     case found: WideTime => copyOf(found.present)
     case found: WideBinary => copyOf(found.present)
     case found: WideUuid => copyOf(found.present)
+
+  private def copiedText(
+      length: Int,
+      present: Array[Boolean],
+      view: Utf8Codes,
+  ): Array[String] =
+    val out = new Array[String](length)
+    val codes = view.codes
+    @tailrec def fill(row: Int): Array[String] =
+      if row == length then out
+      else
+        out(row) = if row < present.length && present(row) then view.texts(codes(row)) else ""
+        fill(row + 1)
+    fill(0)
 
   private def copyOf[A](values: Array[A]): Array[A] =
     values.clone()
