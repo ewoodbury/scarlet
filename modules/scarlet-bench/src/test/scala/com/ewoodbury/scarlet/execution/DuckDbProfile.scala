@@ -152,12 +152,10 @@ object DuckDbProfile:
       )
       .toOption
       .filter(Files.exists(_))
-    path
-      .flatMap { p =>
-        val quoted = sqlPath(p.toAbsolutePath)
-        Try(scalar(connection, s"SELECT count(*) FROM read_parquet('$quoted')").toLong).toOption
-      }
-      .getOrElse(settings.hits.toLong)
+    path.flatMap { p =>
+      val quoted = sqlPath(p.toAbsolutePath)
+      Try(scalar(connection, s"SELECT count(*) FROM read_parquet('$quoted')").toLong).toOption
+    }.getOrElse(settings.hits.toLong)
 
   private def banner(connection: Connection, settings: Settings): String =
     val version = scalar(connection, "SELECT version()")
@@ -429,9 +427,7 @@ object DuckDbProfile:
     val sources = Map("hits" -> ParquetReader.source(path, hitsSchema))
     val rowCount = scalar(connection, "SELECT count(*) FROM hits")
     if settings.part == "click-10m" && rowCount != "10000000" then
-      throw new IllegalStateException(
-        s"click-10m needs hits10m.parquet with 10000000 rows, found $rowCount",
-      )
+      throw new IllegalStateException(s"click-10m needs hits10m.parquet with 10000000 rows, found $rowCount")
     println(
       s"click parquetBytes=${Files.size(path)} rows=$rowCount columns=${hitsSchema.length}",
     )
@@ -600,9 +596,7 @@ object DuckDbProfile:
     gateRows.updateAndGet(_ ++ rows.map(row => (title, row.name, row.status)))
     println(s"RANKED $title")
     println(columnsHeader)
-    rows
-      .sortBy(row => -row.ratio.toDoubleOption.getOrElse(-1.0))
-      .foreach(row => println(show(row)))
+    rows.sortBy(row => -row.ratio.toDoubleOption.getOrElse(-1.0)).foreach(row => println(show(row)))
 
   private[execution] def show(row: Timed): String = PeakRss.show(row)
 
