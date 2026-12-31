@@ -320,27 +320,25 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "a case function" should "refuse in a filter" in {
-    // DuckDB returns ids 2 and 9 for upper(s) = 'APPLE'; 1 for trim(s) = 'Apple';
-    // 2 and 9 for lower(s) = 'apple'; 1 for trim(s) like 'A%'.
-    refused(
+  "a case function" should "match DuckDB in a filter" in {
+    agreePaths(
       "select id, s from t where upper(s) = 'APPLE' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(2), Cell.Utf8("apple")), Vector(Cell.Int32(9), Cell.Utf8("apple"))),
       tables,
     )
-    refused(
+    agreePaths(
       "select id, s from t where trim(s) = 'Apple' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(1), Cell.Utf8("  Apple  "))),
       tables,
     )
-    refused(
+    agreePaths(
       "select id, s from t where lower(s) = 'apple' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(2), Cell.Utf8("apple")), Vector(Cell.Int32(9), Cell.Utf8("apple"))),
       tables,
     )
-    refused(
+    agreePaths(
       "select id from t where trim(s) like 'A%' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(1))),
       tables,
     )
   }
