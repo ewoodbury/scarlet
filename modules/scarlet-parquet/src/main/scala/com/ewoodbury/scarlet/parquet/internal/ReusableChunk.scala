@@ -265,6 +265,16 @@ private[parquet] final class ReusableChunk(
           out(row) = values(from(row))
           i += 1
         codesOnly = false
+      case (ColumnKind.Time, Some(Dictionary.Ints(values, _))) =>
+        val out = ensureLongs()
+        val millis = leaf.timeMillis
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          val raw = values(from(row))
+          out(row) = if millis then scaleTimeMillis(raw) else raw
+          i += 1
+        codesOnly = false
       case (ColumnKind.Float64, Some(Dictionary.Doubles(values))) =>
         val out = ensureDoubles()
         var i = 0
@@ -303,6 +313,17 @@ private[parquet] final class ReusableChunk(
           if chunkAllPresent || pres(at) then
             val raw = values(srcCodes(at))
             out(at) = if millis then scaleMillis(raw) else raw
+          else out(at) = 0L
+          i += 1
+      case (ColumnKind.Time, Dictionary.Ints(values, _)) =>
+        val out = ensureLongs()
+        val millis = leaf.timeMillis
+        var i = 0
+        while i < count do
+          val at = dstOffset + i
+          if chunkAllPresent || pres(at) then
+            val raw = values(srcCodes(at))
+            out(at) = if millis then scaleTimeMillis(raw) else raw
           else out(at) = 0L
           i += 1
       case (ColumnKind.Float64, Dictionary.Doubles(values)) =>
@@ -428,6 +449,8 @@ private[parquet] final class ReusableChunk(
       )
     else value * 1000L
 
+  private def scaleTimeMillis(value: Long): Long = value * 1000L
+
   /** Builds a WideColumn over the active `0 until length` slice (used only for fallback eval). */
   def toWideColumn: WideColumn =
     materialize()
@@ -494,7 +517,11 @@ private[parquet] final class ReusableChunk(
           allPresent,
         )
       case ColumnKind.Time =>
-        throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
+        WideInput.ownedNullableTimes(
+          field.name,
+          java.util.Arrays.copyOf(longs, n),
+          bits,
+        )
     input.toColumn
 
   /** Appends `sel(0 until selCount)` from this chunk into `target`. */
@@ -530,6 +557,12 @@ private[parquet] final class ReusableChunk(
             val v = values(srcCodes(r))
             if valid then typed.addValidated(v) else typed.add(v)
           else typed.addAbsent()
+          i += 1
+      case (Dictionary.Ints(values, _), typed: TimeBuffer) =>
+        var i = 0
+        while i < selCount do
+          val r = sel(i)
+          if all || pres(r) then typed.add(values(srcCodes(r))) else typed.addAbsent()
           i += 1
       case (Dictionary.Ints(values, _), typed: LongValueBuffer) =>
         var i = 0
@@ -616,6 +649,13 @@ private[parquet] final class ReusableChunk(
           i += 1
       case typed: TimestampBuffer =>
         // Values in `longs` are already scaled to micros during chunk decode.
+        val src = longs
+        var i = 0
+        while i < selCount do
+          val r = sel(i)
+          if all || pres(r) then typed.addMicros(src(r)) else typed.addAbsent()
+          i += 1
+      case typed: TimeBuffer =>
         val src = longs
         var i = 0
         while i < selCount do

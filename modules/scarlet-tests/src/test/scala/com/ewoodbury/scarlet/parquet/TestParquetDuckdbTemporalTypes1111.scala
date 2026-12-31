@@ -9,6 +9,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -211,16 +213,80 @@ final class TestParquetDuckdbTemporalTypes1111
     )
   }
 
-  "a TIME file" should "be refused by name" in {
+  "a TIME file" should "read micros since midnight, nulls and duplicates" in {
+    val micros = (h: Int, m: Int, s: Int, us: Int) =>
+      ((h * 3600L + m * 60L + s) * 1_000_000L) + us
     writeFile(
       "SELECT CAST(t AS TIME) AS t FROM (VALUES ('00:00:00'), ('23:59:59'), ('12:30:45.123456'), (NULL), ('00:00:00')) v(t)",
     ) { file =>
-      val failure =
-        intercept[IllegalArgumentException](
-          ParquetReader.read(file, Vector(ColumnField("t", ColumnKind.Time))),
-        )
-      failure.getMessage should include("column 't' is a TIME")
+      ParquetReader
+        .read(file, Vector(ColumnField("t", ColumnKind.Time)))
+        .collect()
+        .map(_.cells)
+        .toList shouldBe List(
+        Vector(Cell.Time(micros(0, 0, 0, 0))),
+        Vector(Cell.Time(micros(23, 59, 59, 0))),
+        Vector(Cell.Time(micros(12, 30, 45, 123456))),
+        Vector(Cell.Null),
+        Vector(Cell.Time(micros(0, 0, 0, 0))),
+      )
     }
+  }
+
+  "a TIME file" should "filter and aggregate through the source path" in {
+    writeFile(
+      "SELECT CAST(t AS TIME) AS t FROM (VALUES ('00:00:00'), ('23:59:59'), ('12:30:45.123456'), (NULL), ('00:00:00')) v(t)",
+    ) { file =>
+      val source: Dataset[Row] =
+        Dataset.fromSource(ParquetReader.source(file, Vector(ColumnField("t", ColumnKind.Time))))
+      Sql.run(
+        "select count(*), count(t), min(t), max(t) from t where t >= time '12:00:00'",
+        Map("t" -> source),
+      ) match
+        case QueryResult.Rows(rows) =>
+          rows.collect().toList.flatMap(_.cells) shouldBe List(
+            Cell.Int64(2L),
+            Cell.Int64(2L),
+            Cell.Time(45_045_123_456L),
+            Cell.Time(86_399_000_000L),
+          )
+        case other => fail(s"expected rows, got $other")
+    }
+  }
+
+  "Scarlet-written TIME" should "be read by DuckDB and by Scarlet" in {
+    val micros = (h: Int, m: Int, s: Int, us: Int) =>
+      ((h * 3600L + m * 60L + s) * 1_000_000L) + us
+    val first = micros(0, 0, 0, 0)
+    val second = micros(1, 2, 3, 500000)
+    val third = micros(23, 59, 59, 999999)
+    val values = Vector(first, second, third)
+    val table = DatasetPlans.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.nullableTimes("t", Array(first, second, third), Array(true, true, true)),
+      ),
+      1,
+    )
+    val dir = Files.createTempDirectory("scarlet-parquet-time-write")
+    val file = dir.resolve("data.parquet")
+    try
+      ParquetWriter.write(table, file)
+      ParquetReader
+        .read(file, Vector(ColumnField("id", ColumnKind.Int32), ColumnField("t", ColumnKind.Time)))
+        .collect()
+        .map(_.cells)
+        .toList shouldBe List(
+        Vector(Cell.Int32(1), Cell.Time(first)),
+        Vector(Cell.Int32(2), Cell.Time(second)),
+        Vector(Cell.Int32(3), Cell.Time(third)),
+      )
+      duckRows(
+        s"SELECT epoch_us(t) AS t FROM read_parquet('${file.toString}') ORDER BY id",
+      ) shouldBe values.map(value => Vector(Cell.Int64(value))).toList
+    finally
+      Files.deleteIfExists(file)
+      Files.deleteIfExists(dir)
   }
 
   "a TIMESTAMP_NS file" should "be refused by name through the source path" in {

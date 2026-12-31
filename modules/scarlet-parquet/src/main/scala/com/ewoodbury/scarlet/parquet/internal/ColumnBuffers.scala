@@ -384,6 +384,26 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
       )
     else value * 1000L
 
+private[parquet] final class TimeBuffer(name: String, millis: Boolean, initial: Int = 16)
+    extends LongValueBuffer(name, initial):
+  override def add(value: Long): Unit =
+    super.add(if millis then scaledToMicros(value) else value)
+
+  /** Appends an already-scaled microsecond time without re-scaling. */
+  def addMicros(value: Long): Unit = super.add(value)
+
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableTimes(name, values, present)
+  override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableTimes(name, values, present)
+
+  private def scaledToMicros(value: Long): Long =
+    if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
+      throw ScarletFailure.user(
+        s"column '$name' is a TIME of $value millis, whose x1000 leaves the micros range",
+      )
+    else value * 1000L
+
 private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name):
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput
@@ -781,9 +801,6 @@ private[parquet] object ColumnBuffer:
         DecimalBuffer(field.name, precision, scale, initial)
       case ColumnKind.Date => DateBuffer(field.name, initial)
       case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis, initial)
+      case ColumnKind.Time => TimeBuffer(field.name, leaf.timeMillis, initial)
       case ColumnKind.Binary => BinaryBuffer(field.name, initial)
       case ColumnKind.Uuid => UuidBuffer(field.name)
-      case ColumnKind.Time =>
-        throw ScarletFailure.unsupported(
-          s"column '${field.name}' is a TIME, which this reader does not map",
-        )

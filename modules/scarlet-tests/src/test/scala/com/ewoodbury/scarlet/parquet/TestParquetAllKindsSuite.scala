@@ -19,12 +19,13 @@ import com.ewoodbury.scarlet.parquet.internal.{
   LeafSchema,
   ParquetFormat,
   ParquetReaderInternal,
+  TimeBuffer,
 }
 
 /**
  * Cross-kind Parquet round-trip, projection, row-group, and refusal coverage: boundary values,
- * nulls in every position, awkward strings, writer and reader options, TIME and malformed-file
- * refusals, and cross-format parity with CSV and NDJSON.
+ * nulls in every position, awkward strings, writer and reader options, TIME round-trips and
+ * malformed-file refusals, and cross-format parity with CSV and NDJSON.
  */
 class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -345,7 +346,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
     }
   }
 
-  "refusals" should "refuse TIME by name, unknown projection, schema mismatch, and bad files" in {
+  "TIME columns" should "round-trip through the writer and reader" in {
     withTempDir { dir =>
       val timeTable = DatasetPlans.ofColumns(
         Vector(
@@ -355,12 +356,13 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
         1,
       )
       val timePath = dir.resolve("time.parquet")
-      val timeFailure = intercept[IllegalArgumentException](
-        ParquetWriter.write(timeTable, timePath),
+      ParquetWriter.write(timeTable, timePath)
+      val timeSchema = Vector(
+        ColumnField("id", ColumnKind.Int32),
+        ColumnField("clock", ColumnKind.Time),
       )
-      timeFailure.getMessage should include("TIME")
-      timeFailure.getMessage should include("clock")
-
+      ParquetReader.read(timePath, timeSchema).collect().toList.map(_.cells) shouldBe
+        List(Vector(Cell.Int32(1), Cell.Time(0L)))
       val timeLeaf = LeafSchema(
         "clock",
         ParquetFormat.TypeInt64,
@@ -372,15 +374,14 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
         None,
         None,
       )
-      val leafReason = timeLeaf.kind match
-        case ColumnKind.Unsupported(reason) => reason
-        case other => fail(s"expected an unsupported kind, got $other")
-      leafReason should include("TIME")
-      val bufferFailure = intercept[IllegalArgumentException](
-        ColumnBuffer.of(ColumnField("clock", ColumnKind.Time), timeLeaf),
-      )
-      bufferFailure.getMessage should include("TIME")
+      timeLeaf.kind shouldBe ColumnKind.Time
+      ColumnBuffer.of(ColumnField("clock", ColumnKind.Time), timeLeaf) shouldBe
+        a[TimeBuffer]
+    }
+  }
 
+  "refusals" should "refuse unknown projection, schema mismatch, and bad files" in {
+    withTempDir { dir =>
       val boundaryPath = dir.resolve("boundary.parquet")
       ParquetWriter.write(parquetTable, boundaryPath)
       val unknownProjection = intercept[IllegalArgumentException](

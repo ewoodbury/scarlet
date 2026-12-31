@@ -557,6 +557,16 @@ private[parquet] final class ParquetColumnCursor(
           at += 1
           pos += 4
         plainPos = pos
+      case (ParquetFormat.TypeInt32, ColumnKind.Time) =>
+        val arr = out.ensureLongs()
+        val millis = leaf.timeMillis
+        val cur = Cursor(page, p)
+        var at = dstOffset
+        while at < end do
+          val raw = cur.littleEndian(4)
+          arr(at) = if millis then scaleTimeMillis(raw) else raw
+          at += 1
+        plainPos = cur.position
       case (ParquetFormat.TypeInt64, ColumnKind.Int64 | ColumnKind.Decimal(_, _)) =>
         val arr = out.ensureLongs()
         out.decimalValidated = false
@@ -574,6 +584,16 @@ private[parquet] final class ParquetColumnCursor(
         while at < end do
           val raw = cur.littleEndian(8)
           arr(at) = if millis then scaleMillis(raw) else raw
+          at += 1
+        plainPos = cur.position
+      case (ParquetFormat.TypeInt64, ColumnKind.Time) =>
+        val arr = out.ensureLongs()
+        val millis = leaf.timeMillis
+        val cur = Cursor(page, p)
+        var at = dstOffset
+        while at < end do
+          val raw = cur.littleEndian(8)
+          arr(at) = if millis then scaleTimeMillis(raw) else raw
           at += 1
         plainPos = cur.position
       case (ParquetFormat.TypeDouble, ColumnKind.Float64) =>
@@ -691,20 +711,37 @@ private[parquet] final class ParquetColumnCursor(
             arr(at) = 0L
           r += 1
         plainPos = cur.position
+      case (ParquetFormat.TypeInt32, ColumnKind.Time) =>
+        val arr = out.ensureLongs()
+        val millis = leaf.timeMillis
+        var r = 0
+        while r < take do
+          val at = dstOffset + r
+          if lv(r) == 1 then
+            pres(at) = true
+            val raw = cur.littleEndian(4)
+            arr(at) = if millis then scaleTimeMillis(raw) else raw
+          else
+            pres(at) = false
+            arr(at) = 0L
+          r += 1
+        plainPos = cur.position
       case (
             ParquetFormat.TypeInt64,
-            ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Timestamp,
+            ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Timestamp | ColumnKind.Time,
           ) =>
         val arr = out.ensureLongs()
         out.decimalValidated = false
         val millis = field.kind == ColumnKind.Timestamp && leaf.timestampMillis
+        val timeMillis = field.kind == ColumnKind.Time && leaf.timeMillis
         var r = 0
         while r < take do
           val at = dstOffset + r
           if lv(r) == 1 then
             pres(at) = true
             val raw = cur.littleEndian(8)
-            arr(at) = if millis then scaleMillis(raw) else raw
+            arr(at) =
+              if millis then scaleMillis(raw) else if timeMillis then scaleTimeMillis(raw) else raw
           else
             pres(at) = false
             arr(at) = 0L
@@ -933,6 +970,17 @@ private[parquet] final class ParquetColumnCursor(
           if valid then typed.addValidated(v) else typed.add(v)
           i += 1
         true
+      case (Dictionary.Ints(values, _), typed: TimeBuffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(values(c))
+          i += 1
+        true
       case (Dictionary.Ints(values, _), typed: LongValueBuffer) =>
         val millis = field.kind == ColumnKind.Timestamp && leaf.timestampMillis
         var i = 0
@@ -1041,6 +1089,13 @@ private[parquet] final class ParquetColumnCursor(
           val v = Rle.IntView.get(page, p): Int
           typed.add(v)
           i += 1
+      case (ParquetFormat.TypeInt32, typed: TimeBuffer) =>
+        var i = 0
+        while i < selCount do
+          val p = basePos + sel(i) * 4
+          val v = Rle.IntView.get(page, p): Int
+          typed.add(v.toLong)
+          i += 1
       case (ParquetFormat.TypeInt32, typed: DecimalBuffer) =>
         val valid = field.kind match
           case ColumnKind.Decimal(prec, _) => prec >= 10
@@ -1090,6 +1145,8 @@ private[parquet] final class ParquetColumnCursor(
         s"column '${field.name}' is a TIMESTAMP of $value millis, whose x1000 leaves the micros range",
       )
     else value * 1000L
+
+  private def scaleTimeMillis(value: Long): Long = value * 1000L
 
   private def bigEndian8(bytes: Array[Byte], from: Int): Long =
     var acc = 0L

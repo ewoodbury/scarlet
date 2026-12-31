@@ -157,11 +157,26 @@ private[parquet] final case class LeafSchema(
 
   private def mapped: ColumnKind =
     (physical, converted, logical) match
-      case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) | (_, _, Some(LogicalTime)) =>
-        throw refusal(s"column '$name' is a TIME, which this reader does not map")
       case (TypeBoolean, _, _) => ColumnKind.Bool
       case (TypeInt32, Some(ConvertedDate), _) | (TypeInt32, _, Some(LogicalDate)) =>
         ColumnKind.Date
+      case (TypeInt32, Some(ConvertedTimeMillis), _) => ColumnKind.Time
+      case (TypeInt64, Some(ConvertedTimeMicros), _) => ColumnKind.Time
+      case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) =>
+        throw refusal(
+          s"column '$name' is a TIME on physical type $physical, which is not a TIME width",
+        )
+      case (_, _, Some(LogicalTime)) =>
+        if timestampUnit.contains(UnitNanos) then
+          throw refusal(s"column '$name' is a TIME(NANOS), which this reader does not map")
+        else
+          (physical, timestampUnit) match
+            case (TypeInt32, Some(UnitMillis)) | (TypeInt64, Some(UnitMicros)) =>
+              ColumnKind.Time
+            case _ =>
+              throw refusal(
+                s"column '$name' is a TIME without a readable unit, which this reader does not map",
+              )
       case (TypeInt64, Some(ConvertedTimestampMicros), _) |
           (TypeInt64, Some(ConvertedTimestampMillis), _) =>
         ColumnKind.Timestamp
@@ -212,6 +227,15 @@ private[parquet] final case class LeafSchema(
     case Some(ConvertedTimestampMillis) => true
     case Some(ConvertedTimestampMicros) => false
     case _ => logical.contains(LogicalTimestamp) && timestampUnit.contains(UnitMillis)
+
+  /**
+   * True when a TIME leaf carries milliseconds and needs the exact x1000 to reach the micros the
+   * wide kind stores. Only queried on a leaf whose [[kind]] is Time.
+   */
+  def timeMillis: Boolean = converted match
+    case Some(ConvertedTimeMillis) => true
+    case Some(ConvertedTimeMicros) => false
+    case _ => logical.contains(LogicalTime) && timestampUnit.contains(UnitMillis)
 
   private def decimal(column: String, physical: Int, length: Option[Int]): ColumnKind.Decimal =
     val precision = decimalPrecision.getOrElse(
