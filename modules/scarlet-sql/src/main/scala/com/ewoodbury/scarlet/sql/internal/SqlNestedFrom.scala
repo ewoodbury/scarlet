@@ -80,8 +80,9 @@ private[sql] object SqlNestedFrom:
 
   private def items(plain: PlainSelect): Vector[FromItem] =
     (Option(plain.getFromItem) ++
-      Option(plain.getJoins).toVector.flatMap(_.asScala).flatMap(j => Option(j.getRightItem)))
-      .toVector
+      Option(plain.getJoins).toVector
+        .flatMap(_.asScala)
+        .flatMap(j => Option(j.getRightItem))).toVector
 
   /** The names of the tables of a select. */
   def names(plain: PlainSelect): Vector[String] = items(plain).flatMap { item =>
@@ -120,15 +121,19 @@ private[sql] object SqlNestedFrom:
   /** The one table that has all an access reads. */
   private def place(column: Column, frames: Vector[Frame]): Option[(Int, SqlNested.Access)] =
     val table = SqlNested.qualifiers(column).headOption
-    val named = frames.filter(frame => table.exists(t => frame.names.exists(_.equalsIgnoreCase(t))))
+    val named =
+      frames.filter(frame => table.exists(t => frame.names.exists(_.equalsIgnoreCase(t))))
     val found = frames.zipWithIndex.flatMap { (frame, at) =>
       if named.nonEmpty && !named.exists(_ eq frame) then None
       else
-        SqlNested.resolve(frame, column).filter { access =>
-          SqlNestedReads.in(access.index.toVector).columns.forall { key =>
-            SqlFrom.owned(frame, key).isDefined
+        SqlNested
+          .resolve(frame, column)
+          .filter { access =>
+            SqlNestedReads.in(access.index.toVector).columns.forall { key =>
+              SqlFrom.owned(frame, key).isDefined
+            }
           }
-        }.map((at, _))
+          .map((at, _))
     }
     found match
       case Vector(one) => Some(one)
@@ -153,17 +158,16 @@ private[sql] object SqlNestedFrom:
         }
       }
     }
-    opened.map(_._1).zip(before.zip(after)).foldLeft(tables) {
-      case (known, (at, (old, frame))) =>
-        if old eq frame then known
-        else
-          val name = frame.names.headOption.getOrElse("")
-          val stored = s"$name$Hidden${known.size}"
-          val table = new Table(stored)
-          table.setAlias(new Alias(name))
-          if at == 0 then plain.setFromItem(table)
-          else plain.getJoins.get(at - 1).setRightItem(table)
-          known + (stored -> hide(frame, SqlConvert.schema(old).size))
+    opened.map(_._1).zip(before.zip(after)).foldLeft(tables) { case (known, (at, (old, frame))) =>
+      if old eq frame then known
+      else
+        val name = frame.names.headOption.getOrElse("")
+        val stored = s"$name$Hidden${known.size}"
+        val table = new Table(stored)
+        table.setAlias(new Alias(name))
+        if at == 0 then plain.setFromItem(table)
+        else plain.getJoins.get(at - 1).setRightItem(table)
+        known + (stored -> hide(frame, SqlConvert.schema(old).size))
     }
 
   /** The rows, where every column after the first `width` has a hidden name. */

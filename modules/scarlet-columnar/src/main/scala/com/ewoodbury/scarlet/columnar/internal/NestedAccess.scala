@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp}
 import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp}
 
 /**
  * Reads inside structs, lists and maps.
@@ -79,7 +79,12 @@ private[scarlet] object NestedAccess:
       val rowOf = new Array[Int](count)
       var row = 0
       while row < length do
-        java.util.Arrays.fill(rowOf, source.offsets(row) - from, source.offsets(row + 1) - from, row)
+        java.util.Arrays.fill(
+          rowOf,
+          source.offsets(row) - from,
+          source.offsets(row + 1) - from,
+          row,
+        )
         row += 1
       val whole = from == 0 && source.children(0).length == count
       val held =
