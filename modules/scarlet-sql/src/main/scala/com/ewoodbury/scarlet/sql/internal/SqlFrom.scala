@@ -106,7 +106,7 @@ private[sql] object SqlFrom:
       join: Join,
       tables: Map[String, Dataset[Row]],
       rest: List[Expression],
-  ): Boolean = commaJoin(join) && !attached(chain, join, tables, rest)
+  ): Boolean = SqlCommaLink.commaJoin(join) && !attached(chain, join, tables, rest)
 
   private def pull(
       chain: Chain,
@@ -114,16 +114,11 @@ private[sql] object SqlFrom:
       tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): Option[(Join, List[Join])] =
-    val prefix = tail.takeWhile(commaJoin)
+    val prefix = tail.takeWhile(SqlCommaLink.commaJoin)
     val found = prefix.indexWhere(join => attached(chain, join, tables, rest))
     prefix.lift(found).map { chosen =>
       (chosen, prefix.patch(found, Nil, 1) ::: tail.drop(prefix.size))
     }
-
-  private def commaJoin(join: Join): Boolean =
-    missingOn(join) && join.isSimple && join.getRightItem != null &&
-      !join.isRight && !join.isFull && !join.isCross && !join.isSemi &&
-      !join.isNatural && !join.isApply
 
   private def attached(
       chain: Chain,
@@ -755,9 +750,8 @@ private[sql] object SqlFrom:
         if body == null then SqlConvert.unsupported(select) else body
       case other => SqlConvert.unsupported(other)
     if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
-    // An explicit join stays refused. A comma join is planned with the outer key removed.
     val joins = plain.getJoins
-    val joined = joins != null && !joins.isEmpty && joins.asScala.forall(commaJoin)
+    val joined = joins != null && !joins.isEmpty && joins.asScala.forall(SqlCommaLink.commaJoin)
     if joins != null && !joins.isEmpty && !joined then SqlConvert.unsupported(joins.get(0))
     if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
     if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
@@ -781,7 +775,6 @@ private[sql] object SqlFrom:
     val leftKind = SqlConvert.kindAt(frame, outerKey)
     val rightKind = SqlConvert.kindAt(inner, innerKey)
     requireJoinKey(leftKind, rightKind)
-    // A joined exists already applied its inner predicates while planning the comma join.
     val filtered =
       if joined then inner
       else

@@ -5,7 +5,7 @@ import scala.jdk.CollectionConverters.*
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.{Column, Table}
-import net.sf.jsqlparser.statement.select.{FromItem, ParenthesedSelect, PlainSelect}
+import net.sf.jsqlparser.statement.select.{FromItem, Join, ParenthesedSelect, PlainSelect}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
@@ -102,6 +102,13 @@ private[sql] object SqlCommaLink:
 
   /** A column appended on the left so the join can see it, then removed. */
   private[sql] val marker: String = "$comma"
+
+  /** A comma join has no ON clause and is not outer, cross, semi, natural, or apply. */
+  private[sql] def commaJoin(join: Join): Boolean =
+    val expressions = join.getOnExpressions
+    val missing = expressions == null || expressions.isEmpty
+    missing && join.isSimple && join.getRightItem != null && !join.isRight && !join.isFull &&
+    !join.isCross && !join.isSemi && !join.isNatural && !join.isApply
 
   private[sql] final case class Linked(
       equation: EqualsTo,
