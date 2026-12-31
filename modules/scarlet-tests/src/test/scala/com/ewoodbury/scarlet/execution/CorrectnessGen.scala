@@ -183,7 +183,7 @@ object CorrectnessGen:
     // draw, so existing seeds keep their previous shape. The subquery draw uses a different
     // shift than the join draw, so it only splits the Order half of bucket 5.
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
-    val subquerySide = ((seed * 6364136223846793005L) >>> 16) % 2 == 0
+    val subquerySide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
