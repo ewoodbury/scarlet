@@ -9,9 +9,10 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1104: boolean columns in groups, aggregates and ordering. A plain projection agrees
- * with DuckDB. Every boolean-specific use — GROUP BY, ORDER BY, COUNT, MIN/MAX, BOOL_AND/BOOL_OR,
- * and comparisons with literals — is refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`;
- * DuckDB's expected rows are recorded in the assignment Results.
+ * with DuckDB, and so do ORDER BY sorts on a boolean (false before true, NULLs last by default).
+ * Every other boolean-specific use — GROUP BY, COUNT, MIN/MAX, BOOL_AND/BOOL_OR, comparisons with
+ * literals, and `asc nulls first` — is still refused in lead-owned `SqlGroup` / `SqlOrder` /
+ * `SqlPred`; DuckDB's expected rows are recorded in the assignment Results.
  */
 final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -45,7 +46,7 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse grouping and ordering by a boolean" in {
+  it should "refuse grouping by a boolean" in {
     refused(
       "select flag, count(*) from t group by flag order by flag",
       "group key Bool is not supported",
@@ -56,19 +57,62 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
       "group key Bool is not supported",
       input,
     )
-    refused("select id, flag from t order by flag", "sort by Bool is not supported", input)
-    refused("select id, flag from t order by flag desc", "sort by Bool is not supported", input)
-    refused(
-      "select id, flag from t order by flag asc nulls last",
-      "sort by Bool is not supported",
-      input,
-    )
     refused(
       "select id, flag from t order by flag asc nulls first",
       "ORDER BY is not supported",
       input,
     )
-    refused("select flag from t order by 1", "sort by Bool is not supported", input)
+  }
+
+  it should "order by a boolean, false before true, NULLs last" in {
+    agreePaths(
+      "select id, flag from t order by flag",
+      List(
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select id, flag from t order by flag desc",
+      List(
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select id, flag from t order by flag asc nulls last",
+      List(
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select flag from t order by 1",
+      List(
+        Vector(Cell.Bool(false)),
+        Vector(Cell.Bool(false)),
+        Vector(Cell.Bool(false)),
+        Vector(Cell.Bool(true)),
+        Vector(Cell.Bool(true)),
+        Vector(Cell.Null),
+      ),
+      input,
+    )
   }
 
   it should "refuse boolean aggregates" in {

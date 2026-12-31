@@ -17,9 +17,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * by Scarlet through narrow projections. Every query runs through DuckDB's `read_parquet` and
  * through Scarlet's `ParquetReader.source` with the full schema, and the two must agree, including
  * NULL rows (every third row). Projections pick 1 to 5 columns (first, last, scattered), filters
- * hit unselected columns, and aggregates run over unselected columns. Sorting, grouping and
- * filtering directly on a BOOLEAN column is refused by name; those pins record DuckDB's expected
- * rows.
+ * hit unselected columns, and aggregates run over unselected columns. Grouping and filtering
+ * directly on a BOOLEAN column is refused by name; those pins record DuckDB's expected rows.
  */
 final class TestParquetDuckdbWideProjection1072
     extends AnyFlatSpec
@@ -188,9 +187,9 @@ final class TestParquetDuckdbWideProjection1072
     agree("select c0, c198 from t where c198 = 's198_2' order by c0")
   }
 
-  "sorting by a BOOLEAN column" should "be refused by name" in {
-    // DuckDB orders false before true, NULLs last.
-    refused("select c199 from t order by c199", "sort by Bool is not supported")
+  "sorting by a BOOLEAN column" should "agree with DuckDB" in {
+    // DuckDB orders false before true, NULLs last; c0 breaks the ties between equal keys.
+    agree("select c0, c199 from t order by c199, c0")
   }
 
   "filtering on a BOOLEAN column" should "be refused by name" in {
