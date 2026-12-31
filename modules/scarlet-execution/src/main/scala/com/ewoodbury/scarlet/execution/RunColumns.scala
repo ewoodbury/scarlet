@@ -369,11 +369,11 @@ private[execution] object RunColumns:
    * A global list of sums whose sources are int or long batch columns, or `source + literal` and
    * `source - literal` computes of them, folds in the scan's narrow pass. Each piece feeds its
    * survivors' source values once through [[NarrowPipeline.foldAffine]] and every affine sum
-   * updates from the wrapped value, so no computed column is materialized and each source is read
-   * once. A null source skips its sums, a sum with no present row stays null, and the count is
-   * every surviving row, as [[WideGroup.listed]] emits. None, and the staged group runs, when a
-   * step is not a leading filter or an affine compute, a measure is not such a sum, or the scan is
-   * below [[FoldRows]].
+   * updates from them, so no computed column is materialized and each source is read once. A null
+   * source skips its sums, a sum with no present row stays null, and the count is every surviving
+   * row, as [[WideGroup.listed]] emits. None, and the staged group runs, when a step is not a
+   * leading filter or an affine compute, a measure is not such a sum, or the scan is below
+   * [[FoldRows]].
    */
   private[execution] def foldAffineSums(
       scan: PhysicalOp.Scan,
@@ -869,7 +869,7 @@ private[execution] object RunColumns:
     )
 
   /** Whether any scan below `tree` is a one-shot streamed scan. */
-  private def containsStreamed(tree: Tree): Boolean = tree match
+  private[execution] def containsStreamed(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
     case Tree.Chain(input, _) => containsStreamed(input)
     case Tree.Join(left, right, _, _, _, _, _, _) =>

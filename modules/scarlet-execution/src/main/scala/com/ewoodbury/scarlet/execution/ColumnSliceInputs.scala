@@ -19,6 +19,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * value array has no spare capacity is handed to the owned builder as-is, since the column never
  * mutates its arrays after publication.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ColumnSliceInputs:
 
   def inputs(batches: Seq[ColumnBatch], fields: Vector[ColumnField]): Option[Vector[WideInput]] =
@@ -106,23 +107,8 @@ private[execution] object ColumnSliceInputs:
             case _ => throw new IllegalStateException("unexpected column")
           },
         )
-      case ColumnKind.Bool =>
-        gather[Boolean](batches, ordinal) { column =>
-          column match
-            case bool: BoolColumn =>
-              Some((row, out, at) => out(at + row) = bool.values(row) != 0.toByte)
-            case _ => None
-        }((values, present) => WideInput.ownedNullableBools(field.name, values, present))
-      case ColumnKind.Utf8 =>
-        gather[String](batches, ordinal) { column =>
-          column match
-            case dict: DictUtf8Column =>
-              Some((row, out, at) =>
-                out(at + row) =
-                  if dict.validity.isValid(row) then dict.texts(dict.codes(row)) else "",
-              )
-            case _ => None
-        }((values, present) => WideInput.ownedNullableStrings(field.name, values, present))
+      case ColumnKind.Bool => bools(batches, ordinal, field.name)
+      case ColumnKind.Utf8 => utf8s(batches, ordinal, field.name)
       case ColumnKind.Date =>
         raw[Int](
           batches,
@@ -155,7 +141,7 @@ private[execution] object ColumnSliceInputs:
         raw[Long](
           batches,
           ordinal,
-          WideInput.nullableTimes(field.name, _, _),
+          WideInput.ownedNullableTimes(field.name, _, _),
           {
             case column: TimeColumn => Some(column)
             case _ => None
@@ -165,24 +151,7 @@ private[execution] object ColumnSliceInputs:
             case _ => throw new IllegalStateException("unexpected column")
           },
         )
-      case ColumnKind.Binary =>
-        gather[BinaryBytes](batches, ordinal) { column =>
-          column match
-            case binary: BinaryColumn =>
-              Some((row, out, at) =>
-                out(at + row) =
-                  if binary.validity.isValid(row) then
-                    BinaryBytes(
-                      java.util.Arrays.copyOfRange(
-                        binary.bytes,
-                        binary.offsets(row),
-                        binary.offsets(row + 1),
-                      ),
-                    )
-                  else BinaryBytes.empty,
-              )
-            case _ => None
-        }((values, present) => WideInput.ownedNullableBinaries(field.name, values, present))
+      case ColumnKind.Binary => binaries(batches, ordinal, field.name)
       case ColumnKind.Uuid => uuids(batches, ordinal, field.name)
 
   /**
@@ -197,8 +166,11 @@ private[execution] object ColumnSliceInputs:
       values: Column => Array[A],
   ): Option[WideInput] =
     all(batches.map(batch => batch.columns.lift(ordinal).flatMap(accept))).map { found =>
-      found.headOption match
-        case Some(single) if found.size == 1 && values(single).length == single.length =>
+      // Empty batches contribute no rows, so a partition of one real batch plus empty
+      // batches still hands the real batch's exact-length array over as-is.
+      val live = found.filter(_.length != 0)
+      live.headOption match
+        case Some(single) if live.size == 1 && values(single).length == single.length =>
           build(values(single), presence(found))
         case _ =>
           val out = new Array[A](found.iterator.map(_.length).sum)
@@ -209,21 +181,81 @@ private[execution] object ColumnSliceInputs:
           build(out, presence(found))
     }
 
-  /** A column kind that materializes a fresh value per row: fill the final array in place. */
-  private def gather[A: ClassTag](
+  /** A boolean column: fill the final array with a plain loop over each batch's values. */
+  private def bools(batches: Seq[ColumnBatch], ordinal: Int, name: String): Option[WideInput] =
+    all(
+      batches.map(batch =>
+        batch.columns.lift(ordinal) match
+          case Some(column: BoolColumn) => Some(column)
+          case _ => None,
+      ),
+    ).map { found =>
+      val out = new Array[Boolean](found.iterator.map(_.length).sum)
+      val _ = found.foldLeft(0) { (at, column) =>
+        var row = 0
+        while (row < column.length) {
+          out(at + row) = column.values(row) != 0.toByte
+          row += 1
+        }
+        at + column.length
+      }
+      WideInput.ownedNullableBools(name, out, presence(found))
+    }
+
+  /** A dictionary text column: expand codes to texts with a plain loop per batch. */
+  private def utf8s(batches: Seq[ColumnBatch], ordinal: Int, name: String): Option[WideInput] =
+    all(
+      batches.map(batch =>
+        batch.columns.lift(ordinal) match
+          case Some(column: DictUtf8Column) => Some(column)
+          case _ => None,
+      ),
+    ).map { found =>
+      val out = new Array[String](found.iterator.map(_.length).sum)
+      val _ = found.foldLeft(0) { (at, column) =>
+        var row = 0
+        while (row < column.length) {
+          out(at + row) =
+            if column.validity.isValid(row) then column.texts(column.codes(row)) else ""
+          row += 1
+        }
+        at + column.length
+      }
+      WideInput.ownedNullableStrings(name, out, presence(found))
+    }
+
+  /** A binary column: copy each present row's slice with a plain loop per batch. */
+  private def binaries(
       batches: Seq[ColumnBatch],
       ordinal: Int,
-  )(write: Column => Option[(Int, Array[A], Int) => Unit])(
-      build: (Array[A], Array[Boolean]) => WideInput,
+      name: String,
   ): Option[WideInput] =
-    all(batches.map(batch => batch.columns.lift(ordinal).flatMap(write))).map { found =>
-      val columns = batches.flatMap(_.columns.lift(ordinal))
-      val out = new Array[A](columns.iterator.map(_.length).sum)
-      val _ = columns.zip(found).foldLeft(0) { (at, pair) =>
-        (0 until pair._1.length).foreach(row => pair._2(row, out, at))
-        at + pair._1.length
+    all(
+      batches.map(batch =>
+        batch.columns.lift(ordinal) match
+          case Some(column: BinaryColumn) => Some(column)
+          case _ => None,
+      ),
+    ).map { found =>
+      val out = new Array[BinaryBytes](found.iterator.map(_.length).sum)
+      val _ = found.foldLeft(0) { (at, column) =>
+        var row = 0
+        while (row < column.length) {
+          out(at + row) =
+            if column.validity.isValid(row) then
+              BinaryBytes(
+                java.util.Arrays.copyOfRange(
+                  column.bytes,
+                  column.offsets(row),
+                  column.offsets(row + 1),
+                ),
+              )
+            else BinaryBytes.empty
+          row += 1
+        }
+        at + column.length
       }
-      build(out, presence(columns))
+      WideInput.ownedNullableBinaries(name, out, presence(found))
     }
 
   private def uuids(
@@ -238,8 +270,9 @@ private[execution] object ColumnSliceInputs:
           case _ => None,
       ),
     ).map { found =>
-      found.headOption match
-        case Some(single) if found.size == 1 && single.msbs.length == single.length =>
+      val live = found.filter(_.length != 0)
+      live.headOption match
+        case Some(single) if live.size == 1 && single.msbs.length == single.length =>
           WideInput.ownedNullableUuids(name, single.msbs, single.lssbs, presence(found))
         case _ =>
           val msbs = new Array[Long](found.iterator.map(_.length).sum)
@@ -305,8 +338,6 @@ private[execution] object ColumnSliceInputs:
     tail(0, fullWords << 6)
 
   private def all[A](options: Seq[Option[A]]): Option[Vector[A]] =
-    options.foldLeft[Option[Vector[A]]](Some(Vector.empty[A])) { (acc, next) =>
-      acc.flatMap(found => next.map(value => found :+ value))
-    }
+    if options.exists(_.isEmpty) then None else Some(options.map(_.get).toVector)
 
 end ColumnSliceInputs

@@ -75,6 +75,10 @@ private[scarlet] object WideWindowWriters:
     def write(row: Int): Unit
     def column: Option[Column]
 
+    /** Goes on from where `before` stopped, a writer of the same call for the rows before. */
+    def resume(before: Writer): Unit =
+      throw new IllegalStateException(s"a window cannot go on from $before")
+
   private object EmptyWriter extends Writer:
     def reset(): Unit = ()
     def add(row: Int): Unit = ()
@@ -88,6 +92,9 @@ private[scarlet] object WideWindowWriters:
     def add(row: Int): Unit =
       if source.forall(_.isValid(row)) then count += 1L
     def write(row: Int): Unit = values(row) = count
+    override def resume(before: Writer): Unit = before match
+      case same: CountWriter => count = same.count
+      case other => super.resume(other)
     def column: Option[Column] = Some(Int64Column.of(values, Validity.allValid(length), length))
 
   private final class LongSumWriter(length: Int, read: Int => Option[Long]) extends Writer:
@@ -107,6 +114,11 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: LongSumWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Int64Column.of(values, Validity.pack(length, row => present(row)), length))
 
@@ -127,6 +139,11 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: DoubleSumWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
 
@@ -147,6 +164,11 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total / seen.toDouble
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: DoubleAvgWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
 
@@ -168,6 +190,11 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: DecimalWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(
         DecimalColumn.of(
@@ -201,6 +228,11 @@ private[scarlet] object WideWindowWriters:
           .divide(java.math.BigDecimal.valueOf(seen.toLong), java.math.MathContext.DECIMAL128)
           .doubleValue()
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: DecimalAvgWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
 

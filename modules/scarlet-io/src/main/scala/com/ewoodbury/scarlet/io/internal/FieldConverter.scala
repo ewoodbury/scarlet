@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.nio.charset.StandardCharsets
 
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TextBytes}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -82,6 +83,8 @@ private[io] object FieldConverter:
           of(
             builder,
             (bytes, from, until) =>
+              if !TextBytes.wellFormed(bytes, from, until) then
+                throw new IllegalArgumentException("invalid UTF-8")
               builder.add(new String(bytes, from, until, StandardCharsets.UTF_8)),
           ),
         )
@@ -156,8 +159,7 @@ private[io] object FieldConverter:
       from: Int,
       until: Int,
   ): Unit =
-    if !NumberCodecs.numberShape(bytes, from, until) then
-      throw new IllegalArgumentException("not a number")
+    if !NumberCodecs.numberShape(bytes, from, until) then throw ScarletFailure.user("not a number")
 
   private final class FieldConverterImpl(
       builder: ColumnBuilder,
@@ -171,7 +173,7 @@ private[io] object FieldConverter:
         try addPresent(bytes, 0, length)
         catch
           case error: IllegalArgumentException =>
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"line $line, column ${builder.field.name}: ${preview(bytes, length)}: " +
                 error.getMessage,
               error,

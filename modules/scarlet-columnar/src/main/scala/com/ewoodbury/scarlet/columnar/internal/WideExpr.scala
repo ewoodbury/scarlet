@@ -17,11 +17,10 @@ import com.ewoodbury.scarlet.core.internal.*
  * [[com.ewoodbury.scarlet.core.internal.CompareOp.text]], including `LIKE`. A date compare orders
  * days, a timestamp compare orders microseconds, and a null on either side leaves the result null.
  * A binary or uuid compare is equality or inequality only and refuses an ordered operator by name.
- * A cast to DATE or TIMESTAMP parses the I/O text forms, midnight-izes a date, and truncates a
- * timestamp toward its day, flooring before the epoch. A searched case reads the chosen arm: a
- * null condition yields null, and the unchosen arm is not read. Casts are the same Java
- * conversions the row path uses. A literal fills every row and is never null. `IS NULL` is a bool
- * that is never null: true when the input is null, false when it is present.
+ * A cast to DATE or TIMESTAMP parses the I/O text forms, truncates a timestamp toward its day,
+ * flooring before the epoch. A searched case reads the chosen arm: a null condition yields null
+ * and the unchosen arm is not read. Casts are the same Java conversions the row path uses. A
+ * literal fills every row and `IS NULL` is never null.
  */
 private[scarlet] object WideExpr:
 
@@ -164,6 +163,8 @@ private[scarlet] object WideExpr:
         WideDate.epochMicros(at(batch, input), length)
       case ColumnExpr.ToTimestamp(input) =>
         WideDate.epochTimestamp(at(batch, input), length)
+      case ColumnExpr.UserCall(function, args, mask) =>
+        WideUserCall.column(batch, function, args, mask, length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>

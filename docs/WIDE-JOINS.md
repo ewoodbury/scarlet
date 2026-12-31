@@ -1,6 +1,6 @@
 # Wide-row joins reference
 
-The wide-row joins of `DistCollection[WideRow]`: the six forms, how the auto strategy picks
+The wide-row joins of `Dataset[Row]`: the six forms, how the auto strategy picks
 broadcast or hash, which keys and null keys are accepted, the output schema, order, partitions,
 and spill, and one compiled and run example. Every claim cites the code on `origin/main`
 (`d1c9a47b`); this document adds no API. Citations without a module prefix are relative to
@@ -12,19 +12,19 @@ and spill, and one compiled and run example. Every claim cites the code on `orig
 `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/`; `ScarletConf.scala`,
 `WideSchema.scala`, and `WideColumns.scala` are in
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/`. The method table is
-`docs/DISTCOLLECTION-API.md`; the typed pair joins are `docs/KEYED-OPERATIONS.md`; the null-key
+`docs/DATASET-API.md`; the typed pair joins are `docs/KEYED-OPERATIONS.md`; the null-key
 and spill canon is `docs/SPILL-AND-NULLS.md`; join measurements are `docs/JOIN-PARALLELISM.md`;
 the SQL `FROM`/join surface is `docs/SQL-REFERENCE.md`.
 
 ## The six forms
 
-All six are lazy transformations on a `DistCollection[WideRow]` requiring `A =:= WideRow`; the
+All six are lazy transformations on a `Dataset[Row]` requiring `A =:= Row`; the
 right side is the build. Each builds one `Rel.Join` through the shared `wideJoin` helper
-(`DistCollectionJoins.scala:59-72`), and none triggers computation (`DistCollection.scala:5-7`).
+(`DatasetJoins.scala:59-72`), and none triggers computation (`Dataset.scala:5-7`).
 
 | Method | Strategy | Source |
 | --- | --- | --- |
-| `joinColumns(right, leftKey, rightKey)` | auto: broadcast or hash (inner) | `DistCollectionJoins.scala:11-18` |
+| `joinColumns(right, leftKey, rightKey)` | auto: broadcast or hash (inner) | `DatasetJoins.scala:11-18` |
 | `hashJoinColumns(right, leftKey, rightKey)` | inner, pinned to hash | `:20-24` |
 | `broadcastJoinColumns(right, leftKey, rightKey)` | inner, pinned to broadcast | `:26-33` |
 | `leftJoinColumns(right, leftKey, rightKey)` | auto: broadcast or hash (left outer) | `:35-42` |
@@ -44,7 +44,7 @@ the same multiset as their hash counterparts (`:26-33`, `:50-57`).
   total is at or under the threshold. A negative size is unknown, and an unknown count stays a
   hash join. No sampling, no predicate estimation (`JoinCost.scala:3-13`, `:16-37`).
 - **Hints.** `hashJoinColumns` and `hashLeftJoinColumns` pin `Some(false)`, the broadcast forms
-  pin `Some(true)`, and the hint wins over the count check (`DistCollectionJoins.scala:20-33`,
+  pin `Some(true)`, and the hint wins over the count check (`DatasetJoins.scala:20-33`,
   `:44-57`; `ColumnLower.scala:71-85`).
 - **Side swap.** An unhinted inner join whose two sides both have a known row count, with the
   left strictly smaller and both keys of the same kind (`Schema.sameKind`, decimal scale
@@ -71,7 +71,7 @@ the same multiset as their hash counterparts (`:26-33`, `:50-57`).
   with one kind (`:190-193`). The planner-level check accepts int/int, long/long, decimal/decimal
   including mixed scales, date with date, and timestamp with timestamp (`WideLowering.scala:80-92`,
   `:108-117`). The API scaladoc says "one int
-  or long column" (`DistCollectionJoins.scala:12`, `:36`); the kernel also accepts decimal keys
+  or long column" (`DatasetJoins.scala:12`, `:36`); the kernel also accepts decimal keys
   (`WideJoin.scala:6`, `:188-189`, `:432`).
 - **Ordinals.** Each key ordinal must be inside its side's schema, else
   `"left key N is outside the row"` / `"right key N is outside the row"`
@@ -84,7 +84,7 @@ the same multiset as their hash counterparts (`:26-33`, `:50-57`).
 
 - A null key is not inserted and not probed: it is dropped on both sides and never matches, for
   every strategy (`WideJoin.scala:8-10`; the hash split skips null keys, `:277-281`; the
-  scaladocs state it, `DistCollectionJoins.scala:13`, `:37`).
+  scaladocs state it, `DatasetJoins.scala:13`, `:37`).
 - On a left outer join a null left key drops the row entirely: the preserve pass keeps only
   present-key rows with no build hit (`WideJoin.scala:334-339`).
 - A null payload stays: payload columns are copied by row index, null and all
@@ -152,26 +152,24 @@ unspecified.
 ```scala
 package com.example.widejoins
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{Cell, Row}
 
 object WideJoinsExample:
   def main(args: Array[String]): Unit =
     // Employees: an int id (one null key), a name.
-    val employees = DistCollection.ofColumns(
+    val employees = Dataset.fromColumns(
       Vector(
-        WideInput.nullableInts("id", Array(1, 2, 0, 3), Array(true, true, false, true)),
-        WideInput.strings("name", Array("ada", "bo", "cy", "di")),
+        Column.nullableInt32("id", Array(1, 2, 0, 3), Array(true, true, false, true)),
+        Column.utf8("name", Array("ada", "bo", "cy", "di")),
       ),
-      2,
     )
     // Seats: an int id and a department. Key 1 matches twice; 3 is absent.
-    val seats = DistCollection.ofColumns(
+    val seats = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 1)),
-        WideInput.strings("dept", Array("eng", "ops", "sales")),
+        Column.int32("id", Array(1, 2, 1)),
+        Column.utf8("dept", Array("eng", "ops", "sales")),
       ),
-      1,
     )
 
     def value(cell: Cell): String = cell match
@@ -180,7 +178,7 @@ object WideJoinsExample:
       case Cell.Null     => "null"
       case other         => other.toString
 
-    def show(label: String, rows: Iterable[WideRow]): Unit =
+    def show(label: String, rows: Iterable[Row]): Unit =
       println(label)
       rows.toSeq
         .sortBy(row => row.cells.map(value).mkString("|"))
