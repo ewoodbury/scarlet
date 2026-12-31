@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.javaapi.internal.{QueryOptionsHandles, ScarletEngineHandles}
 import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
-import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
+import com.ewoodbury.scarlet.javaapi.{EngineOptions, QueryOptions, ScarletEngine, Table}
 import com.ewoodbury.scarlet.sql.Sql as ScalaSql
 
 /**
@@ -138,6 +138,14 @@ object Engine:
   def create(): Engine =
     new Engine(ScarletEngine.create(), SqlFunctions.empty)
 
+  /** An engine with these options. It owns its pools. */
+  def create(options: EngineOptions): Engine =
+    new Engine(ScarletEngine.create(checked(options)), SqlFunctions.empty)
+
+  /** An engine with these options and this immutable set of Java functions in its SQL. */
+  def create(options: EngineOptions, functions: SqlFunctions): Engine =
+    new Engine(ScarletEngine.create(checked(options)), checked(functions))
+
   /** An engine with this immutable set of Java functions available to its SQL. */
   def create(functions: SqlFunctions): Engine =
     new Engine(ScarletEngine.create(), checked(functions))
@@ -162,6 +170,10 @@ object Engine:
       com.ewoodbury.scarlet.javaapi.ScarletEngine.fromApi(ScarletEngineAccess(config)),
       checked(functions),
     )
+
+  private def checked(options: EngineOptions): EngineOptions =
+    if options == null then throw new IllegalArgumentException("Engine options must not be null")
+    else options
 
   private def checked(functions: SqlFunctions): SqlFunctions =
     if functions == null then throw new IllegalArgumentException("SQL functions must not be null")
