@@ -32,10 +32,10 @@ private[scarlet] object WideOrder:
     require(batches.nonEmpty, "sort needs a batch")
     require(keys.nonEmpty, "sort needs a key")
     val indexed = batches.toIndexedSeq
-    sameWidth(indexed)
+    WideOrderColumns.sameWidth(indexed)
     keys.foreach(key => requireSortable(indexed, key.ordinal))
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
-    if total == 0 then atBatch(indexed, 0)
+    if total == 0 then WideOrderColumns.atBatch(indexed, 0)
     else
       intPairs(indexed, keys, parallelism).getOrElse(gather(indexed, order(indexed, keys, total)))
 
@@ -68,7 +68,7 @@ private[scarlet] object WideOrder:
     require(keys.nonEmpty, "sort needs a key")
     require(count >= 0, "limit must not be negative")
     val indexed = batches.toIndexedSeq
-    sameWidth(indexed)
+    WideOrderColumns.sameWidth(indexed)
     keys.foreach(key => requireSortable(indexed, key.ordinal))
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
     if count >= total then sort(indexed, keys)
@@ -83,7 +83,7 @@ private[scarlet] object WideOrder:
           val local = IndexedSeq(batch)
           val rows =
             if keys.length == 1 &&
-              columnAt(batch, leadKey.ordinal).logicalType == LogicalType.Utf8Dict
+              WideOrderColumns.columnAt(batch, leadKey.ordinal).logicalType == LogicalType.Utf8Dict
             then textTop(batch, leadKey.ordinal, leadKey.descending, leadKey.nullsFirst, count)
             else
               def keyOf(key: OrderBy) =
@@ -154,7 +154,7 @@ private[scarlet] object WideOrder:
       nullsFirst: Boolean,
       count: Int,
   ): Array[Int] =
-    val column = columnAt(batch, ordinal) match
+    val column = WideOrderColumns.columnAt(batch, ordinal) match
       case texts: DictUtf8Column => texts
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
@@ -278,7 +278,7 @@ private[scarlet] object WideOrder:
     val start = if skip < total then skip else total
     val rest = total - start
     val kept = if count < rest then count else rest
-    val head = atBatch(indexed, 0)
+    val head = WideOrderColumns.atBatch(indexed, 0)
     if skip == 0 && kept == head.length && indexed.size == 1 then head
     else
       val order = new Array[Int](kept)
@@ -298,8 +298,8 @@ private[scarlet] object WideOrder:
     var batch = 0
     var at = 0
     while batch < batches.size do
-      val current = atBatch(batches, batch)
-      val column = columnAt(current, ordinal)
+      val current = WideOrderColumns.atBatch(batches, batch)
+      val column = WideOrderColumns.columnAt(current, ordinal)
       val length = current.length
       column match
         case ints: Int32Column =>
@@ -436,8 +436,8 @@ private[scarlet] object WideOrder:
     var batch = 0
     var at = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
+      val length = WideOrderColumns.atBatch(batches, batch).length
       column match
         case texts: DictUtf8Column =>
           var row = 0
@@ -530,7 +530,7 @@ private[scarlet] object WideOrder:
       nullsFirst: Boolean,
       total: Int,
   ): SortKey =
-    columnAt(atBatch(batches, 0), ordinal).logicalType match
+    WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, 0), ordinal).logicalType match
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Date | LogicalType.Timestamp |
           LogicalType.Time =>
         val (values, present) = keysOf(batches, ordinal, total)
@@ -563,8 +563,8 @@ private[scarlet] object WideOrder:
     var batch = 0
     var at = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
+      val length = WideOrderColumns.atBatch(batches, batch).length
       column match
         case doubles: Float64Column =>
           var row = 0
@@ -584,7 +584,7 @@ private[scarlet] object WideOrder:
       ordinal: Int,
       total: Int,
   ): (Array[Long], Int, Array[Boolean]) =
-    val first = columnAt(atBatch(batches, 0), ordinal) match
+    val first = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, 0), ordinal) match
       case column: DecimalColumn => column
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
@@ -594,8 +594,8 @@ private[scarlet] object WideOrder:
     var batch = 0
     var at = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
+      val length = WideOrderColumns.atBatch(batches, batch).length
       column match
         case decimals: DecimalColumn if decimals.scale == scale =>
           var row = 0
@@ -621,8 +621,8 @@ private[scarlet] object WideOrder:
     var size = 0
     var batch = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
+      val length = WideOrderColumns.atBatch(batches, batch).length
       column match
         case binaries: BinaryColumn =>
           var row = 0
@@ -640,8 +640,8 @@ private[scarlet] object WideOrder:
     at = 0
     batch = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
+      val length = WideOrderColumns.atBatch(batches, batch).length
       column match
         case binaries: BinaryColumn =>
           var row = 0
@@ -666,8 +666,8 @@ private[scarlet] object WideOrder:
     var batch = 0
     var at = 0
     while batch < batches.size do
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val length = atBatch(batches, batch).length
+      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
+      val length = WideOrderColumns.atBatch(batches, batch).length
       column match
         case uuids: UuidColumn =>
           var row = 0
@@ -764,7 +764,7 @@ private[scarlet] object WideOrder:
     case SortKey.Uuid(_, _, present, _, _) => present.length
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
-    columnAt(atBatch(batches, 0), ordinal).logicalType match
+    WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, 0), ordinal).logicalType match
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
           LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp | LogicalType.Time |
           LogicalType.Binary | LogicalType.Uuid =>
@@ -972,14 +972,16 @@ private[scarlet] object WideOrder:
   /** Rows `order` of the batches read as one, in that order. */
   private[columnar] def gather(batches: IndexedSeq[ColumnBatch], order: Array[Int]): ColumnBatch =
     val count = order.length
-    val head = atBatch(batches, 0)
+    val head = WideOrderColumns.atBatch(batches, 0)
     val columns =
       if batches.size == 1 then
         head.columns.map(column => ColumnBatches.gather(column, order, count, count))
       else
         agree(batches)
         val starts = prefixes(batches)
-        head.columns.indices.toVector.map(ordinal => taken(batches, starts, ordinal, order))
+        head.columns.indices.toVector.map(ordinal =>
+          WideOrderColumns.taken(batches, starts, ordinal, order),
+        )
     ColumnBatches.compactDictionaries(new ColumnBatch(head.schema, columns, count))
 
   /** Prefix start of each batch, so a global row maps to one batch and one local row. */
@@ -989,12 +991,12 @@ private[scarlet] object WideOrder:
     var at = 0
     while index < batches.size do
       starts(index) = at
-      at += atBatch(batches, index).length
+      at += WideOrderColumns.atBatch(batches, index).length
       index += 1
     starts
 
   /** Rightmost batch whose prefix start is at or before `row`. Starts are non-decreasing. */
-  private def batchOf(starts: Array[Int], row: Int): Int =
+  private[scarlet] def batchOf(starts: Array[Int], row: Int): Int =
     var lo = 0
     var hi = starts.length
     while lo + 1 < hi do
@@ -1003,208 +1005,10 @@ private[scarlet] object WideOrder:
     lo
 
   private def agree(batches: IndexedSeq[ColumnBatch]): Unit =
-    val schema = atBatch(batches, 0).schema
+    val schema = WideOrderColumns.atBatch(batches, 0).schema
     var index = 1
     while index < batches.size do
-      val other = atBatch(batches, index).schema
+      val other = WideOrderColumns.atBatch(batches, index).schema
       if !schema.iterator.sameElements(other.iterator) then
         throw new IllegalArgumentException("sort batches disagree on schema")
       index += 1
-
-  /** One output column. A null slot stays zero. A present bool is stored as 0 or 1. */
-  private def taken(
-      batches: IndexedSeq[ColumnBatch],
-      starts: Array[Int],
-      ordinal: Int,
-      order: Array[Int],
-  ): Column =
-    val count = order.length
-    columnAt(atBatch(batches, 0), ordinal) match
-      case _: Int32Column =>
-        val values = new Array[Int](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: Int32Column => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        Int32Column.of(values, validity, count)
-      case _: Int64Column =>
-        val values = new Array[Long](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: Int64Column => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        Int64Column.of(values, validity, count)
-      case _: Float64Column =>
-        val values = new Array[Double](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: Float64Column => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        Float64Column.of(values, validity, count)
-      case _: Float32Column =>
-        val values = new Array[Float](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: Float32Column => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        Float32Column.of(values, validity, count)
-      case _: BoolColumn =>
-        val values = new Array[Byte](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: BoolColumn =>
-                val bit = source.values(local).toInt
-                values(slot) = if bit != 0 then 1.toByte else 0.toByte
-              case _ => disagree()
-        }
-        BoolColumn.of(values, validity, count)
-      case _: DateColumn =>
-        val values = new Array[Int](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: DateColumn => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        DateColumn.of(values, validity, count)
-      case _: TimestampColumn =>
-        val values = new Array[Long](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: TimestampColumn => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        TimestampColumn.of(values, validity, count)
-      case _: TimeColumn =>
-        val values = new Array[Long](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: TimeColumn => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        TimeColumn.of(values, validity, count)
-      case first: DecimalColumn =>
-        val values = new Array[Long](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: DecimalColumn => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
-      case _: DictUtf8Column =>
-        val codes = new Array[Int](count)
-        val words = DictUtf8Column.Words.empty
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: DictUtf8Column =>
-                val code = source.codes(local)
-                codes(slot) = words.intern(
-                  source.texts,
-                  code,
-                  DictUtf8Column.hashAt(source.hashesFor(count), source.texts, code),
-                )
-              case _ => disagree()
-        }
-        words.column(codes, validity, count)
-      case _: UuidColumn =>
-        val msbs = new Array[Long](count)
-        val lsbs = new Array[Long](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: UuidColumn =>
-                msbs(slot) = source.msbs(local)
-                lsbs(slot) = source.lssbs(local)
-              case _ => disagree()
-        }
-        UuidColumn.of(msbs, lsbs, validity, count)
-      case _: BinaryColumn =>
-        val offsets = new Array[Int](count + 1)
-        var bytes = 0
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          column match
-            case source: BinaryColumn =>
-              val size =
-                if valid then source.offsets(local + 1) - source.offsets(local) else 0
-              bytes += size
-              offsets(slot + 1) = bytes
-            case _ => disagree()
-        }
-        val copied = new Array[Byte](bytes)
-        var write = 0
-        val again = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: BinaryColumn =>
-                val size = offsets(slot + 1) - offsets(slot)
-                System.arraycopy(source.bytes, source.offsets(local), copied, write, size)
-                write += size
-              case _ => disagree()
-        }
-        if again.capacity != count then disagree()
-        BinaryColumn.of(offsets, copied, validity, count)
-
-  /**
-   * Walks `order`. `use` sees the output slot, the source column, the local row, and whether that
-   * row is present. The returned bitmap has one bit per output row.
-   */
-  private def each(
-      batches: IndexedSeq[ColumnBatch],
-      starts: Array[Int],
-      ordinal: Int,
-      order: Array[Int],
-  )(use: (Int, Column, Int, Boolean) => Unit): Validity =
-    val count = order.length
-    val words = Validity.allocate(count)
-    var slot = 0
-    var word = 0L
-    var wordAt = 0
-    while slot < count do
-      val global = order(slot)
-      val batch = batchOf(starts, global)
-      val local = global - starts(batch)
-      val column = columnAt(atBatch(batches, batch), ordinal)
-      val valid = column.isValid(local)
-      use(slot, column, local, valid)
-      if valid then word |= 1L << (slot & 63)
-      if (slot & 63) == 63 then
-        words(wordAt) = word
-        word = 0L
-        wordAt += 1
-      slot += 1
-    if (count & 63) != 0 then words(wordAt) = word
-    Validity.fromWords(words, count)
-
-  private def disagree(): Nothing =
-    throw new IllegalArgumentException("sort batches disagree on schema")
-
-  private def sameWidth(batches: IndexedSeq[ColumnBatch]): Unit =
-    val width = atBatch(batches, 0).columns.size
-    var index = 1
-    while index < batches.size do
-      if atBatch(batches, index).columns.size != width then
-        throw new IllegalArgumentException("sort batches have different widths")
-      index += 1
-
-  private def atBatch(batches: IndexedSeq[ColumnBatch], index: Int): ColumnBatch =
-    batches.lift(index).getOrElse {
-      throw new IllegalArgumentException(s"batch $index outside ${batches.size}")
-    }
-
-  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    batch.columns.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}")
-    }
