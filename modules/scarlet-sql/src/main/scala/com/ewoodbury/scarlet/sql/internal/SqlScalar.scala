@@ -172,19 +172,21 @@ private[sql] object SqlScalar:
   private def columnsOf(plain: PlainSelect): List[Column] =
     val selected = SqlConvert.itemsOf(plain).flatMap { item =>
       val expression = item.getExpression
-      if expression == null then Nil else SqlFrom.columnsIn(expression)
+      if expression == null then Nil else SqlCommaLink.columnsIn(expression)
     }
     val joins = plain.getJoins
     val on =
       if joins == null then Nil
       else joins.asScala.toList.flatMap(join => onColumns(join))
-    SqlFrom.columnsIn(plain.getWhere) ++ SqlFrom.columnsIn(plain.getHaving) ++ selected ++ on
+    SqlCommaLink.columnsIn(plain.getWhere) ++ SqlCommaLink.columnsIn(
+      plain.getHaving,
+    ) ++ selected ++ on
 
   /** A comma join stores no ON clause. An explicit join still names the columns it matches. */
   private def onColumns(join: Join): List[Column] =
     val expressions = join.getOnExpressions
     if expressions == null || expressions.isEmpty then Nil
-    else expressions.asScala.toList.flatMap(expr => SqlFrom.columnsIn(expr))
+    else expressions.asScala.toList.flatMap(expr => SqlCommaLink.columnsIn(expr))
 
   private def outerOnly(column: Column, inner: Set[String], outer: SqlConvert.Frame): Boolean =
     val name = column.getColumnName

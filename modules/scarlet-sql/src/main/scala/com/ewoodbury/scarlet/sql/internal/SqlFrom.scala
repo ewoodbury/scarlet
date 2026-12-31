@@ -150,7 +150,7 @@ private[sql] object SqlFrom:
       later: List[Join],
   ): (Chain, List[Expression]) =
     if SqlUnnest.called(join) then
-      return (unnested(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
+      return (SqlUnnest.linked(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
     if join.isCross || join.isSemi || join.isNatural || join.isApply then
       SqlConvert.unsupported(join)
     // A right or full join keeps rows that a filter below it would seem to have no match for.
@@ -161,10 +161,6 @@ private[sql] object SqlFrom:
       if join.isSimple && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
     else link(chain, join, tables, rest, open && !outer(join))
-
-  private def unnested(chain: Chain, join: Join, reading: List[Expression]): Chain =
-    val (frame, name, ordinals) = SqlUnnest.join(chain.scoped, join, reading)
-    Chain(frame, chain.sides :+ Side(name, ordinals, aliased = true), chain.reads)
 
   private def turned(join: Join): Boolean = join.isRight || join.isFull
 
@@ -481,8 +477,8 @@ private[sql] object SqlFrom:
     else
       val (filters, crossing) =
         rest.partition(part => sideOf(part, chain, rightName, rightFields).isDefined)
-      if crossing.exists(part => columnsIn(part).isEmpty || SqlSubquery.nested(part)) then
-        SqlConvert.unsupported(join)
+      if crossing.exists(part => SqlCommaLink.columnsIn(part).isEmpty || SqlSubquery.nested(part))
+      then SqlConvert.unsupported(join)
       On(chosen, Nil, filters, others ::: crossing)
 
   /**
@@ -558,7 +554,7 @@ private[sql] object SqlFrom:
   ): Vector[Side] =
     val touched = filters.flatMap { part =>
       if sideOf(part, chain, rightName, rightFields).contains(true) then
-        columnsIn(part).flatMap { column =>
+        SqlCommaLink.columnsIn(part).flatMap { column =>
           locate(column, chain, rightName, rightFields).collect { case (true, ordinal) =>
             ordinal
           }
@@ -622,7 +618,7 @@ private[sql] object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): Option[Boolean] =
-    val columns = columnsIn(expr)
+    val columns = SqlCommaLink.columnsIn(expr)
     if columns.isEmpty || !plainFilter(expr) then None
     else
       val places = columns.map(column => placed(column, chain, rightName, rightFields))
@@ -635,7 +631,7 @@ private[sql] object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): Option[Boolean] =
-    val columns = columnsIn(expr)
+    val columns = SqlCommaLink.columnsIn(expr)
     if columns.isEmpty then None
     else
       val onLeft = columns.map { column =>
@@ -1090,7 +1086,7 @@ private[sql] object SqlFrom:
     frame.names.exists(known => known.equalsIgnoreCase(name))
 
   private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
-    columnsIn(expr).exists(column => owned(outer, column).isDefined)
+    SqlCommaLink.columnsIn(expr).exists(column => owned(outer, column).isDefined)
 
   /**
    * An extra outer reference. A column the inner from can resolve stays inner, including an
@@ -1101,7 +1097,7 @@ private[sql] object SqlFrom:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): Boolean =
-    columnsIn(expr).exists { column =>
+    SqlCommaLink.columnsIn(expr).exists { column =>
       owned(inner, column).isEmpty && owned(outer, column).isDefined
     }
 
@@ -1133,8 +1129,6 @@ private[sql] object SqlFrom:
     link match
       case Some((outerKey, innerKey)) => (outerKey, innerKey, local)
       case None => throw ScarletFailure.unsupported(correlationRefused)
-
-  private[sql] def columnsIn(expr: Expression): List[Column] = SqlCommaLink.columnsIn(expr)
 
   private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
     val name = column.getColumnName

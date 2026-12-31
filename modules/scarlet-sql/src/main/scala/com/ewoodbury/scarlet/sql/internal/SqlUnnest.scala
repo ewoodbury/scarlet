@@ -43,6 +43,11 @@ private[sql] object SqlUnnest:
       SqlFrom.owned(frame, column).isDefined || SqlNested.resolve(frame, column).isDefined
     }
 
+  /** `chain` with the elements as its next table. */
+  def linked(chain: SqlFrom.Chain, unnest: Join, reading: List[Expression]): SqlFrom.Chain =
+    val (frame, name, ordinals) = join(chain.scoped, unnest, reading)
+    SqlFrom.Chain(frame, chain.sides :+ SqlFrom.Side(name, ordinals, aliased = true), chain.reads)
+
   /**
    * The rows of `frame` beside the elements, the name of the new table, and its columns. The
    * element is one. Others hold the fields of it that `reading` or ON has, for joins that follow.

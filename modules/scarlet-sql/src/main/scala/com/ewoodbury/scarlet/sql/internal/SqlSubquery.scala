@@ -83,27 +83,23 @@ private[sql] object SqlSubquery:
 
   /**
    * The inner rows of `EXISTS`, joins included. A conjunct qualified by an outer table is the
-   * exists key and is not planned here. The caller still reads that key on the original statement.
-   * A prepared query shares the statement across threads, so the filtered where is planned on a
-   * copy. The frame names are the inner from-items, so a qualified inner column resolves and an
-   * outer qualifier does not.
+   * exists key and is not planned here. The caller still reads that key on the original statement,
+   * which a prepared query shares across threads. The frame keeps the columns of each table apart,
+   * because two of them can have one name.
    */
   private[sql] def joinedExists(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
-    val rows = planned(detached(plain, frame), frame)
-    SqlConvert.Frame(rows, 0, sourceNames(plain), frame.tables)
+    val own = sourceNames(plain)
+    def outer(part: Expression): Boolean = SqlCommaLink
+      .columnsIn(part)
+      .filterNot(column => qualifier(column).exists(name => own.exists(_.equalsIgnoreCase(name))))
+      .exists(outerQualifier(_, frame))
+    val local = Option(plain.getWhere).toList.flatMap(SqlFrom.conjuncts).filterNot(outer)
+    val read =
+      SqlFrom.read(plain.getFromItem, plain.getJoins, frame.tables, andAll(local), SqlReads.all)
+    read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
 
-  /** `plain` with outer conjuncts removed from where. The original statement is not written. */
-  private def detached(plain: PlainSelect, frame: SqlConvert.Frame): PlainSelect =
-    val copy = new PlainSelect()
-    copy.setSelectItems(plain.getSelectItems)
-    copy.setFromItem(plain.getFromItem)
-    copy.setJoins(plain.getJoins)
-    val where = plain.getWhere
-    if where != null then
-      copy.setWhere(andAll(SqlFrom.conjuncts(where).filterNot(outerPart(_, frame))))
-    val windows = plain.getWindowDefinitions
-    if windows != null then copy.setWindowDefinitions(windows)
-    copy
+  private def qualifier(column: Column): Option[String] =
+    Option(column.getTable).flatMap(table => Option(table.getName)).filter(_.nonEmpty)
 
   /** Alias when one is written, otherwise the table name. A derived table keeps only its alias. */
   private def sourceNames(plain: PlainSelect): Set[String] =
@@ -126,21 +122,17 @@ private[sql] object SqlSubquery:
       case _ => SqlConvert.unsupported(plain)
 
   private def reachesOuter(plain: PlainSelect, frame: SqlConvert.Frame): Boolean =
-    val where = if plain.getWhere == null then Nil else SqlFrom.columnsIn(plain.getWhere)
+    val where = if plain.getWhere == null then Nil else SqlCommaLink.columnsIn(plain.getWhere)
     val selected = SqlConvert.itemsOf(plain).flatMap { item =>
-      SqlFrom.columnsIn(SqlConvert.expressionOf(item))
+      SqlCommaLink.columnsIn(SqlConvert.expressionOf(item))
     }
     (where ++ selected).exists(outerQualifier(_, frame))
 
-  private def outerPart(part: Expression, frame: SqlConvert.Frame): Boolean =
-    SqlFrom.columnsIn(part).exists(outerQualifier(_, frame))
-
   private def outerQualifier(column: Column, frame: SqlConvert.Frame): Boolean =
-    val table = column.getTable
-    val name = if table == null then "" else Option(table.getName).getOrElse("")
-    name.nonEmpty &&
-    (frame.names.exists(_.equalsIgnoreCase(name)) ||
-      frame.scopes.exists((side, _) => side.equalsIgnoreCase(name)))
+    qualifier(column).exists { name =>
+      frame.names.exists(_.equalsIgnoreCase(name)) ||
+      frame.scopes.exists((side, _) => side.equalsIgnoreCase(name))
+    }
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def andAll(parts: List[Expression]): Expression = parts match
