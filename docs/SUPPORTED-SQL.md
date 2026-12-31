@@ -46,12 +46,14 @@ select id from t where v / 10 > 2
 
 ## GROUP BY and HAVING
 
-Group by one or more keys, then aggregate and filter on the aggregates:
+Group by one or more keys, then aggregate and filter on the aggregates. A grouped select need
+not list its keys: an aggregate alone answers for each group.
 
 ```sql
 select k, count(*) as n from t group by k order by k
 select k, sum(v) as total from t group by k order by k
 select k, count(*) as n from t group by k having count(*) > 1 order by k
+select sum(v) from t group by k
 ```
 
 ## Aggregates
@@ -143,9 +145,3 @@ select id from t order by v nulls first
 
 `NULLS FIRST` is refused: `ORDER BY is not supported`.
 
-```sql
-select sum(v) from t group by k
-```
-
-A grouped select must list its keys first: `a grouped select lists the keys, then
-count, sum, min, max, and count(distinct)`.
