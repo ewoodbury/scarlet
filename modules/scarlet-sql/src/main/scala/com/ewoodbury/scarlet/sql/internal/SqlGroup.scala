@@ -30,8 +30,6 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
       omitted: Set[Int] = Set.empty,
   ): SqlConvert.Prepared =
-    val fallback = SqlGroupedSelect.prepare(plain, keyOrdinals, keyExprs, frame, omitted)
-    if fallback.isDefined then return fallback.get
     val items = SqlConvert.itemsOf(plain)
     val classified = classify(items, keyOrdinals, keyExprs, frame)
     // A constant key hashes the same value for every group, so it need not ride the grouping

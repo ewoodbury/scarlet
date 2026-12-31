@@ -194,6 +194,7 @@ private[sql] object SqlConvert:
       plain: PlainSelect,
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
+      asRows: Boolean = false,
   ): QueryResult =
     val bound = SqlWith.bind(plain, tables, explainOnly)
     val joins = plain.getJoins
@@ -207,17 +208,25 @@ private[sql] object SqlConvert:
     val grouped = plain.getGroupBy
     val prepared =
       if grouped == null then
-        if plain.getHaving != null then unsupported(plain.getHaving)
-        select(plain, scoped, explainOnly)
+        if SqlGroupScope.oneGroup(plain) then
+          SqlGroupScope
+            .prepare(plain, scoped, Nil, Nil)(global(_, scoped))
+            .getOrElse(global(plain, scoped))
+        else
+          if plain.getHaving != null then unsupported(plain.getHaving)
+          // A table needs the row of an aggregate, not the number that a scalar result is.
+          val one = asRows && itemsOf(plain).sizeIs == 1 &&
+            itemsOf(plain).map(expressionOf).exists(SqlGroupScope.aggregate)
+          if one then global(plain, scoped) else select(plain, scoped, explainOnly)
+      else if SqlGroupingSets.special(grouped) then
+        def sets(list: PlainSelect): Prepared = SqlGroupingSets.prepare(list, grouped, scoped)
+        val (keyed, ordinals, exprs) = SqlGroupingSets.keys(plain, grouped, scoped)
+        SqlGroupScope.prepare(plain, keyed, ordinals, exprs)(sets).getOrElse(sets(plain))
       else
-        SqlGroupingSets
-          .prepare(plain, grouped, scoped)
-          .getOrElse {
-            val (keyed, ordinals, exprs) =
-              keys(plain, grouped.getGroupByExpressionList, scoped)
-            if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
-            SqlGroup.prepare(plain, ordinals, exprs, keyed)
-          }
+        val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
+        if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
+        def group(list: PlainSelect): Prepared = SqlGroup.prepare(list, ordinals, exprs, keyed)
+        SqlGroupScope.prepare(plain, keyed, ordinals, exprs)(group).getOrElse(group(plain))
     SqlFinish.finish(plain, prepared)
 
   private def select(
@@ -250,15 +259,12 @@ private[sql] object SqlConvert:
         found match
           case Aggregate.Avg(_) => global(plain, frame)
           case Aggregate.Of(name, expr)
-              if (name == "sum" || name == "min" || name == "max") && decimalArgument(
-                expr,
-                frame,
-              ) =>
+              if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "min" || name == "max") && nonNumericExtremum(expr, frame) =>
             global(plain, frame)
-          case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
+          case Aggregate.Distinct(expr) if fractional(expr, frame) => global(plain, frame)
           case kind =>
             // Explain describes the rows the scalar folds; the fold is an action on them.
             if explainOnly then Prepared.Rows(frame.rows, starSpec(frame), Origin.Input(frame))
@@ -281,11 +287,11 @@ private[sql] object SqlConvert:
   private def global(plain: PlainSelect, frame: Frame): Prepared =
     SqlGroup.prepare(plain, Nil, Nil, frame)
 
-  /** A decimal sum is a cell. The long returned by [[scalar]] cannot be null. */
-  private def decimalArgument(expr: Expression, frame: Frame): Boolean =
+  /** A decimal or a float has no place in the long that [[scalar]] returns. */
+  private def fractional(expr: Expression, frame: Frame): Boolean =
     val (placed, ordinal) = SqlExpr.side(expr, frame)
     kindAt(placed, ordinal) match
-      case ColumnKind.Decimal(_, _) => true
+      case ColumnKind.Decimal(_, _) | ColumnKind.Float64 | ColumnKind.Float32 => true
       case _ => false
 
   /** A single min/max of text or a temporal kind needs the global group, not the long fold. */
@@ -445,7 +451,7 @@ private[sql] object SqlConvert:
           case _ => None
       case _ => None
 
-  private def project(
+  private[sql] def project(
       items: List[SelectItem[?]],
       frame: Frame,
   ): (Frame, Vector[(Int, String)]) =
@@ -664,7 +670,7 @@ private[sql] object SqlConvert:
       case Some(found) => found == ordinal
       case None => sameExpression(expr, keyExpr, frame)
 
-  private def sameExpression(left: Expression, right: Expression, frame: Frame): Boolean =
+  private[sql] def sameExpression(left: Expression, right: Expression, frame: Frame): Boolean =
     val leftBare = unwrap(left)
     val rightBare = unwrap(right)
     if leftBare.equals(rightBare) then true
@@ -806,6 +812,18 @@ private[sql] object SqlConvert:
     schema(frame).lift(ordinal).map(_.name).getOrElse(s"e${frame.next}")
 
   private[sql] def columnOrdinal(frame: Frame, column: Column): Int =
+    frame.groups match
+      case None => inputOrdinal(frame, column)
+      case Some(groups) =>
+        groups
+          .key(inputOrdinal(groups.input, column))
+          .getOrElse(
+            throw ScarletFailure.user(
+              s"column $column must be in the GROUP BY or inside an aggregate",
+            ),
+          )
+
+  private def inputOrdinal(frame: Frame, column: Column): Int =
     val name = column.getColumnName
     if name == null then unsupported(column)
     SqlFrom.requireTable(frame, column)
@@ -925,6 +943,7 @@ private[sql] object SqlConvert:
       keptKeys: Vector[(String, String, Int)] = Vector.empty,
       windows: Map[String, WindowDefinition] = Map.empty,
       userMask: Option[Int] = None,
+      groups: Option[SqlGroupScope.Groups] = None,
   ):
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = SqlRel.compute(rows, expr, s"e$next")

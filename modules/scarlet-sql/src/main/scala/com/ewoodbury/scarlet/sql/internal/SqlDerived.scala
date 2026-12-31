@@ -31,7 +31,7 @@ private[sql] object SqlDerived:
     select.getSelect match
       case plain: PlainSelect =>
         val rows = SqlShared.rowsOnly(plain, tables, select) {
-          SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
+          SqlConvert.convert(plain, tables, SqlConvert.explaining.value, asRows = true)
         }
         (name, rename(rows, alias))
       case set: SetOperationList =>

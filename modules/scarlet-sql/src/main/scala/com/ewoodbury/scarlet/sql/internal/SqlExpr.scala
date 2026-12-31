@@ -47,6 +47,11 @@ private[sql] object SqlExpr:
     DecimalLiteral.trimTrailingZeros(fractional(value, negative))
 
   private[sql] def side(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    frame.groups.flatMap(_.find(expr)) match
+      case Some(ordinal) => (frame, ordinal)
+      case None => computed(expr, frame)
+
+  private def computed(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
       case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
@@ -65,6 +70,7 @@ private[sql] object SqlExpr:
       case sub: Subtraction =>
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
+      case div: Division if frame.groups.isDefined => divideGroups(div, frame)
       case div: Division => binary(div, frame, ColumnExpr.Div.apply)
       case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
@@ -315,6 +321,17 @@ private[sql] object SqlExpr:
   private def whole(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => true
     case _ => false
+
+  /** Whole numbers over a group, as in `sum(x) / count(*)`, divide as floats. */
+  private def divideGroups(expr: Division, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    if whole(SqlConvert.kindAt(rightFrame, left)) && whole(SqlConvert.kindAt(rightFrame, right))
+    then
+      val (first, floatLeft) = rightFrame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+      val (second, floatRight) = first.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+      second.bind(ColumnExpr.Div(floatLeft, floatRight))
+    else rightFrame.bind(ColumnExpr.Div(left, right))
 
   private def binary(
       expr: BinaryExpression,
