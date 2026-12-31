@@ -48,7 +48,8 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "constant arithmetic" should "fold when the kernel result is the same value" in {
     folded(add(lit(1), lit(2))) shouldBe lit(3)
-    folded(add(lit(Int.MaxValue), lit(1))) shouldBe lit(Int.MinValue)
+    // `Int.MaxValue + 1` overflows and raises at execution, so it stays unfolded.
+    folded(add(lit(Int.MaxValue), lit(1))) shouldBe add(lit(Int.MaxValue), lit(1))
   }
 
   "a constant compare" should "fold to a bool" in {

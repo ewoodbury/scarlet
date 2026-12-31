@@ -15,8 +15,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Parquet statistics pruning and footer aggregates against the DuckDB oracle: a DuckDB-written
  * file with several row groups, all-NULL columns and row groups, negative integers, empty and
- * Unicode strings, and floating-point values. Footer aggregates (`count`, `min`, `max`) and
- * pushed predicates (equality, ranges, AND/OR, NOT, IS NULL / IS NOT NULL, BETWEEN) run through
+ * Unicode strings, and floating-point values. Footer aggregates (`count`, `min`, `max`) and pushed
+ * predicates (equality, ranges, AND/OR, NOT, IS NULL / IS NOT NULL, BETWEEN) run through
  * [[Sql.run]] over [[ParquetReader.source]], and the pinned results are DuckDB's own answers on
  * the same file. Single `min`/`max` of a string column is refused by name in `SqlGroup`.
  */
@@ -66,7 +66,8 @@ final class TestParquetStatsPruningAggregates997
     try
       val statement = connection.createStatement()
       try
-        val rs = statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
+        val rs =
+          statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
         try
           val cols = rs.getMetaData.getColumnCount
           def loop(acc: List[Vector[Cell]]): List[Vector[Cell]] =
@@ -98,10 +99,6 @@ final class TestParquetStatsPruningAggregates997
     Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))) match
       case QueryResult.Value(result, _) => result
       case other => fail(s"expected a scalar for $sql, found $other")
-
-  private def refused(path: Path, sql: String, node: String): Unit =
-    val thrown = intercept[IllegalArgumentException](rowsOf(path, sql))
-    thrown.getMessage should include(node)
 
   private def ks(values: Int*): List[Vector[Cell]] =
     values.map(k => Vector(Cell.Int32(k))).toList
@@ -144,13 +141,10 @@ final class TestParquetStatsPruningAggregates997
     }
   }
 
-  "single min and max of a string column" should "be refused by name" in {
-    // DuckDB returns 'éclair' / '' (and NULL on an empty file). The single-aggregate path is
-    // SqlGroup, which the lead owns; the paired form above is answered from the footer.
-    // Recorded in Results.
+  "single min and max of a string column" should "agree with DuckDB" in {
     withFile { path =>
-      refused(path, "select max(s) from t", "max of Utf8 is not supported")
-      refused(path, "select min(s) from t", "min of Utf8 is not supported")
+      rowsOf(path, "select max(s) from t") shouldBe List(Vector(Cell.Utf8("éclair")))
+      rowsOf(path, "select min(s) from t") shouldBe List(Vector(Cell.Utf8("")))
     }
   }
 
@@ -212,8 +206,8 @@ final class TestParquetStatsPruningAggregates997
       scalarLong(path, "select count(v) from t") shouldBe Some(0)
       scalarLong(path, "select min(k) from t") shouldBe Option.empty[Long]
       rowsOf(path, "select k from t order by k") shouldBe List.empty[Vector[Cell]]
-      refused(path, "select max(s) from t", "max of Utf8 is not supported")
-      refused(path, "select min(s) from t", "min of Utf8 is not supported")
+      rowsOf(path, "select max(s) from t") shouldBe List(Vector(Cell.Null))
+      rowsOf(path, "select min(s) from t") shouldBe List(Vector(Cell.Null))
     finally
       Files.deleteIfExists(path)
       Files.deleteIfExists(dir)
