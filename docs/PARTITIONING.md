@@ -4,8 +4,8 @@ How a JVM host changes or observes partitions with `repartition`, `coalesce`, `p
 `mapPartitions`, and what the engine guarantees about partition counts, row order, shuffles,
 defaults, and threads. Every claim cites `origin/main` (`ae475c65`); docs only, this document adds
 no API. Citations without a module prefix are relative to
-`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`DistCollection.scala`,
-`DistCollectionActions.scala`, `DistCollectionSource.scala`, `DistCollectionColumnar.scala`),
+`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`Dataset.scala`,
+`DatasetPlans.scala`, `DatasetActions.scala`, `DatasetSource.scala`, `DatasetColumnar.scala`),
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/` (`Plan.scala`, `ScarletConf.scala`,
 `WideSchema.scala`, `WideColumns.scala`, `MorselExecutors.scala`),
 `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/` (`StageBuilder.scala`,
@@ -16,22 +16,28 @@ no API. Citations without a module prefix are relative to
 `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/` (`ScarletRuntime.scala`,
 `api/ShuffleService.scala`, `api/TaskScheduler.scala`, `local/HashPartitioner.scala`,
 `local/LocalShuffleService.scala`, `local/LocalTaskScheduler.scala`), as named. The programmatic
-method catalog is [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md); wide columns and cells are
+method catalog is [DATASET-API.md](DATASET-API.md); wide columns and cells are
 [COLUMN-KINDS.md](COLUMN-KINDS.md); SQL grouping and window partitioning are
 [SQL-REFERENCE.md](SQL-REFERENCE.md); spill is [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
 ## Observing partition count and order
 
-`DistCollection` has no public `getNumPartitions` method. For wide rows, the public equivalent is
+`Dataset` has no public `getNumPartitions` method. For wide rows, the public equivalent is
 `collectColumns().length`: `collectColumns` returns one `ColumnarBatch` per result partition, and a
 partition produced on the row path is packed into columns without changing its rows
-(`DistCollectionActions.scala:39-46`, :71-73; `DistCollectionColumnar.scala:5-23`).
-`openColumns().toVector.length` sees the same batches (`DistCollectionActions.scala:55-62`). For other element types there is no public action that returns partition boundaries directly; `aggregate` runs `seqOp` per partition (`DistCollectionActions.scala:159-172`) and `mapPartitions`
+(`DatasetActions.scala:50-57`).
+`openColumns().toVector.length` sees the same batches (`DatasetActions.scala:66-73`). For other
+element types there is no public action that returns partition boundaries directly;
+`mapPartitions`
 runs its function once per partition (`RowBoundary.scala:146-156`). `collect()` flattens partitions
 in partition order and preserves within-partition order (`DAGScheduler.scala:30-31`;
-`DistCollectionActions.scala:24-29`; `TaskScheduler.scala:9-21`).
+`DatasetActions.scala:33-41`; `TaskScheduler.scala:9-21`).
 
-All source factories split their input into exactly `numPartitions` contiguous ranges; the first `length % numPartitions` ranges receive one extra element, and empty input produces exactly `numPartitions` empty partitions (`DistCollectionSource.scala:101-120`; `DistCollection.scala:550-564`, :629-636). Every factory requires a positive count (`DistCollectionSource.scala:12`, :112).
+Public source constructors (`Dataset.from`, `ofInts`, `ofLongs`, `fromColumns`, and the other
+`of*` factories) build one partition, in input order. Empty input is one empty partition. The
+internal `DatasetSource` factories still take a partition count and split their input into exactly
+that many contiguous ranges; the first `length % numPartitions` ranges receive one extra element
+and empty input produces exactly that many empty partitions (`DatasetSource.scala:106-124`).
 
 ## Operations
 
@@ -42,7 +48,8 @@ All source factories split their input into exactly `numPartitions` contiguous r
 | `coalesce(n)` | Any `A` | Exactly `n` | Always a shuffle in this implementation | `Unknown(n)` (`StageBuilder.scala:678-705`; `StageBuilderParts.scala:189-191`, :248-249) |
 | `partitionBy(n)` | Only `(K, V)` pairs (`A =:= (K, V)`) | Exactly `n` | Shuffle unless upstream is already hash-partitioned at width `n` | `Hash(n, Seq(0))` (`PartitioningInfo.scala:183-188`; `StageBuilderParts.scala:183-186`, :239-240) |
 
-The calls are lazy plan nodes (`DistCollection.scala:248-254`, :304-323; `Plan.scala:34-74`).
+The calls are lazy plan nodes (`DatasetPlans.scala:154`, :185-208;
+`core/internal/Plan.scala:36-75`).
 Widths must be positive and at most `1_000_000`; invalid widths are rejected by stage-graph
 validation (`PartitioningInfo.scala:68-91`, :169; `StageGraphValidation.scala:83-94`;
 `StageBuilderParts.scala:258-267`). `count()` on `repartition`, `coalesce`, or `partitionBy` returns
@@ -51,7 +58,7 @@ count (`DefaultExecutionService.scala:458-477`).
 
 ### `repartition`
 
-`repartition(n)` builds `Plan.RepartitionOp` (`DistCollection.scala:304-309`; `Plan.scala:37-48`).
+`repartition(n)` builds `Plan.RepartitionOp` (`DatasetPlans.scala:185`; `Plan.scala:50`).
 `StageBuilder` bypasses the shuffle only when upstream partitioning exists and
 `matchesNonHashWidth(n)` is true: the width matches and the distribution is not `Hash`
 (`Operation.scala:239-241`; `PartitioningInfo.scala:33-40`). The bypass appends an identity
@@ -70,11 +77,11 @@ empty ones, and appends in upstream partition and row order, so each bucket keep
 order (`LocalShuffleService.scala:32-49`).
 Output partitions are read in index order `0 until n`, so cross-partition order is bucket order,
 not original order (`StageExecutor.scala:49-59`). For wide rows the element hashed is the whole
-`WideRow` value, not a selected column.
+`Row` value, not a selected column.
 
 ### `coalesce`
 
-`coalesce(n)` builds `Plan.CoalesceOp` (`DistCollection.scala:311-316`; `Plan.scala:50-62`). It is
+`coalesce(n)` builds `Plan.CoalesceOp` (`DatasetPlans.scala:192`; `Plan.scala:64`). It is
 currently implemented through the same shuffle as `repartition`: `Operation.canBypassShuffle`
 returns false for coalesce (`Operation.scala:243-245`), `StageBuilder` always creates
 `CoalesceWideOp(n)` (`StageBuilder.scala:678-705`), and the writer and unwrap are the same
@@ -90,8 +97,8 @@ same shuffle path runs for any positive target up to the stage cap (`StageBuilde
 ### `partitionBy`
 
 `partitionBy[K, V](n)` requires `(K, V)` evidence and builds `Plan.PartitionByOp` over the pair
-plan (`DistCollection.scala:318-323`; `Plan.scala:64-74`). It uses the runtime's configured
-partitioner (`DistCollection.scala:319-320`); the local default is `HashPartitioner`, which hashes
+plan (`DatasetPlans.scala:199`; `Plan.scala:75`). It uses the runtime's configured
+`partitioner` (`DatasetPlans.scala:199`); the local default is `HashPartitioner`, which hashes
 the key only, uses `floorMod` for negative hashes, and routes a null key to partition `0`
 (`HashPartitioner.scala:5-16`; `LocalShuffleService.scala:32-47`). The shuffle write is key-hashed
 into `n` partitions (`ShuffleHandler.scala:77-86`; `ExecutionPlanner.scala:31-33`, :218-221), and
@@ -109,8 +116,8 @@ within one key's bucket keep input order (`StageExecutor.scala:49-59`; `LocalShu
 
 ### `mapPartitions`
 
-`mapPartitions(f)` is a lazy narrow `Plan.MapPartitionsOp` (`DistCollection.scala:248-254`;
-`Plan.scala:34-35`). It never shuffles and keeps the partition count: one output partition is
+`mapPartitions(f)` is a lazy narrow `Plan.MapPartitionsOp` (`DatasetPlans.scala:154`;
+`Plan.scala:36`). It never shuffles and keeps the partition count: one output partition is
 produced for every input partition, even when `f` yields zero or several rows (`Stage.scala:52-60`;
 `StageBuilder.scala:385`; `RowBoundary.scala:146-156`). `f` receives an iterator over one
 partition's rows and its yielded order is the output order within that partition; partition order
@@ -130,19 +137,17 @@ three shuffle calls, `count()` runs `f` because `f` can change row count
 ## Wide rows vs typed and pair collections
 
 `repartition`, `coalesce`, and `mapPartitions` accept any element type `A`; `partitionBy` accepts
-only pairs (`DistCollection.scala:304-323`). A `WideRow` is a final case class of fields and cells
-(`WideSchema.scala:280`). Wide columns are built from `WideInput` and `DistCollection.ofColumns`
-slices the same schema across partitions, including empty slices (`WideColumns.scala:35-46`, :65-79;
-`DistCollection.scala:629-636`; `DistCollectionSource.scala:80-86`). On `origin/main`, `ColumnKind`
+only pairs (`DatasetPlans.scala:154`, :185-208). A `Row` is a final case class of fields and cells
+(`WideSchema.scala:68`). Wide columns are built from `Column` factories and `Dataset.fromColumns`
+builds one partition (`Dataset.scala:292-298`). On `origin/main`, `ColumnKind`
 and `Cell` include `Date` and `Timestamp` (days since 1970-01-01 and microseconds without a zone),
-and `WideInput` has `dates`/`timestamps` and nullable builders (`WideSchema.scala:21-23`, :267-278;
-`WideColumns.scala:253-272`). These four row operations do not inspect column kinds: they hash or
-pass the whole `WideRow` value, so date and timestamp columns move with the row like any other
+and `Column` has `date`/`timestamp` and nullable builders (`Column.scala:80-95`; `WideSchema.scala:25-26`). These four row operations do not inspect column kinds: they hash or
+pass the whole `Row` value, so date and timestamp columns move with the row like any other
 column.
 
 The wide-row difference is in observation and hashing, not in a separate partitioning algorithm:
-`repartition` and `coalesce` hash the whole `WideRow` (`ShuffleHandler.scala:219-241`), and
-`partitionBy` cannot be called on `WideRow` because it is not a pair. On pairs, `partitionBy`
+`repartition` and `coalesce` hash the whole `Row` (`ShuffleHandler.scala:219-241`), and
+`partitionBy` cannot be called on `Row` because it is not a pair. On pairs, `partitionBy`
 hashes only the key, while `repartition` and `coalesce` hash the whole tuple. None of these four
 plans lowers to a columnar kernel: `PlanNarrow.lower` accepts only sources, and `PhysicalPlanner`
 falls back to the row path (`PlanNarrow.scala:32-36`; `PhysicalPlanner.scala:645-650`); the
@@ -151,8 +156,8 @@ shapes
 (`modules/scarlet-tests/src/test/scala/com/ewoodbury/scarlet/execution/TestColumnarContract.scala:887-895`).
 For wide rows, `collectColumns()` exposes the row-path partitions as batches; for typed and pair
 collections there is no `collectColumns`, so
-partition boundaries are only observable through per-partition actions such as `aggregate`
-(`DistCollectionActions.scala:39-46`, :159-172).
+partition boundaries are only observable through per-partition actions such as `mapPartitions`
+(`DatasetPlans.scala:154`).
 
 ## Defaults, threads, and spill
 
@@ -191,17 +196,16 @@ per-partition sizes (from `collectColumns()`), and collected rows.
 ```scala
 package example174
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{Cell, Row}
 
 object PartitioningExample:
   def main(args: Array[String]): Unit =
-    val source = DistCollection.ofColumns(
+    val source = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
-        WideInput.strings("tag", Array("a", "b", "c", "d", "e", "f")),
+        Column.int32("id", Array(1, 2, 3, 4, 5, 6)),
+        Column.utf8("tag", Array("a", "b", "c", "d", "e", "f")),
       ),
-      2,
     )
     val repartitioned = source.repartition(3)
     val coalesced = repartitioned.coalesce(1)
@@ -209,14 +213,14 @@ object PartitioningExample:
     show("repartition(3)", repartitioned)
     show("repartition(3).coalesce(1)", coalesced)
 
-  private def show(name: String, rows: DistCollection[WideRow]): Unit =
+  private def show(name: String, rows: Dataset[Row]): Unit =
     val batches = rows.collectColumns()
     val collected = rows.collect().toVector.map(render).mkString(", ")
     println(
       s"$name partitions=${batches.length} sizes=${batches.map(_.length).mkString(",")} rows=[$collected]",
     )
 
-  private def render(row: WideRow): String =
+  private def render(row: Row): String =
     row.cells.map {
       case Cell.Int32(value) => value.toString
       case Cell.Int64(value) => value.toString
@@ -234,7 +238,7 @@ object PartitioningExample:
 Actual output:
 
 ```text
-source partitions=2 sizes=3,3 rows=[1:a, 2:b, 3:c, 4:d, 5:e, 6:f]
+source partitions=1 sizes=6 rows=[1:a, 2:b, 3:c, 4:d, 5:e, 6:f]
 repartition(3) partitions=3 sizes=1,3,2 rows=[6:f, 1:a, 4:d, 5:e, 2:b, 3:c]
 repartition(3).coalesce(1) partitions=1 sizes=6 rows=[6:f, 1:a, 4:d, 5:e, 2:b, 3:c]
 ```

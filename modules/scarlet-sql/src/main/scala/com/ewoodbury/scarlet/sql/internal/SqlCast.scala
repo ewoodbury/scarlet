@@ -13,25 +13,26 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  *
  * Numeric conversions that the kernel already runs and that agree with DuckDB: int and long among
  * themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
- * decimal to double. A string casts to int, long, real, double, or `decimal(p, s)`: spaces, a
- * sign, a fraction, and an exponent follow DuckDB, and a fraction rounds half away from zero.
- * Invalid text and a value that does not fit fail. Float and double cast to `decimal(p, s)` the
- * same way. Float or decimal to an integer is refused, because the kernel drops the fraction
- * toward zero and DuckDB rounds. Temporal conversions: a string to DATE, TIMESTAMP, or TIME parses
- * `YYYY-MM-DD`, `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`, or `HH:MM:SS[.ffffff]`; DATE to TIMESTAMP is
- * midnight; TIMESTAMP to DATE truncates toward its day, flooring before the epoch; DATE,
- * TIMESTAMP, or TIME to varchar formats, and a date year outside 0001..9999 has no text; a
- * temporal cast to itself is the identity. Timestamp text in this cast uses a space instead of
- * `T`. A number beside a temporal kind is refused in both directions. A date, timestamp, or time
- * literal still folds in [[SqlDate]]. `CAST` to an unsized varchar (`text`, `string`) runs for
- * int, long, bool, string, decimal, date, timestamp, and time: digits, `true`/`false`, identity,
- * the decimal's scale, the I/O text forms, and null stays null. Float to varchar stays refused,
- * because DuckDB prints it differently. `BINARY`, `BYTEA`, and `UUID` targets are the identity for
- * a column of that kind only: a string literal or another kind is refused, and no cast from text
- * to binary or uuid runs. A sized varchar, boolean, or a conversion the kernel does not run names
- * the node. A `decimal` target must name precision and scale, at most 18 digits. A `NULL` operand
- * is a typed null of the target kind, for every target `kindOf` recognizes; a target it does not
- * recognize, such as a sized varchar or a boolean, stays refused.
+ * decimal to double; a decimal of more than 18 digits, as a sum is, to a shorter one. A string
+ * casts to int, long, real, double, or `decimal(p, s)`: spaces, a sign, a fraction, and an
+ * exponent follow DuckDB, and a fraction rounds half away from zero. Invalid text and a value that
+ * does not fit fail. Float and double cast to `decimal(p, s)` the same way. Float or decimal to an
+ * integer is refused, because the kernel drops the fraction toward zero and DuckDB rounds.
+ * Temporal conversions: a string to DATE, TIMESTAMP, or TIME parses `YYYY-MM-DD`,
+ * `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`, or `HH:MM:SS[.ffffff]`; DATE to TIMESTAMP is midnight;
+ * TIMESTAMP to DATE truncates toward its day, flooring before the epoch; DATE, TIMESTAMP, or TIME
+ * to varchar formats, and a date year outside 0001..9999 has no text; a temporal cast to itself is
+ * the identity. Timestamp text in this cast uses a space instead of `T`. A number beside a
+ * temporal kind is refused in both directions. A date, timestamp, or time literal still folds in
+ * [[SqlDate]]. `CAST` to an unsized varchar (`text`, `string`) runs for int, long, bool, string,
+ * decimal, date, timestamp, and time: digits, `true`/`false`, identity, the decimal's scale, the
+ * I/O text forms, and null stays null. Float to varchar stays refused, because DuckDB prints it
+ * differently. `BINARY`, `BYTEA`, and `UUID` targets are the identity for a column of that kind
+ * only: a string literal or another kind is refused, and no cast from text to binary or uuid runs.
+ * A sized varchar, boolean, or a conversion the kernel does not run names the node. A `decimal`
+ * target must name precision and scale, at most 18 digits. A `NULL` operand is a typed null of the
+ * target kind, for every target `kindOf` recognizes; a target it does not recognize, such as a
+ * sized varchar or a boolean, stays refused.
  *
  * `TRY_CAST` is the same cast, except a value that does not parse or does not fit becomes a typed
  * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
@@ -182,7 +183,7 @@ private[sql] object SqlCast:
         tryTo[Double](body, floatText).map(ColumnLiteral.Float64.apply)
       case ColumnKind.Decimal(precision, scale) =>
         parseDecimal(body, precision, scale).map(v => ColumnLiteral.Decimal(precision, scale, v))
-      case ColumnKind.Date => DateRule.parseDay(body).map(ColumnLiteral.Date.apply)
+      case ColumnKind.Date => DateRule.parseDateText(body).map(ColumnLiteral.Date.apply)
       case ColumnKind.Timestamp =>
         DateRule
           .parseMicros(body)
@@ -394,7 +395,7 @@ private[sql] object SqlCast:
     try
       val precision = precisionText.toInt
       val scale = scaleText.toInt
-      DecimalRules.check(precision, scale)
+      DecimalRules.checkInput(precision, scale)
       Some(ColumnKind.Decimal(precision, scale))
     catch case _: IllegalArgumentException | _: NumberFormatException => None
 
@@ -406,6 +407,8 @@ private[sql] object SqlCast:
       true
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => true
+    case (ColumnKind.Decimal(from, _), ColumnKind.Decimal(_, _)) =>
+      from > DecimalRules.MaxPrecision
     case (ColumnKind.Decimal(_, _), ColumnKind.Utf8) => true
     case (
           ColumnKind.Utf8,

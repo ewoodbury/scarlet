@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.DateRule
+import com.ewoodbury.scarlet.core.internal.{DateRule, ScarletFailure}
 
 /**
  * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear.
@@ -63,7 +63,7 @@ private[scarlet] object WideDate:
           row += 1
         Int64Column.of(values, Validity.pack(count, at => present(at)), count)
       case (start, end) =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"date_diff of ${start.logicalType} and ${end.logicalType} is not supported",
         )
 
@@ -84,12 +84,12 @@ private[scarlet] object WideDate:
           if values.values(row) >= Int.MinValue && values.values(row) <= Int.MaxValue then
             Some(values.values(row).toInt)
           else
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"make_date $name ${values.values(row)} is outside int range",
             )
         else None
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"make_date $name of ${other.logicalType} is not supported",
         )
     val out = new Array[Int](count)
@@ -103,7 +103,7 @@ private[scarlet] object WideDate:
               present(row) = true
               out(row) = days
             case None =>
-              throw new IllegalArgumentException(s"make_date($y, $m, $d) is not a calendar date")
+              throw ScarletFailure.user(s"make_date($y, $m, $d) is not a calendar date")
         case _ => ()
       row += 1
     }
@@ -125,7 +125,7 @@ private[scarlet] object WideDate:
             present(row) = true
             out(row) = DateRule.lastDayOf(DateRule.floorDay(stamps.values(row)))
         case other =>
-          throw new IllegalArgumentException(s"last_day of ${other.logicalType} is not supported")
+          throw ScarletFailure.unsupported(s"last_day of ${other.logicalType} is not supported")
       row += 1
     }
     DateColumn.of(out, Validity.pack(count, at => present(at)), count)
@@ -162,18 +162,18 @@ private[scarlet] object WideDate:
       case seconds: Int64Column => secondMicros(seconds.values(row))
       case stamps: TimestampColumn => stamps.values(row)
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"epoch micros of ${other.logicalType} is not supported",
         )
 
   private def dayMicros(days: Long): Long =
     if days < MinSafeDays || days > MaxSafeDays then
-      throw new IllegalArgumentException(s"the day $days is outside the TIMESTAMP range")
+      throw ScarletFailure.user(s"the day $days is outside the TIMESTAMP range")
     else days * MicrosPerDay
 
   private def secondMicros(seconds: Long): Long =
     if seconds < Long.MinValue / MicrosPerSecond || seconds > Long.MaxValue / MicrosPerSecond then
-      throw new IllegalArgumentException(s"the epoch $seconds is outside the TIMESTAMP range")
+      throw ScarletFailure.user(s"the epoch $seconds is outside the TIMESTAMP range")
     else seconds * MicrosPerSecond
 
   /**
@@ -199,7 +199,7 @@ private[scarlet] object WideDate:
       case seconds: Float32Column => Math.round(seconds.values(row).toDouble * MicrosPerSecond)
       case seconds: Float64Column => Math.round(seconds.values(row) * MicrosPerSecond)
       case other =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"to_timestamp of ${other.logicalType} is not supported",
         )
 
@@ -223,7 +223,7 @@ private[scarlet] object WideDate:
       case clocks: TimeColumn if clock =>
         parts(count, clocks.isValid, row => ofEpoch(DateRule.secondsOf(clocks.values(row))))
       case other =>
-        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+        throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
 
   private def parts(count: Int, valid: Int => Boolean, partAt: Int => Int): Int32Column =
     val values = new Array[Int](count)

@@ -54,7 +54,7 @@ private[execution] object RowEstimate:
       yield scan(op, rows.toDouble, fields.size)
     case PhysicalOp.WideFilter(child, column, compare) => of(child).map(filter(_, column, compare))
     case PhysicalOp.WideProject(child, steps, _) => of(child).map(steps.foldLeft(_)(step))
-    case PhysicalOp.WideJoin(left, right, leftKey, rightKey, kind) =>
+    case PhysicalOp.WideJoin(left, right, leftKey, rightKey, kind, _) =>
       for
         l <- of(left)
         r <- of(right)

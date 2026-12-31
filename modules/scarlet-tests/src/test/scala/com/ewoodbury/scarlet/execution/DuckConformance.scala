@@ -2,10 +2,12 @@ package com.ewoodbury.scarlet.execution
 
 import java.sql.{Connection, DriverManager, ResultSet}
 
+import org.duckdb.{DuckDBAppender, DuckDBConnection}
+
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, WideFields}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, WideFields}
 
 /**
  * Loads wide tables into an in-memory DuckDB and runs the same SQL. Integer columns named in
@@ -36,7 +38,7 @@ private[execution] object DuckConformance:
     val _ = Class.forName("org.duckdb.DuckDBDriver")
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
-      tables.foreach { (name, rows) =>
+      referenced(sql, tables).foreach { (name, rows) =>
         load(connection, name, rows, dates)
       }
       val statement = connection.createStatement()
@@ -46,6 +48,21 @@ private[execution] object DuckConformance:
         finally results.close()
       finally statement.close()
     finally connection.close()
+
+  /**
+   * The tables the SQL names. Suites share one table map across queries, and some maps hold a
+   * table of more than 131,072 rows that most of the queries never read. Loading every table into
+   * DuckDB for each query made those suites spend minutes in row-by-row inserts. A name that
+   * appears only as a column or inside a string literal is loaded too, which costs time but cannot
+   * change the answer. If no table name appears, every table is loaded as before.
+   */
+  private def referenced(
+      sql: String,
+      tables: Map[String, Dataset[Row]],
+  ): Map[String, Dataset[Row]] =
+    val words = sql.toLowerCase(java.util.Locale.ROOT).split("[^a-z0-9_]").toSet
+    val used = tables.filter((name, _) => words.contains(name.toLowerCase(java.util.Locale.ROOT)))
+    if used.isEmpty then tables else used
 
   private def load(
       connection: Connection,
@@ -69,49 +86,48 @@ private[execution] object DuckConformance:
     try statement.execute(ddl)
     finally statement.close()
     if collected.nonEmpty then
-      val placeholders = fields.map(_ => "?").mkString(", ")
-      val insert =
-        connection.prepareStatement(s"insert into ${quote(name)} values ($placeholders)")
+      // A prepared-statement batch of 200,000 rows took about 19s. The appender loads that
+      // table in about a tenth of a second, which is what keeps this oracle inside the gates job.
+      val appender = connection
+        .unwrap(classOf[DuckDBConnection])
+        .createAppender(DuckDBConnection.DEFAULT_SCHEMA, name)
       try
         collected.foreach { row =>
+          val _ = appender.beginRow()
           var ordinal = 0
           while (ordinal < fields.size) {
-            bind(insert, ordinal + 1, fields(ordinal), row.cells(ordinal), dates)
+            append(appender, fields(ordinal), row.cells(ordinal), dates)
             ordinal += 1
           }
-          insert.addBatch()
+          val _ = appender.endRow()
         }
-        val _ = insert.executeBatch()
-      finally insert.close()
+      finally appender.close()
 
-  private def bind(
-      statement: java.sql.PreparedStatement,
-      index: Int,
+  private def append(
+      appender: DuckDBAppender,
       field: ColumnField,
       cell: Cell,
       dates: Set[String],
   ): Unit =
-    cell match
-      case Cell.Null => statement.setObject(index, null)
+    val _ = cell match
+      case Cell.Null => appender.appendNull()
       case Cell.Int32(value) if dates.contains(field.name) =>
-        statement.setDate(
-          index,
-          java.sql.Date.valueOf(java.time.LocalDate.ofEpochDay(value.toLong)),
-        )
-      case Cell.Int32(value) => statement.setInt(index, value)
-      case Cell.Int64(value) => statement.setLong(index, value)
-      case Cell.Float64(value) => statement.setDouble(index, value)
-      case Cell.Float32(value) => statement.setFloat(index, value)
-      case Cell.Bool(value) => statement.setBoolean(index, value)
-      case Cell.Utf8(value) => statement.setString(index, value)
+        appender.append(java.time.LocalDate.ofEpochDay(value.toLong))
+      case Cell.Int32(value) => appender.append(value)
+      case Cell.Int64(value) => appender.append(value)
+      case Cell.Float64(value) => appender.append(value)
+      case Cell.Float32(value) => appender.append(value)
+      case Cell.Bool(value) => appender.append(value)
+      case Cell.Utf8(value) => appender.append(value)
       case Cell.Decimal(_, scale, unscaled) =>
-        statement.setBigDecimal(index, java.math.BigDecimal.valueOf(unscaled, scale))
+        appender.append(java.math.BigDecimal.valueOf(unscaled, scale))
+      case Cell.WideDecimal(_, scale, unscaled) =>
+        appender.append(new java.math.BigDecimal(unscaled, scale))
       case Cell.Date(days) =>
-        statement.setObject(index, java.time.LocalDate.ofEpochDay(days.toLong))
-      case Cell.Timestamp(micros) =>
-        statement.setObject(index, localTimestamp(micros))
+        appender.append(java.time.LocalDate.ofEpochDay(days.toLong))
+      case Cell.Timestamp(micros) => appender.append(localTimestamp(micros))
       case Cell.Time(micros) =>
-        statement.setObject(index, java.time.LocalTime.ofNanoOfDay(micros * 1000L))
+        appender.append(java.time.LocalTime.ofNanoOfDay(micros * 1000L))
       case Cell.Binary(_) | Cell.Uuid(_, _) =>
         throw new IllegalArgumentException(s"$cell is not supported")
 
@@ -205,15 +221,14 @@ private[execution] object DuckConformance:
       throw new IllegalArgumentException(s"unsupported duckdb time ${other.getClass}")
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
-    val scaled = value.stripTrailingZeros()
-    val scale = math.max(0, scaled.scale())
-    val unscaled =
-      try scaled.unscaledValue().longValueExact()
-      catch
-        case _: ArithmeticException =>
-          throw new IllegalArgumentException(s"duckdb decimal $value needs more than 18 digits")
-    val precision = math.max(scale + 1, unscaled.abs.toString.length)
-    Cell.Decimal(math.min(DecimalRules.MaxPrecision, precision), scale, unscaled)
+    val stripped = value.stripTrailingZeros()
+    val scaled = if stripped.scale < 0 then stripped.setScale(0) else stripped
+    val scale = scaled.scale()
+    val digits = math.max(scale + 1, scaled.precision)
+    val limit =
+      if digits > DecimalRules.MaxPrecision then Decimal38.MaxPrecision
+      else DecimalRules.MaxPrecision
+    Decimal38.cell(math.min(limit, digits), scale, scaled.unscaledValue)
 
   private def quote(name: String): String =
     "\"" + name.replace("\"", "\"\"") + "\""

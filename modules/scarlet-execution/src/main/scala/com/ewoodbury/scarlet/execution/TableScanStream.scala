@@ -33,6 +33,7 @@ private[execution] object TableScanStream:
     private val populating = new AtomicReference[Boolean](false)
     private val fallback = new AtomicReference[Boolean](false)
     private val skip = new AtomicLong(0L)
+    private val alignment = new TableScanStream.Alignment(schema, projection)
     def footerRows: Option[Long] = TableScanFooter.footerRows(source)
     def footerRange(column: Int): Option[(Double, Double)] =
       schema.lift(column).flatMap { field =>
@@ -199,9 +200,11 @@ private[execution] object TableScanStream:
       else if limit.exists(rows.get() >= _) then
         close()
         None
-      else if !fallback.get() && !populating.get() && (replay
-          .get()
-          .isDefined || (cacheable && input.decodeReplay(source, decodeKey).isDefined))
+      // Replay only from the first batch. A scan that already decoded from its own
+      // cursor must not attach: those rows would be returned again, and a finished
+      // cache would then hide the rest of the file.
+      else if !fallback.get() && !populating.get() && (replay.get().isDefined ||
+          (cacheable && cursor.get().isEmpty && input.decodeReplay(source, decodeKey).isDefined))
       then
         replay.get() match
           case Some((batches, at)) =>
@@ -263,7 +266,7 @@ private[execution] object TableScanStream:
                 val _ = skip.addAndGet(-1L)
                 pull()
               else
-                val aligned = align(schema, projection, active.next())
+                val aligned = alignment.align(active.next())
                 if populating.get() && !input.storeDecoded(source, decodeKey, aligned) then
                   populating.set(false)
                 input.add(aligned.length.toLong)
@@ -293,32 +296,56 @@ private[execution] object TableScanStream:
             catch case closing => error.addSuppressed(closing)
             throw error
 
+  /** The column matching of one scan, resolved once for every batch the scan yields. */
+  private[execution] final class Alignment(
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]],
+  ):
+    private val names: Vector[String] = projection.getOrElse(schema.map(_.name))
+    private val byName: Map[String, Int] = names.zipWithIndex.toMap
+    private val slots: Array[Int] = schema.map(field => byName.getOrElse(field.name, -1)).toArray
+    private val fields: Vector[ColumnField] = schema
+
+    @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+    def align(batch: ColumnarBatch): WideColumns =
+      val found = batch.fields
+      if found.length != names.length then fail(found)
+      var ordinal = 0
+      while ordinal < names.length do
+        if found(ordinal).name != names(ordinal) then fail(found)
+        ordinal += 1
+      val inputs = new Array[Option[WideInput]](fields.length)
+      ordinal = 0
+      while ordinal < fields.length do
+        val column = slots(ordinal)
+        if column < 0 then inputs(ordinal) = None
+        else
+          val field = fields(ordinal)
+          val actual = found(column)
+          if actual.kind != field.kind then
+            throw ScarletFailure.user(
+              s"column ${field.name} is ${actual.kind}, expected ${field.kind}",
+            )
+          inputs(ordinal) = Some(
+            ScanInputs
+              .owned(field, batch, column)
+              .orElse(WideInput.fromBatch(field, batch, column))
+              .getOrElse(WideInput.ofCells(field, cellsOf(batch, column))),
+          )
+        ordinal += 1
+      WideColumns.ofRead(fields, batch.length, inputs.toVector)
+
+    private def fail(found: Vector[ColumnField]): Nothing =
+      throw ScarletFailure.user(
+        s"scan returned columns ${found.map(_.name).mkString(", ")}, expected ${names.mkString(", ")}",
+      )
+
   private[execution] def align(
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
       batch: ColumnarBatch,
   ): WideColumns =
-    val names = projection.getOrElse(schema.map(_.name))
-    val found = batch.fields.map(_.name)
-    if found != names then
-      throw ScarletFailure.user(
-        s"scan returned columns ${found.mkString(", ")}, expected ${names.mkString(", ")}",
-      )
-    val byName = names.zipWithIndex.toMap
-    val inputs = schema.map { field =>
-      byName.get(field.name).map { column =>
-        val found = columnField(batch.fields, column)
-        if found.kind != field.kind then
-          throw ScarletFailure.user(
-            s"column ${field.name} is ${found.kind}, expected ${field.kind}",
-          )
-        ScanInputs
-          .owned(field, batch, column)
-          .orElse(WideInput.fromBatch(field, batch, column))
-          .getOrElse(WideInput.ofCells(field, cellsOf(batch, column)))
-      }
-    }
-    WideColumns.ofRead(schema, batch.length, inputs)
+    new Alignment(schema, projection).align(batch)
 
   private[execution] def columnField(fields: Vector[ColumnField], ordinal: Int): ColumnField =
     fields.lift(ordinal) match
@@ -341,6 +368,7 @@ private[execution] object TableScanStream:
         else
           val (p, s) = precision
           cells(found.values, found.present)(value => Cell.Decimal(p, s, value))
+      case found: WideInt128 => Vector.tabulate(batch.length)(found.cell)
       case found: WideFloat64 => cells(found.values, found.present)(Cell.Float64.apply)
       case found: WideFloat32 => cells(found.values, found.present)(Cell.Float32.apply)
       case found: WideBool => cells(found.values, found.present)(Cell.Bool.apply)

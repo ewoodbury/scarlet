@@ -15,11 +15,10 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1074: Scarlet's Parquet writer on string columns — a value larger than a
- * dictionary page, many empty strings, repeated values, NULLs and a non-ASCII value — read back
- * cell for cell by Scarlet and by DuckDB's `read_parquet`, including filters, `length` and
- * `GROUP BY`, and a 21,000-row chunk that spills past the writer's single-page threshold into
- * PLAIN pages.
+ * Assignment 1074: Scarlet's Parquet writer on string columns — a value larger than a dictionary
+ * page, many empty strings, repeated values, NULLs and a non-ASCII value — read back cell for cell
+ * by Scarlet and by DuckDB's `read_parquet`, including filters, `length` and `GROUP BY`, and a
+ * 21,000-row chunk that spills past the writer's single-page threshold into PLAIN pages.
  */
 class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -51,7 +50,8 @@ class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with B
     true, true, true, true, true, true, true, false, false, true, true, true,
   )
 
-  private val schema = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("s", ColumnKind.Utf8))
+  private val schema =
+    Vector(ColumnField("id", ColumnKind.Int32), ColumnField("s", ColumnKind.Utf8))
 
   private def fixture: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
@@ -106,7 +106,9 @@ class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with B
       withQuery(
         s"""SELECT s, count(*)::BIGINT FROM read_parquet('$path') GROUP BY s""".stripMargin,
       ) { rows =>
-        val counts = present.zip(values).collect { case (true, s) => s }.groupBy(identity).map { case (s, xs) => (s, xs.length.toLong) }
+        val counts = present.zip(values).collect { case (true, s) => s }.groupBy(identity).map {
+          case (s, xs) => (s, xs.length.toLong)
+        }
         val expected = counts.map { case (s, n) => Vector(Some(s), Some(n.toString)) }.toSet +
           Vector(None, Some("2")) // the two nulls form their own group
         rows.toSet shouldBe expected
@@ -137,14 +139,22 @@ class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with B
       ParquetWriter.write(fixture, path, rowGroupRows = 4)
       val input = Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))
       scan("select id, length(s) from t order by id", input) shouldBe (1 to 12).toVector.map { i =>
-        Vector(Cell.Int32(i), if present(i - 1) then Cell.Int32(values(i - 1).length) else Cell.Null)
+        Vector(
+          Cell.Int32(i),
+          if present(i - 1) then Cell.Int32(values(i - 1).length) else Cell.Null,
+        )
       }
       scan("select id from t where s = 'alpha' order by id", input) shouldBe
         Vector(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)), Vector(Cell.Int32(4)))
       scan("select s, count(*) from t group by s order by 1", input).toSet shouldBe
-        (present.zip(values).collect { case (true, s) => s }.groupBy(identity).map { case (s, xs) =>
-          Vector(Cell.Utf8(s), Cell.Int64(xs.length.toLong))
-        }.toSet + Vector(Cell.Null, Cell.Int64(2L)))
+        (present
+          .zip(values)
+          .collect { case (true, s) => s }
+          .groupBy(identity)
+          .map { case (s, xs) =>
+            Vector(Cell.Utf8(s), Cell.Int64(xs.length.toLong))
+          }
+          .toSet + Vector(Cell.Null, Cell.Int64(2L)))
     }
   }
 
@@ -161,17 +171,22 @@ class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with B
       )
       ParquetWriter.write(data, path, rowGroupRows = 65536)
       val readBack = cellsOf(
-        ParquetReader.read(path, Vector(ColumnField("id", ColumnKind.Int32), ColumnField("tag", ColumnKind.Utf8))),
+        ParquetReader.read(
+          path,
+          Vector(ColumnField("id", ColumnKind.Int32), ColumnField("tag", ColumnKind.Utf8)),
+        ),
       )
       readBack.size shouldBe n
       readBack.headOption shouldBe Some(Vector(Cell.Int32(1), Cell.Utf8("red")))
-      readBack.lastOption shouldBe Some(Vector(Cell.Int32(n), Cell.Utf8(tags((n - 1) % tags.length))))
+      readBack.lastOption shouldBe Some(
+        Vector(Cell.Int32(n), Cell.Utf8(tags((n - 1) % tags.length))),
+      )
       withQuery(
         s"""SELECT tag, count(*)::BIGINT FROM read_parquet('$path') GROUP BY tag ORDER BY tag""".stripMargin,
       ) { rows =>
-        rows shouldBe tags.toVector.sortBy(identity).map(tag =>
-          Vector(Some(tag), Some(countOf(tag, n, tags).toString)),
-        )
+        rows shouldBe tags.toVector
+          .sortBy(identity)
+          .map(tag => Vector(Some(tag), Some(countOf(tag, n, tags).toString)))
       }
     }
   }
@@ -179,14 +194,17 @@ class TestParquetWriterLargeStrings1074 extends AnyFlatSpec with Matchers with B
   private def countOf(tag: String, n: Int, tags: Array[String]): Int =
     (0 until n).count(i => tags(i % tags.length) == tag)
 
-  "a zero-row file" should "stay refused by name: the schema comes from the first row" in {
+  "a zero-row file" should "write a valid empty file with a known schema" in {
     withFile { path =>
       val data = DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array.empty), WideInput.strings("s", Array.empty)),
         1,
       )
-      val failure = intercept[IllegalArgumentException](ParquetWriter.write(data, path))
-      failure.getMessage should include("cannot write an empty collection")
+      ParquetWriter.write(data, path)
+      cellsOf(ParquetReader.read(path, schema)) shouldBe Vector.empty[Vector[Cell]]
+      withQuery(s"SELECT count(*)::BIGINT FROM read_parquet('$path')") { rows =>
+        rows shouldBe Vector(Vector(Some("0")))
+      }
     }
   }
 

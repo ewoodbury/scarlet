@@ -4,7 +4,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TextBytes}
 
 /**
  * The RFC 4180 byte scanner behind [[CsvReader]]. It reads the stream in fixed-size buffers, so
@@ -64,6 +64,10 @@ private[io] final class CsvScanner(
     try
       val found =
         parseRecord((length, _) =>
+          if !TextBytes.wellFormed(field, 0, length) then
+            throw ScarletFailure.user(
+              s"line $currentLine, field ${collected.size + 1}: invalid UTF-8",
+            )
           collected += new String(field, 0, length, StandardCharsets.UTF_8),
         )
       if found then Some(collected.toVector) else None

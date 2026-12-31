@@ -54,7 +54,11 @@ private[sql] object SqlExpr:
       case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
       case value: SignedExpression => signedSide(value, frame)
       case value: StringValue =>
-        SqlDate.bindLiteral(value, frame).getOrElse(SqlConvert.unsupported(value))
+        SqlDate
+          .bindLiteral(value, frame)
+          .getOrElse(
+            frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue.replace("''", "'")))),
+          )
       case cast: CastExpression => SqlCast.bind(cast, frame)
       case add: Addition =>
         SqlDate.bindLiteral(add, frame).getOrElse(binary(add, frame, ColumnExpr.Add.apply))
@@ -156,6 +160,7 @@ private[sql] object SqlExpr:
    */
   private def binder(function: Function): Option[Bind] =
     if plainAggregate(function.getName) then None
+    else if SqlUserCall.mentioned(function) then Some(SqlUserCall.bind)
     else if dateTrunc(function) then Some(truncMinute)
     else if SqlTrunc.mentioned(function) then Some(SqlTrunc.bind)
     else if exactHost(function) then Some(replaceHost)
@@ -253,24 +258,44 @@ private[sql] object SqlExpr:
 
   /**
    * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward
-   * zero. A zero divisor fails in the division. A null input stays null. Any other kind stays
-   * refused.
+   * zero, except for a literal divisor of `1` or `-1`, whose remainder is always 0. A zero divisor
+   * fails in the division. A null input stays null. Any other kind stays refused.
    */
   private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (leftFrame, left) = side(expr.getLeftExpression, frame)
     val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
     if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
     then SqlConvert.unsupported(expr)
-    remainderOf(rightFrame, left, right)
+    remainderOf(rightFrame, left, right, expr.getRightExpression)
 
   private def remainderOf(
       frame: SqlConvert.Frame,
       left: Int,
       right: Int,
+      divisor: Expression,
   ): (SqlConvert.Frame, Int) =
-    val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
-    val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
-    product.bind(ColumnExpr.Sub(left, prod))
+    if unitDivisor(divisor) then
+      // `a % 1` and `a % -1` are always 0, and `a * 0` keeps a null dividend null, where
+      // `a - (a / b) * b` would divide `Int.MinValue` by `-1` and overflow.
+      val zero = SqlConvert.kindAt(frame, left) match
+        case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
+        case _ => ColumnLiteral.Int32(0)
+      val (zeroFrame, zeroReg) = frame.bind(ColumnExpr.Lit(zero))
+      zeroFrame.bind(ColumnExpr.Mul(left, zeroReg))
+    else
+      val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
+      val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
+      product.bind(ColumnExpr.Sub(left, prod))
+
+  /** True when `expr` is a literal `1` or `-1`, signed or not. */
+  private def unitDivisor(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => value.getValue == 1L || value.getValue == -1L
+      case signed: SignedExpression =>
+        SqlConvert.unwrap(signed.getExpression) match
+          case value: LongValue => value.getValue == 1L
+          case _ => false
+      case _ => false
 
   private def modFunction(function: Function): Boolean =
     SqlString.named(function.getName, "mod") && !function.isDistinct && !function.isUnique
@@ -284,7 +309,7 @@ private[sql] object SqlExpr:
         if !whole(SqlConvert.kindAt(rightFrame, left)) ||
           !whole(SqlConvert.kindAt(rightFrame, right))
         then SqlConvert.unsupported(function)
-        remainderOf(rightFrame, left, right)
+        remainderOf(rightFrame, left, right, rightExpr)
       case _ => SqlConvert.unsupported(function)
 
   private def whole(kind: ColumnKind): Boolean = kind match
@@ -462,6 +487,9 @@ private[sql] object SqlExpr:
     case ColumnKind.Int64 => ColumnLiteral.Int64(value)
     case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
     case ColumnKind.Float32 => ColumnLiteral.Float32(value.toFloat)
+    case ColumnKind.Decimal(precision, scale) if precision > DecimalRules.MaxPrecision =>
+      val exact = java.math.BigDecimal.valueOf(value).setScale(scale)
+      Decimal38.literal(precision, scale, exact.unscaledValue)
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale))
     case other => throw ScarletFailure.unsupported(s"$other is not supported")

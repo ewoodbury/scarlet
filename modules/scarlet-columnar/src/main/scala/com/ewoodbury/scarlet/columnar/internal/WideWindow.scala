@@ -147,12 +147,12 @@ private[scarlet] object WideWindow:
     sizes
 
   /** 1-based bucket of a row at 1-based `position` in a partition of `size`. */
-  private def tileBucket(position: Long, size: Int, buckets: Int): Long =
+  private[columnar] def tileBucket(position: Long, size: Long, buckets: Int): Long =
     val base = size / buckets
     val extra = size % buckets
     if base == 0 then position
-    else if position <= extra.toLong * (base + 1) then (position - 1) / (base + 1) + 1
-    else extra + (position - extra.toLong * (base + 1) - 1) / base + 1
+    else if position <= extra * (base + 1) then (position - 1) / (base + 1) + 1
+    else extra + (position - extra * (base + 1) - 1) / base + 1
 
   private def measures(
       batch: ColumnBatch,
@@ -233,20 +233,30 @@ private[scarlet] object WideWindow:
       frame: WindowFrame,
   ): Vector[Option[Column]] =
     val writers = calls.map(call => WideWindowWriters.writerOf(batch, call))
+    // Each frame is the one of the row before and one row more.
+    val running = frame.start match
+      case WindowBound.UnboundedPreceding =>
+        frame.end match
+          case WindowBound.CurrentRow => true
+          case _ => false
+      case _ => false
     val length = batch.length
     var row = 0
     while row < length do
       val start = row
       var end = row + 1
       while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      if running then writers.foreach(_.reset())
       var at = start
       while at < end do
-        val (lo, hi) = rowRange(at, frame.start, frame.end, start, end)
-        writers.foreach(_.reset())
-        var slot = lo
-        while slot < hi do
-          writers.foreach(_.add(slot))
-          slot += 1
+        if running then writers.foreach(_.add(at))
+        else
+          val (lo, hi) = rowRange(at, frame.start, frame.end, start, end)
+          writers.foreach(_.reset())
+          var slot = lo
+          while slot < hi do
+            writers.foreach(_.add(slot))
+            slot += 1
         writers.foreach(_.write(at))
         at += 1
       row = end
@@ -429,7 +439,7 @@ private[scarlet] object WideWindow:
         case floats: Float32Column =>
           Some(java.math.BigDecimal.valueOf(floats.values(row).toDouble))
         case decimals: DecimalColumn =>
-          Some(java.math.BigDecimal.valueOf(decimals.values(row), decimals.scale))
+          Some(new java.math.BigDecimal(decimals.bigAt(row), decimals.scale))
         case _ =>
           throw new IllegalArgumentException(
             "RANGE of a literal offset needs a numeric ORDER BY key",
@@ -515,7 +525,7 @@ private[scarlet] object WideWindow:
         if from >= 0 then picked(at) = from
         at += 1
       row = end
-    copyPicked(source, picked, default)
+    WideWindowPicked.copyPicked(source, picked, default)
 
   private def offsetFrom(
       source: Column,
@@ -594,7 +604,7 @@ private[scarlet] object WideWindow:
               at += 1
           group = groupEnd
       row = partEnd
-    copyPicked(source, picked, None)
+    WideWindowPicked.copyPicked(source, picked, None)
 
   private def nthIn(source: Column, lo: Int, hi: Int, nth: Int, ignoreNulls: Boolean): Int =
     if lo >= hi then -1
@@ -629,266 +639,6 @@ private[scarlet] object WideWindow:
         if source.isValid(at) then found = at
         at -= 1
       found
-
-  private def copyPicked(
-      source: Column,
-      picked: Array[Int],
-      default: Option[ColumnLiteral],
-  ): Column =
-    val length = picked.length
-    source match
-      case ints: Int32Column =>
-        val fallback = intDefault(default)
-        val values = new Array[Int](length)
-        val present = new Array[Boolean](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if ints.isValid(from) then
-              values(row) = ints.values(from)
-              present(row) = true
-          else
-            fallback match
-              case Some(value) =>
-                values(row) = value
-                present(row) = true
-              case None => ()
-          row += 1
-        Int32Column.of(values, Validity.packed(present), length)
-      case longs: Int64Column =>
-        val fallback = longDefault(default)
-        val values = new Array[Long](length)
-        val present = new Array[Boolean](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if longs.isValid(from) then
-              values(row) = longs.values(from)
-              present(row) = true
-          else
-            fallback match
-              case Some(value) =>
-                values(row) = value
-                present(row) = true
-              case None => ()
-          row += 1
-        Int64Column.of(values, Validity.packed(present), length)
-      case reals: Float64Column =>
-        val fallback = doubleDefault(default)
-        val values = new Array[Double](length)
-        val present = new Array[Boolean](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if reals.isValid(from) then
-              values(row) = reals.values(from)
-              present(row) = true
-          else
-            fallback match
-              case Some(value) =>
-                values(row) = value
-                present(row) = true
-              case None => ()
-          row += 1
-        Float64Column.of(values, Validity.packed(present), length)
-      case floats: Float32Column =>
-        val fallback = floatDefault(default)
-        val values = new Array[Float](length)
-        val present = new Array[Boolean](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if floats.isValid(from) then
-              values(row) = floats.values(from)
-              present(row) = true
-          else
-            fallback match
-              case Some(value) =>
-                values(row) = value
-                present(row) = true
-              case None => ()
-          row += 1
-        Float32Column.of(values, Validity.packed(present), length)
-      case bools: BoolColumn =>
-        val fallback = boolDefault(default)
-        val values = new Array[Byte](length)
-        val present = new Array[Boolean](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if bools.isValid(from) then
-              values(row) = bools.values(from)
-              present(row) = true
-          else
-            fallback match
-              case Some(value) =>
-                values(row) = if value then 1.toByte else 0.toByte
-                present(row) = true
-              case None => ()
-          row += 1
-        BoolColumn.of(values, Validity.packed(present), length)
-      case texts: DictUtf8Column =>
-        val fallback = utf8Default(default)
-        val values = new Array[String](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if texts.isValid(from) then values(row) = texts.texts(texts.codes(from))
-          else fallback.foreach { value => values(row) = value }
-          row += 1
-        // Null slots are absent, as in BatchCodec.
-        DictUtf8Column.fromIterable(values)
-      case decimals: DecimalColumn =>
-        val fallback = decimalDefault(default, decimals.precision, decimals.scale)
-        val values = new Array[Long](length)
-        val present = new Array[Boolean](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if decimals.isValid(from) then
-              values(row) = decimals.values(from)
-              present(row) = true
-          else
-            fallback.foreach { value =>
-              values(row) = value
-              present(row) = true
-            }
-          row += 1
-        DecimalColumn.of(
-          decimals.precision,
-          decimals.scale,
-          values,
-          Validity.pack(length, row => present(row)),
-          length,
-        )
-      case binary: BinaryColumn =>
-        copyBinary(binary, picked, binaryDefault(default))
-      case uuid: UuidColumn =>
-        copyUuid(uuid, picked, uuidDefault(default))
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
-
-  private def scalarDefault[T](
-      default: Option[ColumnLiteral],
-      kind: String,
-  )(extract: PartialFunction[ColumnLiteral, T]): Option[T] = default match
-    case Some(literal) =>
-      extract.lift(literal) match
-        case Some(value) => Some(value)
-        case None => throw new IllegalArgumentException(s"lag default $literal is not a $kind")
-    case None => None
-
-  private def intDefault(default: Option[ColumnLiteral]): Option[Int] =
-    scalarDefault(default, "int") { case ColumnLiteral.Int32(value) => value }
-
-  private def longDefault(default: Option[ColumnLiteral]): Option[Long] =
-    scalarDefault(default, "long") { case ColumnLiteral.Int64(value) => value }
-
-  private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] =
-    scalarDefault(default, "double") { case ColumnLiteral.Float64(value) => value }
-
-  private def floatDefault(default: Option[ColumnLiteral]): Option[Float] =
-    scalarDefault(default, "float") { case ColumnLiteral.Float32(value) => value }
-
-  private def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] =
-    scalarDefault(default, "bool") { case ColumnLiteral.Bool(value) => value }
-
-  private def utf8Default(default: Option[ColumnLiteral]): Option[String] =
-    scalarDefault(default, "string") { case ColumnLiteral.Utf8(value) => value }
-
-  private def copyBinary(
-      source: BinaryColumn,
-      picked: Array[Int],
-      fallback: Option[BinaryBytes],
-  ): BinaryColumn =
-    val length = picked.length
-    val offsets = new Array[Int](length + 1)
-    val present = new Array[Boolean](length)
-    var total = 0
-    var row = 0
-    while row < length do
-      val from = picked(row)
-      if from >= 0 then
-        if source.isValid(from) then
-          present(row) = true
-          total += source.offsets(from + 1) - source.offsets(from)
-      else
-        fallback.foreach { bytes =>
-          present(row) = true
-          total += bytes.length
-        }
-      row += 1
-      offsets(row) = total
-    val bytes = new Array[Byte](total)
-    var write = 0
-    row = 0
-    while row < length do
-      if present(row) then
-        val from = picked(row)
-        val size = offsets(row + 1) - offsets(row)
-        if from >= 0 then System.arraycopy(source.bytes, source.offsets(from), bytes, write, size)
-        else
-          fallback match
-            case Some(value) => value.copyInto(bytes, write)
-            case None => ()
-        write += size
-      row += 1
-    BinaryColumn.of(offsets, bytes, Validity.pack(length, row => present(row)), length)
-
-  private def copyUuid(
-      source: UuidColumn,
-      picked: Array[Int],
-      fallback: Option[(Long, Long)],
-  ): UuidColumn =
-    val length = picked.length
-    val msbs = new Array[Long](length)
-    val lssbs = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val from = picked(row)
-      if from >= 0 then
-        if source.isValid(from) then
-          present(row) = true
-          msbs(row) = source.msbs(from)
-          lssbs(row) = source.lssbs(from)
-      else
-        fallback match
-          case Some((msb, lsb)) =>
-            present(row) = true
-            msbs(row) = msb
-            lssbs(row) = lsb
-          case None => ()
-      row += 1
-    UuidColumn.of(msbs, lssbs, Validity.pack(length, row => present(row)), length)
-
-  private def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] =
-    scalarDefault(default, "binary") { case ColumnLiteral.Binary(value) => value }
-
-  private def uuidDefault(default: Option[ColumnLiteral]): Option[(Long, Long)] =
-    scalarDefault(default, "uuid") { case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb) }
-
-  private def decimalDefault(
-      default: Option[ColumnLiteral],
-      precision: Int,
-      scale: Int,
-  ): Option[Long] =
-    default match
-      case Some(ColumnLiteral.Decimal(litPrecision, litScale, value))
-          if litPrecision == precision && litScale == scale =>
-        Some(value)
-      case None => None
-      case Some(other) =>
-        throw new IllegalArgumentException(
-          s"lag default $other is not a decimal($precision, $scale)",
-        )
 
   private def append(
       batch: ColumnBatch,
@@ -934,7 +684,10 @@ private[scarlet] object WideWindow:
     val column = WideGroup.columnAt(batch, key.ordinal)
     val leftPresent = column.isValid(left)
     val rightPresent = column.isValid(right)
-    if leftPresent != rightPresent then if leftPresent then -1 else 1
+    if leftPresent != rightPresent then
+      if key.nullsFirst then if leftPresent then 1 else -1
+      else if leftPresent then -1
+      else 1
     else if !leftPresent then 0
     else
       val compared = column match
@@ -951,6 +704,8 @@ private[scarlet] object WideWindow:
             texts.texts(texts.codes(left)),
             texts.texts(texts.codes(right)),
           )
+        case decimals: DecimalColumn if decimals.isWide =>
+          Decimal128Expr.orderAt(decimals, left, decimals, right)
         case decimals: DecimalColumn =>
           DecimalRules.compare(
             decimals.values(left),

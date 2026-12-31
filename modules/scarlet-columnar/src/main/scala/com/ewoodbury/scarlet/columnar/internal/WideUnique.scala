@@ -1,10 +1,11 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 /**
- * First-seen distinct rows of wide batches. Nulls in a column compare equal. A later duplicate is
- * dropped. Output order is the first time each tuple appeared. Distinct INTERSECT keeps first-seen
- * left rows that appear on the right. Distinct EXCEPT keeps first-seen left rows that do not.
- * `all` keeps or subtracts copies by multiplicity, in left order.
+ * First-seen distinct rows of wide batches. Nulls in a column compare equal. `-0.0` and `0.0`
+ * compare equal, and the first value's bits are kept. A later duplicate is dropped. Output order
+ * is the first time each tuple appeared. Distinct INTERSECT keeps first-seen left rows that appear
+ * on the right. Distinct EXCEPT keeps first-seen left rows that do not. `all` keeps or subtracts
+ * copies by multiplicity, in left order.
  */
 @SuppressWarnings(
   Array(
@@ -330,13 +331,14 @@ private[scarlet] object WideUnique:
     case stamps: TimestampColumn => java.lang.Long.hashCode(stamps.values(row))
     case times: TimeColumn => java.lang.Long.hashCode(times.values(row))
     case doubles: Float64Column =>
-      java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(doubles.values(row)))
+      java.lang.Long.hashCode(canonicalDouble(doubles.values(row)))
     case floats: Float32Column =>
-      java.lang.Integer.hashCode(java.lang.Float.floatToIntBits(floats.values(row)))
+      java.lang.Integer.hashCode(canonicalFloat(floats.values(row)))
     case bools: BoolColumn => bools.values(row).toInt
     case text: DictUtf8Column => text.texts(text.codes(row)).hashCode
     case decimals: DecimalColumn =>
-      31 * decimals.scale + java.lang.Long.hashCode(decimals.values(row))
+      31 * decimals.scale + java.lang.Long.hashCode(decimals.lows(row)) ^
+        Decimal128.highHash(decimals, row)
     case binary: BinaryColumn =>
       BinaryKey.hashBinary(binary.bytes, binary.offsets(row), binary.offsets(row + 1))
     case uuid: UuidColumn =>
@@ -363,16 +365,15 @@ private[scarlet] object WideUnique:
         case (l: TimestampColumn, r: TimestampColumn) => l.values(leftRow) == r.values(rightRow)
         case (l: TimeColumn, r: TimeColumn) => l.values(leftRow) == r.values(rightRow)
         case (l: Float64Column, r: Float64Column) =>
-          java.lang.Double.doubleToLongBits(l.values(leftRow)) ==
-            java.lang.Double.doubleToLongBits(r.values(rightRow))
+          canonicalDouble(l.values(leftRow)) == canonicalDouble(r.values(rightRow))
         case (l: Float32Column, r: Float32Column) =>
-          java.lang.Float.floatToIntBits(l.values(leftRow)) ==
-            java.lang.Float.floatToIntBits(r.values(rightRow))
+          canonicalFloat(l.values(leftRow)) == canonicalFloat(r.values(rightRow))
         case (l: BoolColumn, r: BoolColumn) => l.values(leftRow) == r.values(rightRow)
         case (l: DictUtf8Column, r: DictUtf8Column) =>
           l.texts(l.codes(leftRow)) == r.texts(r.codes(rightRow))
         case (l: DecimalColumn, r: DecimalColumn) =>
-          l.scale == r.scale && l.values(leftRow) == r.values(rightRow)
+          l.scale == r.scale && l.lows(leftRow) == r.lows(rightRow) &&
+          l.highAt(leftRow) == r.highAt(rightRow)
         case (l: BinaryColumn, r: BinaryColumn) =>
           java.util.Arrays.equals(
             l.bytes,
@@ -393,3 +394,16 @@ private[scarlet] object WideUnique:
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
     ColumnKernel.columnAt(batch, ordinal)
+
+  /**
+   * `-0.0` bits are `Long.MinValue`. Scala `==` treats that value as `0.0`, whose bits are `0`.
+   * Same canonicalization as `DistinctKernel`.
+   */
+  private def canonicalDouble(value: Double): Long =
+    val bits = java.lang.Double.doubleToLongBits(value)
+    if bits == Long.MinValue then 0L else bits
+
+  /** `-0.0f` bits are `Int.MinValue`. Scala `==` treats that value as `0.0f`. */
+  private def canonicalFloat(value: Float): Int =
+    val bits = java.lang.Float.floatToIntBits(value)
+    if bits == Int.MinValue then 0 else bits

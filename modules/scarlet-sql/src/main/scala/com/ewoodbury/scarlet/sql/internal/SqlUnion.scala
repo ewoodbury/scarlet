@@ -176,39 +176,41 @@ private[sql] object SqlUnion:
 
   private def commonKind(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =
     if left == right then Some(left)
-    else
-      (left, right) match
-        case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
-          Some(ColumnKind.Int64)
-        case (int, ColumnKind.Decimal(precision, scale)) if intDigits(int).isDefined =>
-          Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-        case (ColumnKind.Decimal(precision, scale), int) if intDigits(int).isDefined =>
-          Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-        case (
-              ColumnKind.Decimal(leftPrecision, leftScale),
-              ColumnKind.Decimal(rightPrecision, rightScale),
-            ) =>
-          val scale = math.max(leftScale, rightScale)
-          // One spare digit: rescaling by `10^gap` raises precision by `gap + 1`, so the
-          // common precision must leave room for it.
-          Some(
-            ColumnKind.Decimal(
-              math.min(
-                DecimalRules.MaxPrecision,
-                math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1,
-              ),
-              scale,
+    else SqlDecimal.common(Seq(left, right)).orElse(commonShort(left, right))
+
+  private def commonShort(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =
+    (left, right) match
+      case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
+        Some(ColumnKind.Int64)
+      case (int, ColumnKind.Decimal(precision, scale)) if intDigits(int).isDefined =>
+        Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+      case (ColumnKind.Decimal(precision, scale), int) if intDigits(int).isDefined =>
+        Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+      case (
+            ColumnKind.Decimal(leftPrecision, leftScale),
+            ColumnKind.Decimal(rightPrecision, rightScale),
+          ) =>
+        val scale = math.max(leftScale, rightScale)
+        // One spare digit: rescaling by `10^gap` raises precision by `gap + 1`, so the
+        // common precision must leave room for it.
+        Some(
+          ColumnKind.Decimal(
+            math.min(
+              DecimalRules.MaxPrecision,
+              math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1,
             ),
-          )
-        case (ColumnKind.Float32, ColumnKind.Float64) | (ColumnKind.Float64, ColumnKind.Float32) =>
-          Some(ColumnKind.Float64)
-        case (numeric, float)
-            if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
-          Some(ColumnKind.Float64)
-        case (float, numeric)
-            if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
-          Some(ColumnKind.Float64)
-        case _ => None
+            scale,
+          ),
+        )
+      case (ColumnKind.Float32, ColumnKind.Float64) | (ColumnKind.Float64, ColumnKind.Float32) =>
+        Some(ColumnKind.Float64)
+      case (numeric, float)
+          if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
+        Some(ColumnKind.Float64)
+      case (float, numeric)
+          if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
+        Some(ColumnKind.Float64)
+      case _ => None
 
   /** Integer digits an int kind occupies, when it is an int kind. */
   private def intDigits(kind: ColumnKind): Option[Int] = kind match
@@ -262,6 +264,9 @@ private[sql] object SqlUnion:
         frame.bind(ColumnExpr.Cast(ordinal, target))
       case ColumnKind.Decimal(precision, scale) =>
         target match
+          case ColumnKind.Decimal(targetPrecision, _)
+              if targetPrecision > DecimalRules.MaxPrecision =>
+            frame.bind(ColumnExpr.Cast(ordinal, target))
           case ColumnKind.Decimal(targetPrecision, targetScale) =>
             widenDecimal(frame, ordinal, scale, targetPrecision, targetScale)
           case ColumnKind.Float64 => frame.bind(ColumnExpr.Cast(ordinal, target))
@@ -310,7 +315,7 @@ private[sql] object SqlUnion:
           sortKey(element, current, output.size)
       }
       val sorted =
-        DatasetPlans(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+        DatasetPlans(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromTriples(keys))))
       if SqlConvert.fieldsOf(ready).size == output.size then sorted
       else sorted.projectColumns(SqlConvert.identitySpec(output))
 
@@ -318,10 +323,7 @@ private[sql] object SqlUnion:
       element: OrderByElement,
       rows: Dataset[Row],
       width: Int,
-  ): (Dataset[Row], (Int, Boolean)) =
-    // Name the NULLS FIRST refusal here; SqlOrder.refuseTail refuses it only generically.
-    if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) then
-      throw ScarletFailure.unsupported("NULLS FIRST is not supported")
+  ): (Dataset[Row], (Int, Boolean, Boolean)) =
     SqlOrder.refuseTail(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
@@ -340,7 +342,8 @@ private[sql] object SqlUnion:
         val (bound, computed) = SqlExpr.side(expr, SqlConvert.frameOf(rows))
         (bound.rows, computed)
     SqlConvert.fieldsOf(next).lift(ordinal).map(_.kind) match
-      case Some(kind) if SqlConvert.sortableKind(kind) => (next, (ordinal, !element.isAsc))
+      case Some(kind) if SqlConvert.sortableKind(kind) =>
+        (next, (ordinal, !element.isAsc, SqlOrder.nullsFirst(element)))
       case _ => SqlConvert.unsupported(element)
 
   private def limit(

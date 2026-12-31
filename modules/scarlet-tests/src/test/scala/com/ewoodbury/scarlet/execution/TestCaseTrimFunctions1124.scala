@@ -320,32 +320,30 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "a case function" should "refuse in a filter" in {
-    // DuckDB returns ids 2 and 9 for upper(s) = 'APPLE'; 1 for trim(s) = 'Apple';
-    // 2 and 9 for lower(s) = 'apple'; 1 for trim(s) like 'A%'.
-    refused(
+  "a case function" should "match DuckDB in a filter" in {
+    agreePaths(
       "select id, s from t where upper(s) = 'APPLE' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(2), Cell.Utf8("apple")), Vector(Cell.Int32(9), Cell.Utf8("apple"))),
       tables,
     )
-    refused(
+    agreePaths(
       "select id, s from t where trim(s) = 'Apple' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(1), Cell.Utf8("  Apple  "))),
       tables,
     )
-    refused(
+    agreePaths(
       "select id, s from t where lower(s) = 'apple' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(2), Cell.Utf8("apple")), Vector(Cell.Int32(9), Cell.Utf8("apple"))),
       tables,
     )
-    refused(
+    agreePaths(
       "select id from t where trim(s) like 'A%' order by id",
-      "a string is not supported",
+      List(Vector(Cell.Int32(1))),
       tables,
     )
   }
 
-  "a case function" should "refuse as a join key" in {
+  "a case function" should "refuse as a join key, unlike the column" in {
     // DuckDB joins ids 2, 4, 9 on upper(s) = k, and ids 1, 2, 4, 9 on upper(trim(s)) = k.
     refused(
       "select t.id, t.s, keys.k from t join keys on upper(s) = keys.k order by t.id",
@@ -357,10 +355,8 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
       "that SQL syntax is not supported",
       tables,
     )
-    // DuckDB joins id 4 on s = k.
-    refused(
+    val _ = duckPaths(
       "select t.id, keys.k from t join keys on s = keys.k order by t.id",
-      "a join key must be an int",
       tables,
     )
   }

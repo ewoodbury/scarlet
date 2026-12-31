@@ -9,12 +9,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 1119: `RIGHT` and `FULL OUTER JOIN` with the same predicate in `ON` versus `WHERE`,
- * predicates on the preserved and the null-extended side, `IS NULL` on the null-extended side,
- * and aggregates over the result. `SqlFrom.step` refuses every `RIGHT`/`FULL` join with
- * `JOIN is not supported`, so the placement differences are pinned with `refused` and DuckDB's
- * answers recorded in each test. The empty-side forms that go through `LEFT JOIN` run through
- * [[SqlQueryCheck.agreePaths]]; they project only one side's join key, since projecting both
- * keys crashes in `WidePack` (see 1065).
+ * predicates on the preserved and the null-extended side, `IS NULL` on the null-extended side, and
+ * aggregates over the result. A filter in `ON` on the side whose rows all survive is refused with
+ * `JOIN is not supported`, and DuckDB's answer is in the name of its test.
  */
 final class TestOuterJoinFilterPlacement1119 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -42,10 +39,13 @@ final class TestOuterJoinFilterPlacement1119 extends AnyFlatSpec with SqlBatch w
     ),
   )
 
+  private def agree(sql: String): Unit =
+    val _ = duckPaths(sql, tables)
+
   private def refusedJoin(sql: String): Unit = refused(sql, "JOIN is not supported", tables)
 
-  "a right join" should "stay refused: DuckDB returns 6 matched and 2 null-extended rows" in {
-    refusedJoin(
+  "a right join" should "return 6 matched and 2 null-extended rows" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a right join b on a.k = b.k order by 4 asc, 2 asc nulls last",
     )
   }
@@ -56,38 +56,38 @@ final class TestOuterJoinFilterPlacement1119 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "the same filter in WHERE" should "stay refused: DuckDB drops failing right rows (2 rows)" in {
-    refusedJoin(
+  "the same filter in WHERE" should "drop failing right rows (2 rows)" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a right join b on a.k = b.k where b.p > 150 order by 4 asc, 2 asc nulls last",
     )
   }
 
-  "an ON filter on the null-extended side" should "stay refused: DuckDB keeps unmatched right rows (4 rows)" in {
-    refusedJoin(
+  "an ON filter on the null-extended side" should "keep unmatched right rows (4 rows)" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a right join b on a.k = b.k and a.v > 15 order by 4 asc, 2 asc nulls last",
     )
   }
 
-  "the same filter in WHERE" should "stay refused: DuckDB drops failing and null-extended rows (2 rows)" in {
-    refusedJoin(
+  "the same filter in WHERE" should "drop failing and null-extended rows (2 rows)" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a right join b on a.k = b.k where a.v > 15 order by 4 asc, 2 asc nulls last",
     )
   }
 
-  "IS NULL on the null-extended side" should "stay refused: DuckDB returns the 2 anti-join rows" in {
-    refusedJoin(
+  "IS NULL on the null-extended side" should "return the 2 anti-join rows" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a right join b on a.k = b.k where a.k is null order by 4 asc",
     )
   }
 
-  "IS NULL on the preserved side" should "stay refused: DuckDB returns no rows" in {
-    refusedJoin(
+  "IS NULL on the preserved side" should "return no rows" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a right join b on a.k = b.k where b.p is null order by 4 asc",
     )
   }
 
-  "a full join" should "stay refused: DuckDB returns 4 matched and 5 null-extended rows" in {
-    refusedJoin(
+  "a full join" should "return 4 matched and 5 null-extended rows" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a full join b on a.k = b.k order by 1 asc nulls last, 2 asc nulls last, 4 asc nulls last",
     )
   }
@@ -98,20 +98,20 @@ final class TestOuterJoinFilterPlacement1119 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "the same filter in WHERE" should "stay refused: DuckDB keeps passing null-extended rows (5 rows)" in {
-    refusedJoin(
+  "the same filter in WHERE" should "keep passing null-extended rows (5 rows)" in {
+    agree(
       "select a.k as ak, a.v as v, b.k as bk, b.p as p from a full join b on a.k = b.k where a.v > 15 order by 1 asc nulls last, 2 asc nulls last, 4 asc nulls last",
     )
   }
 
-  "counts over a right join" should "stay refused: DuckDB returns (1, 4), (4, 1), (null, 1)" in {
-    refusedJoin(
+  "counts over a right join" should "return (1, 4), (4, 1), (null, 1)" in {
+    agree(
       "select b.k, count(*) from a right join b on a.k = b.k group by b.k order by 1 asc nulls last",
     )
   }
 
-  "counts over a right join with HAVING" should "stay refused: DuckDB returns (1, 4)" in {
-    refusedJoin(
+  "counts over a right join with HAVING" should "return (1, 4)" in {
+    agree(
       "select b.k, count(*) from a right join b on a.k = b.k group by b.k having count(*) > 1 order by 1 asc nulls last",
     )
   }
@@ -130,14 +130,14 @@ final class TestOuterJoinFilterPlacement1119 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "a right join with an empty left side" should "stay refused: DuckDB returns all 4 right rows" in {
-    refusedJoin(
+  "a right join with an empty left side" should "return all 4 right rows" in {
+    agree(
       "select empty.k as ak, empty.p as v, b.k as bk, b.p as p from empty right join b on empty.k = b.k order by 4 asc",
     )
   }
 
-  "a full join with an empty right side" should "stay refused: DuckDB returns all 5 left rows" in {
-    refusedJoin(
+  "a full join with an empty right side" should "return all 5 left rows" in {
+    agree(
       "select a.k as ak, empty.k as bk from a full join empty on a.k = empty.k order by 1 asc nulls last, 2 asc nulls last",
     )
   }

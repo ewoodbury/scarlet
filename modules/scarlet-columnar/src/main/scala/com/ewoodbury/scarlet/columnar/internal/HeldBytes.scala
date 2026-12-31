@@ -94,7 +94,9 @@ private[scarlet] object HeldBytes:
         ints(c.codes, out)
         out.within(c.texts)(c.texts.visit)
         out.within(c.hashStore)(c.hashStore.visit)
-      case c: DecimalColumn => longs(c.values, out)
+      case c: DecimalColumn =>
+        longs(c.lows, out)
+        if c.isWide then longs(c.highs, out)
       case c: DateColumn => ints(c.values, out)
       case c: TimestampColumn => longs(c.values, out)
       case c: TimeColumn => longs(c.values, out)

@@ -105,6 +105,8 @@ private[execution] object PlanParity:
     case Cell.Utf8(value) => mix(5L, stringHash(value))
     case Cell.Decimal(precision, scale, value) =>
       mix(6L, precision.toLong) * 31L + mix(scale.toLong, value)
+    case Cell.WideDecimal(precision, scale, value) =>
+      mix(6L, precision.toLong) * 31L + mix(scale.toLong, value.hashCode.toLong)
     case Cell.Date(days) => mix(7L, days.toLong)
     case Cell.Timestamp(micros) => mix(8L, micros)
     case Cell.Time(micros) => mix(9L, micros)

@@ -11,8 +11,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1067: three- and four-table join chains mixing inner, left and full joins,
  * self-joins, filters referencing several tables, and GROUP BY over the result, against the DuckDB
  * oracle through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
- * oracle). Keys include NULLs, duplicates, and unmatched values on both sides. FULL JOIN is
- * refused by name; those pins record DuckDB's expected rows.
+ * oracle). Keys include NULLs, duplicates, and unmatched values on both sides.
  */
 final class TestMixedJoinChains1067 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -252,21 +251,16 @@ final class TestMixedJoinChains1067 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "a full chain of three" should "be refused by name" in {
-    // DuckDB: (1,100,Null)x2, (1,200,Null)x2, (2,Null,1000), (3,Null,2000),
-    // (Null,300,Null), (Null,400,Null), (Null,Null,3000), (Null,Null,4000), (Null,Null,Null).
-    refused(
+  "a full chain of three" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select a.ak, b.bv, c.cv from a full join b on a.ak = b.bk full join c on a.ak = c.ck order by a.ak, b.bv, c.cv",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a full join against an empty table" should "be refused by name" in {
-    // DuckDB: (1,Null)x2, (2,Null), (3,Null), (Null,Null).
-    refused(
+  "a full join against an empty table" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select a.ak, e.ev from a full join empty e on a.ak = e.ek order by a.ak",
-      "JOIN is not supported",
       tables,
     )
   }

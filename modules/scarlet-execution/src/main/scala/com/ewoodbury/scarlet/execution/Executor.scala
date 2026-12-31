@@ -294,17 +294,17 @@ private[execution] object Executor:
     case Top(keys: Vector[SortKey], count: Int)
 
   /**
-   * The column names of a join's two inputs, and a second pair of keys that a filter above the
-   * join compares, as input ordinals. A join may use that pair to match fewer rows. It does not
-   * have to, because the filter stays.
+   * The column names of a join's two inputs, and more pairs of keys, as input ordinals. An inner
+   * join has those that filters above it compare. It may use them to match fewer rows, and does
+   * not have to, because the filters stay. An outer join has to use its pairs.
    */
   private[execution] final case class JoinSides(
       names: Option[(Vector[String], Vector[String])],
-      second: Option[(Int, Int)],
+      others: Vector[(Int, Int)],
   )
 
   private[execution] object JoinSides:
-    val unknown: JoinSides = JoinSides(None, None)
+    val unknown: JoinSides = JoinSides(None, Vector.empty)
 
   private[execution] enum Tree:
     case Scan(scan: PhysicalOp.Scan)
@@ -345,6 +345,20 @@ private[execution] object Executor:
               )
             }
           }
+        }
+      }
+    }
+
+  /**
+   * Runs a wide physical tree into public columnar batches without decoding rows. The partition
+   * count, row order, and schema match [[run]].
+   */
+  def columnarBatches(op: PhysicalOp, query: QueryContext): Option[Vector[ColumnarBatch]] =
+    compiled(op).map(JoinLiveness.annotate).map { tree =>
+      scoped(query) {
+        val finished = eval(tree, query)
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          ColumnarResult.of(finished, WideLowering.fieldsOf(op), query)
         }
       }
     }
@@ -408,12 +422,12 @@ private[execution] object Executor:
       }
     case PhysicalOp.WideSort(child, keys) =>
       compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
-    case PhysicalOp.WideJoin(left, right, leftKey, rightKey, strategy) =>
-      joinTree(left, right, leftKey, rightKey, strategy.broadcast, strategy.outer)
+    case PhysicalOp.WideJoin(left, right, leftKey, rightKey, strategy, others) =>
+      joinTree(left, right, leftKey, rightKey, strategy.broadcast, strategy.outer, others)
     case PhysicalOp.Union(left, right) =>
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
-      compiled(child).map(tree => Tree.Distinct(tree))
+      compiled(child).map(ColumnDistinct.tree(child, _))
     case PhysicalOp.WideSetOp(left, right, all, intersect) =>
       compiled(left).flatMap(l =>
         compiled(right).map(r =>
@@ -498,6 +512,7 @@ private[execution] object Executor:
       rightKey: Int,
       broadcast: Boolean,
       outer: Boolean,
+      others: Vector[(Int, Int)],
   ): Option[Tree] =
     compiled(left).flatMap { l =>
       compiled(right).map { r =>
@@ -505,7 +520,7 @@ private[execution] object Executor:
           leftFields <- WideLowering.fieldsOf(left)
           rightFields <- WideLowering.fieldsOf(right)
         yield (leftFields.map(_.name), rightFields.map(_.name))
-        Tree.Join(l, r, leftKey, rightKey, broadcast, outer, None, JoinSides(names, None))
+        Tree.Join(l, r, leftKey, rightKey, broadcast, outer, None, JoinSides(names, others))
       }
     }
 
@@ -616,14 +631,11 @@ private[execution] object Executor:
         )
     }
 
-  /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */
+  /** Distinct in-range ordinals. Names can repeat, as those of two joined tables do. */
   private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
     spec.nonEmpty &&
       spec.forall((ordinal, name) => name.nonEmpty && ordinal >= 0 && ordinal < fields.size) &&
-      spec.map(_._1).distinct.size == spec.size &&
-      spec.forall((ordinal, name) =>
-        spec.count(_._2 == name) == 1 || fields.lift(ordinal).exists(_.name == name),
-      )
+      spec.map(_._1).distinct.size == spec.size
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)
@@ -774,7 +786,7 @@ private[execution] object Executor:
           case (
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Sort(
-                  Vector(SortKey(value, true), SortKey(key, false)),
+                  Vector(SortKey(value, true, false), SortKey(key, false, false)),
                 ) +:
                 Piece.Limit(count, 0) +: after,
               ) if after.size <= 1 =>
@@ -828,7 +840,7 @@ private[execution] object Executor:
         query.memory.holding(
           ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
-          ColumnSetOp.intersect(leftParts, rightParts, all)
+          ColumnSetOp.intersect(leftParts, rightParts, all, query)
         }
       case Tree.Except(left, right, all) =>
         val leftParts = eval(left, query)
@@ -836,12 +848,12 @@ private[execution] object Executor:
         query.memory.holding(
           ExecutorBounded.batchesOf(leftParts) ++ ExecutorBounded.batchesOf(rightParts),
         ) {
-          ColumnSetOp.except(leftParts, rightParts, all)
+          ColumnSetOp.except(leftParts, rightParts, all, query)
         }
       case Tree.Window(input, partitions, keys, calls, frame) =>
         val parts = eval(input, query)
         query.memory.holding(ExecutorBounded.batchesOf(parts)) {
-          ColumnWindow.rank(parts, partitions, keys, calls, frame)
+          ColumnWindow.rank(parts, partitions, keys, calls, frame, query)
         }
 
   /** [[eval]] while the finished `held` waits for it, so that both are reserved. */
@@ -893,7 +905,7 @@ private[execution] object Executor:
         join.outer,
         query,
         join.keep,
-        join.sides.second,
+        join.sides.others,
       )
     }
 

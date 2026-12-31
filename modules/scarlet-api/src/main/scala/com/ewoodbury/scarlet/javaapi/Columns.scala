@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.javaapi
 
 import java.lang.invoke.MethodHandles
 
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.javaapi.internal.ColumnsHandles
 
@@ -45,8 +46,9 @@ object Columns:
     /** Adds a `Utf8` column named `name`. */
     def utf8(name: String): Builder = add(name, ColumnKind.Utf8)
 
-    /** Adds a `Decimal(precision, scale)` column named `name`. */
+    /** Adds a `Decimal(precision, scale)` column of at most 18 digits named `name`. */
     def decimal(name: String, precision: Int, scale: Int): Builder =
+      DecimalRules.checkInput(precision, scale)
       add(name, ColumnKind.Decimal(precision, scale))
 
     /** Adds a `Date` column named `name` (days since 1970-01-01). */
@@ -66,11 +68,12 @@ object Columns:
 
     /** Builds the schema. Requires at least one column. */
     def build(): Columns =
-      require(fields.nonEmpty, "a schema needs at least one column")
+      if fields.isEmpty then
+        throw ScarletFailure.user("requirement failed: a schema needs at least one column")
       new Columns(fields)
 
     private def add(name: String, kind: ColumnKind): Builder =
-      require(name.nonEmpty, "a column name must not be empty")
-      if fields.exists(_.name == name) then
-        throw new IllegalArgumentException(s"column $name is repeated")
+      if name.isEmpty then
+        throw ScarletFailure.user("requirement failed: a column name must not be empty")
+      if fields.exists(_.name == name) then throw ScarletFailure.user(s"column $name is repeated")
       new Builder(fields :+ ColumnField(name, kind))

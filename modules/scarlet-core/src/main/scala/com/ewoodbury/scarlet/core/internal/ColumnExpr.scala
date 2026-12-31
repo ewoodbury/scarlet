@@ -156,6 +156,14 @@ private[scarlet] enum ColumnExpr:
    */
   case ToTimestamp(input: Int)
 
+  /**
+   * One call to a registered user function over `args`. `mask`, when set, names a bool column:
+   * only rows whose mask cell is present and true call the function; the other output cells are
+   * null. A primitive null argument also produces null without a call. An object null argument
+   * follows the function's `acceptNulls` option. The result kind is the function's declared kind.
+   */
+  case UserCall(function: UserFunction, args: Vector[Int], mask: Option[Int])
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -230,6 +238,7 @@ private[scarlet] object ColumnExpr:
     case LastDay(i) => LastDay(at(i))
     case MicrosOf(i) => MicrosOf(at(i))
     case ToTimestamp(i) => ToTimestamp(at(i))
+    case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -381,6 +390,18 @@ private[scarlet] object ColumnExpr:
             case _ => false,
         )
         .map(_ => ColumnKind.Timestamp)
+    case ColumnExpr.UserCall(function, args, mask) =>
+      val argumentsFit =
+        args.length == function.arguments.length &&
+          args.zipWithIndex.forall { (ordinal, index) =>
+            field(fields, ordinal).exists(column =>
+              function.argumentTarget(index, column.kind).isDefined,
+            )
+          }
+      val maskFits = mask.forall(ordinal =>
+        field(fields, ordinal).exists(column => column.kind == ColumnKind.Bool),
+      )
+      Option.when(argumentsFit && maskFits)(function.resultKind)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
@@ -501,6 +522,11 @@ private[scarlet] object ColumnExpr:
       DecimalRules.check(precision, scale)
       Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(ColumnKind.Int64)
+    // A shorter decimal keeps its own kind: only a sum and a column beside one are resized.
+    case (ColumnKind.Decimal(from, _), ColumnKind.Decimal(precision, scale))
+        if DecimalRules.cap(from, precision) > DecimalRules.MaxPrecision =>
+      DecimalRules.check(precision, scale)
+      Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => Some(ColumnKind.Float64)
     case (ColumnKind.Decimal(_, _), ColumnKind.Utf8) => Some(ColumnKind.Utf8)
     case (
@@ -719,7 +745,8 @@ private[scarlet] object ColumnExpr:
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
         ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) |
+        ColumnLiteral.WideDecimal(_, _, _) =>
       false
 
   /** One kind from the two arms. A missing arm is null of the other arm's kind. */

@@ -276,10 +276,20 @@ class TestSelectScalarSubqueryAggregates981 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "two correlated subqueries in one select" should "fail at execution, since the second join cannot lower its union" in {
-    refusedAtCollect(
+  "two correlated subqueries in one select" should "match DuckDB" in {
+    agreePaths(
       "select k, (select min(v) from t u where u.k = t.k) as lo, (select max(v) from t u where u.k = t.k) as hi from t order by k asc nulls last, v asc nulls last",
-      "Union could not be lowered onto Executor",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(20)),
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(20)),
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(20)),
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(20)),
+        Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(7)),
+        Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(7)),
+        Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(7)),
+        Vector(Cell.Int32(3), Cell.Null, Cell.Null),
+        Vector(Cell.Null, Cell.Null, Cell.Null),
+      ),
       tables,
     )
   }

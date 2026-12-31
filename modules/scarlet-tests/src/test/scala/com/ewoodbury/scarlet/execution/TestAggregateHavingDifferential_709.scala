@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row, ScarletUserFailure}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -17,7 +17,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  */
 import DifferentialFixtures.input
 
-final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+final class TestAggregateHavingDifferential_709
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private val g: Map[String, Dataset[Row]] =
     Map(
@@ -26,7 +29,14 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
           input(
             "k",
             ColumnKind.Int32,
-            Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2), Cell.Int32(2), Cell.Int32(3), Cell.Int32(3)),
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(3),
+            ),
           ),
           input(
             "i",
@@ -36,7 +46,14 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
           input(
             "j",
             ColumnKind.Int64,
-            Vector(Cell.Int64(100L), Cell.Int64(200L), Cell.Null, Cell.Int64(400L), Cell.Null, Cell.Null),
+            Vector(
+              Cell.Int64(100L),
+              Cell.Int64(200L),
+              Cell.Null,
+              Cell.Int64(400L),
+              Cell.Null,
+              Cell.Null,
+            ),
           ),
           input(
             "a",
@@ -53,7 +70,14 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
           input(
             "f",
             ColumnKind.Float64,
-            Vector(Cell.Float64(1.5), Cell.Null, Cell.Float64(2.5), Cell.Float64(3.5), Cell.Null, Cell.Null),
+            Vector(
+              Cell.Float64(1.5),
+              Cell.Null,
+              Cell.Float64(2.5),
+              Cell.Float64(3.5),
+              Cell.Null,
+              Cell.Null,
+            ),
           ),
           input(
             "s",
@@ -63,7 +87,14 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
           input(
             "d",
             ColumnKind.Int32,
-            Vector(Cell.Int32(19723), Cell.Int32(19782), Cell.Null, Cell.Int32(19783), Cell.Null, Cell.Null),
+            Vector(
+              Cell.Int32(19723),
+              Cell.Int32(19782),
+              Cell.Null,
+              Cell.Int32(19783),
+              Cell.Null,
+              Cell.Null,
+            ),
           ),
         ),
         2,
@@ -81,26 +112,6 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
           input("f", ColumnKind.Float64, Vector.empty),
           input("s", ColumnKind.Utf8, Vector.empty),
           input("d", ColumnKind.Int32, Vector.empty),
-        ),
-        2,
-      ),
-    )
-
-  private val big: Map[String, Dataset[Row]] =
-    Map(
-      "big" -> DatasetPlans.ofColumns(
-        Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2), Cell.Int32(2))),
-          input(
-            "j",
-            ColumnKind.Int64,
-            Vector(
-              Cell.Int64(Long.MaxValue),
-              Cell.Int64(1L),
-              Cell.Int64(Long.MinValue),
-              Cell.Int64(-1L),
-            ),
-          ),
         ),
         2,
       ),
@@ -128,9 +139,11 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
   private def agree(sql: String, input: Map[String, Dataset[Row]]): Unit =
     duckPaths(sql, input, dates = Set("d"))
 
-  /** Global aggregates return [[QueryResult.Value]] (or `Rows` with no rows for a NULL
-    * text/string MIN over empty input); compare columnar, row, and DuckDB, with NULL on both
-    * sides counting as agreement. */
+  /**
+   * Global aggregates return [[QueryResult.Value]] (or `Rows` with no rows for a NULL text/string
+   * MIN over empty input); compare columnar, row, and DuckDB, with NULL on both sides counting as
+   * agreement.
+   */
   private def scalarAgree(sql: String, input: Map[String, Dataset[Row]]): Unit =
     def scalar(columnar: Boolean): Option[Long] =
       EngineConfig.set(EngineConfig.get.copy(columnarExecution = columnar))
@@ -144,7 +157,8 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
     val fromDuck = DuckConformance.query(sql, input, Set("d"))
     fromDuck.size shouldBe 1
     fromDuck.headOption match
-      case Some(Vector(Cell.Null)) => assert(columnar.isEmpty, s"expected NULL from Scarlet, got $columnar")
+      case Some(Vector(Cell.Null)) =>
+        assert(columnar.isEmpty, s"expected NULL from Scarlet, got $columnar")
       case Some(Vector(cell)) =>
         val expected = cell match
           case Cell.Int64(value) => Some(value)
@@ -155,11 +169,26 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
       case other => fail(s"expected a DuckDB scalar, got $other")
 
   "grouped aggregates" should "agree with DuckDB, including the all-null group" in {
-    agree("SELECT k, COUNT(*) AS c, COUNT(i) AS ci, COUNT(j) AS cj FROM g GROUP BY k ORDER BY k", g)
-    agree("SELECT k, SUM(i) AS si, SUM(j) AS sj, SUM(a) AS sa, SUM(f) AS sf FROM g GROUP BY k ORDER BY k", g)
-    agree("SELECT k, AVG(i) AS ai, AVG(j) AS aj, AVG(a) AS aa, AVG(f) AS af FROM g GROUP BY k ORDER BY k", g)
-    agree("SELECT k, MIN(i) AS mi, MAX(i) AS xi, MIN(j) AS mj, MAX(j) AS xj FROM g GROUP BY k ORDER BY k", g)
-    agree("SELECT k, MIN(s) AS ms, MAX(s) AS xs, MIN(f) AS mf, MAX(f) AS xf FROM g GROUP BY k ORDER BY k", g)
+    agree(
+      "SELECT k, COUNT(*) AS c, COUNT(i) AS ci, COUNT(j) AS cj FROM g GROUP BY k ORDER BY k",
+      g,
+    )
+    agree(
+      "SELECT k, SUM(i) AS si, SUM(j) AS sj, SUM(a) AS sa, SUM(f) AS sf FROM g GROUP BY k ORDER BY k",
+      g,
+    )
+    agree(
+      "SELECT k, AVG(i) AS ai, AVG(j) AS aj, AVG(a) AS aa, AVG(f) AS af FROM g GROUP BY k ORDER BY k",
+      g,
+    )
+    agree(
+      "SELECT k, MIN(i) AS mi, MAX(i) AS xi, MIN(j) AS mj, MAX(j) AS xj FROM g GROUP BY k ORDER BY k",
+      g,
+    )
+    agree(
+      "SELECT k, MIN(s) AS ms, MAX(s) AS xs, MIN(f) AS mf, MAX(f) AS xf FROM g GROUP BY k ORDER BY k",
+      g,
+    )
   }
 
   "date aggregates" should "agree between columnar and row paths" in {
@@ -180,9 +209,6 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
   }
 
   "global string MIN and MAX" should "agree with DuckDB" in {
-    // Finding: global min/max of Utf8 is refused ("min of Utf8 is not supported") while DuckDB
-    // returns the lexicographic extremes; grouped MIN/MAX(s) do agree (see grouped aggregates).
-    pending
     agree("SELECT MIN(s) AS m FROM g", g)
     agree("SELECT MAX(s) AS m FROM g", g)
   }
@@ -206,7 +232,10 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
   }
 
   "HAVING with a WHERE filter" should "agree with DuckDB" in {
-    agree("SELECT k, COUNT(*) AS c FROM g WHERE i IS NOT NULL GROUP BY k HAVING COUNT(i) >= 1 ORDER BY k", g)
+    agree(
+      "SELECT k, COUNT(*) AS c FROM g WHERE i IS NOT NULL GROUP BY k HAVING COUNT(i) >= 1 ORDER BY k",
+      g,
+    )
   }
 
   "HAVING on an aggregate not in the select list" should "agree with DuckDB" in { // Finding: refused with "a grouped select lists the keys, then count, sum, min, max, and count(distinct)"; DuckDB returns k=1 only.
@@ -244,9 +273,70 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
     )
   }
 
-  "grouped SUM near the Long limits" should "agree with DuckDB" in { // Finding: SUM(j) throws IllegalArgumentException "sum overflows 64-bit integer" on Long.MaxValue + 1 and Long.MinValue - 1; the DuckDB oracle path does not complete either, so no row comparison is pinned here.
-    pending
-    agree("SELECT k, SUM(j) AS sj FROM big GROUP BY k ORDER BY k", big)
+  "grouped SUM near the Long limits" should "refuse overflow with a typed error on every path" in {
+    def overflow(input: Map[String, Dataset[Row]]): Unit =
+      val sql = "SELECT k, SUM(j) AS sj FROM t GROUP BY k ORDER BY k"
+      List(true, false).foreach { optimize =>
+        List(true, false).foreach { columnar =>
+          val saved = EngineConfig.get
+          EngineConfig.set(
+            EngineConfig.get.copy(optimize = optimize, columnarExecution = columnar),
+          )
+          try
+            val thrown = the[ScarletUserFailure] thrownBy {
+              Sql.run(sql, input) match
+                case QueryResult.Rows(result) =>
+                  val _ = result.collect()
+                case QueryResult.Value(Some(_), _) => fail("expected rows")
+                case QueryResult.Value(None, _) => fail("expected rows")
+            }
+            thrown.getClass shouldBe classOf[ScarletUserFailure]
+            thrown.getMessage shouldBe "sum overflows 64-bit integer"
+          finally EngineConfig.set(saved)
+        }
+      }
+    overflow(
+      Map(
+        "t" -> DatasetPlans.ofColumns(
+          Vector(
+            input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(1))),
+            input("j", ColumnKind.Int64, Vector(Cell.Int64(Long.MaxValue), Cell.Int64(1L))),
+          ),
+          1,
+        ),
+      ),
+    )
+    overflow(
+      Map(
+        "t" -> DatasetPlans.ofColumns(
+          Vector(
+            input("k", ColumnKind.Int32, Vector(Cell.Int32(2), Cell.Int32(2))),
+            input("j", ColumnKind.Int64, Vector(Cell.Int64(Long.MinValue), Cell.Int64(-1L))),
+          ),
+          1,
+        ),
+      ),
+    )
+    agree(
+      "SELECT k, SUM(j) AS sj FROM t GROUP BY k ORDER BY k",
+      Map(
+        "t" -> DatasetPlans.ofColumns(
+          Vector(
+            input(
+              "k",
+              ColumnKind.Int32,
+              Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2), Cell.Int32(2)),
+            ),
+            input(
+              "j",
+              ColumnKind.Int64,
+              Vector(Cell.Int64(100L), Cell.Int64(200L), Cell.Int64(-5L), Cell.Int64(5L)),
+            ),
+          ),
+          1,
+        ),
+      ),
+    )
   }
 
   "ORDER BY on an aggregate with LIMIT" should "agree with DuckDB" in {
@@ -254,18 +344,15 @@ final class TestAggregateHavingDifferential_709 extends AnyFlatSpec with SqlBatc
     agree("SELECT k, COUNT(*) AS c FROM g GROUP BY k ORDER BY c DESC, k LIMIT 1", g)
   }
 
-  "GROUPING SETS" should "agree with DuckDB" in { // Finding: refused with "a group needs a column"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "GROUPING SETS" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY GROUPING SETS ((k), ()) ORDER BY k", g)
   }
 
-  "ROLLUP" should "agree with DuckDB" in { // Finding: refused with "that function is not supported"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "ROLLUP" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY ROLLUP(k) ORDER BY k", g)
   }
 
-  "CUBE" should "agree with DuckDB" in { // Finding: refused with "that function is not supported"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "CUBE" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY CUBE(k) ORDER BY k", g)
   }
 

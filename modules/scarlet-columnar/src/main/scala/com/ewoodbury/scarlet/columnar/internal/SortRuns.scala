@@ -209,7 +209,7 @@ private[scarlet] object SortRuns:
     def close(): Unit = if opened then batches.close()
 
   /** A null comes after every value in both directions. */
-  private def compare(
+  private[columnar] def compare(
       left: Column,
       leftRow: Int,
       right: Column,
@@ -238,7 +238,8 @@ private[scarlet] object SortRuns:
       case a: DecimalColumn =>
         right match
           case b: DecimalColumn =>
-            DecimalRules.compare(a.values(leftRow), a.scale, b.values(rightRow), b.scale)
+            if a.isWide || b.isWide then Decimal128Expr.orderAt(a, leftRow, b, rightRow)
+            else DecimalRules.compare(a.values(leftRow), a.scale, b.values(rightRow), b.scale)
           case _ => disagree()
       case a: BinaryColumn =>
         right match

@@ -14,9 +14,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * path, and the DuckDB oracle.
  *
  * Two shapes are refused by name (`ORDER BY is not supported`, from the reserved `SqlOrder` /
- * `SqlFinish`): `NULLS FIRST` and ordering a DISTINCT by a non-selected column. Orders that would
- * tie (for example `ORDER BY amt` or `ORDER BY amt + 1` alone) carry tie-breaking keys so the
- * expected answer is unique.
+ * `SqlFinish`): ordering a DISTINCT by a non-selected column. `NULLS FIRST` puts nulls first.
+ * Orders that would tie (for example `ORDER BY amt` or `ORDER BY amt + 1` alone) carry
+ * tie-breaking keys so the expected answer is unique.
  */
 final class TestDistinctOrderLimit1071 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -133,14 +133,14 @@ final class TestDistinctOrderLimit1071 extends AnyFlatSpec with SqlBatch with Sq
     agree("select distinct region, amt from empty order by region, amt")
   }
 
-  "NULLS FIRST" should "be refused by name" in {
+  "NULLS FIRST" should "put nulls first" in {
     // DuckDB returns (null, ap, eu, us).
-    refused("select distinct region from t order by region nulls first")
+    agree("select distinct region from t order by region nulls first")
   }
 
-  "descending NULLS FIRST" should "be refused by name" in {
+  "descending NULLS FIRST" should "put nulls first" in {
     // DuckDB returns (null, us, eu, ap).
-    refused("select distinct region from t order by region desc nulls first")
+    agree("select distinct region from t order by region desc nulls first")
   }
 
   "ordering a DISTINCT by a non-selected id" should "be refused by name" in {

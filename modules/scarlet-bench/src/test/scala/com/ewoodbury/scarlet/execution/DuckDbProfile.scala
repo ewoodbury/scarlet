@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.internal.{WideInput}
-
 import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager, ResultSet}
 import java.time.LocalDate
@@ -21,7 +19,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{PreparedQuery, QueryResult, Sql, SqlParam}
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{Decimal38, EngineConfig, WideInput}
 
 /** One Java record used by the embedded ingest comparison. */
 final case class ProfileIntPair(k: Int, v: Int)
@@ -61,7 +59,6 @@ object DuckDbProfile:
   )
 
   final case class NamedSql(name: String, sql: String)
-
   final case class Timed(
       name: String,
       scarletMs: String,
@@ -117,6 +114,7 @@ object DuckDbProfile:
         runSuite(settings, "embedded")(embedded(connection, settings))
         runSuite(settings, "tpch")(tpch(connection, settings))
         runSuite(settings, "click")(click(connection, settings))
+        if UserFunctionBench.wanted(settings) then UserFunctionBench.run(settings, connection)
         if matchGate && !gatePassed(settings) then sys.exit(1)
       finally connection.close()
     finally
@@ -710,7 +708,8 @@ object DuckDbProfile:
     case Cell.Float32(value) => value.toString
     case Cell.Bool(value) => value.toString
     case Cell.Utf8(value) => value
-    case Cell.Decimal(_, scale, value) => BigDecimal(value, scale).bigDecimal.toPlainString
+    case _: Cell.Decimal | _: Cell.WideDecimal =>
+      Decimal38.decimalOf(cell).fold("")(_.toPlainString)
     case Cell.Date(days) => LocalDate.ofEpochDay(days.toLong).toString
     case Cell.Timestamp(micros) => micros.toString
     case Cell.Time(micros) => micros.toString
@@ -740,7 +739,7 @@ object DuckDbProfile:
   private def cellsAgree(left: String, right: String): Boolean =
     ProfileCompare.cellsAgree(left, right)
 
-  private def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
+  private[execution] def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
     val quoted = sqlPath(path.toAbsolutePath)
     val rich =
       "SELECT name, type, CASE WHEN COALESCE(converted_type, '') <> '' THEN converted_type " +

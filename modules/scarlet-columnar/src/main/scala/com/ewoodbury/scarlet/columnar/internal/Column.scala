@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules, DictHashes, Texts, Utf8Codes}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is
@@ -24,7 +24,7 @@ private[scarlet] sealed trait Column:
 
   def isValid(row: Int): Boolean =
     require(row >= 0 && row < length, s"row $row outside column length $length")
-    validity.isValid(row)
+    Validity.isSet(validity.words, row)
 
 private[scarlet] object Column:
 
@@ -56,6 +56,9 @@ private[scarlet] final class Int32Column private (
   def isAbsent(row: Int): Boolean =
     require(row >= 0 && row < length, s"row $row outside column length $length")
     absence.exists(_.isValid(row))
+
+  /** True when any row has no join partner. An empty bitmap is not stored. */
+  private[scarlet] def anyAbsent: Boolean = absence.isDefined
 
 private[scarlet] object Int32Column:
 
@@ -123,6 +126,9 @@ private[scarlet] final class Int64Column private (
   def isAbsent(row: Int): Boolean =
     require(row >= 0 && row < length, s"row $row outside column length $length")
     absence.exists(_.isValid(row))
+
+  /** True when any row has no join partner. An empty bitmap is not stored. */
+  private[scarlet] def anyAbsent: Boolean = absence.isDefined
 
 private[scarlet] object Int64Column:
 
@@ -426,15 +432,43 @@ private[scarlet] object DictUtf8Column:
  * integer, multiplied by `10^scale`. A present value that does not fit the precision is refused.
  * There is no absence bitmap: a decimal is not an outer-join key.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] final class DecimalColumn private (
     val precision: Int,
     val scale: Int,
-    val values: Array[Long],
+    unscaled: Array[Long],
+    upper: Array[Long],
     val validity: Validity,
     val length: Int,
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Decimal(precision, scale)
+
+  /** True when some value has more than 18 digits. Only a result has one. */
+  def isWide: Boolean = upper ne null
+
+  /**
+   * The unscaled values, of at most 18 digits each. A wide column refuses, so code that does not
+   * know of the high halves cannot read a part of a value.
+   */
+  def values: Array[Long] =
+    if upper ne null then DecimalColumn.refuseWide()
+    unscaled
+
+  /**
+   * The low halves of the unscaled values. A column that is not wide has the whole values here.
+   */
+  def lows: Array[Long] = unscaled
+
+  /** The high halves of a wide column. */
+  def highs: Array[Long] =
+    if upper eq null then throw new IllegalStateException("a decimal column of one long")
+    upper
+
+  def highAt(row: Int): Long = if upper eq null then unscaled(row) >> 63 else upper(row)
+
+  def bigAt(row: Int): java.math.BigInteger =
+    if upper eq null then java.math.BigInteger.valueOf(unscaled(row))
+    else Decimal38.big(upper(row), unscaled(row))
 
   /** Zero until asked for. Threads that race store the same number. */
   @volatile private var largest = 0L
@@ -449,7 +483,27 @@ private[scarlet] final class DecimalColumn private (
     if bound > 0L then largest = bound
     this
 
+@SuppressWarnings(Array("org.wartremover.warts.Null"))
 private[scarlet] object DecimalColumn:
+
+  private def refuseWide(): Nothing =
+    throw new IllegalArgumentException(
+      "a decimal of more than 18 digits is not supported in this operation",
+    )
+
+  /** Retains arrays that [[Decimal128.column]] has checked. */
+  private[columnar] def wide(
+      precision: Int,
+      scale: Int,
+      highs: Array[Long],
+      lows: Array[Long],
+      validity: Validity,
+      length: Int,
+  ): DecimalColumn =
+    DecimalRules.check(precision, scale)
+    Column.check(length, lows.length, validity)
+    Column.check(length, highs.length, validity)
+    new DecimalColumn(precision, scale, lows, highs, validity, length)
 
   /**
    * Retains `values`. A present slot that needs a 19th digit, or more than `precision`, refuses.
@@ -464,7 +518,7 @@ private[scarlet] object DecimalColumn:
     DecimalRules.check(precision, scale)
     Column.check(length, values.length, validity)
     requireFits(precision, values, validity, length)
-    new DecimalColumn(precision, scale, values, validity, length)
+    new DecimalColumn(precision, scale, values, null, validity, length)
 
   /**
    * Retains `values` when every present value already fits `precision`. Internal callers that
@@ -479,27 +533,38 @@ private[scarlet] object DecimalColumn:
   ): DecimalColumn =
     DecimalRules.check(precision, scale)
     Column.check(length, values.length, validity)
-    new DecimalColumn(precision, scale, values, validity, length)
+    new DecimalColumn(precision, scale, values, null, validity, length)
 
   /** One contiguous range. `start` is a row of `column` and `length` is the copied live count. */
   def slice(column: DecimalColumn, start: Int, length: Int): DecimalColumn =
-    val values = new Array[Long](length)
-    System.arraycopy(column.values, start, values, 0, length)
-    of(
-      column.precision,
-      column.scale,
-      values,
-      Validity.pack(length, row => column.validity.isValid(start + row)),
-      length,
-    )
+    if column.isWide then Decimal128.slice(column, start, length)
+    else
+      val values = new Array[Long](length)
+      System.arraycopy(column.values, start, values, 0, length)
+      of(
+        column.precision,
+        column.scale,
+        values,
+        Validity.pack(length, row => column.validity.isValid(start + row)),
+        length,
+      )
 
   /**
    * Rows `index(0 until count)` in that order. `capacity` is the value-array length and must be at
    * least `count`. A null source row stays null. The gathered values come from a checked decimal
    * column, so they already fit the precision.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def gather(
+      column: DecimalColumn,
+      index: Array[Int],
+      count: Int,
+      capacity: Int,
+  ): DecimalColumn =
+    if column.isWide then Decimal128.gather(column, index, count, capacity)
+    else gatherValues(column, index, count, capacity)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def gatherValues(
       column: DecimalColumn,
       index: Array[Int],
       count: Int,
@@ -515,7 +580,7 @@ private[scarlet] object DecimalColumn:
         slot += 1
       val validity = Validity.prefixValid(capacity, count)
       Column.check(count, values.length, validity)
-      new DecimalColumn(column.precision, column.scale, values, validity, count)
+      new DecimalColumn(column.precision, column.scale, values, null, validity, count)
     else
       val words = Validity.allocate(capacity)
       val source = column.validity.words
@@ -535,7 +600,7 @@ private[scarlet] object DecimalColumn:
       if (count & 63) != 0 then words(wordAt) = word
       val validity = Validity.fromWords(words, capacity)
       Column.check(count, values.length, validity)
-      new DecimalColumn(column.precision, column.scale, values, validity, count)
+      new DecimalColumn(column.precision, column.scale, values, null, validity, count)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def requireFits(

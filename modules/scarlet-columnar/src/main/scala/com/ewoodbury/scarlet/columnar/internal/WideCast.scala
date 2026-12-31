@@ -57,14 +57,14 @@ private[scarlet] object WideCast:
         column match
           case values: BinaryColumn => values
           case other =>
-            throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to binary")
+            throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to binary")
       case ColumnKind.Uuid =>
         column match
           case values: UuidColumn => values
           case other =>
-            throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to uuid")
+            throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to uuid")
       case _ =>
-        throw new IllegalArgumentException(s"cannot cast to $to")
+        throw ScarletFailure.unsupported(s"cannot cast to $to")
 
   /**
    * A DATE target reads a DATE column's days and a TIMESTAMP column's microseconds, flooring
@@ -88,11 +88,9 @@ private[scarlet] object WideCast:
     case texts: DictUtf8Column =>
       val text = texts.texts(texts.codes(row))
       DateRule
-        .parseDay(text)
-        .getOrElse(
-          throw new IllegalArgumentException(s"$text is not a DATE, expected YYYY-MM-DD"),
-        )
-    case other => throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to date")
+        .parseDateText(text)
+        .getOrElse(throw ScarletFailure.user(s"$text is not a DATE, expected YYYY-MM-DD"))
+    case other => throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to date")
 
   /**
    * A TIMESTAMP target reads a DATE column as midnight microseconds and parses a string column as
@@ -115,19 +113,19 @@ private[scarlet] object WideCast:
     case values: DateColumn =>
       val days = values.values(row).toLong
       if days < MinSafeDays || days > MaxSafeDays then
-        throw new IllegalArgumentException(s"the day $days is outside the TIMESTAMP range")
+        throw ScarletFailure.user(s"the day $days is outside the TIMESTAMP range")
       days * MicrosPerDay
     case texts: DictUtf8Column =>
       val text = texts.texts(texts.codes(row))
       DateRule
         .parseMicros(text)
         .getOrElse(
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"$text is not a TIMESTAMP, expected YYYY-MM-DDTHH:MM:SS[.ffffff]",
           ),
         )
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to timestamp")
+      throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to timestamp")
 
   /**
    * A TIME target reads a TIME column's microseconds or parses a string column as
@@ -152,12 +150,12 @@ private[scarlet] object WideCast:
       DateRule
         .parseTime(text)
         .getOrElse(
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"$text is not a TIME, expected HH:MM:SS[.ffffff]",
           ),
         )
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to time")
+      throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to time")
 
   private val MicrosPerDay = 86_400_000_000L
 
@@ -178,7 +176,7 @@ private[scarlet] object WideCast:
       DateRule
         .dayText(days)
         .getOrElse(
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"$days has no DATE text, its year is outside 0001..9999",
           ),
         )
@@ -187,7 +185,7 @@ private[scarlet] object WideCast:
       val text = DateRule
         .microsText(micros)
         .getOrElse(
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"$micros has no TIMESTAMP text, its year is outside 0001..9999",
           ),
         )
@@ -197,9 +195,9 @@ private[scarlet] object WideCast:
       DateRule
         .timeText(micros)
         .getOrElse(
-          throw new IllegalArgumentException(s"$micros has no TIME text"),
+          throw ScarletFailure.user(s"$micros has no TIME text"),
         )
-    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to varchar")
+    case _ => throw ScarletFailure.unsupported(s"cannot cast ${column.logicalType} to varchar")
 
   private[scarlet] def asDecimal(column: Column, length: Int): Column = column match
     case values: DecimalColumn => values
@@ -229,7 +227,7 @@ private[scarlet] object WideCast:
     case values: Float32Column => values.values(row)
     case values: Float64Column => values.values(row).toFloat
     case texts: DictUtf8Column => floatOf(texts.texts(texts.codes(row)))
-    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to float")
+    case _ => throw ScarletFailure.unsupported(s"cannot cast ${column.logicalType} to float")
 
   private[scarlet] def castDouble(column: Column, row: Int): Double = column match
     case values: Int32Column => values.values(row).toDouble
@@ -237,7 +235,7 @@ private[scarlet] object WideCast:
     case values: Float32Column => values.values(row).toDouble
     case values: Float64Column => values.values(row)
     case texts: DictUtf8Column => doubleOf(texts.texts(texts.codes(row)))
-    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to double")
+    case _ => throw ScarletFailure.unsupported(s"cannot cast ${column.logicalType} to double")
 
   /**
    * `DateRule.microsText` writes `T` and a six-digit fraction. This cast uses a space, and drops

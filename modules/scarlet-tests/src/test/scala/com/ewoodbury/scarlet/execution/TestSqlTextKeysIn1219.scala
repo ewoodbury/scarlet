@@ -13,8 +13,7 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and the DuckDB oracle.
  *
  * Literal `IN`/`NOT IN` over text already agrees (the `Utf8s` membership path in `SqlIn`).
- * `IN`/`NOT IN` of a text subquery is pinned as a refusal: the membership join needs a text join
- * kernel in the lead's files (`WideJoin` refuses Utf8 keys, `SqlFrom.requireJoinKey`).
+ * `IN`/`NOT IN` of a text subquery is a join on text.
  */
 final class TestSqlTextKeysIn1219 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -124,44 +123,37 @@ final class TestSqlTextKeysIn1219 extends AnyFlatSpec with SqlBatch with SqlQuer
     agree("select id, s from empty where s in ('ap', 'us') order by id")
   }
 
-  "text IN of a subquery" should "be refused by name" in {
+  "text IN of a subquery" should "agree with DuckDB" in {
     // DuckDB returns (1, 'ap'), (3, 'us'), (4, ''), (5, 'café'), (11, 'ap'), (12, 'café'),
-    // (14, 'us'). The membership join refuses Utf8 keys: SqlFrom.requireJoinKey and the
-    // WideJoin kernel need a text join kernel in the lead's files.
-    refused(
+    // (14, 'us').
+    val _ = duckPaths(
       "select id, s from t where s in (select code from codes) order by id",
-      "a join key must be an int",
       tables,
     )
     // DuckDB returns no rows: the inner key contains a null.
-    refused(
+    val _ = duckPaths(
       "select id, s from t where s not in (select code from codes) order by id",
-      "a join key must be an int",
       tables,
     )
     // DuckDB returns no rows: the inner key is empty.
-    refused(
+    val _ = duckPaths(
       "select id, s from t where s in (select code from emptyin) order by id",
-      "a join key must be an int",
       tables,
     )
     // DuckDB returns every non-null s: ids 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14.
-    refused(
+    val _ = duckPaths(
       "select id, s from t where s not in (select code from emptyin) order by id",
-      "a join key must be an int",
       tables,
     )
     // DuckDB returns (1, 'ap'), (3, 'us'), (4, ''), (5, 'café'), (11, 'ap'), (12, 'café'),
     // (14, 'us').
-    refused(
+    val _ = duckPaths(
       "select id, s from t where s in (select code from codes where w > 1) order by id",
-      "a join key must be an int",
       tables,
     )
     // DuckDB returns (1, 'ap'), (11, 'ap'): only 'ap' survives count(*) > 1.
-    refused(
+    val _ = duckPaths(
       "select id, s from t where s in (select code from codes group by code having count(*) > 1) order by id",
-      "a join key must be an int",
       tables,
     )
   }

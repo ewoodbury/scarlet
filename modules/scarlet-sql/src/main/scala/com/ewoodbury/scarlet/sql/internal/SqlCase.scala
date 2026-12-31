@@ -34,27 +34,73 @@ private[sql] object SqlCase:
       if whenExpr == null || thenExpr == null then SqlConvert.unsupported(clause)
       (whenExpr, thenExpr)
     }
-    val (conditioned, arms) =
-      if switch == null then searchedArms(searched, parsed, frame)
-      else simpleArms(switch, parsed, frame)
+    val outer = frame.userMask
+    val (conditioned, arms, guard) =
+      if switch == null then searchedArms(searched, parsed, frame, outer)
+      else simpleArms(switch, parsed, frame, outer)
     val (withElse, elseArm) = Option(searched.getElseExpression).fold((conditioned, None)) {
-      otherwise => arm(otherwise, conditioned)
+      otherwise =>
+        val (withArm, armAt) = armWithMask(otherwise, conditioned, guard, outer)
+        (withArm, armAt)
     }
     val (aligned, alignedArms, elseAt) = alignAll(searched, withElse, arms, elseArm)
     nest(searched, aligned, alignedArms, elseAt)
+
+  private def armWithMask(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      mask: Option[Int],
+      outer: Option[Int],
+  ): (SqlConvert.Frame, Option[Int]) =
+    val (next, ordinal) = arm(expr, frame.copy(userMask = mask))
+    (next.copy(userMask = outer), ordinal)
+
+  /**
+   * Adds one WHEN condition and its THEN arm. The condition is evaluated only where earlier WHEN
+   * conditions failed, and the arm only where the condition is true. The guard returned is the
+   * bool column for "no WHEN so far matched", so a later condition or ELSE is masked too.
+   */
+  private def whenArm(
+      frame: SqlConvert.Frame,
+      guard: Option[Int],
+      outer: Option[Int],
+      searched: CaseExpression,
+      thenExpr: Expression,
+  )(build: SqlConvert.Frame => (SqlConvert.Frame, Int)): (
+      SqlConvert.Frame,
+      (Int, Option[Int]),
+      Option[Int],
+  ) =
+    val (withCond, condition) = build(frame.copy(userMask = guard))
+    if SqlConvert.kindAt(withCond, condition) != ColumnKind.Bool then
+      SqlConvert.unsupported(searched)
+    val base = withCond.copy(userMask = outer)
+    val (withFlag, flag) = base.bind(ColumnExpr.IsTrue(condition))
+    val (withMask, armMask) = guard match
+      case None => (withFlag, flag)
+      case Some(previous) => withFlag.bind(ColumnExpr.And(previous, flag))
+    val (withArm, thenArm) = armWithMask(thenExpr, withMask, Some(armMask), outer)
+    val (withNot, notFlag) = withArm.bind(ColumnExpr.Not(flag))
+    val nextGuard = guard match
+      case None => (withNot, Some(notFlag))
+      case Some(previous) =>
+        val (withNext, next) = withNot.bind(ColumnExpr.And(previous, notFlag))
+        (withNext, Some(next))
+    (nextGuard._1, (condition, thenArm), nextGuard._2)
 
   private def searchedArms(
       searched: CaseExpression,
       parsed: Vector[(Expression, Expression)],
       frame: SqlConvert.Frame,
-  ): (SqlConvert.Frame, Vector[(Int, Option[Int])]) =
-    parsed.foldLeft((frame, Vector.empty[(Int, Option[Int])])) {
-      case ((current, acc), (whenExpr, thenExpr)) =>
-        val (withCond, condition) = SqlPred.condition(whenExpr, current)
-        if SqlConvert.kindAt(withCond, condition) != ColumnKind.Bool then
-          SqlConvert.unsupported(searched)
-        val (withThen, thenArm) = arm(thenExpr, withCond)
-        (withThen, acc :+ ((condition, thenArm)))
+      outer: Option[Int],
+  ): (SqlConvert.Frame, Vector[(Int, Option[Int])], Option[Int]) =
+    parsed.foldLeft(
+      (frame, Vector.empty[(Int, Option[Int])], outer),
+    ) { case ((current, acc, guard), (whenExpr, thenExpr)) =>
+      val (next, armEntry, nextGuard) = whenArm(current, guard, outer, searched, thenExpr) {
+        masked => SqlPred.condition(whenExpr, masked)
+      }
+      (next, acc :+ armEntry, nextGuard)
     }
 
   /** `CASE switch WHEN value` is `CASE WHEN switch = value`. A null WHEN value never matches. */
@@ -62,30 +108,29 @@ private[sql] object SqlCase:
       switch: Expression,
       parsed: Vector[(Expression, Expression)],
       frame: SqlConvert.Frame,
-  ): (SqlConvert.Frame, Vector[(Int, Option[Int])]) =
-    parsed.foldLeft((frame, Vector.empty[(Int, Option[Int])])) {
-      case ((current, acc), (whenExpr, thenExpr)) =>
-        SqlConvert.unwrap(whenExpr) match
-          case _: NullValue =>
-            val (withFalse, flag) = current.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-            val (withThen, thenArm) = arm(thenExpr, withFalse)
-            (withThen, acc :+ ((flag, thenArm)))
-          case value: BooleanValue =>
-            // `SqlExpr.side` has no boolean literal and `Compare` refuses bool pairs, so a
-            // `true` WHEN is the switch itself and a `false` WHEN is its negation.
-            val (withSwitch, switchOrdinal) = SqlExpr.side(switch, current)
-            val (withCond, condition) =
+      outer: Option[Int],
+  ): (SqlConvert.Frame, Vector[(Int, Option[Int])], Option[Int]) =
+    parsed.foldLeft(
+      (frame, Vector.empty[(Int, Option[Int])], outer),
+    ) { case ((current, acc, guard), (whenExpr, thenExpr)) =>
+      val (next, armEntry, nextGuard) =
+        whenArm(current, guard, outer, new CaseExpression(), thenExpr) { masked =>
+          SqlConvert.unwrap(whenExpr) match
+            case _: NullValue =>
+              masked.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+            case value: BooleanValue =>
+              // `SqlExpr.side` has no boolean literal and `Compare` refuses bool pairs, so a
+              // `true` WHEN is the switch itself and a `false` WHEN is its negation.
+              val (withSwitch, switchOrdinal) = SqlExpr.side(switch, masked)
               if value.getValue then (withSwitch, switchOrdinal)
               else withSwitch.bind(ColumnExpr.Not(switchOrdinal))
-            val (withThen, thenArm) = arm(thenExpr, withCond)
-            (withThen, acc :+ ((condition, thenArm)))
-          case _ =>
-            val equal = new EqualsTo()
-            equal.setLeftExpression(switch)
-            equal.setRightExpression(whenExpr)
-            val (withCond, condition) = SqlPred.condition(equal, current)
-            val (withThen, thenArm) = arm(thenExpr, withCond)
-            (withThen, acc :+ ((condition, thenArm)))
+            case _ =>
+              val equal = new EqualsTo()
+              equal.setLeftExpression(switch)
+              equal.setRightExpression(whenExpr)
+              SqlPred.condition(equal, masked)
+        }
+      (next, acc :+ armEntry, nextGuard)
     }
 
   private def arm(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Option[Int]) =
@@ -219,6 +264,15 @@ private[sql] object SqlCase:
    * leaves every arm as it was.
    */
   private def castIntToDecimal(
+      frame: SqlConvert.Frame,
+      ordinals: Seq[Int],
+      decimal: ColumnKind.Decimal,
+  ): (SqlConvert.Frame, Map[Int, Int]) =
+    SqlDecimal.common(ordinals.map(SqlConvert.kindAt(frame, _))) match
+      case Some(target) => SqlDecimal.cast(frame, ordinals, target)
+      case None => castIntToShort(frame, ordinals, decimal)
+
+  private def castIntToShort(
       frame: SqlConvert.Frame,
       ordinals: Seq[Int],
       decimal: ColumnKind.Decimal,

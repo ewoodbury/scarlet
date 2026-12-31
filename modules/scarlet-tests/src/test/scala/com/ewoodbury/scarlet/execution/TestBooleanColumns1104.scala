@@ -6,12 +6,14 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1104: boolean columns in groups, aggregates and ordering. A plain projection agrees
- * with DuckDB. Every boolean-specific use — GROUP BY, ORDER BY, COUNT, MIN/MAX, BOOL_AND/BOOL_OR,
- * and comparisons with literals — is refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`;
- * DuckDB's expected rows are recorded in the assignment Results.
+ * with DuckDB, and so do ORDER BY sorts on a boolean (false before true, NULLs last by default).
+ * Every other boolean-specific use — GROUP BY, COUNT, MIN/MAX, BOOL_AND/BOOL_OR, comparisons with
+ * literals — is still refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`; DuckDB's expected
+ * rows are recorded in the assignment Results.
  */
 final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -45,7 +47,7 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse grouping and ordering by a boolean" in {
+  it should "refuse grouping by a boolean" in {
     refused(
       "select flag, count(*) from t group by flag order by flag",
       "group key Bool is not supported",
@@ -56,23 +58,75 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
       "group key Bool is not supported",
       input,
     )
-    refused("select id, flag from t order by flag", "sort by Bool is not supported", input)
-    refused("select id, flag from t order by flag desc", "sort by Bool is not supported", input)
-    refused(
-      "select id, flag from t order by flag asc nulls last",
-      "sort by Bool is not supported",
-      input,
-    )
-    refused(
-      "select id, flag from t order by flag asc nulls first",
-      "ORDER BY is not supported",
-      input,
-    )
-    refused("select flag from t order by 1", "sort by Bool is not supported", input)
   }
 
-  it should "refuse boolean aggregates" in {
-    refused("select count(flag) from t", "does not apply to", input)
+  it should "order by a boolean, false before true, NULLs last" in {
+    agreePaths(
+      "select id, flag from t order by flag",
+      List(
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select id, flag from t order by flag desc",
+      List(
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select id, flag from t order by flag asc nulls last",
+      List(
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select flag from t order by 1",
+      List(
+        Vector(Cell.Bool(false)),
+        Vector(Cell.Bool(false)),
+        Vector(Cell.Bool(false)),
+        Vector(Cell.Bool(true)),
+        Vector(Cell.Bool(true)),
+        Vector(Cell.Null),
+      ),
+      input,
+    )
+    agreePaths(
+      "select id, flag from t order by flag asc nulls first",
+      List(
+        Vector(Cell.Int32(5), Cell.Null),
+        Vector(Cell.Int32(2), Cell.Bool(false)),
+        Vector(Cell.Int32(4), Cell.Bool(false)),
+        Vector(Cell.Int32(6), Cell.Bool(false)),
+        Vector(Cell.Int32(1), Cell.Bool(true)),
+        Vector(Cell.Int32(3), Cell.Bool(true)),
+      ),
+      input,
+    )
+  }
+
+  it should "count non-null booleans and refuse other boolean aggregates" in {
+    Sql.run("select count(flag) from t", input) match
+      case QueryResult.Value(Some(value: Number), _) => value.longValue() shouldBe 5L
+      case other => fail(s"expected a count of non-null flags, got $other")
     refused("select min(flag), max(flag) from t", "min of Bool is not supported", input)
     refused("select bool_and(flag) from t", "that function is not supported", input)
     refused("select bool_or(flag) from t", "that function is not supported", input)

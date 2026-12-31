@@ -7,7 +7,8 @@ import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
  * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
  * Java type — `Integer` (Int32 and Date, days since 1970-01-01), `Long` (Int64, Timestamp
  * microseconds since 1970-01-01T00:00:00, Time microseconds since midnight, and Decimal unscaled),
- * `Double` (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
+ * `java.math.BigInteger` (the unscaled value of a Decimal result of more than 18 digits), `Double`
+ * (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
  * `java.util.UUID` (Uuid), and `null` for a null cell.
  *
  * A row built from a columnar batch reads straight from the batch's primitive arrays and presence
@@ -23,7 +24,8 @@ final class Row private[javaapi] (private val backing: Row.Backing):
 
   /**
    * The cells in column order, boxed as described in the class comment. A decimal value is its
-   * unscaled `Long`. The array is a fresh copy; modifying it does not affect this row.
+   * unscaled `Long`, or its unscaled `BigInteger` when it has more than 18 digits; [[decimal]]
+   * reads both. The array is a fresh copy; modifying it does not affect this row.
    */
   // The Null suppression is the boundary itself: a null cell is Java null in an Object[].
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
@@ -49,6 +51,7 @@ final class Row private[javaapi] (private val backing: Row.Backing):
       case Cell.Bool(value) => java.lang.Boolean.valueOf(value)
       case Cell.Utf8(value) => value
       case Cell.Decimal(_, _, value) => java.lang.Long.valueOf(value)
+      case Cell.WideDecimal(_, _, value) => value
       case Cell.Date(days) => Integer.valueOf(days)
       case Cell.Timestamp(micros) => java.lang.Long.valueOf(micros)
       case Cell.Time(micros) => java.lang.Long.valueOf(micros)
@@ -67,6 +70,7 @@ final class Row private[javaapi] (private val backing: Row.Backing):
   def decimal(ordinal: Int): java.math.BigDecimal = at(ordinal) match
     case Cell.Null => null
     case Cell.Decimal(_, scale, value) => java.math.BigDecimal.valueOf(value, scale)
+    case Cell.WideDecimal(_, scale, value) => new java.math.BigDecimal(value, scale)
     case _ => refuse(ordinal, "decimal")
 
   /**
@@ -78,8 +82,8 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     case Cell.Date(days) =>
       try java.time.LocalDate.ofEpochDay(days.toLong)
       catch
-        case _: java.time.DateTimeException =>
-          throw new IllegalArgumentException(s"column $ordinal does not fit a LocalDate")
+        case caught: java.time.DateTimeException =>
+          throw ScarletFailure.user(s"column $ordinal does not fit a LocalDate", caught)
     case _ => refuse(ordinal, "date")
 
   /**
@@ -109,8 +113,10 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     case Cell.Time(micros) =>
       try java.time.LocalTime.ofNanoOfDay(Math.multiplyExact(micros, 1000L))
       catch
-        case _: java.time.DateTimeException | _: ArithmeticException =>
-          throw new IllegalArgumentException(s"column $ordinal does not fit a LocalTime")
+        case caught: java.time.DateTimeException =>
+          throw ScarletFailure.user(s"column $ordinal does not fit a LocalTime", caught)
+        case caught: ArithmeticException =>
+          throw ScarletFailure.user(s"column $ordinal does not fit a LocalTime", caught)
     case _ => refuse(ordinal, "time")
 
   /** The uuid at `ordinal`, or null when the cell is null. */
@@ -131,17 +137,17 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     backing match
       case Row.FromCore(row) =>
         row.cells.lift(ordinal).getOrElse {
-          throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.length}")
+          throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.length}")
         }
       case Row.FromBatch(batch, index) =>
         if ordinal < 0 || ordinal >= batch.columnCount then
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"column $ordinal outside width ${batch.columnCount}",
           )
         Row.cellAt(batch, ordinal, index)
 
   private def refuse(ordinal: Int, expected: String): Nothing =
-    throw new IllegalArgumentException(s"column $ordinal is not a $expected")
+    throw ScarletFailure.user(s"column $ordinal is not a $expected")
 
   private def dateTime(ordinal: Int, micros: Long): java.time.LocalDateTime =
     val instant = instantOf(ordinal, micros)
@@ -152,8 +158,10 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     val nanos = Math.floorMod(micros, 1000000L) * 1000L
     try java.time.Instant.ofEpochSecond(seconds, nanos)
     catch
-      case _: java.time.DateTimeException | _: ArithmeticException =>
-        throw new IllegalArgumentException(s"column $ordinal does not fit an Instant")
+      case caught: java.time.DateTimeException =>
+        throw ScarletFailure.user(s"column $ordinal does not fit an Instant", caught)
+      case caught: ArithmeticException =>
+        throw ScarletFailure.user(s"column $ordinal does not fit an Instant", caught)
 
 object Row:
 
@@ -173,7 +181,7 @@ object Row:
    */
   private[javaapi] def fromBatch(batch: ColumnarBatch, index: Int): Row =
     if index < 0 || index >= batch.rowCount then
-      throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
+      throw ScarletFailure.user(s"row $index outside length ${batch.rowCount}")
     new Row(FromBatch(batch, index))
 
   /**
@@ -183,7 +191,7 @@ object Row:
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
   private[javaapi] def valuesOf(batch: ColumnarBatch, index: Int): Array[Object] =
     if index < 0 || index >= batch.rowCount then
-      throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
+      throw ScarletFailure.user(s"row $index outside length ${batch.rowCount}")
     val out = new Array[Object](batch.columnCount)
     val fieldArray = batch.fields.toArray
     var ordinal = 0
@@ -202,7 +210,13 @@ object Row:
             out(ordinal) = java.lang.Boolean.valueOf(rawBools(batch, ordinal)(index))
           case ColumnKind.Utf8 => out(ordinal) = rawStrings(batch, ordinal)(index)
           case ColumnKind.Decimal(_, _) =>
-            out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
+            BatchAccess.column(batch, ordinal) match
+              case wide: WideInt128 =>
+                val value = Decimal38.big(wide.highs(index), wide.lows(index))
+                out(ordinal) =
+                  if Decimal38.narrow(value) then java.lang.Long.valueOf(value.longValue)
+                  else value
+              case _ => out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
           case ColumnKind.Date => out(ordinal) = Integer.valueOf(rawDates(batch, ordinal)(index))
           case ColumnKind.Timestamp =>
             out(ordinal) = java.lang.Long.valueOf(rawTimestamps(batch, ordinal)(index))
@@ -224,7 +238,7 @@ object Row:
     else
       batch.fields.lift(ordinal) match
         case None =>
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"column $ordinal outside width ${batch.columnCount}",
           )
         case Some(field) =>
@@ -236,7 +250,9 @@ object Row:
             case ColumnKind.Bool => Cell.Bool(rawBools(batch, ordinal)(index))
             case ColumnKind.Utf8 => Cell.Utf8(rawStrings(batch, ordinal)(index))
             case ColumnKind.Decimal(precision, scale) =>
-              Cell.Decimal(precision, scale, rawLongs(batch, ordinal)(index))
+              BatchAccess.column(batch, ordinal) match
+                case wide: WideInt128 => wide.cell(index)
+                case _ => Cell.Decimal(precision, scale, rawLongs(batch, ordinal)(index))
             case ColumnKind.Date => Cell.Date(rawDates(batch, ordinal)(index))
             case ColumnKind.Timestamp => Cell.Timestamp(rawTimestamps(batch, ordinal)(index))
             case ColumnKind.Time => Cell.Time(rawTimes(batch, ordinal)(index))
@@ -249,6 +265,7 @@ object Row:
     BatchAccess.column(batch, ordinal) match
       case found: WideInt32 => found.present
       case found: WideInt64 => found.present
+      case found: WideInt128 => found.present
       case found: WideFloat64 => found.present
       case found: WideFloat32 => found.present
       case found: WideBool => found.present

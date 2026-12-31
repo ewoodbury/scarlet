@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.DecimalRules
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure}
 
 /**
  * Strict numeric codecs shared by the CSV and NDJSON readers and writers. Parsing refuses what a
@@ -87,7 +87,7 @@ private[io] object NumberCodecs:
   def int32(bytes: Array[Byte], from: Int, until: Int): Int =
     val value = signed(i => bytes(i) & 0xff, from, until, 19)
     if value < Int.MinValue.toLong || value > Int.MaxValue.toLong then
-      throw new IllegalArgumentException("outside the Int32 range")
+      throw ScarletFailure.user("outside the Int32 range")
     value.toInt
 
   /** Parses an `Int64` from a byte span. `-` is the only sign; whitespace and `+` are refused. */
@@ -105,21 +105,21 @@ private[io] object NumberCodecs:
     if index < until && at(index) == '-' then
       negative = true
       index += 1
-    if index == until then throw new IllegalArgumentException("no digits")
-    if until - index > maxDigits then throw new IllegalArgumentException("too many digits")
+    if index == until then throw ScarletFailure.user("no digits")
+    if until - index > maxDigits then throw ScarletFailure.user("too many digits")
     var value = 0L
     while index < until do
       val code = at(index)
-      if code < '0' || code > '9' then throw new IllegalArgumentException("not a decimal digit")
+      if code < '0' || code > '9' then throw ScarletFailure.user("not a decimal digit")
       val digit = code - '0'
       if negative then
         // Negatives accumulate toward Long.MinValue, whose absolute value is not a Long.
         if value < (Long.MinValue + digit) / 10 then
-          throw new IllegalArgumentException("outside the Int64 range")
+          throw ScarletFailure.user("outside the Int64 range")
         value = value * 10 - digit
       else
         if value > (Long.MaxValue - digit) / 10 then
-          throw new IllegalArgumentException("outside the Int64 range")
+          throw ScarletFailure.user("outside the Int64 range")
         value = value * 10 + digit
       index += 1
     value
@@ -138,7 +138,7 @@ private[io] object NumberCodecs:
       precision: Int,
       scale: Int,
   ): Long =
-    DecimalRules.check(precision, scale)
+    DecimalRules.checkInput(precision, scale)
     var index = from
     var negative = false
     if index < until && at(index) == '-' then
@@ -151,7 +151,7 @@ private[io] object NumberCodecs:
         whole = Math.multiplyExact(whole, 10L) + (at(index) - '0')
         wholeDigits += 1
         index += 1
-      if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
+      if wholeDigits == 0 then throw ScarletFailure.user("no integer digits")
       var value = Math.multiplyExact(whole, DecimalRules.pow10(scale))
       if index < until && at(index) == '.' then
         index += 1
@@ -161,19 +161,19 @@ private[io] object NumberCodecs:
           if fractionDigits < scale then
             fraction = fraction * 10 + (at(index) - '0')
             fractionDigits += 1
-          else throw new IllegalArgumentException(s"more than $scale fractional digits")
+          else throw ScarletFailure.user(s"more than $scale fractional digits")
           index += 1
         while fractionDigits < scale do
           fraction *= 10
           fractionDigits += 1
         value = Math.addExact(value, fraction)
-      if index != until then throw new IllegalArgumentException("trailing text")
+      if index != until then throw ScarletFailure.user("trailing text")
       if !DecimalRules.fits(value, precision) then
-        throw new IllegalArgumentException(s"does not fit precision $precision")
+        throw ScarletFailure.user(s"does not fit precision $precision")
       if negative then -value else value
     catch
       case _: ArithmeticException =>
-        throw new IllegalArgumentException("does not fit precision " + precision)
+        throw ScarletFailure.user("does not fit precision " + precision)
 
   /** Parses a `Float64` after [[numberShape]] accepted the span. */
   def double(bytes: Array[Byte], from: Int, until: Int): Double =
@@ -195,7 +195,7 @@ private[io] object NumberCodecs:
   def int32(line: String, from: Int, until: Int): Int =
     val value = signed(line.charAt, from, until, 19)
     if value < Int.MinValue.toLong || value > Int.MaxValue.toLong then
-      throw new IllegalArgumentException("outside the Int32 range")
+      throw ScarletFailure.user("outside the Int32 range")
     value.toInt
 
   def int64(line: String, from: Int, until: Int): Long =

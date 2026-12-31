@@ -1,7 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Partition, ScarletFailure, WideColumns, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  Partition,
+  ScarletFailure,
+  WideColumns,
+  WideInput,
+}
 
 /**
  * Packs wide rows into [[WideColumns]] for a stage task, then restores the caller's names.
@@ -32,11 +38,10 @@ private[execution] object WidePack:
   def packed(rows: Vector[Row], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = true)
 
+  /** Two columns may have one name, as those of the two sides of a join do. */
   def checked(spec: Vector[(Int, String)]): Unit =
     require(spec.nonEmpty, "project needs a column")
-    val names = spec.map(_._2)
-    require(names.forall(_.nonEmpty), "column name must not be empty")
-    require(names.distinct.size == names.size, "column names must be unique")
+    require(spec.forall(_._2.nonEmpty), "column name must not be empty")
     val ordinals = spec.map(_._1)
     require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
 
@@ -221,6 +226,8 @@ private[execution] object WidePack:
           row += 1
         }
         WideInput.nullableStrings(field.name, values, present)
+      case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+        WideInput.ofCells(field, Vector.tabulate(count)(row => cellAt(rows(row), ordinal)))
       case ColumnKind.Decimal(precision, scale) =>
         val values = Array.ofDim[Long](count)
         val present = Array.ofDim[Boolean](count)

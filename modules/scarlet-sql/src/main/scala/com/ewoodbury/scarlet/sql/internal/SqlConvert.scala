@@ -19,6 +19,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
@@ -93,30 +94,53 @@ private[sql] object SqlConvert:
   private[sql] val explaining: scala.util.DynamicVariable[Boolean] =
     scala.util.DynamicVariable(false)
 
+  /** The engine's user functions for the statement currently being converted. */
+  private[sql] val userFunctions: scala.util.DynamicVariable[Option[SqlFunctions]] =
+    scala.util.DynamicVariable(None)
+
   def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
-    dispatch(SqlSubstring.parse(statement), tables, explainOnly = false)
+    dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, None)
+
+  /** Like [[run]], with one engine's set of user functions active during binding. */
+  private[sql] def runWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+  ): QueryResult =
+    dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, Some(functions))
 
   /** Converts a statement that was already parsed. Does not call the parser. */
   private[sql] def runParsed(
       parsed: net.sf.jsqlparser.statement.Statement,
       tables: Map[String, Dataset[Row]],
   ): QueryResult =
-    dispatch(parsed, tables, explainOnly = false)
+    dispatch(parsed, tables, explainOnly = false, None)
+
+  /** Like [[runParsed]], with one engine's set of user functions active during binding. */
+  private[sql] def runParsedWithFunctions(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+  ): QueryResult =
+    dispatch(parsed, tables, explainOnly = false, Some(functions))
 
   private def dispatch(
       parsed: net.sf.jsqlparser.statement.Statement,
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
+      functions: Option[SqlFunctions],
   ): QueryResult =
     parsed.synchronized {
       explaining.withValue(explainOnly) {
-        SqlShared.cache.withValue(
-          Option.when(!explainOnly)(new SqlShared.Cache(SqlMentions.of(parsed))),
-        ) {
-          parsed match
-            case plain: PlainSelect => convert(plain, tables, explainOnly)
-            case set: SetOperationList => SqlUnion(set, tables, explainOnly)
-            case other => unsupported(other)
+        userFunctions.withValue(functions) {
+          SqlShared.cache.withValue(
+            Option.when(!explainOnly)(new SqlShared.Cache(SqlMentions.of(parsed))),
+          ) {
+            parsed match
+              case plain: PlainSelect => convert(plain, tables, explainOnly)
+              case set: SetOperationList => SqlUnion(set, tables, explainOnly)
+              case other => unsupported(other)
+          }
         }
       }
     }
@@ -132,12 +156,35 @@ private[sql] object SqlConvert:
   ): Dataset[Row] =
     explainParsed(SqlSubstring.parse(statement), tables)
 
+  /** Like [[explainable]], with one engine's set of user functions active during binding. */
+  private[sql] def explainableWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+  ): Dataset[Row] =
+    explainParsedWithFunctions(SqlSubstring.parse(statement), tables, functions)
+
   /** The rows `explain` describes for a statement that was already parsed. */
   private[sql] def explainParsed(
       parsed: net.sf.jsqlparser.statement.Statement,
       tables: Map[String, Dataset[Row]],
   ): Dataset[Row] =
-    val result = dispatch(parsed, tables, explainOnly = true)
+    explainParsedInner(parsed, tables, None)
+
+  /** Like [[explainParsed]], with one engine's set of user functions active during binding. */
+  private[sql] def explainParsedWithFunctions(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+  ): Dataset[Row] =
+    explainParsedInner(parsed, tables, Some(functions))
+
+  private def explainParsedInner(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+      functions: Option[SqlFunctions],
+  ): Dataset[Row] =
+    val result = dispatch(parsed, tables, explainOnly = true, functions)
     SqlBind(result) match
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(_, _) =>
@@ -156,7 +203,10 @@ private[sql] object SqlConvert:
     val read = SqlFrom.read(from, joins, bound, plain.getWhere, SqlReads.of(plain))
     val filtered =
       read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
-    val scoped = filtered.copy(windows = SqlWindow.windowsOf(plain))
+    val scoped = filtered.copy(
+      windows = SqlWindow.windowsOf(plain),
+      width = Some(schema(read.frame).size),
+    )
     val grouped = plain.getGroupBy
     val prepared =
       if grouped == null then
@@ -208,6 +258,9 @@ private[sql] object SqlConvert:
                 frame,
               ) =>
             global(plain, frame)
+          case Aggregate.Of(name, expr)
+              if (name == "min" || name == "max") && nonNumericExtremum(expr, frame) =>
+            global(plain, frame)
           case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
           case kind =>
             // Explain describes the rows the scalar folds; the fold is an action on them.
@@ -238,6 +291,13 @@ private[sql] object SqlConvert:
       case ColumnKind.Decimal(_, _) => true
       case _ => false
 
+  /** A single min/max of text or a temporal kind needs the global group, not the long fold. */
+  private def nonNumericExtremum(expr: Expression, frame: Frame): Boolean =
+    val (placed, ordinal) = SqlExpr.side(expr, frame)
+    kindAt(placed, ordinal) match
+      case ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+      case _ => false
+
   private def bareStar(items: List[SelectItem[?]]): Boolean = items match
     case List(item) =>
       unwrap(expressionOf(item)) match
@@ -252,7 +312,7 @@ private[sql] object SqlConvert:
     (excepted == null || excepted.isEmpty) && (replaced == null || replaced.isEmpty)
 
   private def starSpec(frame: Frame): Vector[(Int, String)] =
-    uniqueNames(identitySpec(schema(frame)))
+    uniqueNames(identitySpec(frame.input))
 
   /** A repeated output name takes the next free `name2`, `name3`, like a second avg. */
   private[sql] def uniqueNames(spec: Vector[(Int, String)]): Vector[(Int, String)] =
@@ -290,14 +350,9 @@ private[sql] object SqlConvert:
 
   private def countPresent(expr: Expression, frame: Frame): QueryResult.Value =
     val (placed, ordinal) = SqlExpr.side(expr, frame)
-    val filtered = kindAt(placed, ordinal) match
-      case ColumnKind.Binary | ColumnKind.Uuid =>
-        val (flagged, absent) = placed.bind(ColumnExpr.IsNull(ordinal))
-        val (marked, present) = flagged.bind(ColumnExpr.Not(absent))
-        marked.filter(present, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-      case _ =>
-        val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
-        marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    val (flagged, absent) = placed.bind(ColumnExpr.IsNull(ordinal))
+    val (marked, present) = flagged.bind(ColumnExpr.Not(absent))
+    val filtered = marked.filter(present, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     QueryResult.Value(Some(filtered.rows.count()), filtered.rows)
 
   private def scalar(kind: Aggregate, incoming: Frame): QueryResult =
@@ -371,7 +426,7 @@ private[sql] object SqlConvert:
   private[sql] def sortableKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
         ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid =>
+        ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
       true
     case _ => false
 
@@ -397,13 +452,25 @@ private[sql] object SqlConvert:
       items: List[SelectItem[?]],
       frame: Frame,
   ): (Frame, Vector[(Int, String)]) =
+    // A plain star expands in place over the input schema, before any computed column is
+    // appended, so `select id + 1 as next, * from t` keeps the written order.
+    val input = frame.input.zipWithIndex
     val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
       case ((current, spec), item) =>
-        val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
-        val name = outputName(item, next, ordinal)
-        val (ready, at) =
-          if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
-        (ready, spec :+ (at, name))
+        unwrap(expressionOf(item)) match
+          case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
+            input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
+              val (ready, at) =
+                if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
+                else (builtFrame, ordinal)
+              (ready, done :+ (at, field.name))
+            }
+          case _ =>
+            val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
+            val name = outputName(item, next, ordinal)
+            val (ready, at) =
+              if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
+            (ready, spec :+ (at, name))
     }
     (built, uniqueNames(spec))
 
@@ -860,7 +927,12 @@ private[sql] object SqlConvert:
       scopes: Vector[(String, Vector[Int])] = Vector.empty,
       keptKeys: Vector[(String, String, Int)] = Vector.empty,
       windows: Map[String, WindowDefinition] = Map.empty,
+      userMask: Option[Int] = None,
+      width: Option[Int] = None,
   ):
+    /** The columns that `FROM` gave. What `WHERE` computed comes after them. */
+    def input: Vector[ColumnField] = width.fold(schema(this))(schema(this).take)
+
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = SqlRel.compute(rows, expr, s"e$next")
       (copy(rows = updated, next = next + 1), nextColumn(updated))

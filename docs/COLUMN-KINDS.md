@@ -15,45 +15,61 @@ row and no array column (`:6-8`). Kernels address columns by ordinal.
 A decimal field calls `DecimalRules.check` (`:28`).
 
 `Cell` (`:268-278`) is one value: `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`,
-`Date(days)`, `Timestamp(micros)`, `Decimal(precision, scale, value)`, or `Null`. `Cell.Null`
+`Date(days)`, `Timestamp(micros)`, `Decimal(precision, scale, value)`,
+`WideDecimal(precision, scale, value)`, or `Null`. `Cell.Null`
 is a clear validity bit, not a stored zero (`:267`). A null slot in a column is `0`, `0L`,
 `0.0`, `0.0f`, `false`, or `""`, and a reader must not treat that slot as a value
-(`WideColumns.scala:10-11`). `WideRow` is `fields` plus `cells` (`WideSchema.scala:280`).
+(`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarBatch.scala:10`). `Row` is `fields` plus `cells` (`WideSchema.scala:280`).
 `Date` stores days since 1970-01-01; `Timestamp` stores microseconds since
 1970-01-01T00:00:00 with no zone (`WideSchema.scala:17-19`).
 
-`WideInput` builds one column. The copying builders clone the arrays (`WideColumns.scala:82-83`):
+`Column` builds one column through the factories below, each wrapping an internal
+`WideInput` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/internal/WideInput.scala:12-17`).
+The copying factories copy the caller's arrays:
 
-| Builder | Kind |
+| Factory | Kind |
 | --- | --- |
-| `ints` / `nullableInts` | `Int32` (`:168-174`) |
-| `longs` / `nullableLongs` | `Int64` (`:193-198`) |
-| `doubles` / `nullableDoubles` | `Float64` (`:200-205`) |
-| `floats` / `nullableFloats` | `Float32` (`:246-251`) |
-| `bools` / `nullableBools` | `Bool` (`:207-212`) |
-| `strings` / `nullableStrings` | `Utf8` (`:214-221`) |
-| `decimals` / `nullableDecimals` | `Decimal` (`:223-244`) |
-| `dates` / `nullableDates` | `Date`; days since 1970-01-01 (`:253-260`) |
-| `timestamps` / `nullableTimestamps` | `Timestamp`; microseconds since 1970-01-01T00:00:00, no zone (`:262-272`) |
-| `ofCells` | the field's kind; a cell of another kind is refused (`:92-127`) |
+| `int32` / `nullableInt32` | `Int32` |
+| `int64` / `nullableInt64` | `Int64` |
+| `float64` / `nullableFloat64` | `Float64` |
+| `float32` / `nullableFloat32` | `Float32` |
+| `bool` / `nullableBool` | `Bool` |
+| `utf8` / `nullableUtf8` | `Utf8` |
+| `decimal` / `nullableDecimal` | `Decimal` |
+| `date` / `nullableDate` | `Date`; days since 1970-01-01 |
+| `timestamp` / `nullableTimestamp` | `Timestamp`; microseconds since 1970-01-01T00:00:00, no zone |
+| `time` / `nullableTime`, `binary` / `nullableBinary`, `uuid` / `nullableUuid` | `Time`, `Binary`, `Uuid` |
 
-A nullable builder requires the presence array to be the same length, or
-`column NAME presence length P does not match N` (`:483-485`). A string value array must not
-contain `null` (`:220`). `WideColumns(inputs)` requires one column, equal lengths, and unique
-names (`:67-79`). `DistCollection.ofColumns` partitions those inputs; the caller's arrays are
-copied and not retained (`DistCollection.scala:635-636`).
+A nullable factory requires the presence array to be the same length, or
+`column NAME presence length P does not match N`. A string value array must not
+contain `null`. The internal `WideColumns.apply` requires at least one column, equal lengths,
+and unique names (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/internal/WideColumns.scala:96-103`).
+`Dataset.fromColumns` builds one partition from those inputs; the caller's arrays are
+copied and not retained (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/Dataset.scala:292-293`).
 
 ## Decimals
 
 `DecimalRules` is `private[scarlet]` (`DecimalRules.scala:12`). Hosts meet it through
-`ColumnField`, `WideInput.decimals`, and `ColumnLiteral.Decimal`.
+`ColumnField`, `Column.decimal`, and `Column.nullableDecimal`.
 
-Precision is 1 through 18 (`MaxPrecision`, `:14`). Scale is 0 through that precision (`:21-29`).
+The precision of an input column is 1 through 18 (`MaxPrecision`, `:14`). Scale is 0 through that precision (`:21-29`).
 The stored value is a scaled `Long`: the unscaled integer, multiplied by `10^scale`. It is not
 a `Double` (`:6-8`). `0` fits every precision (`:36-40`). A value with too many digits throws
 `decimal value does not fit precision N` (`:259-260`). A bad precision throws
 `decimal precision N` (`:22-24`). A bad scale throws
 `decimal scale S outside precision P` (`:26-28`).
+
+A result can have 38 digits. The sum of a `decimal(p, s)` column is a `decimal(38, s)`, as in
+DuckDB, and so is what is computed from it. A value of at most 18 digits is a `Cell.Decimal`
+whatever its precision. A longer one is a `Cell.WideDecimal`, whose `value` is the unscaled
+`java.math.BigInteger`. In a `ColumnarBatch`, `longs` refuses a column that has such a value, and
+`decimals` reads any decimal column as `java.math.BigDecimal`. In Java, `Row.decimal` and
+`ColumnView.decimals` do the same, and `Row.values` boxes such a value as its unscaled
+`BigInteger`. A result past 38 digits throws `decimal value does not fit precision 38`.
+`CAST` to a decimal of more than 18 digits is refused.
+
+The rules below are those for decimals of at most 18 digits. When a side has more, 38 takes the
+place of 18.
 
 Add and subtract take the larger scale. Precision is the larger integer width, plus that
 scale, plus one digit. The kind is absent when that precision passes 18 (`:47-57`). Multiply
@@ -108,9 +124,10 @@ still does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:
 `Float64` NaN passes it. Column-to-column `Float64` `<>` does the same
 (`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/NarrowKernels.scala:297-300`).
 
-`DistCollection.filterColumn(ordinal, compare)` drops a null in that column, except for the
-absence compare above, which keeps the null. A compare the set does not name stays on the row
-path (`DistCollection.scala:42-43`).
+The internal `Dataset.filterColumn(ordinal, compare)` in `DatasetPlans` drops a null in that
+column, except for the absence compare above, which keeps the null
+(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/internal/DatasetPlans.scala:66-68`). A compare the set does not name stays on the row
+path.
 
 ## SQL literals and casts
 
@@ -161,69 +178,41 @@ the Parquet annotations are in [IO-FORMATS.md](IO-FORMATS.md).
 
 ## Example
 
-This object lives outside `com.ewoodbury.scarlet`. It was compiled with Scala 3.10.1 against
-the umbrella `scarlet` classpath and run on Homebrew JDK 17.0.16. `id > 1` keeps two rows.
-The absent `qty` prints `Null`, not `Int64(0)`. `a%` keeps `ada` and `al`.
+This object lives outside `com.ewoodbury.scarlet`. The absent `qty` prints `Null`, not
+`Int64(0)`.
 
 ```scala
 package com.example
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 
-/** Column kinds, cells, and one filter, outside `com.ewoodbury.scarlet`. */
+/** Column kinds and cells, outside `com.ewoodbury.scarlet`. */
 object KindsExample:
   def main(args: Array[String]): Unit =
     val inputs = Vector(
-      WideInput.ints("id", Array(1, 2, 3)),
-      WideInput.nullableLongs("qty", Array(10L, 0L, 30L), Array(true, false, true)),
-      WideInput.strings("name", Array("ada", "bea", "al")),
-      WideInput.decimals("amount", 10, 2, Array(150L, 200L, 50L)),
-      WideInput.floats("rate", Array(0.1f, 0.2f, 0.1f)),
+      Column.int32("id", Array(1, 2, 3)),
+      Column.nullableInt64("qty", Array(10L, 0L, 30L), Array(true, false, true)),
+      Column.utf8("name", Array("ada", "bea", "al")),
+      Column.decimal("amount", 10, 2, Array(150L, 200L, 50L)),
+      Column.float32("rate", Array(0.1f, 0.2f, 0.1f)),
     )
-    val columns = WideColumns(inputs)
-    columns.fields.foreach(field => println(s"field ${field.name} ${field.kind}"))
-    println(s"absent ${columns.rows(1).cells(1)}")
-    println(s"amount ${columns.rows.head.cells(3)}")
-    println(s"rate ${columns.rows.head.cells(4)}")
-    val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1))
-    println(s"id allows ${greater.allows(ColumnKind.Int32)}")
-    println(s"rate allows ${greater.allows(ColumnKind.Float32)}")
-    val absentCompare = ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false))
-    println(s"rate absent ${absentCompare.allows(ColumnKind.Float32)}")
-    val like = ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("a%"))
-    val engine = ScarletEngine(
-      ScarletConf(maxTaskRetries = 0, baseRetryDelayMs = 1L, maxRetryDelayMs = 1L),
-    )
-    try
-      val table = DistCollection.ofColumns(inputs, 1)
-      engine.collect(table.filterColumn(0, greater)).foreach { row =>
-        println("gt " + row.cells.map(_.toString).mkString(","))
-      }
-      engine.collect(table.filterColumn(2, like)).foreach { row =>
-        println("like " + row.cells(2))
-      }
-    finally engine.close()
+    val rows = Dataset.fromColumns(inputs).collect().toVector
+    rows.foreach(row => println(s"row ${row.fields.map(f => s"${f.name} ${f.kind}").mkString(", ")}"))
+    println(s"absent ${rows(1).cells(1)}")
+    println(s"amount ${rows.head.cells(3)}")
+    println(s"rate ${rows.head.cells(4)}")
     println("column-kinds-example-ok")
 ```
 
 Stdout:
 
 ```text
-field id Int32
-field qty Int64
-field name Utf8
-field amount Decimal(10,2)
-field rate Float32
+row id Int32, qty Int64, name Utf8, amount Decimal(10, 2), rate Float32
+row id Int32, qty Int64, name Utf8, amount Decimal(10, 2), rate Float32
+row id Int32, qty Int64, name Utf8, amount Decimal(10, 2), rate Float32
 absent Null
-amount Decimal(10,2,150)
+amount Decimal(10, 2, 150)
 rate Float32(0.1)
-id allows true
-rate allows false
-rate absent true
-gt Int32(2),Null,Utf8(bea),Decimal(10,2,200),Float32(0.2)
-gt Int32(3),Int64(30),Utf8(al),Decimal(10,2,50),Float32(0.1)
-like Utf8(ada)
-like Utf8(al)
 column-kinds-example-ok
 ```

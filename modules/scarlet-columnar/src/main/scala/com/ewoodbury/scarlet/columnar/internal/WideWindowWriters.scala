@@ -61,10 +61,7 @@ private[scarlet] object WideWindowWriters:
         val read = (row: Int) =>
           if floats.isValid(row) then Some(floats.values(row).toDouble) else None
         if average then DoubleAvgWriter(length, read) else DoubleSumWriter(length, read)
-      case decimals: DecimalColumn =>
-        val read = (row: Int) => if decimals.isValid(row) then Some(decimals.values(row)) else None
-        if average then DecimalAvgWriter(length, decimals.scale, read)
-        else DecimalWriter(length, decimals.scale, read)
+      case decimals: DecimalColumn => DecimalSumWriter(length, decimals, average)
       case other =>
         val name = if average then "avg" else "sum"
         throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
@@ -74,6 +71,10 @@ private[scarlet] object WideWindowWriters:
     def add(row: Int): Unit
     def write(row: Int): Unit
     def column: Option[Column]
+
+    /** Goes on from where `before` stopped, a writer of the same call for the rows before. */
+    def resume(before: Writer): Unit =
+      throw new IllegalStateException(s"a window cannot go on from $before")
 
   private object EmptyWriter extends Writer:
     def reset(): Unit = ()
@@ -88,6 +89,9 @@ private[scarlet] object WideWindowWriters:
     def add(row: Int): Unit =
       if source.forall(_.isValid(row)) then count += 1L
     def write(row: Int): Unit = values(row) = count
+    override def resume(before: Writer): Unit = before match
+      case same: CountWriter => count = same.count
+      case other => super.resume(other)
     def column: Option[Column] = Some(Int64Column.of(values, Validity.allValid(length), length))
 
   private final class LongSumWriter(length: Int, read: Int => Option[Long]) extends Writer:
@@ -107,6 +111,11 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: LongSumWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Int64Column.of(values, Validity.pack(length, row => present(row)), length))
 
@@ -127,6 +136,11 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: DoubleSumWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
 
@@ -147,67 +161,58 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         values(row) = total / seen.toDouble
         present(row) = true
+    override def resume(before: Writer): Unit = before match
+      case same: DoubleAvgWriter =>
+        total = same.total
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
       Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
 
-  private final class DecimalWriter(length: Int, scale: Int, read: Int => Option[Long])
+  /**
+   * The exact sum of a frame in 128 bits. The average is one quotient of that sum, so it does not
+   * depend on the order of the rows.
+   */
+  private final class DecimalSumWriter(length: Int, source: DecimalColumn, average: Boolean)
       extends Writer:
-    private val values = new Array[Long](length)
+    private val highs = new Array[Long](if average then 0 else length)
+    private val lows = new Array[Long](if average then 0 else length)
+    private val quotients = new Array[Double](if average then length else 0)
     private val present = new Array[Boolean](length)
-    private var total = 0L
+    private var high = 0L
+    private var low = 0L
     private var seen = 0
     def reset(): Unit =
-      total = 0L
+      high = 0L
+      low = 0L
       seen = 0
     def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total = exactTotal(total, value)
+      if source.isValid(row) then
+        val value = source.lows(row)
+        high = Decimal38.addHigh(high, low, source.highAt(row), value)
+        low += value
         seen += 1
-      }
     def write(row: Int): Unit =
       if seen > 0 then
-        values(row) = total
         present(row) = true
+        if average then
+          quotients(row) = new java.math.BigDecimal(Decimal38.big(high, low), source.scale)
+            .divide(java.math.BigDecimal.valueOf(seen.toLong), java.math.MathContext.DECIMAL128)
+            .doubleValue()
+        else
+          highs(row) = high
+          lows(row) = low
+    override def resume(before: Writer): Unit = before match
+      case same: DecimalSumWriter =>
+        high = same.high
+        low = same.low
+        seen = same.seen
+      case other => super.resume(other)
     def column: Option[Column] =
+      val validity = Validity.pack(length, row => present(row))
       Some(
-        DecimalColumn.of(
-          DecimalRules.MaxPrecision,
-          scale,
-          values,
-          Validity.pack(length, row => present(row)),
-          length,
-        ),
+        if average then Float64Column.of(quotients, validity, length)
+        else
+          Decimal128
+            .column(Decimal38.MaxPrecision, source.scale, highs, lows, validity, length),
       )
-
-  /** Exact unscaled sum, then one double quotient. The 19th digit is still refused. */
-  private final class DecimalAvgWriter(length: Int, scale: Int, read: Int => Option[Long])
-      extends Writer:
-    private val values = new Array[Double](length)
-    private val present = new Array[Boolean](length)
-    private var total = 0L
-    private var seen = 0
-    def reset(): Unit =
-      total = 0L
-      seen = 0
-    def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total = exactTotal(total, value)
-        seen += 1
-      }
-    def write(row: Int): Unit =
-      if seen > 0 then
-        values(row) = java.math.BigDecimal
-          .valueOf(total, scale)
-          .divide(java.math.BigDecimal.valueOf(seen.toLong), java.math.MathContext.DECIMAL128)
-          .doubleValue()
-        present(row) = true
-    def column: Option[Column] =
-      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
-
-  private def exactTotal(total: Long, value: Long): Long =
-    try Math.addExact(total, value)
-    catch
-      case _: ArithmeticException =>
-        throw new IllegalArgumentException(
-          s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-        )

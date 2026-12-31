@@ -9,6 +9,8 @@ import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, Plan, WideFields}
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.parquet.internal.*
 
@@ -27,11 +29,13 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * one row group at a time, so memory holds one group plus its page buffers; the path form writes
  * to a temporary sibling file and renames it into place only on success.
  *
- * The schema comes from the collection's first row, so an empty collection is refused: there is
- * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
- * above it, the unscaled long the wide representation stores; precision above 18 is refused for
- * the same reason. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros
- * annotated TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
+ * The schema comes from the collection's first row. An empty collection takes its schema from the
+ * plan when the plan carries one with at least one column, and writes a file with zero row groups;
+ * an empty collection whose schema is not on its plan is refused: there is nothing to derive
+ * column names and kinds from. Decimals ride INT32 up to precision 9 and INT64 above it, the
+ * unscaled long the wide representation stores; precision above 18 is refused for the same reason.
+ * Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated
+ * TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
  * FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first eight big-endian
  * bytes are the msb and the last eight the lsb). Time columns are refused by name in this stage.
  */
@@ -129,12 +133,17 @@ object ParquetWriter:
       val _ = groupRows.addOne(row)
       total += 1
       if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
-    require(
-      total > 0,
-      "cannot write an empty collection: the Parquet schema comes from its first row",
-    )
-    flushGroup(groupRows, schema, rowGroups)
-    val footer = footerOf(schema, total, rowGroups.toVector)
+    val effectiveSchema =
+      if total > 0 then schema
+      else
+        WideFields.known(unwrapSchemaPreserving(DatasetPlans.plan(collection))) match
+          case Some(fields) if fields.nonEmpty => fields
+          case _ =>
+            throw new IllegalArgumentException(
+              "cannot write an empty collection: the Parquet schema comes from its first row",
+            )
+    flushGroup(groupRows, effectiveSchema, rowGroups)
+    val footer = footerOf(effectiveSchema, total, rowGroups.toVector)
     counting.write(footer)
     counting.write(footer.length & 0xff)
     counting.write((footer.length >>> 8) & 0xff)
@@ -142,6 +151,17 @@ object ParquetWriter:
     counting.write((footer.length >>> 24) & 0xff)
     counting.write(Array[Byte]('P', 'A', 'R', '1'))
     out.flush()
+
+  /**
+   * The schema on an empty collection's plan. `WideFields.known` does not walk the row-path
+   * wrappers that keep the same rows, so unwrap those first.
+   */
+  private def unwrapSchemaPreserving(plan: Plan[?]): Plan[?] =
+    plan match
+      case Plan.FilterOp(source, _) => unwrapSchemaPreserving(source)
+      case Plan.RepartitionOp(source, _) => unwrapSchemaPreserving(source)
+      case Plan.CoalesceOp(source, _) => unwrapSchemaPreserving(source)
+      case other => other
 
   /** Counts bytes written so column chunk offsets can be recorded against the live stream. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -364,6 +384,17 @@ object ParquetWriter:
         val bounds = bytesBounds(values.map(uuidBytes))
         minBytes = bounds._1
         maxBytes = bounds._2
+      case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+        // The signed 128-bit value, most-significant byte first, without bounds.
+        val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
+          case Cell.Decimal(found, _, value) if found == precision => (value >> 63, value)
+          case Cell.WideDecimal(found, _, value) if found == precision =>
+            (Decimal38.highOf(value), value.longValue)
+        }
+        values.foreach { (high, low) =>
+          PlainCodecs.fixed(valueOut, high, 8)
+          PlainCodecs.fixed(valueOut, low, 8)
+        }
       case ColumnKind.Decimal(precision, _) =>
         val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
           case Cell.Decimal(found, _, value) if found == precision => value
@@ -468,6 +499,7 @@ object ParquetWriter:
             element.intField(6, ParquetFormat.ConvertedUtf8.toLong)
             element.unionField(10, ParquetFormat.LogicalString)(_ => ())
           case ColumnKind.Decimal(precision, scale) =>
+            if precision > DecimalRules.MaxPrecision then element.intField(2, 16)
             element.intField(6, ParquetFormat.ConvertedDecimal.toLong)
             element.intField(7, scale.toLong)
             element.intField(8, precision.toLong)
@@ -762,6 +794,12 @@ object ParquetWriter:
       case (ColumnKind.Bool, Cell.Bool(_) | Cell.Null) => ()
       case (ColumnKind.Utf8, Cell.Utf8(_) | Cell.Null) => ()
       case (ColumnKind.Decimal(precision, scale), Cell.Decimal(found, foundScale, _)) =>
+        require(
+          found == precision && foundScale == scale,
+          s"${field.name} stores Decimal($found, $foundScale), the schema expects " +
+            s"Decimal($precision, $scale)",
+        )
+      case (ColumnKind.Decimal(precision, scale), Cell.WideDecimal(found, foundScale, _)) =>
         require(
           found == precision && foundScale == scale,
           s"${field.name} stores Decimal($found, $foundScale), the schema expects " +

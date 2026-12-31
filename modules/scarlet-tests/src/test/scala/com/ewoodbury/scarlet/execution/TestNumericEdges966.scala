@@ -76,6 +76,39 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
 
   private def tables: Map[String, Dataset[Row]] = Map("t" -> t, "e" -> empty)
 
+  /** `-0.0` first, then `0.0`, so a merge must keep the negative zero. */
+  private val shortZeros: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(WideInput.doubles("d", Array(-0.0, 0.0, 1.0, -0.0))),
+    1,
+  )
+
+  private val plusZero: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(WideInput.doubles("d", Array(0.0, 3.0))),
+    1,
+  )
+
+  private val shortFloats: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(
+      WideInput.nullableFloats(
+        "f",
+        Array(Float.NaN, -0.0f, 0.0f, 1.5f, Float.NaN),
+        Array(true, true, true, true, false),
+      ),
+    ),
+    1,
+  )
+
+  private def shortTables: Map[String, Dataset[Row]] =
+    Map("s" -> shortZeros, "p" -> plusZero)
+
+  private def floatTables: Map[String, Dataset[Row]] = Map("ft" -> shortFloats)
+
+  private val mergedShort: List[Vector[Cell]] = List(
+    Vector(Cell.Float64(-0.0)),
+    Vector(Cell.Float64(1.0)),
+    Vector(Cell.Float64(3.0)),
+  )
+
   /**
    * Optimize on/off, the row path, and the DuckDB oracle, comparing `Double` cells with
    * `NaN == NaN` and `-0.0 == 0.0`. `samePaths`/`agreePaths` use Scala `shouldBe`, under which
@@ -100,8 +133,47 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
         (x, y) match
           case (Cell.Float64(u), Cell.Float64(v)) =>
             u == v || (u.isNaN && v.isNaN)
+          case (Cell.Float32(u), Cell.Float32(v)) =>
+            u == v || (u.isNaN && v.isNaN)
+          case (Cell.Float32(u), Cell.Float64(v)) =>
+            u.toDouble == v || (u.isNaN && v.isNaN)
+          case (Cell.Float64(u), Cell.Float32(v)) =>
+            u == v.toDouble || (u.isNaN && v.isNaN)
           case _ => x == y
       }
+    }
+
+  /** The one remaining zero must still be the first-seen `-0.0`, not a rewritten `+0.0`. */
+  private def keptNegativeZero(rows: List[Vector[Cell]]): Unit =
+    rows.flatMap(_.collect { case Cell.Float64(v) if v == 0.0 => v }) match
+      case List(only) =>
+        java.lang.Double.doubleToRawLongBits(only) shouldBe java.lang.Double.doubleToRawLongBits(
+          -0.0,
+        )
+      case other => fail(s"expected one zero, got $other")
+
+  private def keptNegativeFloat(rows: List[Vector[Cell]]): Unit =
+    rows.flatMap(_.collect { case Cell.Float32(v) if v == 0.0f => v }) match
+      case List(only) =>
+        java.lang.Float.floatToRawIntBits(only) shouldBe java.lang.Float.floatToRawIntBits(-0.0f)
+      case other => fail(s"expected one zero, got $other")
+
+  /** DuckDB's JDBC driver reports FLOAT as a double. */
+  private def widen(rows: List[Vector[Cell]]): List[Vector[Cell]] =
+    rows.map(_.map {
+      case Cell.Float32(v) => Cell.Float64(v.toDouble)
+      case other => other
+    })
+
+  private def sortedNumbers(rows: List[Vector[Cell]]): List[Vector[Cell]] =
+    rows.sortBy { row =>
+      row.lift(0) match
+        case Some(Cell.Float64(v)) if v.isNaN => (1, 0.0)
+        case Some(Cell.Float64(v)) => (0, v)
+        case Some(Cell.Float32(v)) if v.isNaN => (1, 0.0)
+        case Some(Cell.Float32(v)) => (0, v.toDouble)
+        case Some(Cell.Null) => (2, 0.0)
+        case _ => (3, 0.0)
     }
 
   private def id(value: Int): Vector[Cell] = Vector(Cell.Int32(value))
@@ -246,27 +318,67 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
     refused("select d, count(*) from t group by d order by d asc", "group key Float64", tables)
   }
 
-  "distinct doubles" should "keep both signed zeros, nan last before null" in {
-    // Mismatch with DuckDB, pinned to the Scarlet paths only: DuckDB merges `-0.0` and `0.0`
-    // into one distinct value (8 rows); Scarlet lists both (9 rows). `agreeDoubles` cannot
-    // pin this, so the paths are compared with the tolerant helper and no oracle check.
-    val (columnar, _) = rows("select distinct d from t order by d asc", tables, optimize = true)
-    val (plain, _) = rows("select distinct d from t order by d asc", tables, optimize = false)
-    tolerant(columnar, plain) shouldBe true
-    tolerant(
-      columnar,
+  "distinct doubles" should "merge signed zeros and keep the first" in {
+    val sql = "select distinct d from t order by d asc"
+    agreeDoubles(
+      sql,
       List(
         Vector(Cell.Float64(Double.NegativeInfinity)),
         Vector(Cell.Float64(-1.5)),
         Vector(Cell.Float64(-0.0)),
-        Vector(Cell.Float64(0.0)),
         Vector(Cell.Float64(1.5)),
         Vector(Cell.Float64(2.0)),
         Vector(Cell.Float64(Double.PositiveInfinity)),
         Vector(Cell.Float64(Double.NaN)),
         Vector(Cell.Null),
       ),
-    ) shouldBe true
+      tables,
+    )
+    keptNegativeZero(rows(sql, tables, optimize = true)._1)
+  }
+
+  "distinct on a short double column" should "merge signed zeros and keep the first" in {
+    val sql = "select distinct d from s order by d"
+    agreeDoubles(sql, List(Vector(Cell.Float64(-0.0)), Vector(Cell.Float64(1.0))), shortTables)
+    keptNegativeZero(rows(sql, shortTables, optimize = true)._1)
+  }
+
+  "union except and intersect" should "merge signed zeros" in {
+    agreeDoubles("select d from s union select d from p order by d", mergedShort, shortTables)
+    agreeDoubles(
+      "select d from s except select d from p order by d",
+      List(Vector(Cell.Float64(1.0))),
+      shortTables,
+    )
+    agreeDoubles(
+      "select d from s intersect select d from p order by d",
+      List(Vector(Cell.Float64(-0.0))),
+      shortTables,
+    )
+    keptNegativeZero(
+      rows("select d from s union select d from p order by d", shortTables, optimize = true)._1,
+    )
+  }
+
+  "distinct floats" should "merge signed zeros and keep the first" in {
+    // `ORDER BY` on FLOAT is refused (`sort by Float32 is not supported`), so the paths are
+    // compared in first-seen order and the DuckDB oracle is compared after a value sort.
+    val sql = "select distinct f from ft"
+    val expected = List(
+      Vector(Cell.Float32(Float.NaN)),
+      Vector(Cell.Float32(-0.0f)),
+      Vector(Cell.Float32(1.5f)),
+      Vector(Cell.Null),
+    )
+    val (columnar, _) = rows(sql, floatTables, optimize = true)
+    val (plain, _) = rows(sql, floatTables, optimize = false)
+    val (rowPath, _) = rows(sql, floatTables, optimize = true, columnar = false)
+    tolerant(columnar, plain) shouldBe true
+    tolerant(columnar, rowPath) shouldBe true
+    tolerant(columnar, expected) shouldBe true
+    val duck = sortedNumbers(DuckConformance.query(sql, floatTables))
+    tolerant(sortedNumbers(widen(columnar)), duck) shouldBe true
+    keptNegativeFloat(columnar)
   }
 
   "count distinct doubles" should "stay refused by name" in {
