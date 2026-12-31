@@ -9,7 +9,7 @@ import net.sf.jsqlparser.expression.operators.relational.{
   InExpression,
   ParenthesedExpressionList,
 }
-import net.sf.jsqlparser.statement.select.ParenthesedSelect
+import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect, SetOperationList}
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -39,6 +39,9 @@ private[sql] object SqlIn:
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
+    left match
+      case pair: ExpressionList[?] if pair.size > 1 => SqlConvert.unsupported(in)
+      case _ => ()
     val (placed, ordinal) = SqlExpr.side(left, frame)
     val right = in.getRightExpression
     if right == null then SqlConvert.unsupported(in)
@@ -49,6 +52,16 @@ private[sql] object SqlIn:
         val (values, hadNull) = members(list, kind)
         val (listed, found) = orEqual(placed, ordinal, values, hadNull)
         if in.isNot then listed.bind(ColumnExpr.Not(found)) else (listed, found)
+      case select: ParenthesedSelect =>
+        val rows = SqlShared.rowsOnly(select.getSelect, placed.tables, select) {
+          select.getSelect match
+            case plain: PlainSelect =>
+              SqlConvert.convert(plain, placed.tables, SqlConvert.explaining.value, asRows = true)
+            case set: SetOperationList =>
+              SqlUnion(set, placed.tables, SqlConvert.explaining.value)
+            case other => SqlConvert.unsupported(other)
+        }
+        SqlExists.inBool(placed, rows, ordinal, in.isNot)
       case other => SqlConvert.unsupported(other)
     rest match
       case Some(more) =>

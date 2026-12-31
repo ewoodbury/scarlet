@@ -126,33 +126,28 @@ final class TestExistsNullCorrelation1162 extends AnyFlatSpec with SqlBatch with
     )
   }
 
-  "exists on two correlation keys" should "be refused by name" in {
-    refused(
+  "exists on two correlation keys" should "agree with DuckDB" in {
+    duckPaths(
       "select a.id from a where exists (select 1 from b where b.k = a.k and b.z = a.z) order by a.id",
-      "exists needs one outer column",
       tables,
     )
-    refused(
+    duckPaths(
       "select a.id from a where not exists (select 1 from b where b.k = a.k and b.z = a.z) order by a.id",
-      "exists needs one outer column",
       tables,
     )
-    refused(
+    duckPaths(
       "select a.id from a where exists (select 1 from empty where empty.k = a.k and empty.z = a.z) order by a.id",
-      "exists needs one outer column",
       tables,
     )
   }
 
-  "exists on two keys with an inner filter" should "be refused by name" in {
-    refused(
+  "exists on two keys with an inner filter" should "agree with DuckDB, or be refused" in {
+    duckPaths(
       "select a.id from a where exists (select 1 from b where b.k = a.k and b.z = a.z and b.v > 10) order by a.id",
-      "exists needs one outer column",
       tables,
     )
-    refused(
+    duckPaths(
       "select a.id from a where exists (select 1 from b where b.k = a.k and b.z = a.z and b.v is null) order by a.id",
-      "exists needs one outer column",
       tables,
     )
     refused(
@@ -188,15 +183,13 @@ final class TestExistsNullCorrelation1162 extends AnyFlatSpec with SqlBatch with
     )
   }
 
-  "exists under an outer or" should "be refused by name" in {
-    refused(
+  "exists under an outer or" should "agree with DuckDB" in {
+    duckPaths(
       "select a.id from a where (exists (select 1 from b where b.k = a.k and b.z = a.z) or a.amt > 28) order by a.id",
-      "EXISTS is not supported",
       tables,
     )
-    refused(
+    duckPaths(
       "select a.id from a where (not exists (select 1 from b where b.k = a.k and b.z = a.z) or a.amt > 28) order by a.id",
-      "EXISTS is not supported",
       tables,
     )
   }

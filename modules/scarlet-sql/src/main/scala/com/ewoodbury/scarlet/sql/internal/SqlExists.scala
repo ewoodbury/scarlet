@@ -45,6 +45,128 @@ private[sql] object SqlExists:
       negated: Boolean,
   ): SqlConvert.Frame =
     val reject = exists.isNot != negated
+    val Inner(filtered, links, extra) = opened(exists, frame)
+    if links.isEmpty && extra.isEmpty then constant(frame, filtered, reject)
+    else if links.sizeIs > 1 && extra.isEmpty then
+      val (marked, found) = linked(frame, filtered, links)
+      val kept = marked.filter(found, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(!reject)))
+      frame.copy(rows = kept.rows.projectColumns(SqlConvert.outerSpec(frame)))
+    else
+      val (outerKey, innerKey) = link(links, frame, filtered)
+      extra match
+        case Some((outerValue, innerValue)) =>
+          keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
+        case None =>
+          val keyName = SqlConvert.schema(filtered).lift(innerKey).map(_.name).getOrElse("k")
+          val grouped = SqlRel.groupOne(filtered.rows, innerKey, innerKey)
+          if reject then
+            val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
+            val built = SqlRel.project(grouped, Vector((0, keyName), (1, countName)))
+            SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
+          else
+            val built = SqlRel.project(grouped, Vector((0, keyName)))
+            frame.copy(rows = SqlRel.join(frame.rows, built, outerKey, 0))
+
+  /**
+   * An exists as a boolean column, for a place that a filter cannot hold, such as a side of an
+   * `OR`. No row of `frame` is dropped or repeated.
+   */
+  def asBool(exists: ExistsExpression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val Inner(filtered, links, extra) = opened(exists, frame)
+    if extra.isDefined then SqlConvert.unsupported(exists)
+    val (marked, found) =
+      if links.isEmpty then
+        val one = ColumnExpr.Lit(ColumnLiteral.Int64(1L))
+        val (outer, outerOne) = frame.bind(one)
+        val (inner, innerOne) = filtered.bind(one)
+        matched(outer, inner.rows, Vector((outerOne, innerOne)))
+      else linked(frame, filtered, links)
+    if exists.isNot then marked.bind(ColumnExpr.Not(found)) else (marked, found)
+
+  /**
+   * `outerKey IN (inner rows)` as a boolean column. A miss is unknown when the outer key is null
+   * or the inner rows have a null, unless there are no inner rows at all.
+   */
+  def inBool(
+      frame: SqlConvert.Frame,
+      rows: Dataset[Row],
+      outerKey: Int,
+      isNot: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    val fields = SqlConvert.fieldsOf(rows)
+    if fields.size != 1 then throw ScarletFailure.user("in needs one key")
+    fields.headOption.foreach { field =>
+      SqlFrom.requireJoinKey(SqlConvert.kindAt(frame, outerKey), field.kind)
+    }
+    val kept = SqlShared.kept(rows)
+    val (marked, found) = matched(frame, kept, Vector((outerKey, 0)))
+    val (known, answer) =
+      if kept.count() == 0L then (marked, found)
+      else
+        val (withUnknown, unknown) = SqlParams.unknownBool(marked)
+        val (withMiss, miss) =
+          if SqlSubquery.hasNull(kept, 0) then (withUnknown, unknown)
+          else
+            val (flagged, absent) = withUnknown.bind(ColumnExpr.IsNull(outerKey))
+            flagged.bind(ColumnExpr.And(absent, unknown))
+        withMiss.bind(ColumnExpr.Or(found, miss))
+    if isNot then known.bind(ColumnExpr.Not(answer)) else (known, answer)
+
+  private def linked(
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+      links: Vector[(Int, Int)],
+  ): (SqlConvert.Frame, Int) =
+    links.foreach { (outerKey, innerKey) =>
+      SqlFrom.requireJoinKey(
+        SqlConvert.kindAt(frame, outerKey),
+        SqlConvert.kindAt(inner, innerKey),
+      )
+    }
+    matched(frame, inner.rows, links)
+
+  /**
+   * Appends whether a row's keys, given as pairs of an outer and an inner ordinal, are together in
+   * one inner row. A null key is in none.
+   */
+  private def matched(
+      frame: SqlConvert.Frame,
+      rows: Dataset[Row],
+      links: Vector[(Int, Int)],
+  ): (SqlConvert.Frame, Int) =
+    val fields = SqlConvert.schema(frame)
+    val next = SqlConvert.freeName(fields)
+    val (outerKeys, innerKeys) = links.unzip
+    val grouped = SqlRel.group(rows, innerKeys, innerKeys.take(1).map(Measure.Min(_)))
+    // The join drops the first inner key, and the next column is present exactly on a match.
+    val names = Vector.tabulate(links.size + 1)(at => (at, s"e${next + at}"))
+    val built = SqlRel.project(grouped, names)
+    val joined = SqlRel.leftJoin(frame.rows, built, outerKeys, links.indices.toVector)
+    val wide = frame.copy(rows = joined, next = math.max(frame.next, next + names.size))
+    val (flagged, absent) = wide.bind(ColumnExpr.IsNull(fields.size))
+    flagged.bind(ColumnExpr.Not(absent))
+
+  /** The inner rows that pass the conditions of their own, and what ties them to the outer row. */
+  private final case class Inner(
+      rows: SqlConvert.Frame,
+      links: Vector[(Int, Int)],
+      extra: Option[(Int, Int)],
+  )
+
+  private def link(
+      links: Vector[(Int, Int)],
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): (Int, Int) = links match
+    case Vector((outerKey, innerKey)) =>
+      SqlFrom.requireJoinKey(
+        SqlConvert.kindAt(frame, outerKey),
+        SqlConvert.kindAt(inner, innerKey),
+      )
+      (outerKey, innerKey)
+    case _ => throw ScarletFailure.user("exists needs one outer column")
+
+  private def opened(exists: ExistsExpression, frame: SqlConvert.Frame): Inner =
     val right = exists.getRightExpression
     if right == null then SqlConvert.unsupported(exists)
     val plain = SqlConvert.unwrap(right) match
@@ -81,28 +203,7 @@ private[sql] object SqlExists:
             throw ScarletFailure.unsupported("a nested subquery is not supported")
           SqlPred.predicate(part, current)
         }
-    if links.isEmpty && extra.isEmpty then constant(frame, filtered, reject)
-    else
-      val (outerKey, innerKey) = links match
-        case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
-        case _ => throw ScarletFailure.user("exists needs one outer column")
-      SqlFrom.requireJoinKey(
-        SqlConvert.kindAt(frame, outerKey),
-        SqlConvert.kindAt(inner, innerKey),
-      )
-      extra match
-        case Some((outerValue, innerValue)) =>
-          keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
-        case None =>
-          val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
-          val grouped = SqlRel.groupOne(filtered.rows, innerKey, innerKey)
-          if reject then
-            val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
-            val built = SqlRel.project(grouped, Vector((0, keyName), (1, countName)))
-            SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
-          else
-            val built = SqlRel.project(grouped, Vector((0, keyName)))
-            frame.copy(rows = SqlRel.join(frame.rows, built, outerKey, 0))
+    Inner(filtered, links, extra)
 
   def split(
       where: Expression,

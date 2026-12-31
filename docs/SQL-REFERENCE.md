@@ -116,7 +116,7 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | `NOT IN (SELECT ...)` | supported with the null rules below | `SqlSubquery.scala:302-326` |
 | `BETWEEN` / `NOT BETWEEN` | supported | `SqlBetween.scala:30-38`, `:69-75` |
 | `IS NULL` / `IS NOT NULL` | supported | `SqlPred.scala:75-77`, `:233-241` |
-| `EXISTS` / `NOT EXISTS` | supported: one equi key plus at most one `<>` of another outer column | `SqlPred.scala:29`, `:50`, `SqlFrom.scala:429-483`, `SqlExists.scala:31-54` |
+| `EXISTS` / `NOT EXISTS` | supported: no outer column, any number of equalities with outer columns, or one equality and one `<>` | `SqlPred.scala:29`, `:50`, `SqlFrom.scala:429-483`, `SqlExists.scala:31-54` |
 | Scalar subquery beside a comparison | supported: the value it returns, uncorrelated | `SqlPred.scala:164-178`, `SqlScalar.scala:26-51` |
 | Scalar subquery in a projection | supported; zero rows are null | `SqlExpr.scala:54-59`, `SqlScalar.scala:32-35`, `:87-98` |
 | Equality-correlated scalar subquery | supported: grouped and joined back | `SqlCorrelate.scala:21-50`, `:134-166` |
@@ -339,6 +339,10 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
 - **Pairs.** `(a, b) IN ((1, 2), (3, 4))` and `(a, b) IN (SELECT x, y ...)` with exactly two
   produced columns (`SqlIn.scala:87-104`, `SqlSubquery.scala:46-64`). A null in either inner key
   makes `NOT IN` match nothing (`SqlSubquery.scala:62`).
+- **Inside `OR`, `NOT`, `CASE` and the select list.** `EXISTS` and `IN (SELECT ...)` of one key are
+  boolean columns there. `IN` is unknown on a miss when the outer key is null or the subquery has a
+  null, and false when the subquery is empty (`SqlExists.scala`). `EXISTS` with a `<>`, a pair of
+  keys, and an `IN` that refers to the outer row are refused there.
 - **EXISTS.** One equi-join key, one inner group per key so a repeated match does not multiply the
   outer row, and at most one `<>` of another outer column using the distinct inner values
   (`SqlFrom.scala:424-428`, `:457-483`). The inner select may not carry `DISTINCT`, joins,

@@ -9,10 +9,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 972: HAVING with subqueries, against the DuckDB oracle. Uncorrelated scalar
- * subqueries agree with DuckDB on optimize on/off, the row path, and the oracle. EXISTS and
- * NOT EXISTS in HAVING agree with DuckDB when the inner query has one outer equi-key, and an
- * uncorrelated EXISTS is a constant; an EXISTS combined with `or` is refused by name, and a
- * correlated scalar subquery is refused.
+ * subqueries agree with DuckDB on optimize on/off, the row path, and the oracle. EXISTS and NOT
+ * EXISTS in HAVING agree with DuckDB when the inner query has one outer equi-key, and an
+ * uncorrelated EXISTS is a constant. A correlated scalar subquery is refused.
  */
 final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -100,13 +99,11 @@ final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQu
       "select g, count(*) as c from t group by g having count(*) > 1 and exists (select 1 from r where r.g = t.g) order by g",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) > 1 or exists (select 1 from r where r.g = t.g) order by g",
-      "EXISTS is not supported",
       input,
     )
   }
-
 
   "IN and NOT IN subqueries in HAVING" should "agree with DuckDB where supported" in {
     duckPaths(
@@ -131,7 +128,6 @@ final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQu
       input,
     )
   }
-
 
   "an aggregate over a scalar subquery aggregate in HAVING" should "be refused" in {
     // DuckDB returns (x, 15.0), (y, 40.0); SqlGroup.resolveAgg refuses the nested
