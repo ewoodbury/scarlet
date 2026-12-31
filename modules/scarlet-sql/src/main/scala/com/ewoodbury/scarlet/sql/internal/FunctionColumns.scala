@@ -119,12 +119,12 @@ private[scarlet] object FunctionColumns:
   ): ColumnKind =
     val expected = user.arguments
       .lift(index)
-      .getOrElse(throw ScarletFailure.user(s"function ${user.name} has no argument $index"))
+      .getOrElse(throw ScarletFailure.user(s"function ${user.name} has no argument ${index + 1}"))
     user.argumentTarget(index, actual) match
       case Some(target) => target
       case None =>
         throw ScarletFailure.unsupported(
-          s"function ${user.name} argument ${index + 1} is $actual; expected ${expected.javaClass.getSimpleName}",
+          s"function ${user.name} argument ${index + 1} is $actual; expected ${expected.label}",
         )
 
   private def tempName(fields: Vector[ColumnField]): String =

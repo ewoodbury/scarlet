@@ -218,16 +218,7 @@ private[io] final class NdjsonParser(
   /** Skips one value of any shape, including nested objects and arrays. */
   private def skipValue(): Unit =
     charAt() match
-      case '"' =>
-        at += 1
-        var done = false
-        while !done do
-          val c = charAt()
-          at += 1
-          c match
-            case '"' => done = true
-            case '\\' => at += 1
-            case _ => ()
+      case '"' => skipString()
       case '{' | '[' =>
         var depth = 1
         at += 1
@@ -251,8 +242,36 @@ private[io] final class NdjsonParser(
       case 'f' => word("false")
       case 'n' => word("null")
       case c if c.isDigit || c == '-' || c == '+' =>
+        val start = at
         while at < line.length && isNumberChar(line.charAt(at)) do at += 1
+        if !NumberCodecs.jsonNumberShape(line, start, at) then
+          fail(s"not a JSON number: ${line.substring(start, at)}")
       case other => fail(s"unexpected value '${escapeFor(other)}'")
+
+  /** Skips a top-level string, validating escapes and control characters as `parseString` does. */
+  private def skipString(): Unit =
+    at += 1
+    var done = false
+    while !done do
+      val c = charAt()
+      at += 1
+      c match
+        case '"' => done = true
+        case '\\' =>
+          val escaped = charAt()
+          at += 1
+          escaped match
+            case '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => ()
+            case 'u' =>
+              var index = 0
+              while index < 4 do
+                val digit = charAt()
+                at += 1
+                if !isHexDigit(digit) then fail(s"invalid unicode escape '$digit'")
+                index += 1
+            case other => fail(s"invalid escape '\\$other'")
+        case other =>
+          if other < ' ' then fail(s"control character ${other.toInt} inside a string")
 
   private def word(expected: String): Unit =
     if line.startsWith(expected, at) then at += expected.length

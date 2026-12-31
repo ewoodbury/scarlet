@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.*
+
 /**
  * Sums of one column with no key, one short method per width so that each compiles early in a
  * query's first run.
@@ -92,5 +94,5 @@ private[columnar] object ZeroSums:
   def checkedAdd(current: Long, value: Long): Long =
     val total = current + value
     if ((total ^ current) & (total ^ value)) < 0L then
-      throw new IllegalArgumentException("sum overflows 64-bit integer")
+      throw ScarletFailure.user("sum overflows 64-bit integer")
     total
