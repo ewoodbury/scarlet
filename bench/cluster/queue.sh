@@ -12,14 +12,6 @@ LOCK=${LOCK:-/home/ethanw/scarlet-bench/drain.lock}
 KUBECTL=${KUBECTL:-kubectl}
 HOSTWATCH=${HOSTWATCH:-$(CDPATH= cd -- "$(dirname "$0")" && pwd)/hostwatch.pl}
 
-mkdir -p "$QUEUE/pending" "$QUEUE/inflight" "$QUEUE/done" "$RESULTS/_jobs" "$(dirname "$LOCK")"
-exec 9>"$LOCK"
-if ! flock -n 9; then
-  echo "drainer already running"
-  exit 0
-fi
-echo "drainer $$"
-
 pod_count() {
   $KUBECTL -n "$NS" get pods --no-headers 2>/dev/null | wc -l | tr -d ' '
 }
@@ -58,6 +50,11 @@ reap() {
     jid=$($KUBECTL -n "$NS" get job "$name" -o jsonpath='{.metadata.labels.bench\.scarlet\.dev/id}' 2>/dev/null || true)
     $KUBECTL -n "$NS" delete job "$name" --wait=false >/dev/null
     if [ -n "$jid" ] && [ -e "$QUEUE/inflight/$jid" ]; then
+      # The container may have died between a query's started file and its
+      # done file. Record that query as killed before the item leaves inflight.
+      if grep -q '^mode=memory$' "$QUEUE/inflight/$jid" && [ -f "$HARNESS/memory-close.sh" ]; then
+        sh "$HARNESS/memory-close.sh" "$RESULTS/$jid" || true
+      fi
       mv "$QUEUE/inflight/$jid" "$QUEUE/done/$jid"
       echo "job=$name" >> "$QUEUE/done/$jid"
     fi
@@ -73,6 +70,18 @@ read_item() {
   item_query=""
   item_mode=""
   item_queued=""
+  item_engine=""
+  item_memory=""
+  item_settings=""
+  item_xmx=""
+  item_pool=""
+  item_duck_mem=""
+  item_duck_threads=""
+  item_spark_parts=""
+  item_run=""
+  item_spill=""
+  item_warm=""
+  item_build=""
   while IFS='=' read -r key value; do
     case $key in
       id) item_id=$value ;;
@@ -82,6 +91,18 @@ read_item() {
       query) item_query=$value ;;
       mode) item_mode=$value ;;
       queued_at) item_queued=$value ;;
+      engine) item_engine=$value ;;
+      memory) item_memory=$value ;;
+      settings) item_settings=$value ;;
+      xmx_pct) item_xmx=$value ;;
+      pool_pct) item_pool=$value ;;
+      duck_mem_pct) item_duck_mem=$value ;;
+      duck_threads) item_duck_threads=$value ;;
+      spark_partitions) item_spark_parts=$value ;;
+      run_n) item_run=$value ;;
+      spill_cap) item_spill=$value ;;
+      warm) item_warm=$value ;;
+      build) item_build=$value ;;
       starting|job) ;;
       ""|\#*) ;;
       *) echo "bad queue key $key in $file" >&2; return 1 ;;
@@ -91,9 +112,63 @@ read_item() {
   case $item_base in *[!0-9a-fA-F]*|"") return 1 ;; esac
   case $item_head in *[!0-9a-fA-F]*|"") return 1 ;; esac
   case $item_part in all|tpch|click|tpch-sf10|click-10m) ;; *) return 1 ;; esac
-  case $item_mode in full|check|target) ;; *) return 1 ;; esac
+  case $item_mode in full|check|target|memory) ;; *) return 1 ;; esac
   case $item_query in *[!A-Za-z0-9,]*) return 1 ;; esac
   case $item_queued in *[!0-9]*|"") return 1 ;; esac
+  if [ "$item_mode" = memory ]; then
+    memory_item_ok || return 1
+  elif [ -n "$item_engine$item_memory$item_settings$item_xmx$item_pool$item_duck_mem$item_duck_threads$item_spark_parts$item_run$item_spill$item_warm$item_build" ]; then
+    echo "memory fields on a $item_mode item in $file" >&2
+    return 1
+  fi
+}
+
+# A memory item is one engine, one container limit, and the closed knob set.
+memory_item_ok() {
+  case $item_engine in scarlet|duckdb|spark|build) ;; *) echo "bad engine in memory item" >&2; return 1 ;; esac
+  case $item_memory in 512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;; *) echo "bad memory quantity" >&2; return 1 ;; esac
+  case $item_settings in tuned|default) ;; *) echo "bad settings" >&2; return 1 ;; esac
+  case $item_run in 1|2|3) ;; *) echo "bad run" >&2; return 1 ;; esac
+  case $item_spill in 64Gi) ;; *) echo "bad spill cap" >&2; return 1 ;; esac
+  case $item_warm in 0|1) ;; *) echo "bad warm flag" >&2; return 1 ;; esac
+  case $item_build in 0|1) ;; *) echo "bad build flag" >&2; return 1 ;; esac
+  [ "$item_part" = tpch-sf10 ] || { echo "memory part must be tpch-sf10" >&2; return 1; }
+  if [ "$item_engine" = build ]; then
+    [ "$item_build" = 1 ] && [ "$item_memory" = 24Gi ] && [ -z "$item_query" ] && [ "$item_settings" = default ] || {
+      echo "bad build item" >&2
+      return 1
+    }
+    [ -z "$item_xmx$item_pool$item_duck_mem$item_duck_threads$item_spark_parts" ] || {
+      echo "build item has knobs" >&2
+      return 1
+    }
+    return 0
+  fi
+  [ "$item_build" = 0 ] && [ -n "$item_query" ] || { echo "bad memory query item" >&2; return 1; }
+  if [ "$item_settings" = default ]; then
+    [ -z "$item_xmx$item_pool$item_duck_mem$item_duck_threads$item_spark_parts" ] || {
+      echo "default item has knobs" >&2
+      return 1
+    }
+    return 0
+  fi
+  case $item_engine in
+    scarlet)
+      case $item_xmx in 60|75) ;; *) echo "bad xmx" >&2; return 1 ;; esac
+      case $item_pool in 50|70) ;; *) echo "bad pool" >&2; return 1 ;; esac
+      [ -z "$item_duck_mem$item_duck_threads$item_spark_parts" ] || { echo "scarlet has other knobs" >&2; return 1; }
+      ;;
+    duckdb)
+      case $item_duck_mem in 60|80) ;; *) echo "bad duck mem" >&2; return 1 ;; esac
+      case $item_duck_threads in 8|4) ;; *) echo "bad duck threads" >&2; return 1 ;; esac
+      [ -z "$item_xmx$item_pool$item_spark_parts" ] || { echo "duckdb has other knobs" >&2; return 1; }
+      ;;
+    spark)
+      case $item_xmx in 60|75) ;; *) echo "bad xmx" >&2; return 1 ;; esac
+      case $item_spark_parts in 8|64) ;; *) echo "bad partitions" >&2; return 1 ;; esac
+      [ -z "$item_pool$item_duck_mem$item_duck_threads" ] || { echo "spark has other knobs" >&2; return 1; }
+      ;;
+  esac
 }
 
 install_script() {
@@ -101,11 +176,19 @@ install_script() {
     echo "refusing to replace the bench script while a pod exists"
     return 1
   fi
-  $KUBECTL -n "$NS" create configmap scarlet-profile-script \
+  set -- \
     --from-file=run.sh="$HARNESS/run.sh" \
     --from-file=score.awk="$HARNESS/score.awk" \
     --from-file=interference.sh="$HARNESS/interference.sh" \
-    --from-file=known-mismatch.txt="$HARNESS/known-mismatch.txt" \
+    --from-file=known-mismatch.txt="$HARNESS/known-mismatch.txt"
+  # Extra files do not change run.sh. A memory pod fails closed if one is missing.
+  for extra in memory-run.sh memory-bytes.sh memory-classify.sh memory-sample.sh; do
+    if [ -f "$HARNESS/$extra" ]; then
+      set -- "$@" --from-file="$extra=$HARNESS/$extra"
+    fi
+  done
+  $KUBECTL -n "$NS" create configmap scarlet-profile-script \
+    "$@" \
     --dry-run=client -o yaml | $KUBECTL apply -f -
 }
 
@@ -141,15 +224,22 @@ submit_one() {
     return 0
   fi
   echo "starting=1" >> "$QUEUE/inflight/$item_id"
-  sed \
-    -e "s|__BASE__|${item_base}|g" \
-    -e "s|__HEAD__|${item_head}|g" \
-    -e "s|__PART__|${item_part}|g" \
-    -e "s|__QUERY__|${item_query}|g" \
-    -e "s|__MODE__|${item_mode}|g" \
-    -e "s|__ID__|${item_id}|g" \
-    -e "s|__QUEUED_AT__|${item_queued}|g" \
-    "$HARNESS/job.yaml" > "$QUEUE/.job.yaml"
+  if [ "$item_mode" = memory ]; then
+    sh "$HARNESS/memory-render.sh" "$QUEUE/inflight/$item_id" > "$QUEUE/.job.yaml" || {
+      mv "$QUEUE/inflight/$item_id" "$QUEUE/pending/$item_id"
+      return 1
+    }
+  else
+    sed \
+      -e "s|__BASE__|${item_base}|g" \
+      -e "s|__HEAD__|${item_head}|g" \
+      -e "s|__PART__|${item_part}|g" \
+      -e "s|__QUERY__|${item_query}|g" \
+      -e "s|__MODE__|${item_mode}|g" \
+      -e "s|__ID__|${item_id}|g" \
+      -e "s|__QUEUED_AT__|${item_queued}|g" \
+      "$HARNESS/job.yaml" > "$QUEUE/.job.yaml"
+  fi
   if ! name=$($KUBECTL create -f "$QUEUE/.job.yaml" -o jsonpath='{.metadata.name}'); then
     mv "$QUEUE/inflight/$item_id" "$QUEUE/pending/$item_id"
     return 1
@@ -168,6 +258,20 @@ watch_host() {
   taskset -c 0-7,16-23 perl "$HOSTWATCH" "$RESULTS/$1" "$2" \
     > "$RESULTS/_jobs/$2.hostwatch.log" 2>&1 < /dev/null 9>&- &
 }
+
+if [ "${1:-}" = --check-item ]; then
+  read_item "${2:?item file}"
+  echo "ok $item_id mode=$item_mode"
+  exit 0
+fi
+
+mkdir -p "$QUEUE/pending" "$QUEUE/inflight" "$QUEUE/done" "$RESULTS/_jobs" "$(dirname "$LOCK")"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "drainer already running"
+  exit 0
+fi
+echo "drainer $$"
 
 while true; do
   set +e

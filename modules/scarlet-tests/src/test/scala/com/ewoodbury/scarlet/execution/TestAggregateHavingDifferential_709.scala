@@ -307,18 +307,15 @@ final class TestAggregateHavingDifferential_709
     agree("SELECT k, COUNT(*) AS c FROM g GROUP BY k ORDER BY c DESC, k LIMIT 1", g)
   }
 
-  "GROUPING SETS" should "agree with DuckDB" in { // Finding: refused with "a group needs a column"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "GROUPING SETS" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY GROUPING SETS ((k), ()) ORDER BY k", g)
   }
 
-  "ROLLUP" should "agree with DuckDB" in { // Finding: refused with "that function is not supported"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "ROLLUP" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY ROLLUP(k) ORDER BY k", g)
   }
 
-  "CUBE" should "agree with DuckDB" in { // Finding: refused with "that function is not supported"; DuckDB returns the grouped and grand-total rows.
-    pending
+  "CUBE" should "agree with DuckDB" in {
     agree("SELECT k, SUM(i) AS si FROM g GROUP BY CUBE(k) ORDER BY k", g)
   }
 

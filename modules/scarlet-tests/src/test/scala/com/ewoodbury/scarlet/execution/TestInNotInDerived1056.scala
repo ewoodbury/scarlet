@@ -11,10 +11,10 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * Single-key `IN` / `NOT IN` subqueries whose inner side is a CTE or a `GROUP BY` result, with
  * NULLs on either side, empty inner sides, duplicates, and `OR` / `AND` combinations, verified
  * with [[SqlQueryCheck.agreePaths]] against DuckDB. Three-valued logic: a NULL anywhere in the
- * inner side makes `NOT IN` unknown for every non-match, and a NULL outer value matches nothing.
- * A derived table nested directly inside the subquery (`in (select k from (select ...) d)`) is
- * refused by name in `SqlConvert.relation`; those shapes are pinned as refusals with DuckDB's
- * expected rows recorded.
+ * inner side makes `NOT IN` unknown for every non-match, and a NULL outer value matches nothing. A
+ * derived table nested directly inside the subquery (`in (select k from (select ...) d)`) opens
+ * through [[SqlDerived]] in `SqlSubquery.open`, with the alias as the only qualifier. The grouped
+ * string derived table stays refused in `SqlFrom.requireJoinKey`, like the equivalent CTE.
  */
 final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -187,11 +187,15 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "NOT IN over an empty CTE" should "keep every non-null key" in {
-    // DuckDB returns ids 1, 2, 4, 5, 6, 8. Scarlet returns all 8 rows, keeping the two null-k
-    // rows (ids 3, 7): the empty-inner NOT IN path in SqlSubquery (lead-owned, on
-    // fix/lead-launch-answers) does not drop null outer values.
-    pending
+  "NOT IN over an empty CTE" should "keep every outer row" in {
+    // An empty inner set makes `k in (empty)` false for every key, so `not in` is true for
+    // every outer row, including the two null-k rows (ids 3, 7). DuckDB agrees: all 8 ids.
+    agreePaths(
+      "with f as (select k, v from s where v > 1000) " +
+        "select id from o where k not in (select k from f) order by id",
+      ids(1, 2, 3, 4, 5, 6, 7, 8),
+      tables,
+    )
   }
 
   "IN over a HAVING-filtered grouped CTE" should "match the duplicated key only" in {
@@ -276,11 +280,24 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "NOT IN over an empty-table subquery" should "keep every non-null key" in {
-    // DuckDB returns ids 1, 2, 4, 5, 6, 8. Scarlet returns all 8 rows, keeping the two null-k
-    // rows (ids 3, 7): the empty-inner NOT IN path in SqlSubquery (lead-owned, on
-    // fix/lead-launch-answers) does not drop null outer values.
-    pending
+  "NOT IN over an empty-table subquery" should "keep every outer row" in {
+    // As with the empty CTE: `not in` over an empty inner set is true for every outer row,
+    // including the two null-k rows (ids 3, 7). DuckDB agrees: all 8 ids.
+    agreePaths(
+      "select id from o where k not in (select k from empty) order by id",
+      ids(1, 2, 3, 4, 5, 6, 7, 8),
+      tables,
+    )
+  }
+
+  "NOT IN over an empty derived table nested in the subquery" should "keep every outer row" in {
+    // Inner set is empty (v > 1000): keep every outer row, including the null-k rows.
+    agreePaths(
+      "select id from o where k not in (select k from (select k, v from s where v > 1000) f) " +
+        "order by id",
+      ids(1, 2, 3, 4, 5, 6, 7, 8),
+      tables,
+    )
   }
 
   "IN over a grouped string CTE" should "stay refused, in SqlFrom.requireJoinKey" in {
@@ -303,33 +320,93 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "IN over a derived table nested in the subquery" should "stay refused, in SqlConvert" in {
-    // DuckDB returns ids 2, 4, 5, 6. SqlConvert.relation refuses a parenthesized query in a
-    // subquery's FROM.
-    refused(
+  "IN over a derived table nested in the subquery" should "match distinct keys, nulls match nothing" in {
+    agreePaths(
       "select id from o where k in (select k from (select k, count(*) as c from s group by k) d) " +
         "order by id",
-      "a parenthesized query is not supported",
+      ids(2, 4, 5, 6),
       tables,
     )
   }
 
-  "IN over a filtered derived table nested in the subquery" should "stay refused, in SqlConvert" in {
-    // DuckDB returns ids 2, 5.
-    refused(
+  "IN over a filtered derived table nested in the subquery" should "keep only keys above the filter" in {
+    // Inner set is {2, null, 6} (v > 15).
+    agreePaths(
       "select id from o where k in (select k from (select k, v from s where v > 15) f) order by id",
-      "a parenthesized query is not supported",
+      ids(2, 5),
       tables,
     )
   }
 
-  "IN over a grouped string derived table nested in the subquery" should "stay refused" in {
-    // DuckDB returns ids 1, 5.
+  "NOT IN over a filtered derived table nested in the subquery with a null key" should "give no rows" in {
+    // The inner set is {2, null, 6}: every non-match is unknown, nulls unknown.
+    agreePaths(
+      "select id from o where k not in (select k from (select k, v from s where v > 15) f) order by id",
+      List.empty[Vector[Cell]],
+      tables,
+    )
+  }
+
+  "NOT IN over a null-free filtered derived table nested in the subquery" should "keep non-matching non-null keys" in {
+    // Inner set is {2, 6} (v > 15 and k is not null).
+    agreePaths(
+      "select id from o where k not in (select k from (select k, v from s where v > 15 and k is not null) f) order by id",
+      ids(1, 4, 6, 8),
+      tables,
+    )
+  }
+
+  "IN over an empty derived table nested in the subquery" should "give no rows" in {
+    agreePaths(
+      "select id from o where k in (select k from (select k, v from s where v > 1000) f) order by id",
+      List.empty[Vector[Cell]],
+      tables,
+    )
+  }
+
+  "IN over a derived table over a CTE nested in the subquery" should "read the CTE through the derived table" in {
+    // The CTE is {2, null, 6} (v > 15); the derived table passes k through.
+    agreePaths(
+      "with f as (select k, v from s where v > 15) " +
+        "select id from o where k in (select k from (select k from f) g) order by id",
+      ids(2, 5),
+      tables,
+    )
+  }
+
+  "IN over a derived table with a column alias list nested in the subquery" should "read the renamed columns" in {
+    agreePaths(
+      "select id from o where k in (select kk from (select k, v from s where v > 15) f(kk, vv)) " +
+        "order by id",
+      ids(2, 5),
+      tables,
+    )
+  }
+
+  "IN over a derived table whose alias hides a registered table" should "read the derived table, not the table" in {
+    agreePaths(
+      "select id from o where k in (select k from (select k, v from s where v > 15) s) order by id",
+      ids(2, 5),
+      tables,
+    )
+  }
+
+  "IN over a derived table nested in the subquery that reads an outer column" should "stay refused" in {
+    // The derived body binds on its own; an outer column in it names the column.
+    refused(
+      "select id from o where k in (select k from (select k from s where v > o.v) f) order by id",
+      "column o.v is not in the tables of the query",
+      tables,
+    )
+  }
+
+  "IN over a grouped string derived table nested in the subquery" should "stay refused, in SqlFrom.requireJoinKey" in {
+    // DuckDB returns ids 1, 5. The derived table opens, but requireKey takes no Utf8 join key.
     refused(
       "select id from t where label in " +
         "(select label from (select label, count(*) as c from s2 group by label) d where d.c > 1) " +
         "order by id",
-      "a parenthesized query is not supported",
+      "a join key must be an int",
       tables,
     )
   }

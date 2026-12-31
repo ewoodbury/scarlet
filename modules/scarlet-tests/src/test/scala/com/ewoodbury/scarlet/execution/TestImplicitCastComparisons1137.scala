@@ -206,18 +206,19 @@ final class TestImplicitCastComparisons1137 extends AnyFlatSpec with SqlBatch wi
   }
 
   "a numeric column" should "refuse a string literal" in {
-    // DuckDB converts the literal and returns rows for each of these.
-    refuse("select k from t where n = '20' order by k", "a string is not supported")
-    refuse("select k from t where n <> '20' order by k", "a string is not supported")
-    refuse("select k from t where n > '15' order by k", "a string is not supported")
-    refuse("select k from t where n = '20.0' order by k", "a string is not supported")
+    // The literal binds as a string, so the comparison is refused at collect with a generic
+    // `Compare` error rather than naming the string.
+    refuse("select k from t where n = '20' order by k", "does not apply")
+    refuse("select k from t where n <> '20' order by k", "does not apply")
+    refuse("select k from t where n > '15' order by k", "does not apply")
+    refuse("select k from t where n = '20.0' order by k", "does not apply")
     refuse("select k from t where n = '-5' order by k", "-5 is not a date")
-    refuse("select k from t where lng = '30' order by k", "a string is not supported")
-    refuse("select k from t where x = '2.0' order by k", "a string is not supported")
-    refuse("select k from t where x > '1.5' order by k", "a string is not supported")
+    refuse("select k from t where lng = '30' order by k", "does not apply")
+    refuse("select k from t where x = '2.0' order by k", "does not apply")
+    refuse("select k from t where x > '1.5' order by k", "does not apply")
     refuse(
       "select k, case when n = '20' then 'twenty' else 'other' end from t order by k",
-      "a string is not supported",
+      "does not apply",
     )
   }
 

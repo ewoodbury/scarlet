@@ -10,12 +10,12 @@ routing is in `docs/EXECUTION.md`; the deferred target design is in `docs/PHYSIC
 
 | Module | Responsibility |
 |---|---|
-| `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
-| `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
+| `scarlet-api` | `Dataset`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
+| `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `Partition`, `EngineConfig`, `ExecutionService` SPI, IDs, `ColumnExpr`, `Row`. |
 | `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `Executor`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
-| `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends on `scarlet-api` and `scarlet-columnar`. |
+| `scarlet-sql` | SQL frontend: JSqlParser to wide `Dataset` builders. Depends on `scarlet-api` and `scarlet-columnar`. |
 | `scarlet-io` | Optional streaming CSV and NDJSON readers and writers; JDK-only; depends on `scarlet-api` and `scarlet-core`; not a dependency of the umbrella `scarlet` artifact. |
 | `scarlet-parquet` | Optional streaming Parquet reader and writer; JDK-only, zero third-party dependencies; depends on `scarlet-api` and `scarlet-core`; not a dependency of `scarlet-io` or the umbrella `scarlet` artifact. |
 | `scarlet-bench` | Benchmark programs and studies; not published and not aggregated by `sbt test`. |
@@ -25,7 +25,7 @@ routing is in `docs/EXECUTION.md`; the deferred target design is in `docs/PHYSIC
 Dependency direction: `api -> core`; `sql -> api, columnar`; `execution -> api, core, runtime, columnar`;
 `runtime -> core`; `io -> api, core`; `parquet -> api, core`; `tests -> api, execution, runtime, columnar, sql, io, parquet`;
 `bench -> tests` (test-only, not published); the umbrella `scarlet` -> `api, sql, execution` and not
-`io`, `parquet`, `bench`, or tests. `columnar` depends on `core` for `ScarletConf` and does not name `Plan`.
+`io`, `parquet`, `bench`, or tests. `columnar` depends on `core` for `EngineConfig` and does not name `Plan`.
 The logical layer cannot name physical types — the split is enforced by the build. The optional
 `scarlet-parquet` module is on `main` (PR #983, merged as `4562c323`); it is not a dependency of
 `scarlet-io`.
@@ -35,7 +35,7 @@ The logical layer cannot name physical types — the split is enforced by the bu
 Two vocabularies, separated at the module level:
 
 - **Logical** (`scarlet-core`): `Plan[A]` — an immutable, lazy tree of what the user asked for.
-  `DistCollection` transformations only prepend nodes; nothing runs until an action.
+  `Dataset` transformations only prepend nodes; nothing runs until an action.
 - **Physical** (`scarlet-execution`): `StageGraph` — stages, dependencies, shuffle boundaries.
   Narrow operations are fused into stages; wide operations become shuffle stages carrying a
   structured `WideOp` record. `PhysicalPlanner` is the one physical columnar planner: it lowers an eligible plan
@@ -52,7 +52,7 @@ executor (`StageExecutor`/`ShuffleHandler`/`ExecutionPlanner` dispatch only on `
 
 Execution is synchronous. There is no effect type on the path; Cats Effect was removed.
 
-`Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
+`Sql.run` is a frontend onto the same service: it builds wide `Dataset` plans and
 does not compile SQL itself. `DefaultExecutionService` hands a `Plan.RelOp` to
 `PhysicalPlanner`, which lowers its `Rel` tree through `ColumnLower`. Every accepted wide
 physical tree (a narrow scan, filter, project, compute, and limit tree, a group, a hash or
@@ -73,7 +73,7 @@ that single partition. Group, sort, and live staged batches share one
 `docs/EXECUTION.md`.
 
 ```text
-DistCollection action or Sql.run
+Dataset action or Sql.run
   -> ExecutionService (SPI, registered by the execution module)
   -> DefaultExecutionService
        executePartitions:
@@ -96,7 +96,7 @@ DistCollection action or Sql.run
 ```
 
 The columnar planner accepts only supported typed plan shapes when
-`ScarletConf.columnarExecution` is enabled. `TestColumnarContract` is the executable inventory:
+`EngineConfig.columnarExecution` is enabled. `TestColumnarContract` is the executable inventory:
 its `Plan` match has no default case, so adding a logical node requires classifying it. The suite
 asserts both `partitioning` and the exact `PhysicalOp.shape`; this table mirrors that contract.
 `TestTypeCoverage` is a separate type-by-operation matrix. It does not replace that inventory.
@@ -211,7 +211,7 @@ per element the filter keeps.
 
 ### Type and operation matrix
 
-`TestTypeCoverage` builds one `DistCollection` per cell and compares it with the row path
+`TestTypeCoverage` builds one `Dataset` per cell and compares it with the row path
 (`columnarExecution = false`). The cell set is the product of the types and operations. For an
 accepted cell, `partitioning`, `tryRun`, `tryCount`, and `tryTake` are defined and match that row
 result. `trySumInt`, `trySumLong`, and `trySumDouble` are defined only for an accepted `Int`,
@@ -239,8 +239,8 @@ covered by `TestLongColumnar` (`wrap Long.MaxValue + 1 and sum an empty collecti
 | Boolean | yes | yes | no | no | yes | no | no | yes | no |
 | String | yes | yes | yes | no (`String => Int`) | yes | yes | no | yes | yes |
 
-`DistCollection.ofStrings` stores a `StringArrays` copy of each range and records
-`SourceDescriptor.Strings`. An empty array is therefore columnar. `DistCollection.apply` on an
+`Dataset.ofStrings` stores a `StringArrays` copy of each range and records
+`SourceDescriptor.Strings`. An empty array is therefore columnar. `Dataset.from` on an
 `Iterable[String]` keeps `SourceDescriptor.Unknown`: a non-empty iterable is classified from its
 first string, and an empty iterable has no witness and stays on the row path.
 
@@ -295,7 +295,7 @@ type-changing step refuses the whole element chain, so the plan stays on the row
 no columnar layout. Primitive source factories, and `ofStrings`, carry a descriptor, which supplies
 the type for empty partitions; when values are present, the planner still requires data inference
 to agree with that descriptor. `ofStrings` is what makes an empty string array columnar. An empty
-`Iterable[String]` passed to `DistCollection.apply` stays `Unknown` and on the row path. A map of
+`Iterable[String]` passed to `Dataset.from` stays `Unknown` and on the row path. A map of
 a pair that stays `(Int, Int)` is also excluded from `lower` and
 `tryRun`. `lower` refuses it and `tryGroupedSum` succeeds. The peel label for that map is
 `GroupedSum(MapPair(Scan))`, which names the walked steps and is not an action shape. No covered
@@ -432,13 +432,13 @@ The files below are that set. A new site needs the same suppression and comment.
 - **Element kernels.** `RunAggregate`, `PairKernel`, `IntPairCells`.
 - **String-pair walk.** `StringPairWalk`, `StringPairPlan`.
 - **Codec.** `BatchCodec`, `SourceEncode`.
-- **API.** `DistCollection`.
+- **API.** `Dataset`.
 
 ## Runtime SPIs
 
 | SPI | Local impl | Role |
 |---|---|---|
-| `TaskScheduler` | `LocalTaskScheduler` (fixed thread pool) | Runs tasks in input order; applies the `ScarletConf`-derived retry policy at submission time |
+| `TaskScheduler` | `LocalTaskScheduler` (fixed thread pool) | Runs tasks in input order; applies the `EngineConfig`-derived retry policy at submission time |
 | `ShuffleService` | `LocalShuffleService` (in-memory, concurrent map) | Shuffle write/read keyed by `ShuffleId` + `PartitionId` |
 | `Partitioner` | `HashPartitioner` (`floorMod` — safe for negative hashes) | Key -> partition assignment |
 | `BroadcastService` | `LocalBroadcastService` | Broadcast join support |
@@ -448,7 +448,7 @@ with `set`. `get` still prefers a thread-local override that nothing currently i
 
 ## Failure handling
 
-Tasks retry transient failures only (see `RetryPolicy`) per `ScarletConf`
+Tasks retry transient failures only (see `RetryPolicy`) per `EngineConfig`
 (`maxTaskRetries`, exponential backoff) inside `TaskExecutionWrapper`;
 permanent failure propagates to the caller. Lineage-based recovery was
 removed: it could not safely reconstruct arbitrary user functions. Retry is honest and tested
@@ -456,7 +456,7 @@ removed: it could not safely reconstruct arbitrary user functions. Retry is hone
 
 ### Columnar fallback
 
-`SCARLET_TRACE_LOWERING=1` sets `ScarletConf.traceLowering`. The flag is off by default. A plan
+`SCARLET_TRACE_LOWERING=1` sets `EngineConfig.traceLowering`. The flag is off by default. A plan
 `PhysicalPlanner.lower` refuses then prints one stderr line,
 `lowering refused node=<plan> kind=<kind> lowering=<object>`. The line names the plan node, the
 physical kind when a lowering has one, and the lowering that returned `None`. A sort of an int
@@ -507,11 +507,11 @@ rerun on rows.
 ## Testing notes
 
 - `scarlet-tests` runs in two forked JVMs. Suites inside one JVM stay sequential
-  (`Test / testForkedParallel := false`): `ScarletConf`, `ScarletRuntime`, and `ExecutionService`
+  (`Test / testForkedParallel := false`): `EngineConfig`, `ScarletRuntime`, and `ExecutionService`
   are process-global; suites mutate them. `Test / parallelExecution` on that project only
   schedules the two JVMs. `Test / fork` stays false, so `runMain` stays in the sbt JVM.
   The two JVMs come from `testGrouping`. Other projects keep `Test / parallelExecution := false`.
-- `ScarletConf` is global mutable state: tests that change it restore defaults in `afterEach`.
+- `EngineConfig` is global mutable state: tests that change it restore defaults in `afterEach`.
 - Retry tests set `baseRetryDelayMs = 1L` or they take seconds.
 - Logging uses the JDK `System.Logger`. Test JVMs load `modules/scarlet-tests/src/test/resources/logging.properties`, which prints WARNING and above.
 
@@ -685,7 +685,7 @@ shuffle-hash joins, and the typed key sorts. It does not cover the open items.
 
 Roadmap and sequencing are tracked externally; the headline items:
 
-- No cross-branch dedup: reusing a `DistCollection` in two places recomputes it; at most one
+- No cross-branch dedup: reusing a `Dataset` in two places recomputes it; at most one
   shuffle write per stage.
 - Fusion has no cost model or general predicate pushdown. `collect` decodes every output row into a
   `Seq`.

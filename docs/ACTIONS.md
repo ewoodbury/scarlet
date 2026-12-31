@@ -1,10 +1,10 @@
 # Actions and reductions reference
 
 Actions trigger computation; transformations do not. This reference covers the actions mixed into
-`DistCollection` from `DistCollectionActions` (`modules/scarlet-api/src/main/scala/com/ewoodbury/
-scarlet/api/DistCollectionActions.scala:10-11`, a `private[scarlet]` trait), the empty-input and
-wrong-column rules each one follows, and the wide-row scalar actions on `DistCollection` itself.
-The one-line table lives in `docs/DISTCOLLECTION-API.md` ("Actions and introspection") and is not
+`Dataset` from `DatasetActions` (`modules/scarlet-api/src/main/scala/com/ewoodbury/
+scarlet/api/DatasetActions.scala:10-11`, a `private[scarlet]` trait), the empty-input and
+wrong-column rules each one follows, and the wide-row scalar actions on `Dataset` itself.
+The one-line table lives in `docs/DATASET-API.md` ("Actions and introspection") and is not
 repeated here; batch internals are in `docs/COLUMNAR-BATCHES.md`, metrics in
 `docs/QUERY-OPTIONS-AND-METRICS.md`, and the explain string in `docs/EXPLAIN-AND-PLANNING.md`.
 Every line cited was verified on scarlet `origin/main` `5e9de9bc`.
@@ -14,10 +14,10 @@ Every line cited was verified on scarlet `origin/main` `5e9de9bc`.
 - **`collect()` / `collect(options)`** (`:24-29`, `:31-37`): runs the plan and returns the results
   as one local `Iterable`. Partitions come back in engine order, concatenated; the factories
   distribute records deterministically — input order within each partition, earlier records in
-  earlier partitions (`DistCollection.scala:550-554`, `:566-615`) — so `collect` over a fresh
+  earlier partitions (`Dataset.scala:550-554`, `:566-615`) — so `collect` over a fresh
   collection reads in input order. A sorted plan returns its sort order.
 - **`collectColumns()` / `collectColumns(options)`** (`:39-46`, `:48-53`): one public
-  `ColumnarBatch` per result partition, requiring `A =:= WideRow`; each batch carries the same
+  `ColumnarBatch` per result partition, requiring `A =:= Row`; each batch carries the same
   schema, nulls, and row order as `collect`, and a row-path partition is packed into columns
   without changing its rows (`:71-76`).
 - **`openColumns()` / `openColumns(options)`** (`:55-62`, `:64-69`): a closeable
@@ -32,8 +32,9 @@ preserves the engine's partition boundaries (`ExecutionService.scala:14-18`).
 
 ## Reductions
 
-- **`sum[R]`** (`:113-119`): sums through `DistCollection.SumOf[A, R]`. The instances
-  (`DistCollection.scala:531-542`) are `Int → Long` (does not wrap), `Long → Long` (wraps),
+- **`sum[R]`** (`:113-119`): sums through the internal `DatasetSum[A, R]`
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/internal/DatasetSum.scala:10-24`).
+  The instances there are `Int → Long` (does not wrap), `Long → Long` (wraps),
   `Double → Double`, and `Float → Float` (the total stays a `Float`). Empty input returns zero; a
   columnar plan adds the finished column and builds no `Seq`
   (`ExecutionService.scala:25-33`, `:62-70`).
@@ -83,9 +84,9 @@ behavior (`docs/QUERY-OPTIONS-AND-METRICS.md` "ScarletEngine"; `docs/ENGINE-LIFE
 
 ## Wide-row scalar actions
 
-These live on `DistCollection` itself and require `A =:= WideRow`.
+These live on `Dataset` itself and require `A =:= Row`.
 
-- **`countDistinctColumn(ordinal)`** (`DistCollection.scala:116-131`): the exact distinct count of
+- **`countDistinctColumn(ordinal)`** (`Dataset.scala:116-131`): the exact distinct count of
   one `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` column — DATE and TIMESTAMP joined in 141
   (`:126-127`; the columnar kernel accepts the same five kinds,
   `WideDistinctCount.scala:14-21`). Nulls are skipped, an empty string counts, and empty input or
@@ -104,7 +105,7 @@ return `None` when the plan does not lower or the column carries another kind, s
 on rows, where the wrong-kind messages above are thrown as `ScarletUserFailure`, an
 `IllegalArgumentException` carrying the user marker (`ScarletException.scala:63-66`, `:95`);
 `countDistinctColumn`'s checks throw plain `IllegalArgumentException` at the API boundary
-(`DistCollection.scala:122-129`). See `docs/ERROR-CONTRACT.md`.
+(`Dataset.scala:122-129`). See `docs/ERROR-CONTRACT.md`.
 
 ## Example
 
@@ -114,8 +115,8 @@ and wrong-column failures. Compiled with the Scala 3.10.1 compiler (Homebrew JDK
 `scarlet-tests/Test/fullClasspath` of `origin/main` `5e9de9bc`; the output is its actual run.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{QueryOptions, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.QueryOptions
 
 // Documentation example for docs/ACTIONS.md: runs the materializing actions, the reductions,
 // the measured and introspection actions, and the wide-row scalar actions, then prints the
@@ -123,23 +124,22 @@ import com.ewoodbury.scarlet.core.{QueryOptions, WideInput}
 object ActionsReferenceExample:
   def main(args: Array[String]): Unit =
     // --- Materializing actions ---
-    val nums = DistCollection.ofInts(Array(4, 7, 2, 9), 2)
+    val nums = Dataset.ofInts(Array(4, 7, 2, 9))
     println(s"collect: ${nums.collect().toSeq}")
     println(s"collect with options: ${nums.collect(QueryOptions.default).toSeq}")
     println(s"count: ${nums.count()}")
     println(s"take(2): ${nums.take(2)}")
     println(s"first: ${nums.first()}")
-    val orders = DistCollection.ofColumns(
+    val orders = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3, 4)),
-        WideInput.nullableLongs(
+        Column.int32("id", Array(1, 2, 3, 4)),
+        Column.nullableInt64(
           "amount",
           Array(10L, 0L, 30L, 0L),
           Array(true, false, true, false),
         ),
-        WideInput.dates("day", Array(19789, 19789, 19790, 19791)),
-      ),
-      2,
+        Column.date("day", Array(19789, 19789, 19790, 19791)),
+      )
     )
     println(s"collectColumns batches: ${orders.collectColumns().size}")
     val cursor = orders.openColumns()
@@ -151,7 +151,7 @@ object ActionsReferenceExample:
     println(s"openColumns batches: $batchesRead")
 
     // --- Reductions ---
-    val pairs = DistCollection.ofIntPairs(Array(1, 1, 2, 2), Array(10, 20, 30, 40), 2)
+    val pairs = Dataset.ofIntPairs(Array(1, 1, 2, 2), Array(10, 20, 30, 40))
     println(s"sum int: ${nums.sum}")
     println(s"groupedSum: ${pairs.groupedSum}")
     println(s"fold: ${nums.fold(0)(_ + _)}")
@@ -177,8 +177,8 @@ object ActionsReferenceExample:
     println(s"countDistinctColumn day: ${orders.countDistinctColumn(2)}")
 
     // --- Empty inputs ---
-    val emptyInts = DistCollection.ofInts(Array.empty[Int], 1)
-    val emptyPairs = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
+    val emptyInts = Dataset.ofInts(Array.empty[Int])
+    val emptyPairs = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int])
     println(s"empty count: ${emptyInts.count()}")
     println(s"empty sum: ${emptyInts.sum}")
     println(s"empty take: ${emptyInts.take(3)}")
@@ -193,12 +193,11 @@ object ActionsReferenceExample:
       println(s"empty reduce: ${e.getClass.getSimpleName}: ${e.getMessage}")
 
     // --- All-null columns and refused columns ---
-    val allNull = DistCollection.ofColumns(
+    val allNull = Dataset.fromColumns(
       Vector(
-        WideInput.nullableInts("id", Array(0, 0), Array(false, false)),
-        WideInput.nullableLongs("amount", Array(0L, 0L), Array(false, false)),
-      ),
-      1,
+        Column.nullableInt32("id", Array(0, 0), Array(false, false)),
+        Column.nullableInt64("amount", Array(0L, 0L), Array(false, false)),
+      )
     )
     println(s"all-null sumLongColumn: ${allNull.sumLongColumn(1)}")
     println(s"all-null minIntColumn: ${allNull.minIntColumn(0)}")
