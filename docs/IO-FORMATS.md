@@ -9,15 +9,15 @@ file and line citations name the code.
 
 The umbrella artifact `"com.ewoodbury" %% "scarlet"` brings in the API, SQL, and execution modules
 and has no sources of its own; its POM depends on exactly those three
-(`build.sbt:301-311`). It excludes the I/O modules. A host that reads or writes files adds the
+(`build.sbt:494-504`). It excludes the I/O modules. A host that reads or writes files adds the
 modules it needs itself:
 
 - `"com.ewoodbury" %% "scarlet-io"` — the CSV and NDJSON readers and writers
-  (`build.sbt:202-210`).
+  (`build.sbt:338-357`).
 - `"com.ewoodbury" %% "scarlet-parquet"` — the Parquet reader and writer, deliberately not a
-  dependency of core, api, or sql (`build.sbt:212-224`).
+  dependency of core, api, or sql (`build.sbt:359-378`).
 
-Both depend only on `scarlet-api` and `scarlet-core` (`build.sbt:210`, `build.sbt:224`), so a host
+Both depend only on `scarlet-api` and `scarlet-core` (`build.sbt:357`, `build.sbt:378`), so a host
 can take the file I/O without pulling the execution engine's runtime into its dependency graph.
 The repository publishes no remote registry: hosts resolve these artifacts after a local publish
 (`sbt publishLocal`) while the version stays `0.1.0-SNAPSHOT`.
@@ -152,11 +152,15 @@ path forms only; the reader opens the file with a `RandomAccessFile`
 | `read` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None, filter: Option[RowGroupFilter] = None): Dataset[Row]` | materializes the whole file in one partition (`ParquetReader.scala:26-30`) |
 | `batches` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None): Iterator[Vector[Column]] & AutoCloseable` | one column batch per row group, in file order; memory stays bounded by the largest row group (`ParquetReader.scala:45-51`) |
 
-It reads uncompressed files with PLAIN or RLE_DICTIONARY values and v1 data pages. Compressed
-files, v2 pages, dictionary-encoded files with other encodings, nested schemas, TIMESTAMP(NANOS),
-and INT96 columns are refused by name. A DATE leaf reads as days since 1970-01-01 and a TIMESTAMP
+It reads files compressed with UNCOMPRESSED, SNAPPY, or ZSTD, with PLAIN or RLE_DICTIONARY
+values and v1 data pages. Other codecs, v2 pages, dictionary-encoded files with other encodings,
+nested schemas, TIMESTAMP(NANOS), TIME, and INT96 columns are refused by name. A bare `BYTE_ARRAY`
+leaf reads as `Binary` and a `FIXED_LEN_BYTE_ARRAY(16)` leaf reads as `Uuid`, whether bare or
+annotated with the logical UUID type; a DATE leaf reads as days since 1970-01-01 and a TIMESTAMP
 leaf as microseconds, with MILLIS scaled by an exact x1000
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:9-23`).
+The reader also exposes `source(path, fields): TableSource`, a lazy scan over the file that honors
+projection and limit (`ParquetReader.scala:33-37`).
 Dictionary-encoded FIXED decimals are read: the reader's dictionary path handles the FIXED case
 with the leaf's type length and a named bounds check
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:148`,
@@ -171,20 +175,20 @@ it closes the file at the end of the file and on `close`, and a decode failure c
 
 ### Row-group filter pushdown
 
-`RowGroupFilter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:221-242`)
+`RowGroupFilter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:26-64`)
 is a public predicate for `read` (`batches` takes no filter): `IntRange(column, low, high)` keeps a group only
 when its integer-like column can hold a value in `[low, high]`, and `NotNull(column)` keeps a group
 only when its column is not entirely null. The constructors are `RowGroupFilter.between(column,
 low, high)` and `RowGroupFilter.notNull(column)`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:247-252`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:52-57`).
 Skipping happens strictly from row-group statistics — `ColumnStatistics(name, numRows, nullCount,
 min, max)` with `allNull`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:205-213`) —
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:10-19`) —
 so a filter never changes the result: a group is read whenever the file does not prove it empty
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:215-219`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:22-25`).
 Min/max statistics exist for integer-like columns (Int32, Int64, or a decimal, compared as
 unscaled longs); absent values mean "the file does not say", never zero
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:200-203`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:5-8`).
 
 ### Writer
 
@@ -192,20 +196,27 @@ unscaled longs); absent values mean "the file does not say", never zero
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `write` | `(collection: Dataset[Row], path: Path, rowGroupRows: Int = 65536): Unit` | path form; closes the output stream (`ParquetWriter.scala:30-38`) |
-| `write` | `(collection: Dataset[Row], out: OutputStream, rowGroupRows: Int): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`ParquetWriter.scala:43-48`) |
+| `write` | `(collection: Dataset[Row], path: Path, rowGroupRows: Int = 65536, compression: ParquetCompression = Uncompressed): Unit` | path form; writes to a temporary sibling file and renames it into place only on success (`ParquetWriter.scala:42-66`) |
+| `write` | `(collection: Dataset[Row], out: OutputStream, rowGroupRows: Int): Unit` | stream form; uncompressed, writes and flushes, `out` stays open — the caller owns it (`ParquetWriter.scala:69-75`) |
+| `write` | `(collection: Dataset[Row], out: OutputStream, rowGroupRows: Int, compression: ParquetCompression): Unit` | stream form with a codec; writes and flushes, `out` stays open (`ParquetWriter.scala:82-90`) |
 
-The writer collects the rows in partition order and writes an uncompressed, PLAIN-encoded file
-with every column OPTIONAL, definition levels RLE-encoded, one data page per column per row group,
-and per-column statistics — null count everywhere, min/max for the ordered integer-like and text
-kinds; float and boolean columns carry no bound. Memory holds the collected rows and the assembled
-file, which is the writer's documented bound
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:13-26`).
+`ParquetCompression` is `Uncompressed`, `Snappy`, or `Zstd`
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetCompression.scala:10-16`).
+The writer collects the rows in partition order and writes every column OPTIONAL, definition
+levels RLE-encoded, with per-column statistics — null count everywhere, min/max for the ordered
+integer-like and text kinds; float and boolean columns carry no bound. A row group of at most
+20000 rows is one data page; a low-cardinality integer, decimal, text, or binary chunk also gets
+one PLAIN dictionary page and an `RLE_DICTIONARY` data page when that encoding is smaller than
+PLAIN, and each chunk records a ColumnIndex and an OffsetIndex. Floats and booleans stay PLAIN.
+Rows are written one row group at a time, so memory holds one group plus its page buffers
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:13-27`).
 The schema comes from the collection's first row, so an empty collection is refused, and rows must
-agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:49-65`).
-Decimals ride INT32 up to precision 9 and INT64 above it; precision above 18 is refused. Dates
-ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:22-26`).
+agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`,
+`:134`). Decimals ride INT32 up to precision 9 and INT64 above it; precision above 18 is refused.
+Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS.
+Binary columns write bare `BYTE_ARRAY` values and UUID columns write
+`FIXED_LEN_BYTE_ARRAY(16)` values annotated with the logical UUID type; `Time` columns are refused
+by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`).
 
 ## Type mappings
 
@@ -250,7 +261,7 @@ reports the line, column, and a capped preview (`FieldConverter.scala:149-169`;
 ### Parquet
 
 The reader maps a leaf's physical type, conversion, and logical annotation onto one `ColumnKind`,
-or refuses it by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:110-152`):
+or refuses it by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/internal/ParquetFormat.scala:130-182`):
 
 | File leaf | `ColumnKind` |
 | --- | --- |
@@ -263,24 +274,28 @@ or refuses it by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/sca
 | `INT32`/`INT64`/`FIXED_LEN_BYTE_ARRAY` with a `DECIMAL` annotation | `Decimal(precision, scale)` |
 | `INT32` with a `DATE` conversion or logical `DATE` annotation | `Date` (days since 1970-01-01) |
 | `INT64` with a `TIMESTAMP_MILLIS`/`TIMESTAMP_MICROS` conversion, or logical `TIMESTAMP` with a MILLIS/MICROS unit | `Timestamp` (microseconds; MILLIS scales by exact x1000) |
+| `BYTE_ARRAY` bare (no conversion or annotation) | `Binary` |
+| `FIXED_LEN_BYTE_ARRAY(16)` bare or annotated with the logical UUID type | `Uuid` |
 
 Refused by name, each an `IllegalArgumentException`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:122-152`):
-`TIMESTAMP(NANOS)`, a logical `TIMESTAMP` without a readable unit, `FIXED_LEN_BYTE_ARRAY` without
-a decimal annotation, `BYTE_ARRAY` without a UTF8 or STRING annotation, the deprecated `INT96`,
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/internal/ParquetFormat.scala:130-182`):
+`TIMESTAMP(NANOS)`, a logical `TIMESTAMP` without a readable unit, `TIME` in either converted or
+logical form, `FIXED_LEN_BYTE_ARRAY` without a decimal annotation or a length other than 16,
+`BYTE_ARRAY` without a UTF8 or STRING annotation, the deprecated `INT96`,
 and any other physical type. A decimal leaf is validated: scale present and within precision,
 INT32 decimals up to precision 9, INT64 and FIXED decimals up to precision 18, and a FIXED length
 between the digits the precision needs and 8 bytes
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:164-195`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/internal/ParquetFormat.scala:189-215`).
 A MILLIS timestamp whose x1000 leaves the microsecond `Long` range is refused, never wrapped
 (`ColumnBuffers.scala:58-81`).
 
 The writer writes every supported kind: INT32 up to precision 9, INT64 above it and up to
 precision 18 for decimals, FLOAT, DOUBLE, BOOLEAN, BYTE_ARRAY with a UTF8 annotation for text,
-INT32 annotated DATE for dates, and INT64 annotated TIMESTAMP_MICROS for timestamps, with PLAIN
-values for all of them (`ParquetWriter.scala:105-158`, `:243-246`, `:404-405`). DATE and TIMESTAMP
+bare BYTE_ARRAY for binary, FIXED_LEN_BYTE_ARRAY(16) annotated UUID for UUIDs, INT32 annotated
+DATE for dates, and INT64 annotated TIMESTAMP_MICROS for timestamps, with PLAIN or dictionary
+values as described above (`ParquetWriter.scala:13-40`). DATE and TIMESTAMP
 chunks carry min/max statistics like the other ordered integer-like kinds
-(`ParquetWriter.scala:133-144`).
+(`ParquetWriter.scala:133-144`). `Time` columns are refused by name.
 
 ## Resource behavior
 
@@ -301,9 +316,9 @@ chunks carry min/max statistics like the other ordered integer-like kinds
   `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:23-29`,
   `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-38`).
 - **Bounded memory.** CSV and NDJSON `batches` hold at most `chunkRows` rows plus the parse
-  buffers; Parquet `batches` holds one row group at a time. The writers collect their collection
-  driver-side before writing (that is their documented bound), then stream the file out record by
-  record or page by page.
+  buffers; Parquet `batches` holds one row group at a time. The Parquet writer writes one row
+  group at a time and the CSV and NDJSON writers write record by record, so memory stays bounded
+  while the file grows.
 
 ## Errors a host can see
 

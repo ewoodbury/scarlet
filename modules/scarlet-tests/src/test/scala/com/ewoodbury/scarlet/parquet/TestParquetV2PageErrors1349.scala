@@ -5,15 +5,16 @@ import java.io.ByteArrayOutputStream
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletUserFailure
+import com.ewoodbury.scarlet.core.{ScarletUnsupportedFailure, ScarletUserFailure}
 import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
   * Assignment 1349: malformed v2 data page headers raise `ScarletUserFailure` with the messages
-  * unchanged. Each case drives `ParquetV2Pages.read` directly with a synthetic header and a page
-  * buffer, and asserts the exact class with `getClass`, not just the `IllegalArgumentException`
-  * superclass. The repetition-nonzero and definition-level-exceeds-maximum throws are unreachable
-  * (the decoder masks values to the level bit width), so they are not covered here.
+  * unchanged; nested-column shapes raise `ScarletUnsupportedFailure` instead. Each case drives
+  * `ParquetV2Pages.read` directly with a synthetic header and a page buffer, and asserts the
+  * exact class with `getClass`, not just the `IllegalArgumentException` superclass. The
+  * repetition-nonzero and definition-level-exceeds-maximum throws are unreachable (the decoder
+  * masks values to the level bit width), so they are not covered here.
   */
 class TestParquetV2PageErrors1349 extends AnyFlatSpec with Matchers:
 
@@ -63,11 +64,12 @@ class TestParquetV2PageErrors1349 extends AnyFlatSpec with Matchers:
       h: ParquetMeta.PageHeaderInfo,
       page: Array[Byte],
       message: String,
+      kind: Class[? <: IllegalArgumentException] = classOf[ScarletUserFailure],
   ): Unit =
     val thrown =
       the[IllegalArgumentException] thrownBy
         ParquetV2Pages.read(where, leaf, ParquetFormat.Uncompressed, 0L, h, serve(page))
-    thrown.getClass shouldBe classOf[ScarletUserFailure]
+    thrown.getClass shouldBe kind
     thrown.getMessage shouldBe message
 
   "ParquetV2Pages" should "read a valid required-leaf page" in {
@@ -90,8 +92,10 @@ class TestParquetV2PageErrors1349 extends AnyFlatSpec with Matchers:
   }
 
   it should "refuse rows that do not match values" in {
+    // Nested columns are an unsupported shape, not a corrupt header.
     expectError(required, header(numRows = 3), Array.emptyByteArray,
-      s"$where: a v2 data page holds 2 values in 3 rows; nested columns are not supported")
+      s"$where: a v2 data page holds 2 values in 3 rows; nested columns are not supported",
+      classOf[ScarletUnsupportedFailure])
   }
 
   it should "refuse a negative level length" in {

@@ -38,7 +38,7 @@ private[parquet] object ParquetV2Pages:
         s"$where: a v2 data page reports ${header.numNulls} nulls in ${header.numValues} values",
       )
     if header.numRows != header.numValues then
-      throw ScarletFailure.user(
+      throw ScarletFailure.unsupported(
         s"$where: a v2 data page holds ${header.numValues} values in ${header.numRows} rows; " +
           "nested columns are not supported",
       )
@@ -88,9 +88,10 @@ private[parquet] object ParquetV2Pages:
   ): Array[Int] =
     try Rle.decodeInts(bytes, 0, count, bitWidth)
     catch
-      case _: IndexOutOfBoundsException =>
+      case caught: IndexOutOfBoundsException =>
         throw ScarletFailure.user(
           s"$where: a v2 data page's level section is truncated or malformed",
+          caught,
         )
 
   /** Flat columns have maximum repetition level zero, so every repetition value must be zero. */
@@ -98,7 +99,7 @@ private[parquet] object ParquetV2Pages:
     if bytes.nonEmpty then
       val levels = decodeLevels(where, bytes, numValues, 0)
       if levels.exists(_ != 0) then
-        throw ScarletFailure.user(
+        throw ScarletFailure.unsupported(
           s"$where: a v2 data page's repetition levels are not all zero; nested columns are " +
             "not supported",
         )

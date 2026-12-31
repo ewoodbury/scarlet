@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * One raw Snappy block, decompressed only as far as it is read. A Parquet page can hold a whole
  * column chunk, and a scan often stops early in it or keeps none of its last rows.
@@ -35,7 +37,7 @@ private[parquet] final class SnappyPage:
     inAt = 0
     val stated = header()
     if stated != length.toLong then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"compressed page decoded to $stated bytes, header expects $length",
       )
 
@@ -187,4 +189,4 @@ private[parquet] object SnappyPage:
       k += 1
 
   private def corrupt(why: String): Unit =
-    throw new IllegalArgumentException(s"compressed page payload is corrupt: $why")
+    throw ScarletFailure.user(s"compressed page payload is corrupt: $why")
