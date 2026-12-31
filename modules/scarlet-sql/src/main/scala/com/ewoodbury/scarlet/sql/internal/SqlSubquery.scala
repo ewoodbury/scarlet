@@ -83,17 +83,27 @@ private[sql] object SqlSubquery:
 
   /**
    * The inner rows of `EXISTS`, joins included. A conjunct qualified by an outer table is the
-   * exists key and is not planned here. The caller puts that key back. The frame names are the
-   * inner from-items, so a qualified inner column resolves and an outer qualifier does not.
+   * exists key and is not planned here. The caller still reads that key on the original statement.
+   * A prepared query shares the statement across threads, so the filtered where is planned on a
+   * copy. The frame names are the inner from-items, so a qualified inner column resolves and an
+   * outer qualifier does not.
    */
   private[sql] def joinedExists(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
-    val saved = plain.getWhere
-    if saved != null then
-      plain.setWhere(andAll(SqlFrom.conjuncts(saved).filterNot(outerPart(_, frame))))
-    try
-      val rows = planned(plain, frame)
-      SqlConvert.Frame(rows, 0, sourceNames(plain), frame.tables)
-    finally if saved != null then plain.setWhere(saved)
+    val rows = planned(detached(plain, frame), frame)
+    SqlConvert.Frame(rows, 0, sourceNames(plain), frame.tables)
+
+  /** `plain` with outer conjuncts removed from where. The original statement is not written. */
+  private def detached(plain: PlainSelect, frame: SqlConvert.Frame): PlainSelect =
+    val copy = new PlainSelect()
+    copy.setSelectItems(plain.getSelectItems)
+    copy.setFromItem(plain.getFromItem)
+    copy.setJoins(plain.getJoins)
+    val where = plain.getWhere
+    if where != null then
+      copy.setWhere(andAll(SqlFrom.conjuncts(where).filterNot(outerPart(_, frame))))
+    val windows = plain.getWindowDefinitions
+    if windows != null then copy.setWindowDefinitions(windows)
+    copy
 
   /** Alias when one is written, otherwise the table name. A derived table keeps only its alias. */
   private def sourceNames(plain: PlainSelect): Set[String] =

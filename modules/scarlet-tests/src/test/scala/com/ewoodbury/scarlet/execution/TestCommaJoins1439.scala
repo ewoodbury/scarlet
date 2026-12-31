@@ -1,11 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.{Executors, TimeUnit}
+
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1439: a comma join whose linking predicate is a column compared with an expression on
@@ -132,6 +135,31 @@ final class TestCommaJoins1439 extends AnyFlatSpec with SqlBatch with SqlQueryCh
         "(select * from b, a as c where a.k = b.k and b.k = c.k and c.id > 1) order by aid",
       tables,
     )
+  }
+
+  it should "agree from several threads on one prepared statement" in {
+    val sql =
+      "select a.id as aid from a where exists " +
+        "(select * from b, a as c where a.k = b.k and b.k = c.k and c.id > 1) order by aid"
+    val (expected, _) = duckPaths(sql, tables)
+    val prepared = Sql.prepare(sql)
+    val pool = Executors.newFixedThreadPool(4)
+    try
+      val futures = (0 until 4).map { _ =>
+        val job: Runnable = () =>
+          (0 until 8).foreach { _ =>
+            val found = prepared.run(tables) match
+              case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
+              case QueryResult.Value(Some(_), _) => fail("expected rows")
+              case QueryResult.Value(None, _) => fail("expected a scalar value")
+            found shouldBe expected
+          }
+        pool.submit(job)
+      }
+      futures.foreach { future =>
+        val _ = future.get(60L, TimeUnit.SECONDS)
+      }
+    finally pool.shutdownNow()
   }
 
   "a later expression after an expression key" should "agree with DuckDB" in {
