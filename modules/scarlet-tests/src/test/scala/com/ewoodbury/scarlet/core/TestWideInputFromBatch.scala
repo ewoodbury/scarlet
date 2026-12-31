@@ -93,8 +93,8 @@ class TestWideInputFromBatch extends AnyFlatSpec with Matchers:
     DecimalRules.fits(-limit, 18) shouldBe false
     DecimalRules.fits(0L, 1) shouldBe true
     intercept[IllegalArgumentException] {
-      DecimalRules.fits(1L, 19)
-    }.getMessage should include("decimal precision 19")
+      DecimalRules.fits(1L, 39)
+    }.getMessage should include("decimal precision 39")
     val accepted = WideInput.nullableDecimals(
       "d",
       18,

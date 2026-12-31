@@ -164,6 +164,36 @@ private[scarlet] final class WideInt64 private[scarlet] (
     val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideInt64(field, out, bits, all)
 
+/**
+ * A decimal column where some value has more than 18 digits: 128-bit values in two arrays, as
+ * [[Decimal38]] describes. Only a result has one. A decimal column of shorter values is a
+ * [[WideInt64]].
+ */
+private[scarlet] final class WideInt128 private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val highs: Array[Long],
+    private[scarlet] val lows: Array[Long],
+    private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
+) extends WideColumn:
+  private val (precision, scale) = field.kind match
+    case ColumnKind.Decimal(foundPrecision, foundScale) => (foundPrecision, foundScale)
+    case other => throw new IllegalArgumentException(s"${field.name} is $other, expected decimal")
+  def length: Int = lows.length
+  def isPresent(row: Int): Boolean = present(row)
+  def cell(row: Int): Cell =
+    if (present(row)) then Decimal38.cell(precision, scale, highs(row), lows(row)) else Cell.Null
+  def renamed(name: String): WideColumn =
+    new WideInt128(field.copy(name = name), highs, lows, present, fullyPresent)
+
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val outHighs = new Array[Long](count)
+    val outLows = new Array[Long](count)
+    val bits = new Array[Boolean](count)
+    val _ = ColumnCopy.gatherValues(highs, present, rows, count, outHighs, bits)
+    val all = ColumnCopy.gatherValues(lows, present, rows, count, outLows, bits)
+    new WideInt128(field, outHighs, outLows, bits, all)
+
 private[scarlet] final class WideFloat64 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Double],

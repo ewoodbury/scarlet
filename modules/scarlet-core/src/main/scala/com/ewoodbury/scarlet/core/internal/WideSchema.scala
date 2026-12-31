@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.math.BigInteger
+
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnKind}
 
 private[scarlet] enum CompareOp:
@@ -81,6 +83,7 @@ private[scarlet] enum ColumnLiteral:
   case Binaries(values: Vector[BinaryBytes])
   case Uuids(msbs: Vector[Long], lssbs: Vector[Long])
   case Decimals(precision: Int, scale: Int, values: Vector[Long])
+  case WideDecimal(precision: Int, scale: Int, value: BigInteger)
 
   def kind: ColumnKind = this match
     case _: Int32 | _: Int32s => ColumnKind.Int32
@@ -111,6 +114,9 @@ private[scarlet] enum ColumnLiteral:
       decimalKind(precision, scale, Vector(value))
     case Decimals(precision, scale, values) =>
       decimalKind(precision, scale, values)
+    case WideDecimal(precision, scale, _) =>
+      DecimalRules.check(precision, scale)
+      ColumnKind.Decimal(precision, scale)
 
   private def decimalKind(precision: Int, scale: Int, values: Vector[Long]): ColumnKind =
     DecimalRules.check(precision, scale)
@@ -139,7 +145,11 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
     case (ColumnKind.Float64, _: ColumnLiteral.Float64, operator) if numeric(operator) => true
     case (ColumnKind.Float32, _: ColumnLiteral.Float32, operator) if numeric(operator) => true
     case (ColumnKind.Bool, _: ColumnLiteral.Bool, CompareOp.Eq | CompareOp.Ne) => true
-    case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimal, operator) if numeric(operator) =>
+    case (
+          ColumnKind.Decimal(_, _),
+          _: ColumnLiteral.Decimal | _: ColumnLiteral.WideDecimal,
+          operator,
+        ) if numeric(operator) =>
       true
     case (ColumnKind.Utf8, _: ColumnLiteral.Utf8, _) => true
     case (ColumnKind.Int32, _: ColumnLiteral.Int32s, CompareOp.Eq) => true
@@ -216,6 +226,14 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
     case (_, ColumnLiteral.Decimal(_, scale, constant), Cell.Decimal(_, valueScale, value)) =>
       val order = DecimalRules.compare(value, valueScale, constant, scale)
       CompareOp.signed(op, order)
+    case (_, _: ColumnLiteral.WideDecimal | _: ColumnLiteral.Decimal, _: Cell.WideDecimal) |
+        (_, _: ColumnLiteral.WideDecimal, _: Cell.Decimal) =>
+      val order =
+        for
+          value <- Decimal38.decimalOf(cell)
+          constant <- LiteralFold.cellOf(literal).flatMap(Decimal38.decimalOf)
+        yield value.compareTo(constant)
+      CompareOp.signed(op, order.getOrElse(0))
     case (CompareOp.Eq, ColumnLiteral.Int32s(constants), Cell.Int32(value)) =>
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Int64s(constants), Cell.Int64(value)) =>
@@ -235,6 +253,14 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
         ) =>
       constants.exists { constant =>
         DecimalRules.compare(value, valueScale, constant, scale) == 0
+      }
+    case (
+          CompareOp.Eq,
+          ColumnLiteral.Decimals(_, scale, constants),
+          Cell.WideDecimal(_, valueScale, value),
+        ) =>
+      constants.exists { constant =>
+        Decimal38.compare(value, valueScale, BigInteger.valueOf(constant), scale) == 0
       }
     case (operator, ColumnLiteral.Date(constant), Cell.Date(value)) if numeric(operator) =>
       CompareOp.signed(operator, java.lang.Integer.compare(value, constant))

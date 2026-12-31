@@ -119,6 +119,8 @@ private[sql] object SqlScalar:
     case Vector(Cell.Int64(value)) => ColumnLiteral.Int64(value)
     case Vector(Cell.Decimal(precision, scale, value)) =>
       ColumnLiteral.Decimal(precision, scale, value)
+    case Vector(Cell.WideDecimal(precision, scale, value)) =>
+      ColumnLiteral.WideDecimal(precision, scale, value)
     case Vector(Cell.Float64(value)) => ColumnLiteral.Float64(value)
     case Vector(Cell.Float32(value)) => ColumnLiteral.Float32(value)
     case Vector(Cell.Bool(value)) => ColumnLiteral.Bool(value)
@@ -137,6 +139,8 @@ private[sql] object SqlScalar:
     case Vector(Cell.Null) => Found.Unknown
     case Vector(Cell.Decimal(precision, scale, value)) =>
       Found.Kept(ColumnLiteral.Decimal(precision, scale, value))
+    case Vector(Cell.WideDecimal(precision, scale, value)) =>
+      Found.Kept(ColumnLiteral.WideDecimal(precision, scale, value))
     case Vector(Cell.Float64(value)) => Found.Kept(ColumnLiteral.Float64(value))
     case Vector(Cell.Float32(value)) => Found.Kept(ColumnLiteral.Float32(value))
     case Vector(Cell.Bool(value)) => Found.Kept(ColumnLiteral.Bool(value))

@@ -37,9 +37,9 @@ class TestSqlGroupDecimal extends AnyFlatSpec with Matchers with SqlBatch:
         |order by id""".stripMargin
     val (columnar, plain, _) = both(sql, input)
     columnar.map(_.cells) shouldBe List(
-      Vector(Cell.Utf8("ANN"), Cell.Int32(1), Cell.Decimal(18, 2, 35000L)),
-      Vector(Cell.Utf8("CAM"), Cell.Int32(3), Cell.Decimal(18, 2, 40000L)),
-      Vector(Cell.Null, Cell.Int32(9), Cell.Decimal(18, 2, 50000L)),
+      Vector(Cell.Utf8("ANN"), Cell.Int32(1), Cell.Decimal(38, 2, 35000L)),
+      Vector(Cell.Utf8("CAM"), Cell.Int32(3), Cell.Decimal(38, 2, 40000L)),
+      Vector(Cell.Null, Cell.Int32(9), Cell.Decimal(38, 2, 50000L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
   }
@@ -64,9 +64,9 @@ class TestSqlGroupDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     val (columnar, plain, shape) = both(sql, input)
     shape should include("WideGroupList")
     columnar.map(_.cells) shouldBe List(
-      Vector(Cell.Decimal(10, 2, 150L), Cell.Decimal(18, 2, 400L)),
-      Vector(Cell.Decimal(10, 2, 900L), Cell.Decimal(18, 2, 50L)),
-      Vector(Cell.Null, Cell.Decimal(18, 2, 900L)),
+      Vector(Cell.Decimal(10, 2, 150L), Cell.Decimal(38, 2, 400L)),
+      Vector(Cell.Decimal(10, 2, 900L), Cell.Decimal(38, 2, 50L)),
+      Vector(Cell.Null, Cell.Decimal(38, 2, 900L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
   }

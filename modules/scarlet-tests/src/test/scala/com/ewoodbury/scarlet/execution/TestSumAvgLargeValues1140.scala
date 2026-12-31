@@ -284,10 +284,10 @@ final class TestSumAvgLargeValues1140 extends AnyFlatSpec with SqlBatch with Sql
     scalarCellAgree("select avg(f) from davg")
   }
 
-  "ungrouped SUM over a double column" should "be refused by name" in {
-    refused("select sum(f) from d", "sum of Float64 is not supported", tables)
-    refused("select sum(f) from empty", "sum of Float64 is not supported", tables)
-    refused("select sum(f) from nulls", "sum of Float64 is not supported", tables)
+  "ungrouped SUM over a double column" should "agree with DuckDB" in {
+    scalarCellAgree("select sum(f) from d")
+    scalarCellAgree("select sum(f) from empty")
+    scalarCellAgree("select sum(f) from nulls")
   }
 
   "aggregates over an empty input" should "return NULL" in {

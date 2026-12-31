@@ -9,13 +9,13 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * Assignment 1199: correlated scalar subqueries that aggregate the same table as the outer
- * query. Key-equality correlation (`t2.k = t1.k`) over `avg`/`max`/`sum`/`min`/`count(*)`
- * works and matches DuckDB. Correlation on a non-equality predicate (`t2.id > t1.id`,
- * `t2.x > t1.x`, `t2.id <> t1.id`) is refused by name in `SqlCorrelate`, which is on the
- * unmerged `fix/lead-launch-answers` branch; those shapes are pinned as refusals here rather
- * than fixed. The `outside width 2` error named in the assignment did not reproduce on this
- * branch: every key-equality shape above runs cleanly on both the columnar and row paths.
+ * Assignment 1199: correlated scalar subqueries that aggregate the same table as the outer query.
+ * Key-equality correlation (`t2.k = t1.k`) over `avg`/`max`/`sum`/`min`/`count(*)` works and
+ * matches DuckDB. Correlation on a non-equality predicate (`t2.id > t1.id`, `t2.x > t1.x`,
+ * `t2.id <> t1.id`) is refused by name in `SqlCorrelate`, which is on the unmerged
+ * `fix/lead-launch-answers` branch; those shapes are pinned as refusals here rather than fixed.
+ * The `outside width 2` error named in the assignment did not reproduce on this branch: every
+ * key-equality shape above runs cleanly on both the columnar and row paths.
  */
 final class TestCorrelatedSameTable1199 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -114,7 +114,10 @@ final class TestCorrelatedSameTable1199 extends AnyFlatSpec with SqlBatch with S
         Vector(
           WideInput.ints("id", Array.tabulate(131073)(identity)),
           WideInput.ints("k", Array.tabulate(131073)(id => id % 7)),
-          WideInput.ints("x", Array.tabulate(131073)(id => (id % 7) * 100 + (if id % 2 == 0 then 10 else 0))),
+          WideInput.ints(
+            "x",
+            Array.tabulate(131073)(id => (id % 7) * 100 + (if id % 2 == 0 then 10 else 0)),
+          ),
         ),
         1,
       ),

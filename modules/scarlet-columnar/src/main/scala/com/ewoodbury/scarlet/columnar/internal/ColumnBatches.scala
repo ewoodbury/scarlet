@@ -511,8 +511,16 @@ private[scarlet] object ColumnBatches:
         "cannot concatenate decimals with different precision or scale",
       )
     }
-    appendNumeric(columns, total)(column => column.values) { (values, validity, count) =>
-      DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
+    appendNumeric(columns, total)(column => column.lows) { (values, validity, count) =>
+      if !Decimal128.anyWide(columns) then
+        DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
+      else
+        val highs = new Array[Long](total)
+        val _ = columns.foldLeft(0) { (offset, column) =>
+          System.arraycopy(Decimal128.highsOf(column), 0, highs, offset, column.length)
+          offset + column.length
+        }
+        Decimal128.column(first.precision, first.scale, highs, values, validity, count)
     }
 
   private def appendDate(columns: Vector[DateColumn], total: Int): DateColumn =

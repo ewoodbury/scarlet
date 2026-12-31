@@ -275,12 +275,11 @@ final class TestWindowPartitions965 extends AnyFlatSpec with SqlBatch with SqlQu
     // assignment Results instead of fixed here.
     refused(
       "select g, count(*) as c, rank() over (order by c) as r from t group by g order by g",
-      "a grouped select lists the keys",
+      "column c is not in the table",
       input,
     )
-    refused(
+    duckPaths(
       "select g, sum(v) as total, rank() over (order by sum(v)) as r from t group by g order by g",
-      "a grouped select lists the keys",
       input,
     )
   }

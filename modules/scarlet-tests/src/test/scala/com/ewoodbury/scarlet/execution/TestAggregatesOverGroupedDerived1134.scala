@@ -169,17 +169,9 @@ final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQue
     )
   }
 
-  it should "refuse key-only grouped inners" in {
-    refused(
-      "select count(*) from (select g from t group by g) d",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
-      input,
-    )
-    refused(
-      "select count(*) from (select g from te group by g) d",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
-      input,
-    )
+  it should "accept key-only grouped inners" in {
+    scalar("select count(*) from (select g from t group by g) d", Some(5L))
+    scalar("select count(*) from (select g from te group by g) d", Some(0L))
   }
 
   it should "agree on a join on a grouped string key" in {
@@ -189,15 +181,10 @@ final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQue
     )
   }
 
-  it should "refuse MAX over a Float64 average" in {
-    refused(
+  it should "agree on MAX over a Float64 average" in {
+    duckPaths(
       "with per as (select g, avg(v) as a from t group by g) select max(a) from per",
-      "max of Float64 is not supported",
       input,
     )
-    refused(
-      "select max(a) from (select g, avg(v) as a from t group by g) d",
-      "max of Float64 is not supported",
-      input,
-    )
+    duckPaths("select max(a) from (select g, avg(v) as a from t group by g) d", input)
   }

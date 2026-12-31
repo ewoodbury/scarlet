@@ -467,7 +467,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a string expression group" should "name the node" in {
     refused(
       "select SearchPhrase, count(*) from hits group by length(SearchPhrase)",
-      "a grouped select lists the keys",
+      "must be in the GROUP BY or inside an aggregate",
       Map("hits" -> ClickBenchSlice.phrases()),
     )
   }

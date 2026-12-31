@@ -2,15 +2,17 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.DecimalRules
+import com.ewoodbury.scarlet.core.Cell
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules}
 
 /**
  * Inner hash join of decimal keys and `Int64` row indices.
  *
  * The table is the long shuffle-hash shape, except the slot key is the canonical scaled long:
- * equal values at different scales share a slot. A null key is not inserted and is not probed.
- * Output is `(unscaled, build, probe)` as longs so [[WideJoin]] can gather by those indices. This
- * kernel does not read the spill budget.
+ * equal values at different scales share a slot. A null key is not inserted and is not probed. A
+ * key of more than 18 digits is found in a map beside the table. Output is
+ * `(unscaled, build, probe)` as longs so [[WideJoin]] can gather by those indices. This kernel
+ * does not read the spill budget.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object DecimalHashJoin:
@@ -50,9 +52,11 @@ private[scarlet] object DecimalHashJoin:
     private val slotScale: Array[Int] = new Array[Int](slotCapacity)
     private val head: Array[Int] = new Array[Int](slotCapacity)
     private val next: Array[Int] = new Array[Int](rows)
-    private val buildKeyValues: Array[Long] = buildKeys.values
+    private val buildKeyValues: Array[Long] = buildKeys.lows
     private val buildScale: Int = buildKeys.scale
     private val keyWords: Array[Long] = buildKeys.validity.words
+    // The first row of each key that still has more than 18 digits without its trailing zeros.
+    private val wideHead = new java.util.HashMap[Cell, Int]()
 
     Arrays.fill(head, -1)
     Arrays.fill(next, -1)
@@ -61,23 +65,51 @@ private[scarlet] object DecimalHashJoin:
       var row = 0
       while (row < rows) {
         if (Validity.isSet(keyWords, row)) then
-          val (key, scale) = DecimalRules.canonical(buildKeyValues(row), buildScale)
-          var slot = slotOf(key, scale)
-          var placed = false
-          while (!placed) {
-            if (head(slot) == -1) then
-              head(slot) = row
-              slotUnscaled(slot) = key
-              slotScale(slot) = scale
-              placed = true
-            else if (slotUnscaled(slot) == key && slotScale(slot) == scale) then
-              next(row) = head(slot)
-              head(slot) = row
-              placed = true
-            else slot = (slot + 1) & mask
-          }
+          if buildKeys.isWide then insertCell(row)
+          else
+            val (key, scale) = DecimalRules.canonical(buildKeyValues(row), buildScale)
+            insertAt(row, key, scale)
         row += 1
       }
+
+    private def insertCell(row: Int): Unit =
+      Decimal38.keyCell(buildKeys.bigAt(row), buildScale) match
+        case Cell.Decimal(_, scale, key) => insertAt(row, key, scale)
+        case wide =>
+          next(row) = wideHead.getOrDefault(wide, -1)
+          val _ = wideHead.put(wide, row)
+
+    private def insertAt(row: Int, key: Long, scale: Int): Unit =
+      var slot = slotOf(key, scale)
+      var placed = false
+      while (!placed) {
+        if (head(slot) == -1) then
+          head(slot) = row
+          slotUnscaled(slot) = key
+          slotScale(slot) = scale
+          placed = true
+        else if (slotUnscaled(slot) == key && slotScale(slot) == scale) then
+          next(row) = head(slot)
+          head(slot) = row
+          placed = true
+        else slot = (slot + 1) & mask
+      }
+
+    /** The first build row of this key, or -1. */
+    private def firstRow(key: Long, scale: Int): Int =
+      var slot = slotOf(key, scale)
+      while head(slot) != -1 && (slotUnscaled(slot) != key || slotScale(slot) != scale) do
+        slot = (slot + 1) & mask
+      head(slot)
+
+    private def firstRow(probeKeys: DecimalColumn, row: Int): Int =
+      if probeKeys.isWide then
+        Decimal38.keyCell(probeKeys.bigAt(row), probeKeys.scale) match
+          case Cell.Decimal(_, scale, key) => firstRow(key, scale)
+          case wide => wideHead.getOrDefault(wide, -1)
+      else
+        val (key, scale) = DecimalRules.canonical(probeKeys.lows(row), probeKeys.scale)
+        firstRow(key, scale)
 
     def write(probeKeys: DecimalColumn, probeValues: Int64Column): ColumnBatch =
       var outCapacity = math.max(16, probeKeys.length)
@@ -91,40 +123,29 @@ private[scarlet] object DecimalHashJoin:
       val buildValueWords = buildValues.validity.words
       val probeValueValues = probeValues.values
       val probeValueWords = probeValues.validity.words
-      val probeKeyValues = probeKeys.values
-      val probeScale = probeKeys.scale
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
       var row = 0
       while (row < probeRows) {
         if (Validity.isSet(probeKeyWords, row)) then
-          val (key, scale) = DecimalRules.canonical(probeKeyValues(row), probeScale)
-          var slot = slotOf(key, scale)
-          var resolved = false
-          while (!resolved) {
-            if (head(slot) == -1) then resolved = true
-            else if (slotUnscaled(slot) == key && slotScale(slot) == scale) then
-              var buildRow = head(slot)
-              while (buildRow != -1) {
-                if (filled == outCapacity) then
-                  outCapacity = ColumnHash.doubled(outCapacity)
-                  outKeys = Arrays.copyOf(outKeys, outCapacity)
-                  outBuild = Arrays.copyOf(outBuild, outCapacity)
-                  outProbe = Arrays.copyOf(outProbe, outCapacity)
-                  buildWords = Validity.growWords(buildWords, outCapacity)
-                  probeWords = Validity.growWords(probeWords, outCapacity)
-                outKeys(filled) = buildKeyValues(buildRow)
-                if (Validity.isSet(buildValueWords, buildRow)) then
-                  outBuild(filled) = buildValueValues(buildRow)
-                  Validity.setBit(buildWords, filled)
-                if (Validity.isSet(probeValueWords, row)) then
-                  outProbe(filled) = probeValueValues(row)
-                  Validity.setBit(probeWords, filled)
-                filled += 1
-                buildRow = next(buildRow)
-              }
-              resolved = true
-            else slot = (slot + 1) & mask
+          var buildRow = firstRow(probeKeys, row)
+          while (buildRow != -1) {
+            if (filled == outCapacity) then
+              outCapacity = ColumnHash.doubled(outCapacity)
+              outKeys = Arrays.copyOf(outKeys, outCapacity)
+              outBuild = Arrays.copyOf(outBuild, outCapacity)
+              outProbe = Arrays.copyOf(outProbe, outCapacity)
+              buildWords = Validity.growWords(buildWords, outCapacity)
+              probeWords = Validity.growWords(probeWords, outCapacity)
+            outKeys(filled) = buildKeyValues(buildRow)
+            if (Validity.isSet(buildValueWords, buildRow)) then
+              outBuild(filled) = buildValueValues(buildRow)
+              Validity.setBit(buildWords, filled)
+            if (Validity.isSet(probeValueWords, row)) then
+              outProbe(filled) = probeValueValues(row)
+              Validity.setBit(probeWords, filled)
+            filled += 1
+            buildRow = next(buildRow)
           }
         row += 1
       }

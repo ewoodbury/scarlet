@@ -215,31 +215,25 @@ final class TestOuterJoinCounts1057 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "coalesce around an ungrouped aggregate" should "be refused by name" in {
-    // DuckDB returns 0 (no w exceeds 100).
-    refused(
+  "coalesce around an ungrouped aggregate" should "agree with DuckDB" in {
+    duckPaths(
       "select coalesce(sum(t.w), 0) from s left join t on t.k = s.id and t.w > 100",
-      "that function is not supported",
       tables,
     )
   }
 
-  "coalesce around a grouped aggregate" should "be refused by name" in {
-    // DuckDB returns the by-id sums, with -1 for ids 3 and 6.
-    refused(
+  "coalesce around a grouped aggregate" should "agree with DuckDB" in {
+    duckPaths(
       "select s.id, coalesce(sum(t.w), -1) from s left join t on t.k = s.id " +
         "group by s.id order by s.id",
-      "a grouped select lists the keys",
       tables,
     )
   }
 
-  "coalesce around a grouped count" should "be refused by name" in {
-    // DuckDB returns the by-id counts: 2, 1, 0, 1, 1, 0, 1, 1.
-    refused(
+  "coalesce around a grouped count" should "agree with DuckDB" in {
+    duckPaths(
       "select s.id, coalesce(count(t.w), 0) from s left join t on t.k = s.id " +
         "group by s.id order by s.id",
-      "a grouped select lists the keys",
       tables,
     )
   }

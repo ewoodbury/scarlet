@@ -9,14 +9,17 @@ import com.ewoodbury.scarlet.core.*
 import DifferentialFixtures.input
 
 /**
-  * Assignment 1362: `IN` / `NOT IN` / `BETWEEN` / `NOT BETWEEN` with mixed numeric types and
-  * NULLs against the DuckDB oracle through [[SqlQueryCheck.duckPaths]] (optimize on and off,
-  * the row path, and DuckDB), in `WHERE`, `CASE` and `HAVING`. INT, BIGINT, DOUBLE and
-  * DECIMAL(10, 2) columns, lists mixing literal types, lists including NULL, single-element
-  * lists, and reversed bounds. Mismatches are recorded as `pending` with DuckDB's answer in a
-  * comment; main code is untouched.
-  */
-final class TestDifferentialInBetweenMixed1362 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+ * Assignment 1362: `IN` / `NOT IN` / `BETWEEN` / `NOT BETWEEN` with mixed numeric types and NULLs
+ * against the DuckDB oracle through [[SqlQueryCheck.duckPaths]] (optimize on and off, the row
+ * path, and DuckDB), in `WHERE`, `CASE` and `HAVING`. INT, BIGINT, DOUBLE and DECIMAL(10, 2)
+ * columns, lists mixing literal types, lists including NULL, single-element lists, and reversed
+ * bounds. Mismatches are recorded as `pending` with DuckDB's answer in a comment; main code is
+ * untouched.
+ */
+final class TestDifferentialInBetweenMixed1362
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private val tables: Map[String, Dataset[Row]] =
     Map(

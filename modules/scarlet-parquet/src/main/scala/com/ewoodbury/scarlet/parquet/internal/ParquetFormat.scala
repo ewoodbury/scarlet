@@ -97,15 +97,11 @@ private[parquet] object ParquetFormat:
   final val UnitNanos: Int = 2
 
   /**
-   * The physical type a decimal of the given precision rides on; precision above 18 needs FIXED
-   * storage this module does not write (its unscaled values are longs).
+   * The physical type a decimal of the given precision rides on. The format allows INT64 up to 18
+   * digits; a longer decimal is written as 16 bytes, which this module's reader does not take.
    */
   def decimalPhysical(precision: Int): Int =
-    require(
-      precision <= 18,
-      s"decimal precision $precision exceeds the writer's long unscaled range",
-    )
-    if precision <= 9 then TypeInt32 else TypeInt64
+    if precision <= 9 then TypeInt32 else if precision <= 18 then TypeInt64 else TypeFixed
 
   /** The FIXED byte length a two's-complement unscaled decimal of the precision needs. */
   def decimalBytes(precision: Int): Int =

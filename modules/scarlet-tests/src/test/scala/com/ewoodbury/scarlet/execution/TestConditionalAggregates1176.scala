@@ -151,15 +151,7 @@ final class TestConditionalAggregates1176 extends AnyFlatSpec with SqlQueryCheck
       case other => fail(s"expected 166, got $other")
   }
 
-  "FILTER (WHERE ...)" should "be refused by name" in {
-    refused(
-      "select g, sum(v) filter (where v > 15) as s from t group by g order by 1",
-      "a grouped select lists the keys",
-      input,
-    )
-    refused(
-      "select g, count(*) filter (where v > 15) as n from t group by g order by 1",
-      "a grouped select lists the keys",
-      input,
-    )
+  "FILTER (WHERE ...)" should "agree with DuckDB" in {
+    duckPaths("select g, sum(v) filter (where v > 15) as s from t group by g order by 1", input)
+    duckPaths("select g, count(*) filter (where v > 15) as n from t group by g order by 1", input)
   }

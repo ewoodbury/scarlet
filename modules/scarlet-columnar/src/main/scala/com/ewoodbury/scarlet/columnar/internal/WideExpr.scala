@@ -33,7 +33,7 @@ private[scarlet] object WideExpr:
     if NarrowPipeline.fuses(fields, expr) then
       return NarrowPipeline.run(fields, batch, Vector(NarrowPipeline.Step.Compute(expr, name)))
     val kind = ColumnExpr.checked(expr, fields, name)
-    val column = build(batch, expr, kind)
+    val column = Decimal128Expr.build(batch, expr, kind).getOrElse(build(batch, expr, kind))
     val outFields = fields :+ ColumnField(name, kind)
     val columns = batch.columns :+ column
     (outFields, new ColumnBatch(columns.map(_.logicalType), columns, batch.length))
@@ -492,8 +492,8 @@ private[scarlet] object WideExpr:
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
           ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
-          ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) |
-          ColumnLiteral.Decimals(_, _, _) =>
+          ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) | ColumnLiteral.Decimals(_, _, _) |
+          ColumnLiteral.WideDecimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

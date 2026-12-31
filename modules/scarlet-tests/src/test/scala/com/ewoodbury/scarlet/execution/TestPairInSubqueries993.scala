@@ -126,22 +126,18 @@ final class TestPairInSubqueries993 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "pair IN" should "refuse a grouped inner select" in {
-    // The grouped select goes through SqlGroup, which refuses a key-only grouped select;
-    // DuckDB returns (1, 10), (2, 20). Recorded in the assignment's Results.
-    refused(
+  "pair IN" should "agree with DuckDB on a grouped inner select" in {
+    duckPaths(
       "select a.x, a.y from a where (a.x, a.y) in " +
         "(select b.x2, b.y2 from b group by b.x2, b.y2) order by a.x, a.y",
-      "a grouped select lists the keys",
       tables,
     )
   }
 
-  "pair NOT IN" should "refuse a grouped inner select" in {
-    refused(
+  "pair NOT IN" should "agree with DuckDB on a grouped inner select" in {
+    duckPaths(
       "select a.x, a.y from a where (a.x, a.y) not in " +
         "(select b.x2, b.y2 from b group by b.x2, b.y2) order by a.x, a.y",
-      "a grouped select lists the keys",
       tables,
     )
   }

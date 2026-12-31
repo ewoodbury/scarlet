@@ -13,10 +13,10 @@ import com.ewoodbury.scarlet.core.ScarletUserFailure
 import com.ewoodbury.scarlet.parquet.internal.{GzipPage, SnappyPage}
 
 /**
-  * Assignment 1323: corrupt GZIP and Snappy page payloads raise `ScarletUserFailure` with the
-  * messages unchanged. Every case goes through the page codecs directly and asserts the exact
-  * class with `getClass`, not just the `IllegalArgumentException` superclass.
-  */
+ * Assignment 1323: corrupt GZIP and Snappy page payloads raise `ScarletUserFailure` with the
+ * messages unchanged. Every case goes through the page codecs directly and asserts the exact class
+ * with `getClass`, not just the `IllegalArgumentException` superclass.
+ */
 class TestParquetCompressionErrors1323 extends AnyFlatSpec with Matchers:
 
   private def gzipOf(payload: Array[Byte]): Array[Byte] =
@@ -31,7 +31,12 @@ class TestParquetCompressionErrors1323 extends AnyFlatSpec with Matchers:
     val room = new Array[Byte](compressor.maxCompressedLength(bytes.length))
     Arrays.copyOf(room, compressor.compress(bytes, 0, bytes.length, room, 0, room.length))
 
-  private def gzipFailure(input: Array[Byte], size: Int, out: Array[Byte], expected: Int): IllegalArgumentException =
+  private def gzipFailure(
+      input: Array[Byte],
+      size: Int,
+      out: Array[Byte],
+      expected: Int,
+  ): IllegalArgumentException =
     the[IllegalArgumentException] thrownBy
       GzipPage.decompress(input, size, out, 0, expected, "test")
 
@@ -57,9 +62,25 @@ class TestParquetCompressionErrors1323 extends AnyFlatSpec with Matchers:
   it should "refuse a corrupt deflate stream, keeping the DataFormatException cause" in {
     // A valid gzip header, then a deflate block whose BTYPE is the reserved value 11.
     val corrupt = Array[Byte](
-      0x1f.toByte, 0x8b.toByte, 8, 0, 0, 0, 0, 0, 0, 0xff.toByte,
+      0x1f.toByte,
+      0x8b.toByte,
+      8,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       0xff.toByte,
-      0, 0, 0, 0, 0, 0, 0, 0,
+      0xff.toByte,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
     )
     val thrown = gzipFailure(corrupt, corrupt.length, new Array[Byte](64), 13)
     thrown.getClass shouldBe classOf[ScarletUserFailure]

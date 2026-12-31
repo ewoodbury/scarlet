@@ -91,14 +91,19 @@ private[scarlet] object WideOrderColumns:
         }
         TimeColumn.of(values, validity, count)
       case first: DecimalColumn =>
-        val values = new Array[Long](count)
+        val wide = Decimal128.anyWide(batches.map(columnAt(_, ordinal)))
+        val (lows, highs) =
+          (new Array[Long](count), if wide then new Array[Long](count) else Array.emptyLongArray)
         val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
           if valid then
             column match
-              case source: DecimalColumn => values(slot) = source.values(local)
+              case source: DecimalColumn =>
+                lows(slot) = source.lows(local)
+                if wide then highs(slot) = source.highAt(local)
               case _ => disagree()
         }
-        DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
+        if wide then Decimal128.column(first.precision, first.scale, highs, lows, validity, count)
+        else DecimalColumn.trusted(first.precision, first.scale, lows, validity, count)
       case _: DictUtf8Column =>
         val codes = new Array[Int](count)
         val words = DictUtf8Column.Words.empty

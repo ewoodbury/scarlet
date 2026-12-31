@@ -272,7 +272,7 @@ private[scarlet] object WideUserCall:
     case UserType.Decimal =>
       column match
         case found: DecimalColumn =>
-          if found.isValid(row) then BigDecimal.valueOf(found.values(row), found.scale)
+          if found.isValid(row) then new BigDecimal(found.bigAt(row), found.scale)
           else nullRef
         case other => wrongColumn(other, expected)
     case UserType.Binary =>

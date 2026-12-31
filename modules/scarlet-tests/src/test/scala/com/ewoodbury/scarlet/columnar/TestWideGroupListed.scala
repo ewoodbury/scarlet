@@ -398,7 +398,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       .isEmpty shouldBe true
   }
 
-  it should "refuse a decimal sum past 18 digits and still take the min" in {
+  it should "sum decimals past 18 digits and still take the min" in {
     val huge = Array.fill(6)(200000000000000000L)
     val column = DecimalColumn.of(18, 0, huge, Validity.allValid(huge.length), huge.length)
     val key = Int32Column.fromNullable((0 until huge.length).map(_ => Some(1)))
@@ -408,13 +408,13 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       ColumnField("k", ColumnKind.Int32),
       ColumnField("q", ColumnKind.Decimal(18, 0)),
     )
-    val summed = intercept[IllegalArgumentException] {
-      val _ = WideGroup.listed(input, f, Vector(0), Vector(Measure.Sum(1)))
+    val summed = WideGroup.listed(input, f, Vector(0), Vector(Measure.Sum(1))).get
+    val folded = WideGroupList.aggregate(input, f, Vector(0), Vector(Measure.Sum(1)))
+    Vector(summed, folded).foreach { (fields, batch) =>
+      val at = fields.indexWhere(_.kind == ColumnKind.Decimal(38, 0))
+      WideBatch.cellAt(batch, fields, at, 0) shouldBe
+        Cell.WideDecimal(38, 0, new java.math.BigInteger("1200000000000000000"))
     }
-    val folded = intercept[IllegalArgumentException] {
-      val _ = WideGroupList.aggregate(input, f, Vector(0), Vector(Measure.Sum(1)))
-    }
-    summed.getMessage shouldBe folded.getMessage
     val (out, batch) = WideGroup.listed(input, f, Vector(0), Vector(Measure.Min(1))).get
     val (expectedFields, expected) =
       WideGroupList.aggregate(input, f, Vector(0), Vector(Measure.Min(1)))

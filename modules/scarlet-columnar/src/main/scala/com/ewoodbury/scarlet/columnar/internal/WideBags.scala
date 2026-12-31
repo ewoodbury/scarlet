@@ -148,6 +148,7 @@ private[columnar] object RowSame:
       case c: Int64Column => new Longs(c.values, words)
       case c: TimestampColumn => new Longs(c.values, words)
       case c: TimeColumn => new Longs(c.values, words)
+      case c: DecimalColumn if c.isWide => new Wides(c.highs, c.lows, words)
       case c: DecimalColumn => new Longs(c.values, words)
       case c: BoolColumn => new Bytes(c.values, words)
       case c: DictUtf8Column => new Strings(c, words)
@@ -182,6 +183,11 @@ private[columnar] object RowSame:
 
   private final class Longs(values: Array[Long], words: Array[Long]) extends RowSame(words):
     protected def equal(left: Int, right: Int): Boolean = values(left) == values(right)
+
+  private final class Wides(highs: Array[Long], lows: Array[Long], words: Array[Long])
+      extends RowSame(words):
+    protected def equal(left: Int, right: Int): Boolean =
+      lows(left) == lows(right) && highs(left) == highs(right)
 
   private final class Bytes(values: Array[Byte], words: Array[Long]) extends RowSame(words):
     protected def equal(left: Int, right: Int): Boolean = values(left) == values(right)

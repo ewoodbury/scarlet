@@ -368,6 +368,7 @@ private[execution] object TableScanStream:
         else
           val (p, s) = precision
           cells(found.values, found.present)(value => Cell.Decimal(p, s, value))
+      case found: WideInt128 => Vector.tabulate(batch.length)(found.cell)
       case found: WideFloat64 => cells(found.values, found.present)(Cell.Float64.apply)
       case found: WideFloat32 => cells(found.values, found.present)(Cell.Float32.apply)
       case found: WideBool => cells(found.values, found.present)(Cell.Bool.apply)
