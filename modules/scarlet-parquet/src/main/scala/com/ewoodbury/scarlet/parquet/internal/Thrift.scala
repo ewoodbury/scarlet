@@ -210,8 +210,15 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
   /** The compact type nibble of the next byte, without consuming it. */
   def peekKind(): Int = bytes(pos) & 0x0f
 
+  /** A length or count from the file. Each byte or element of it is still to come in `bytes`. */
+  private def size(what: String): Int =
+    val found = varInt()
+    if found < 0L || found > bytes.length - pos then
+      throw new IllegalArgumentException(s"a thrift $what of $found is past the end")
+    found.toInt
+
   def binary(): Array[Byte] =
-    val length = varInt().toInt
+    val length = size("binary length")
     val slice = java.util.Arrays.copyOfRange(bytes, pos, pos + length)
     pos += length
     slice
@@ -223,7 +230,7 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
     value
 
   def text(): String =
-    val length = varInt().toInt
+    val length = size("text length")
     val result = new String(bytes, pos, length, StandardCharsets.UTF_8)
     pos += length
     result
@@ -258,8 +265,8 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
     val b = fieldHeader()
     require(b != 0, "a Parquet metadata list header is missing")
     val nibble = (b >>> 4) & 0x0f
-    val size = if nibble == 15 then varInt().toInt else nibble
-    (size, b & 0x0f)
+    val count = if nibble == 15 then size("list size") else nibble
+    (count, b & 0x0f)
 
   private def skipList(): Unit =
     val (size, elementKind) = listHeader()
@@ -267,8 +274,8 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
 
   // Parquet metadata has no maps; the skipper only needs to stay in sync if one appears.
   private def skipMap(): Unit =
-    val size = varInt().toInt
-    (0 until size).foreach { _ =>
+    val count = size("map size")
+    (0 until count).foreach { _ =>
       val keyKind = bytes(pos) & 0xff
       pos += 1
       skipElement(keyKind)
