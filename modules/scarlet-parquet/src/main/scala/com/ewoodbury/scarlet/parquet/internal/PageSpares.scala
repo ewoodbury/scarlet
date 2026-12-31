@@ -45,9 +45,7 @@ private[parquet] final class PageSpares:
 
   /** Counts the arrays that hold one chunk of `columns` columns while it is decoded and copied. */
   def working(columns: Int): Unit =
-    chunks.set(
-      math.max(chunks.bytes, columns.toLong * PageSpares.RowBytes * ParquetChunkDecode.ChunkSize),
-    )
+    chunks.set(math.max(chunks.bytes, PageSpares.working(columns)))
 
   /** Gives back what is reserved. The reader takes no page after this. */
   def close(): Unit =
@@ -61,6 +59,9 @@ private[parquet] final class PageSpares:
     held(count) = Array.emptyByteArray
     found
 
-private object PageSpares:
+private[parquet] object PageSpares:
   /** Values, codes, marks and levels of one row, as decoded and again as gathered. */
   private inline val RowBytes = 30L
+
+  /** What the arrays for one chunk of `columns` columns take. */
+  def working(columns: Int): Long = columns.toLong * RowBytes * ParquetChunkDecode.ChunkSize
