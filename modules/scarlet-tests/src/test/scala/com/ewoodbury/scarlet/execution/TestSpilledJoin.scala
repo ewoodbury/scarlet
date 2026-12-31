@@ -314,6 +314,17 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
     SpillStore.listForTest(spills) shouldBe empty
   }
 
+  it should "leave a join that spills its room, whatever the workers of a scan are doing" in {
+    // The workers of the scan took all but a quarter of the limit, and a join needs more of a
+    // small one. That failed 1 run in 30 at 4 MB and 1 in 10 at 3 MB.
+    val sql = "select count(*) as n, max(r_name) as m, sum(r_size) as s from l join r on l_k = r_k"
+    val wanted = answer(sql, base).keySet
+    EngineConfig.set(spilling(64L << 20))
+    for limit <- Vector(3L, 4L); _ <- 1 to 40 do
+      val options = QueryOptions(memoryLimitBytes = Some(limit << 20))
+      dataset(sql).collect(options).toVector.map(_.cells).toSet shouldBe wanted
+  }
+
   "a join that has all it needs in memory" should "not write files" in {
     val sql = "select l_id, r_name, s_name from l join r on l_k = r_k join s on l_long = s_long"
     val wanted = answer(sql, base)

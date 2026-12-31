@@ -147,7 +147,7 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
     }
   }
 
-  it should "evaluate every supported kind and keep rows it cannot decide" in {
+  it should "evaluate every supported kind, with NaN above every number" in {
     val table = WideColumns(
       Vector(
         WideInput.nullableInts("i", Array(5, 0), Array(true, false)),
@@ -183,11 +183,11 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
     eval(TablePredicate.Compare("uid", TableCompareOp.Eq, Cell.Uuid(10L, 20L)), 0) shouldBe
       Some(true)
     eval(TablePredicate.Compare("f", TableCompareOp.Gt, Cell.Float64(0.0)), 0) shouldBe
-      Option.empty[Boolean]
+      Some(true)
     eval(
       TablePredicate.Not(TablePredicate.Compare("f", TableCompareOp.Gt, Cell.Float64(0.0))),
       0,
-    ) shouldBe Option.empty[Boolean]
+    ) shouldBe Some(false)
     eval(
       TablePredicate.Or(
         TablePredicate.Compare("i", TableCompareOp.Eq, Cell.Int32(5)),

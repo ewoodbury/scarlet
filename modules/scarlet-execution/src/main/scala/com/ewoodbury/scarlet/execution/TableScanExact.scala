@@ -18,8 +18,7 @@ private[execution] enum ScanTest:
  * and never builds a string.
  *
  * A test moves only when every step from the filter down to the scan passes the column through
- * unchanged and keeps no count of its rows. Floating point tests stay, because the scan keeps a
- * row whose value is `NaN`.
+ * unchanged and keeps no count of its rows. Floating point tests stay above the scan.
  */
 private[execution] object TableScanExact:
 

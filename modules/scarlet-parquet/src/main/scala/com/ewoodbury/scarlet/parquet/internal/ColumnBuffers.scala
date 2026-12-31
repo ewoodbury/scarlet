@@ -3,13 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.{
-  DictHashes,
-  ScarletFailure,
-  UnsupportedColumn,
-  Utf8Codes,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -551,6 +545,8 @@ private[parquet] final class Utf8Buffer(
   // Slot-aligned with the values while coded, and allocated by the first dictionary, so a PLAIN
   // chunk pays nothing. An absent slot keeps code zero.
   private val codeStore = Array(Array.emptyIntArray)
+  // What the strings take that `add` was given. Those of a dictionary are counted with it.
+  private val textBytes = Array(0L)
 
   protected def capacity: Int = valuesRef(0).length
   protected def growValues(next: Int): Unit =
@@ -560,6 +556,7 @@ private[parquet] final class Utf8Buffer(
 
   def add(value: String): Unit =
     codedStore(0) = false
+    textBytes(0) += HeapArrays.EmptyString + value.length
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
@@ -635,8 +632,10 @@ private[parquet] final class Utf8Buffer(
       dense: Boolean,
   ): WideInput =
     val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0), hashStore(0))) else None
-    if dense then WideInput.ownedCodedStrings(name, values, present, view, fullyPresent = true)
-    else WideInput.ownedCodedStrings(name, values, present, view)
+    val whole = dense || WideInputChecks.allSet(present)
+    val text =
+      if rows == 0 then 0L else (textBytes(0).toDouble / rows * values.length).toLong
+    WideInput.ownedCodedStrings(name, values, present, view, whole, text)
 
   def input: WideInput =
     val n = rows

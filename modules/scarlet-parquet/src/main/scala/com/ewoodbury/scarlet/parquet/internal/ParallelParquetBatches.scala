@@ -6,7 +6,6 @@ import java.util.concurrent.locks.ReentrantLock
 
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
-import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -26,7 +25,7 @@ import com.ewoodbury.scarlet.core.internal.*
  * batch that decodes fewer rows than its group (a pushed predicate) releases the difference, so
  * the next group may still be claimed.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[parquet] final class ParallelParquetBatches private[parquet] (
     files: ParquetFiles,
     indices: Vector[Int],
@@ -37,8 +36,12 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     bloomColumn: Option[String] = None,
     compares: Vector[ScanColumnCompare] = Vector.empty,
     limit: Option[Long] = None,
+    onWorker: Int => Unit = _ => (),
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
+
+  /** The longest wait of a reader that nobody woke. */
+  private val WakeNanos: Long = 100_000_000L
 
   private def schema: Vector[ColumnField] = files.fields
 
@@ -53,7 +56,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val stopping = new AtomicBoolean(false)
   private val closedFlag = new AtomicBoolean(false)
   private val started = new AtomicBoolean(false)
-  private val failure = new AtomicReference[Option[(Int, Throwable)]](None)
+  // The failure of the earliest group. Each worker brings its own holder, which is made before the
+  // worker starts, so that one without memory can still say that it failed.
+  private val failure = new AtomicReference[WorkerFailure]()
   private val threads = new AtomicReference[Vector[Thread]](Vector.empty)
   private val groupCount = new AtomicInteger(-1)
   private val nextExpected = new AtomicInteger(0)
@@ -116,7 +121,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     else
       val finished = dones.get() >= running
       failure.get() match
-        case Some((failedAt, error)) if expected >= failedAt || finished => Step.Fail(error)
+        case failed: WorkerFailure if expected >= failed.group || finished =>
+          Step.Fail(failed.error)
         case _ =>
           if finished && expected >= groupCount.get() then
             exhausted.set(true)
@@ -137,7 +143,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   private def awaitChange(): Unit =
     lock.lock()
-    try if !settled() then changed.await()
+    // The wait has an end, as a worker without memory may not be able to wake this thread.
+    try if !settled() then { val _ = changed.awaitNanos(WakeNanos) }
     catch
       case _: InterruptedException =>
         Thread.currentThread().interrupt()
@@ -148,7 +155,10 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private def settled(): Boolean =
     val expected = nextExpected.get()
     arrived.containsKey(expected) || closedFlag.get() || dones.get() >= running ||
-    failure.get().exists((failedAt, _) => expected >= failedAt)
+    failedBy(expected)
+
+  private def failedBy(group: Int): Boolean =
+    Option(failure.get()).exists(failed => group >= failed.group)
 
   def next(): Vector[WideInput] =
     if !hasNext then throw new NoSuchElementException("no more batches")
@@ -203,44 +213,64 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         groupRows.set(meta.rowGroups.map(_.numRows).toArray)
       finally scan.close()
       val snapshot = WorkerLocals.snapshot()
-      threads.set((0 until running).toVector.map { worker =>
+      val made = (0 until running).toVector.map { worker =>
+        val failed = new WorkerFailure
         val thread = new Thread(
-          () => WorkerLocals.using(snapshot)(runWorker(scan)),
+          () => runWorker(scan, snapshot, worker, failed),
           s"scarlet-parquet-decode-$worker",
         )
         thread.setDaemon(true)
-        thread.start()
         thread
-      })
+      }
+      threads.set(made)
+      val live = new AtomicInteger(0)
+      try
+        made.foreach { thread =>
+          thread.start()
+          live.incrementAndGet()
+        }
+      finally if live.get() < made.length then close()
 
-  private def runWorker(scan: ParquetScan): Unit =
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // The reader waits for this thread, so it must hear of any end.
+  private def runWorker(
+      scan: ParquetScan,
+      snapshot: WorkerSnapshot,
+      worker: Int,
+      failed: WorkerFailure,
+  ): Unit =
+    try
+      onWorker(worker)
+      WorkerLocals.using(snapshot)(decodeAll(scan, failed))
+    catch
+      case _: InterruptedException =>
+        Thread.currentThread().interrupt()
+      case error: Throwable =>
+        // Opening or footer failures happen before this worker claims a group;
+        // decode failures are recorded by `decodeOne`, which releases its claim.
+        note(nextClaim.get(), error, failed)
+    finally
+      // Counted without the lock, which a thread without memory may not get.
+      dones.incrementAndGet()
+      wake()
+
+  private def decodeAll(scan: ParquetScan, failed: WorkerFailure): Unit =
     val groups = scan.reader { (group, column) =>
       ParquetPages.note()
       onDecode(group, column)
     }
-    try decodeLoop(groups)
-    catch
-      case _: InterruptedException =>
-        Thread.currentThread().interrupt()
-      case NonFatal(error) =>
-        // Opening or footer failures happen before this worker claims a group;
-        // decode failures are recorded by `decodeOne`, which releases its claim.
-        recordFailure(nextClaim.get(), error, reserved = false)
+    try decodeLoop(groups, failed)
     finally
       try groups.close()
       catch case _: Exception => ()
-      lock.lock()
-      try
-        dones.incrementAndGet()
-        changed.signalAll()
-      finally lock.unlock()
 
   @tailrec
-  private def decodeLoop(groups: ParquetScan.Groups): Unit =
+  private def decodeLoop(groups: ParquetScan.Groups, failed: WorkerFailure): Unit =
     claim() match
       case Some(group) =>
-        decodeOne(groups, group)
-        decodeLoop(groups)
+        decodeOne(groups, group, failed)
+        decodeLoop(groups, failed)
       case None => ()
 
   /**
@@ -257,7 +287,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         if stopping.get() || Thread.currentThread().isInterrupted then None
         else if !room.get().forall(_.stays()) then None
         else if nextClaim.get() >= groupCount.get() then None
-        else if failure.get().exists((failedAt, _) => nextClaim.get() >= failedAt) then None
+        else if failedBy(nextClaim.get()) then None
         else if limit.exists(limit => limit == 0L || (reservedRows >= limit && inFlight == 0)) then
           limitReached.set(true)
           None
@@ -284,7 +314,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   @scala.annotation.nowarn(
     "id=E235",
   ) // The reader waits for this thread, so it must hear of any end.
-  private def decodeOne(groups: ParquetScan.Groups, group: Int): Unit =
+  private def decodeOne(groups: ParquetScan.Groups, group: Int, failed: WorkerFailure): Unit =
     try
       val reader = groups.of(group)
       val batch =
@@ -326,10 +356,17 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
                 changed.signalAll()
               None
         finally lock.unlock()
-      overLimit.foreach(error => recordFailure(group, error, reserved = false))
+      overLimit.foreach(error => note(group, error, failed))
     catch
       case error: InterruptedException => throw error
-      case error: Throwable => recordFailure(group, error)
+      case error: Throwable =>
+        note(group, error, failed)
+        lock.lock()
+        try
+          inFlight -= 1
+          releaseReservation(group, 0L)
+          changed.signalAll()
+        finally lock.unlock()
 
   /** Called with [[lock]] held: gives back the rows a finished group did not deliver. */
   private def releaseReservation(group: Int, delivered: Long): Unit =
@@ -346,23 +383,33 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     arrived.values().asScala.foldLeft(0L)((acc, batch) => acc + retainedBytes(batch))
 
   /**
-   * Records the earliest failed group, so groups before it are still delivered first. Unless
-   * `reserved` is false (the caller already released the claim), the claim's reservation is given
-   * back so no worker waits on a group that will never arrive.
+   * Records the failure of `group`, so that the groups before it are still delivered first. It
+   * makes no object and takes no lock, as either can fail in a thread without memory. The first
+   * failure of a worker is the one that counts.
    */
-  private def recordFailure(group: Int, error: Throwable, reserved: Boolean = true): Unit =
-    if reserved then
-      lock.lock()
-      try
-        inFlight -= 1
-        releaseReservation(group, 0L)
-        changed.signalAll()
-      finally lock.unlock()
+  private def note(group: Int, error: Throwable, failed: WorkerFailure): Unit =
     @tailrec
     def record(): Unit =
       val current = failure.get()
-      if current.forall((failedAt, _) => group < failedAt) &&
-        !failure.compareAndSet(current, Some((group, error)))
+      if (current == null || group < current.group) && !failure.compareAndSet(current, failed)
       then record()
-    record()
-    stop()
+    stopping.set(true)
+    if failed.error == null then
+      failed.group = group
+      failed.error = error
+      record()
+    wake()
+
+  @scala.annotation.nowarn("id=E235") // The reader looks again by itself after [[WakeNanos]].
+  private def wake(): Unit =
+    try
+      lock.lock()
+      try changed.signalAll()
+      finally lock.unlock()
+    catch case _: Throwable => ()
+
+/** Where a worker writes its failure. It is written before it is shared, and once. */
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+private[parquet] final class WorkerFailure:
+  var group: Int = 0
+  var error: Throwable = null

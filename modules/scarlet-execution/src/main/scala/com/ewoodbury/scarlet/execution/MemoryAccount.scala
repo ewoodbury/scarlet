@@ -122,6 +122,8 @@ private[scarlet] final class MemoryAccount(
   // What the query holds of `pool`: at least `used`, while it runs. Written under `drawing`.
   @volatile private var granted = 0L
   private var pool = Option.empty[MemoryPool]
+  // What the query keeps until it ends, whatever it uses.
+  private var least = 0L
   private val drawing = new Object
 
   /**
@@ -129,8 +131,16 @@ private[scarlet] final class MemoryAccount(
    * unless it runs `inside` another query. `check` throws when the query was cancelled meanwhile.
    */
   def attach(shared: MemoryPool, inside: Boolean, check: () => Unit): Unit =
-    if inside then shared.join() else shared.enter(check)
-    drawing.synchronized { pool = Some(shared) }
+    val first =
+      if inside then
+        shared.join()
+        0L
+      else shared.enter(check)
+    drawing.synchronized {
+      pool = Some(shared)
+      least = first
+      granted = first
+    }
 
   def limit: Long =
     val pooled = drawing.synchronized(pool.fold(Long.MaxValue)(_.capacity))
@@ -158,7 +168,7 @@ private[scarlet] final class MemoryAccount(
   private def giveBack(): Unit = drawing.synchronized {
     pool.foreach { shared =>
       val before = granted
-      val keep = used.get() + MemoryPool.Step
+      val keep = math.max(used.get() + MemoryPool.Step, least)
       if before > keep then
         // A reservation that is made now either sees the lower number, and draws again, or is
         // already in `used`, and is left its share.
@@ -176,6 +186,7 @@ private[scarlet] final class MemoryAccount(
     drawing.synchronized {
       pool.foreach(_.leave(granted))
       pool = None
+      least = 0L
       granted = 0L
     }
 
