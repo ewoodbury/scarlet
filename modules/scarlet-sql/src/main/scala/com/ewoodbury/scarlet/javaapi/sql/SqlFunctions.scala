@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.javaapi.sql
 
 import java.util.Locale
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, UserFunction, UserType}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure, UserFunction, UserType}
 import com.ewoodbury.scarlet.sql.internal.SqlBuiltins
 
 /**
@@ -46,10 +46,10 @@ object SqlFunctions:
     /** Adds `function` under `name`. The name is checked when the set is built. */
     def add(name: String, function: SqlFunction): Builder =
       val checkedName = Option(name).getOrElse(
-        throw new IllegalArgumentException("SQL function name must not be null"),
+        throw ScarletFailure.user("SQL function name must not be null"),
       )
       val checkedFunction = Option(function).getOrElse(
-        throw new IllegalArgumentException(s"SQL function $checkedName must not be null"),
+        throw ScarletFailure.user(s"SQL function $checkedName must not be null"),
       )
       new Builder(entries :+ (checkedName, checkedFunction))
 
@@ -58,12 +58,11 @@ object SqlFunctions:
       val compiled = entries.foldLeft(Map.empty[String, UserFunction]) {
         case (done, (name, function)) =>
           val key = name.toLowerCase(Locale.ENGLISH)
-          if name.isEmpty then
-            throw new IllegalArgumentException("a SQL function name must not be empty")
+          if name.isEmpty then throw ScarletFailure.user("a SQL function name must not be empty")
           if SqlBuiltins.contains(name) then
-            throw new IllegalArgumentException(s"SQL function name $name is a built-in function")
+            throw ScarletFailure.user(s"SQL function name $name is a built-in function")
           if done.contains(key) then
-            throw new IllegalArgumentException(s"SQL function name $name is registered twice")
+            throw ScarletFailure.user(s"SQL function name $name is registered twice")
           val user = compile(name, function.raw)
           done + (key -> user)
       }
@@ -72,50 +71,51 @@ object SqlFunctions:
 
   private[scarlet] def compile(name: String, raw: SqlFunction.Raw): UserFunction =
     raw.resolutionError match
-      case Some(message) => throw new IllegalArgumentException(message)
+      case Some(message) => throw ScarletFailure.user(message)
       case None => ()
     val handle = raw.handle.getOrElse(
-      throw new IllegalArgumentException(s"SQL function $name has no method handle"),
+      throw ScarletFailure.user(s"SQL function $name has no method handle"),
     )
     val methodType = handle.`type`()
     val parameters = methodType.parameterCount
     if parameters < 0 || parameters > 8 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"SQL function $name has $parameters parameters; at most 8 are supported",
       )
     val arguments = UserType.parameters(methodType, parameters) match
       case Right(found) => found
       case Left(badType) =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"SQL function $name has unsupported parameter type $badType",
         )
     val result = UserType.of(methodType.returnType) match
       case Right(found) => found
       case Left(badType) =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"SQL function $name has unsupported result type $badType",
         )
     if raw.acceptNulls && arguments.forall(_.primitive) then
-      throw new IllegalArgumentException(
-        s"SQL function $name has only primitive parameters; acceptNulls has no effect",
+      throw ScarletFailure.user(
+        s"SQL function $name has only primitive parameters; acceptNulls has no effect " +
+          "on all-primitive parameters, remove acceptNulls()",
       )
     val decimal = raw.decimal
     if result == UserType.Decimal then
       decimal match
         case None =>
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"SQL function $name returns BigDecimal; call decimalResult(precision, scale)",
           )
         case Some((precision, scale)) =>
           try DecimalRules.check(precision, scale)
           catch
             case failed: IllegalArgumentException =>
-              throw new IllegalArgumentException(
+              throw ScarletFailure.user(
                 s"SQL function $name decimalResult is invalid: ${failed.getMessage}",
                 failed,
               )
     else if decimal.isDefined then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"SQL function $name does not return BigDecimal; decimalResult does not apply",
       )
     new UserFunction(
