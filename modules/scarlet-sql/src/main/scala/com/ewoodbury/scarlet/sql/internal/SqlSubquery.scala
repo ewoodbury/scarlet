@@ -5,6 +5,7 @@ import java.util.Locale
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{GroupByElement, ParenthesedSelect, PlainSelect}
@@ -13,6 +14,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
  * IN and NOT IN of one key, and the unmatched side of NOT EXISTS.
@@ -35,6 +37,17 @@ private[sql] object SqlSubquery:
       outerColumn: Int,
       isNot: Boolean,
   ): SqlConvert.Frame =
+    val peeked = select.getPlainSelect
+    if peeked != null && SqlFrom.hasJoins(peeked) && !reachesOuter(peeked, frame) then
+      joinedMembership(peeked, frame, outerColumn, isNot)
+    else membershipBody(select, frame, outerColumn, isNot)
+
+  private def membershipBody(
+      select: ParenthesedSelect,
+      frame: SqlConvert.Frame,
+      outerColumn: Int,
+      isNot: Boolean,
+  ): SqlConvert.Frame =
     val plain = body(select)
     val inner = open(plain, frame)
     val (keyed, selected) = selectedColumn(plain, frame, inner)
@@ -44,6 +57,87 @@ private[sql] object SqlSubquery:
       if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
       plainMembership(plain, frame, keyed, outerColumn, selected, isNot)
     else groupedMembership(plain, grouped, frame, keyed, outerColumn, selected, isNot)
+
+  /**
+   * An uncorrelated `IN` whose subquery joins. The join is planned as its own select, then the one
+   * output column is the membership key. A column qualified by an outer table stays on the old
+   * path, which still refuses the join.
+   */
+  private def joinedMembership(
+      plain: PlainSelect,
+      frame: SqlConvert.Frame,
+      outerColumn: Int,
+      isNot: Boolean,
+  ): SqlConvert.Frame =
+    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+    if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
+    if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
+    val ordering = plain.getOrderByElements
+    if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
+    if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    val rows = planned(plain, frame)
+    val fields = SqlConvert.fieldsOf(rows)
+    if fields.size != 1 then throw ScarletFailure.user(oneKey)
+    val inner = SqlConvert.Frame(rows, 0, Set.empty, frame.tables)
+    finish(frame, inner, 0, outerColumn, isNot, None)
+
+  /**
+   * The inner rows of `EXISTS`, joins included. A conjunct qualified by an outer table is the
+   * exists key and is not planned here. The caller puts that key back. The frame names are the
+   * inner from-items, so a qualified inner column resolves and an outer qualifier does not.
+   */
+  private[sql] def joinedExists(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
+    val saved = plain.getWhere
+    if saved != null then
+      plain.setWhere(andAll(SqlFrom.conjuncts(saved).filterNot(outerPart(_, frame))))
+    try
+      val rows = planned(plain, frame)
+      SqlConvert.Frame(rows, 0, sourceNames(plain), frame.tables)
+    finally if saved != null then plain.setWhere(saved)
+
+  /** Alias when one is written, otherwise the table name. A derived table keeps only its alias. */
+  private def sourceNames(plain: PlainSelect): Set[String] =
+    val joins = plain.getJoins
+    val rights = if joins == null then Nil else joins.asScala.toList.map(_.getRightItem)
+    (plain.getFromItem :: rights).flatMap(sourceName).toSet
+
+  private def sourceName(item: net.sf.jsqlparser.statement.select.FromItem): Option[String] =
+    if item == null then None
+    else
+      val alias = Option(item.getAlias).flatMap(label => Option(label.getName)).filter(_.nonEmpty)
+      item match
+        case table: net.sf.jsqlparser.schema.Table =>
+          alias.orElse(Option(table.getName).filter(_.nonEmpty))
+        case _ => alias
+
+  private def planned(plain: PlainSelect, frame: SqlConvert.Frame): Dataset[Row] =
+    SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value) match
+      case QueryResult.Rows(rows) => rows
+      case _ => SqlConvert.unsupported(plain)
+
+  private def reachesOuter(plain: PlainSelect, frame: SqlConvert.Frame): Boolean =
+    val where = if plain.getWhere == null then Nil else SqlFrom.columnsIn(plain.getWhere)
+    val selected = SqlConvert.itemsOf(plain).flatMap { item =>
+      SqlFrom.columnsIn(SqlConvert.expressionOf(item))
+    }
+    (where ++ selected).exists(outerQualifier(_, frame))
+
+  private def outerPart(part: Expression, frame: SqlConvert.Frame): Boolean =
+    SqlFrom.columnsIn(part).exists(outerQualifier(_, frame))
+
+  private def outerQualifier(column: Column, frame: SqlConvert.Frame): Boolean =
+    val table = column.getTable
+    val name = if table == null then "" else Option(table.getName).getOrElse("")
+    name.nonEmpty &&
+    (frame.names.exists(_.equalsIgnoreCase(name)) ||
+      frame.scopes.exists((side, _) => side.equalsIgnoreCase(name)))
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def andAll(parts: List[Expression]): Expression = parts match
+    case Nil => null
+    case one :: Nil => one
+    case head :: tail =>
+      tail.foldLeft(head: Expression)((left, right) => new AndExpression(left, right))
 
   /**
    * `(a, b) IN (SELECT x, y ...)`. The inner select runs once. `IN` keeps each outer row whose
