@@ -177,22 +177,24 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  // Buckets 4 and 5 are shared by the Join and Window shapes: a seed-derived side draw
-  // splits them three ways without consuming the main draw, so existing seeds keep
-  // their previous shape (0 = Join, 1 = the previous Group/Order occupant, 2 = Window).
+  // Buckets 4 and 5 are shared by the Join and Window shapes. Main's joinSide draw decides
+  // Join versus the previous Group/Order occupant and is kept unchanged, so every seed
+  // main assigns to Join stays a Join. Window takes a separate share of the non-Join side
+  // only, via its own seed-derived draw that does not consume the main draw.
   private def pickShape(rng: Random, seed: Long): Shape =
-    val side = ((seed * 1099511628211L) >>> 21) % 3
+    val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
+    val windowSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
-      case 4 => side match
-          case 0 => Shape.Join
-          case 1 => Shape.Group
-          case _ => Shape.Window
-      case _ => side match
-          case 0 => Shape.Join
-          case 1 => Shape.Order
-          case _ => Shape.Window
+      case 4 =>
+        if joinSide then Shape.Join
+        else if windowSide then Shape.Window
+        else Shape.Group
+      case _ =>
+        if joinSide then Shape.Join
+        else if windowSide then Shape.Window
+        else Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
