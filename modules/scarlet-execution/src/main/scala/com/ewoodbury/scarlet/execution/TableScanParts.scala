@@ -14,9 +14,9 @@ private[execution] object TableScanParts:
   private type Need = Option[Map[Int, ColumnPart]]
 
   /** `scan`, reading only the parts that the plan needs, when it can do that. */
-  def narrowed(scan: Plan.TableScan, need: Option[Map[Int, ColumnPart]]): Plan.TableScan =
-    (scan.source, need) match
-      case (source: PartialColumnSource, Some(parts)) =>
+  def narrowed(scan: Plan.TableScan, parts: Map[Int, ColumnPart]): Plan.TableScan =
+    scan.source match
+      case source: PartialColumnSource =>
         val named = parts.toVector.flatMap { (at, part) =>
           part match
             case ColumnPart.Whole => None
@@ -27,17 +27,9 @@ private[execution] object TableScanParts:
 
   /** One need for each source of `rel`. */
   def of(rel: Rel, sources: Vector[Plan[?]], output: Option[Set[Int]]): Vector[Need] =
-    def nested(source: Plan[?]): Boolean = source match
-      case Plan.TableScan(table) =>
-        table.isInstanceOf[PartialColumnSource] && table.schema.exists(_.kind match
-          case _: ColumnKind.Nested => true
-          case _ => false)
-      case _ => false
     def unknown = Vector.fill(sources.size)(Option.empty[Map[Int, ColumnPart]])
-    if !sources.exists(nested) then unknown
-    else
-      val found = walk(rel, output.map(whole))
-      if found.size == sources.size then found else unknown
+    val found = walk(rel, output.map(whole))
+    if found.size == sources.size then found else unknown
 
   private def whole(columns: Set[Int]): Map[Int, ColumnPart] =
     columns.map(_ -> ColumnPart.Whole).toMap
