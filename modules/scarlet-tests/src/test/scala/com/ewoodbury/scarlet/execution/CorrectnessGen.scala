@@ -87,14 +87,14 @@ object CorrectnessGen:
     val rows = pickRows(rng)
     val _ = pickColumns(rng)
     val _ = rng.nextInt(6)
-    Preview(rows, shapeName(pickShape(rng)))
+    Preview(rows, shapeName(pickShape(rng, seed)))
 
   def generate(seed: Long): Generated =
     val rng = new Random(seed)
     val rows = pickRows(rng)
     val meta = pickColumns(rng)
     val nullMode = rng.nextInt(6)
-    val shape = pickShape(rng)
+    val shape = pickShape(rng, seed)
     val settings = pickSettings(rng)
     val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
     if shape == Shape.Join then CorrectnessJoins.generate(seed, rng, rows, settings, columns)
@@ -176,12 +176,16 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  private def pickShape(rng: Random): Shape = rng.nextInt(7) match
-    case 0 | 1 => Shape.Project
-    case 2 | 3 => Shape.Filter
-    case 4 => Shape.Group
-    case 5 => Shape.Join
-    case _ => Shape.Order
+  private def pickShape(rng: Random, seed: Long): Shape =
+    // Buckets 4 and 5 are shared by the second engine's shapes: a seed-derived side draw
+    // splits them between Join and the previous Group/Order occupant, without consuming
+    // the main draw, so existing seeds keep their previous shape.
+    val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
+    rng.nextInt(6) match
+      case 0 | 1 => Shape.Project
+      case 2 | 3 => Shape.Filter
+      case 4 => if joinSide then Shape.Join else Shape.Group
+      case _ => if joinSide then Shape.Join else Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
