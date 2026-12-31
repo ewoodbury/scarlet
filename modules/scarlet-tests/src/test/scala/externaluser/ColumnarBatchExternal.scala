@@ -201,6 +201,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
       val columns: Array[Array[Cell]] = batch.fields.zipWithIndex.map { (field, ordinal) =>
         val present = batch.presence(ordinal)
         field.kind match
+          case ColumnKind.Unsupported(reason) => throw new IllegalArgumentException(reason)
           case ColumnKind.Int32 =>
             val values = batch.ints(ordinal)
             Array.tabulate[Cell](batch.rowCount) { row =>

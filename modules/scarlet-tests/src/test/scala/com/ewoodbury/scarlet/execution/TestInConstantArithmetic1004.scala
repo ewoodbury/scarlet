@@ -216,8 +216,8 @@ final class TestInConstantArithmetic1004 extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "IN in HAVING" should "be refused by name" in {
-    refused("select a, count(*) from t group by a having a in (1999, 2000)", "IN is not supported")
+  "IN in HAVING" should "agree with DuckDB" in {
+    duckPaths("select a, count(*) from t group by a having a in (1999, 2000) order by a", tables)
   }
 
   "division by zero in an IN list constant" should "be refused by name" in {

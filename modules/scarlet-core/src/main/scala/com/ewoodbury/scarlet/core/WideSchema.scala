@@ -21,10 +21,14 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
  * no zone. `Time` stores microseconds since midnight. `Binary` stores an immutable run of bytes
  * and `Uuid` stores the two longs of a UUID; both only compare for equality and membership in a
  * list of their own kind. Ordering, sort, and group or join keys refuse both by name.
+ *
+ * `Unsupported` is a column of a file that Scarlet cannot read, with the reason. A query that does
+ * not use the column runs. A query that uses it fails with the reason.
  */
 enum ColumnKind:
   case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp, Time, Binary, Uuid
   case Decimal(precision: Int, scale: Int)
+  case Unsupported(reason: String)
 
   /**
    * Kind name for mismatch text. A decimal's precision and scale sit behind a comma and a space,
@@ -43,6 +47,7 @@ enum ColumnKind:
     case Binary => "Binary"
     case Uuid => "Uuid"
     case Decimal(precision, scale) => s"Decimal($precision, $scale)"
+    case Unsupported(_) => "Unsupported"
 
 final case class ColumnField(name: String, kind: ColumnKind):
   require(name.nonEmpty, "column name must not be empty")

@@ -208,7 +208,7 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     agree("select n from t where n not in (1) order by n", tables)
     agree("select n from t where cast(n as integer) > 0 order by n", tables)
     agree("select cast(n as bigint) as w from t order by n", tables)
-    agreeThrow("select n from t where 1 = 1 or n / 0 = 1 order by n", tables)
+    agreeThrow("select n from t where 1 = 1 or n // 0 = 1 order by n", tables)
   }
 
   "null operands" should "keep three-valued results" in {

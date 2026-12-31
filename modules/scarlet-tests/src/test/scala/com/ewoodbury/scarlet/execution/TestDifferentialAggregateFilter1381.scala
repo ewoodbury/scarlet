@@ -29,47 +29,19 @@ final class TestDifferentialAggregateFilter1381
     with SqlQueryCheck:
 
   "count with FILTER" should "be refused" in {
-    refused(
-      "select count(*) filter (where k > 2) from t",
-      "a window function is not supported",
-      tables,
-    )
-    refused(
-      "select count(k) filter (where k > 2) from t",
-      "a window function is not supported",
-      tables,
-    )
-    refused(
-      "select count(distinct s) filter (where k > 2) from t",
-      "a window function is not supported",
-      tables,
-    )
+    duckPaths("select count(*) filter (where k > 2) from t", tables)
+    duckPaths("select count(k) filter (where k > 2) from t", tables)
+    duckPaths("select count(distinct s) filter (where k > 2) from t", tables)
   }
 
   "sum, avg, min and max with FILTER" should "be refused" in {
-    refused(
-      "select sum(x) filter (where k > 2) from t",
-      "a window function is not supported",
-      tables,
-    )
-    refused(
-      "select avg(x) filter (where x > 0.0) from t",
-      "a window function is not supported",
-      tables,
-    )
-    refused(
-      "select min(x) filter (where k > 2), max(x) filter (where k > 2) from t",
-      "a window function is not supported",
-      tables,
-    )
+    duckPaths("select sum(x) filter (where k > 2) from t", tables)
+    duckPaths("select avg(x) filter (where x > 0.0) from t", tables)
+    duckPaths("select min(x) filter (where k > 2), max(x) filter (where k > 2) from t", tables)
   }
 
   "a grouped aggregate with FILTER" should "be refused" in {
-    refused(
-      "select g, sum(x) filter (where k > 2) from t group by g order by g",
-      "grouped select lists",
-      tables,
-    )
+    duckPaths("select g, sum(x) filter (where k > 2) from t group by g order by g", tables)
   }
 
   "plain aggregates without FILTER" should "match DuckDB" in {

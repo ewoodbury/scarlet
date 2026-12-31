@@ -234,7 +234,8 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   private def collectParts[A](parts: Seq[Partition[A]]): Seq[A] =
-    parts.iterator.flatMap(_.data.iterator).toVector
+    if parts.sizeCompare(1) == 0 then parts.headOption.fold(Vector.empty[A])(_.data.toVector)
+    else parts.iterator.flatMap(_.data.iterator).toVector
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def drainStream[A](stream: StreamedPartitions, query: QueryContext): Seq[Partition[A]] =

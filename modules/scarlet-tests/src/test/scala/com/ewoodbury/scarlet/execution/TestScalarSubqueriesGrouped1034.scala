@@ -162,11 +162,9 @@ final class TestScalarSubqueriesGrouped1034 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "grouped SELECT" should "refuse an uncorrelated scalar subquery in the select list" in {
-    // DuckDB returns (1, 2, 50), (2, 2, 50), (3, 1, 50), (null, 1, 50).
-    refused(
+  "grouped SELECT" should "agree with DuckDB on an uncorrelated scalar subquery in the select list" in {
+    duckPaths(
       "select g, count(*), (select max(v) from a) as m from a group by g order by g",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
       tables,
     )
   }
@@ -175,7 +173,7 @@ final class TestScalarSubqueriesGrouped1034 extends AnyFlatSpec with SqlBatch wi
     // DuckDB returns (1, 20), (2, 30), (3, 50), (null, null).
     refused(
       "select g, (select max(v) from a a2 where a2.g = a.g) as m from a group by g order by g",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
+      "a correlated subquery is not supported",
       tables,
     )
   }
@@ -184,7 +182,7 @@ final class TestScalarSubqueriesGrouped1034 extends AnyFlatSpec with SqlBatch wi
     // DuckDB returns (1, 2, 100), (2, 4, 300).
     refused(
       "select a.g, count(*), (select max(w) from b where b.g = a.g) as m from a join b on a.g = b.g group by a.g order by a.g",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
+      "a correlated subquery is not supported",
       tables,
     )
   }

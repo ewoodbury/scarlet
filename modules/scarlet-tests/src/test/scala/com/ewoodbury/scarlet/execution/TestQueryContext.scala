@@ -46,6 +46,50 @@ class TestQueryContext
     query.conf.defaultPartitions shouldBe first + 3
   }
 
+  "QueryContext.firstFailure" should "ignore duplicate throwable references without self-suppression" in {
+    val shared = new RuntimeException("shared-singleton")
+    val found = QueryContext.firstFailure(
+      () => throw shared,
+      () => throw shared,
+    )
+    found shouldBe Some(shared)
+    shared.getSuppressed.isEmpty shouldBe true
+  }
+
+  "QueryContext.run" should "release MemoryPool accounting cleanly on OutOfMemoryError" in {
+    val query = QueryContext.compatibility
+    val oom = new OutOfMemoryError("simulated heap exhaustion")
+    val beforeUsed = MemoryPool.shared.usedBytes
+    val beforeRunning = MemoryPool.shared.running
+    val thrown = intercept[OutOfMemoryError] {
+      QueryContext.run[Unit](query) { ctx =>
+        val _ = ctx.memory.reserve(MemoryPool.Step)
+        throw oom
+      }
+    }
+    thrown shouldBe theSameInstanceAs(oom)
+    MemoryPool.shared.usedBytes shouldBe beforeUsed
+    MemoryPool.shared.running shouldBe beforeRunning
+  }
+
+  it should "rethrow the original error unchanged when release throws the same instance" in {
+    val query = QueryContext.compatibility
+    val oom = new OutOfMemoryError("simulated heap exhaustion")
+    val beforeUsed = MemoryPool.shared.usedBytes
+    val beforeRunning = MemoryPool.shared.running
+    val thrown = intercept[OutOfMemoryError] {
+      QueryContext.run[Unit](query) { ctx =>
+        query.releaseFailure.set(Some(oom))
+        val _ = ctx.memory.reserve(MemoryPool.Step)
+        throw oom
+      }
+    }
+    thrown shouldBe theSameInstanceAs(oom)
+    thrown.getSuppressed.isEmpty shouldBe true
+    MemoryPool.shared.usedBytes shouldBe beforeUsed
+    MemoryPool.shared.running shouldBe beforeRunning
+  }
+
   it should "expose the current runtime components and the installed metrics sink" in {
     val query = QueryContext.compatibility
     val runtime = ScarletRuntime.get
