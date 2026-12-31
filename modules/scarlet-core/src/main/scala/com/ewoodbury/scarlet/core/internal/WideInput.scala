@@ -649,6 +649,25 @@ private[scarlet] object WideInput:
     requireRows(name, values.length, present.length, fullyPresent)
     new TimestampInput(name, values, present, fullyPresent)
 
+  /**
+   * Owned nullable `Time` column. Takes both arrays without copying. Present values must be valid
+   * times, as in [[nullableTimes]].
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private[scarlet] def ownedNullableTimes(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    val fullyPresent = allSet(present)
+    requireRows(name, values.length, present.length, fullyPresent)
+    var row = 0
+    while (row < values.length) {
+      if (present(row)) then DateRule.requireTime(values(row))
+      row += 1
+    }
+    new TimeInput(name, values, present, fullyPresent)
+
   /** Owned nullable `Binary` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableBinaries(
       name: String,
