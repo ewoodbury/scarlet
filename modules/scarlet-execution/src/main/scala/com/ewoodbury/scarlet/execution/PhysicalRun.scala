@@ -207,7 +207,7 @@ private[scarlet] object PhysicalRun:
       }
       val sorted = WideOrderSpill
         .sort(
-          WideColumnSortOp(SortKey.pairs(keys), fields),
+          WideColumnSortOp(keys, fields),
           parts,
           fields,
           query.conf,
@@ -217,7 +217,7 @@ private[scarlet] object PhysicalRun:
         .getOrElse {
           Seq(
             Partition(
-              WideOrderSupport.sortRows(PhysicalPlanner.rowsOf(parts), SortKey.pairs(keys), fields),
+              WideOrderSupport.sortRows(PhysicalPlanner.rowsOf(parts), keys, fields),
             ),
           )
         }
