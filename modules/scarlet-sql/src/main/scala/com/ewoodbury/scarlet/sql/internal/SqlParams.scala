@@ -200,6 +200,7 @@ private[sql] object SqlParams:
 
   def sampleLiteral(kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
     case ColumnKind.Int32 => ColumnLiteral.Int32(0)
     case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
     case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)

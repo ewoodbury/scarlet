@@ -8,7 +8,7 @@ import java.util.zip.CRC32
 
 import scala.annotation.nowarn
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, Texts}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, Texts, UnsupportedColumn}
 
 private[columnar] object SpillCodec:
 
@@ -137,6 +137,7 @@ private[columnar] object SpillCodec:
         writeValidity(channel, crc, uuid.validity, uuid.length) +
           writeLongs(channel, crc, uuid.msbs, uuid.length) +
           writeLongs(channel, crc, uuid.lssbs, uuid.length)
+      case nested: NestedColumn => UnsupportedColumn.nestedOnDisk(nested.kind)
 
   /** One long per row. A kind of more than 18 digits first says whether the high halves follow. */
   private def writeDecimals(channel: FileChannel, crc: CRC32, decimal: DecimalColumn): Long =

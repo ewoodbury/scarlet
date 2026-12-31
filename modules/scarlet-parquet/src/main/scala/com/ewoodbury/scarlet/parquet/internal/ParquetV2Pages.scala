@@ -140,7 +140,7 @@ private[parquet] object ParquetV2Pages:
    * header's `compressed_size` is the whole on-disk page (levels included), so the values occupy
    * `compressed_size - repetition_level_byte_length - definition_level_byte_length` bytes.
    */
-  private def decompressValues(
+  def decompressValues(
       where: String,
       codec: Int,
       pageStart: Long,

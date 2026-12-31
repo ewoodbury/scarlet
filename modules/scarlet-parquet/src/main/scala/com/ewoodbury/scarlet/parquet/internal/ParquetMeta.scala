@@ -55,6 +55,8 @@ private[parquet] object ParquetMeta:
       dictionaryPageOffset: Option[Long],
       statistics: Option[ChunkStatistics],
       pageIndex: Option[PageIndexLocation] = None,
+      /** The chunk of each leaf of a nested column. */
+      parts: Vector[ColumnChunkMeta] = Vector.empty,
   )
 
   final case class RowGroupMeta(
@@ -122,7 +124,7 @@ private[parquet] object ParquetMeta:
       else
         file.seek(length - 8 - footerLength)
         readFully(file, footerLength)
-    FooterCache.parsed(footer)(parse)
+    DamagedFile.guard("the Parquet footer")(FooterCache.parsed(footer)(parse))
 
   /** How much [[readFooter]] first reads of the end of a file. */
   private val EndBytes = 8192
@@ -175,8 +177,8 @@ private[parquet] object ParquetMeta:
     reader.restoreFieldId(saved)
     result
 
-  /** One schema element, kept raw; `leavesOf` filters and maps the leaves. */
-  private final case class SchemaEle(
+  /** One schema element, kept raw. */
+  private[internal] final case class SchemaEle(
       name: String,
       physical: Int,
       typeLength: Option[Int],
@@ -194,8 +196,8 @@ private[parquet] object ParquetMeta:
   private final case class TopColumn(leaf: LeafSchema, from: Int, chunks: Int)
 
   /**
-   * The columns below the root, in order. A group is one column that cannot be read yet, and the
-   * chunks of all its leaves belong to it.
+   * The columns below the root, in order. A group is one column, and the chunks of all its leaves
+   * belong to it.
    */
   @SuppressWarnings(Array("org.wartremover.warts.SeqApply"))
   private def columnsOf(elements: Vector[SchemaEle]): Vector[TopColumn] =
@@ -203,7 +205,7 @@ private[parquet] object ParquetMeta:
     var at = if elements.headOption.exists(_.physical < 0) then 1 else 0
     var chunk = 0
     while at < elements.length do
-      val top = elements(at)
+      val (top, from) = (elements(at), at)
       var open = 1L
       var chunks = 0
       while open > 0L do
@@ -214,11 +216,33 @@ private[parquet] object ParquetMeta:
         else if element.physical >= 0 then chunks += 1
         open -= 1L
         at += 1
-      out = out :+ TopColumn(leafOf(top), chunk, chunks)
+      out = out :+ TopColumn(topOf(elements.slice(from, at)), chunk, chunks)
       chunk += chunks
     out
 
-  private def leafOf(element: SchemaEle): LeafSchema =
+  /** A column of the table. A struct, list or map has all its elements in `inside`. */
+  private def topOf(inside: Vector[SchemaEle]): LeafSchema =
+    inside match
+      case element +: rest
+          if rest.nonEmpty || element.physical < 0 ||
+            element.repetition.contains(ParquetFormat.RepetitionRepeated) =>
+        val shape = NestedShape.of(inside)
+        LeafSchema(
+          element.name,
+          -1,
+          !element.repetition.contains(ParquetFormat.RepetitionRequired),
+          None,
+          None,
+          None,
+          None,
+          None,
+          None,
+          shape.left.toOption,
+          shape = shape.toOption,
+        )
+      case _ => leafOf(inside.headOption.getOrElse(throw new IllegalStateException("no column")))
+
+  private[internal] def leafOf(element: SchemaEle): LeafSchema =
     val stored = storedOf(element)
     val plain = LeafSchema(
       element.name,
@@ -230,7 +254,6 @@ private[parquet] object ParquetMeta:
       element.precision,
       element.scale,
       element.timestampUnit,
-      refusalOf(element),
     )
     stored match
       case StoredForm.Int96 | StoredForm.Nanos =>
@@ -271,34 +294,28 @@ private[parquet] object ParquetMeta:
       case ParquetFormat.TypeInt32 if unsignedBits(element).contains(32) => StoredForm.Unsigned32
       case _ => StoredForm.AsIs
 
-  /** Why a column cannot be read, when its own annotations do not say it. */
-  private def refusalOf(element: SchemaEle): Option[String] =
-    val name = element.name
-    if element.numChildren > 0 || element.physical < 0 then
-      val shape = (element.converted, element.logical) match
-        case (Some(ConvertedList), _) | (_, Some(LogicalList)) => "a list"
-        case (Some(ConvertedMap | ConvertedMapKeyValue), _) | (_, Some(LogicalMap)) => "a map"
-        case _ if element.repetition.contains(ParquetFormat.RepetitionRepeated) => "a list"
-        case _ => "a struct"
-      Some(s"column '$name' is $shape, and nested columns are not supported")
-    else if element.repetition.contains(ParquetFormat.RepetitionRepeated) then
-      Some(s"column '$name' is a list, and nested columns are not supported")
-    else None
-
-  private val ConvertedMap = 1
-  private val ConvertedMapKeyValue = 2
-  private val ConvertedList = 3
-  private val LogicalMap = 2
-  private val LogicalList = 3
-
-  /** Stands for the chunks of a nested column, which no scan opens. */
-  private val NoChunk =
-    ColumnChunkMeta(-1, ParquetFormat.Uncompressed, 0L, 0L, 0L, 0L, None, None)
+  /**
+   * The chunks of a nested column. Sizes are of all of them. No scan reads the pages of this as
+   * those of a flat column.
+   */
+  private def nestedChunk(parts: Vector[ColumnChunkMeta]): ColumnChunkMeta =
+    ColumnChunkMeta(
+      -1,
+      ParquetFormat.Uncompressed,
+      parts.iterator.map(_.numValues).foldLeft(0L)(math.max),
+      parts.iterator.map(_.totalUncompressedSize).sum,
+      parts.iterator.map(_.totalCompressedSize).sum,
+      0L,
+      None,
+      None,
+      parts = parts,
+    )
 
   /** One chunk for each column, so a column's place is also the place of its chunk. */
   private def aligned(group: RowGroupMeta, columns: Vector[TopColumn]): RowGroupMeta =
     group.copy(chunks = columns.flatMap { column =>
-      if column.leaf.physical < 0 then List(NoChunk)
+      if column.leaf.physical < 0 then
+        List(nestedChunk(group.chunks.slice(column.from, column.from + column.chunks)))
       else
         val chunk = group.chunks.lift(column.from)
         // The bounds are in the stored form. Without them, no filter and no `min` uses them.
@@ -568,11 +585,15 @@ private[parquet] object ParquetMeta:
     defined
 
   /** A compact list of structs. `reason` is the refusal when the element type is not a struct. */
+  /** Not in the inline methods: there the compiler names a class that does not exist. */
+  private def wrongList(reason: String): Nothing =
+    throw ScarletFailure.user(s"requirement failed: $reason")
+
   private inline def structList[A](reader: ThriftReader, reason: String)(
       inline element: ThriftReader => A,
   ): Vector[A] =
     val (size, kind) = reader.listHeader()
-    if kind != Thrift.StructType then throw ScarletFailure.user(s"requirement failed: $reason")
+    if kind != Thrift.StructType then wrongList(reason)
     Vector.fill(size)(nested(reader)(element))
 
   /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
@@ -779,7 +800,7 @@ private[parquet] object ParquetMeta:
       inline read: => A,
   ): Vector[A] =
     val (size, kind) = reader.listHeader()
-    if !kindOk(kind) then throw ScarletFailure.user(s"requirement failed: $reason")
+    if !kindOk(kind) then wrongList(reason)
     (0 until size).map { _ => read }.toVector
 
   private def readBoolList(reader: ThriftReader): Vector[Boolean] =

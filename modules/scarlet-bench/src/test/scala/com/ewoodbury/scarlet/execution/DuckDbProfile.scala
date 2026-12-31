@@ -715,6 +715,7 @@ object DuckDbProfile:
     case Cell.Time(micros) => micros.toString
     case Cell.Binary(_) => "binary"
     case Cell.Uuid(msb, lsb) => s"$msb:$lsb"
+    case _: Cell.Struct | _: Cell.List | _: Cell.Map => sys.error("a nested value")
 
   private def consume(result: QueryResult): Int = render(result).length
 

@@ -86,7 +86,7 @@ private[scarlet] object WideGroupList:
       else
         val flat = kinds.flatten
         val plain = flat.forall {
-          case ColumnKind.Unsupported(_) => false
+          case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
             true
           case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Date |
@@ -168,7 +168,7 @@ private[scarlet] object WideGroupList:
       val known = kinds.forall(_.isDefined)
       val flat = kinds.flatten
       val float = flat.exists {
-        case ColumnKind.Unsupported(_) => false
+        case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
         case ColumnKind.Float64 | ColumnKind.Float32 => true
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
             ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
@@ -176,7 +176,7 @@ private[scarlet] object WideGroupList:
           false
       }
       val measuresOk = flat.forall {
-        case ColumnKind.Unsupported(_) => false
+        case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
             ColumnKind.Utf8 =>
           true
@@ -186,7 +186,7 @@ private[scarlet] object WideGroupList:
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
         kind match
-          case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+          case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
           case ColumnKind.Float64 | ColumnKind.Float32 =>
             measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
@@ -199,7 +199,7 @@ private[scarlet] object WideGroupList:
         case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
       }
       val keyOk = keys.isEmpty || keyKind.exists {
-        case ColumnKind.Unsupported(_) => false
+        case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
         case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) | ColumnKind.Bool |
             ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
@@ -244,6 +244,7 @@ private[scarlet] object WideGroupList:
     val keyAt = keys.headOption.getOrElse(-1)
     keyKind match
       case Some(ColumnKind.Unsupported(reason)) => UnsupportedColumn.refuse(reason)
+      case Some(kind: ColumnKind.Nested) => UnsupportedColumn.nested(kind)
       case Some(ColumnKind.Int32) =>
         val table = new LongKeys(rows)
         absorbNumber(batches, keyAt, intKey = true, table, sides, ordinals)
@@ -448,7 +449,7 @@ private[scarlet] object WideGroupList:
       val kinds = sources.map(at => fields.lift(at).map(_.kind))
       val flat = kinds.flatten
       val supported = kinds.forall(_.isDefined) && flat.forall {
-        case ColumnKind.Unsupported(_) => false
+        case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
             ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
             ColumnKind.Time =>
@@ -461,7 +462,7 @@ private[scarlet] object WideGroupList:
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
         kind match
-          case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+          case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
           case ColumnKind.Float64 | ColumnKind.Float32 =>
             measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
           case _ => true
@@ -531,7 +532,7 @@ private[scarlet] object WideGroupList:
       val kinds = sources.map(at => fields.lift(at).map(_.kind))
       val flat = kinds.flatten
       val supported = kinds.forall(_.isDefined) && flat.forall {
-        case ColumnKind.Unsupported(_) => false
+        case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
             ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
             ColumnKind.Time =>

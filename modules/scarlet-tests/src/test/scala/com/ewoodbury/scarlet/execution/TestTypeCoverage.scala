@@ -642,7 +642,7 @@ class TestTypeCoverage
     case LogicalType.Float32 => Some(CoverageType.Float32)
     case LogicalType.Decimal(_, _) => None
     case LogicalType.Date | LogicalType.Timestamp | LogicalType.Time | LogicalType.Binary |
-        LogicalType.Uuid =>
+        LogicalType.Uuid | LogicalType.Nested(_) =>
       None
 
   private def open(sumInt: Boolean, sumLong: Boolean, sumDouble: Boolean): Gates =

@@ -28,6 +28,7 @@ private[io] object FieldConverter:
   def projected(field: ColumnField): (ColumnBuilder, FieldConverter) =
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 =>
         val builder = new Int32Builder(field)
         (

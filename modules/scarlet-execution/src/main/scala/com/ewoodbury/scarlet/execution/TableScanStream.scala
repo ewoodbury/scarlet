@@ -377,6 +377,7 @@ private[execution] object TableScanStream:
       case found: WideTimestamp => cells(found.values, found.present)(Cell.Timestamp.apply)
       case found: WideTime => cells(found.values, found.present)(Cell.Time.apply)
       case found: WideBinary => cells(found.values, found.present)(Cell.Binary.apply)
+      case found: WideNested => Vector.tabulate(batch.length)(found.cell)
       case found: WideUuid =>
         val msbs = found.msbs
         val lssbs = found.lssbs

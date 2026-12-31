@@ -167,6 +167,7 @@ private[javaapi] object TableSources:
     else
       field.kind match
         case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+        case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
         case ColumnKind.Int32 =>
           boxed(field, value, classOf[Integer])(number => Cell.Int32(number.intValue()))
         case ColumnKind.Int64 =>

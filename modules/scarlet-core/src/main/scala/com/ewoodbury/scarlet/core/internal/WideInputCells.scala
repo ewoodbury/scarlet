@@ -29,6 +29,7 @@ private[scarlet] object WideInputCells:
 
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => WideInput.of(WideNested.ofCells(field, kind, cells))
       case ColumnKind.Int32 =>
         WideInput.nullableInts(field.name, fill(intCell, 0), present)
       case ColumnKind.Int64 =>
@@ -189,6 +190,8 @@ private[scarlet] object WideInputCells:
               WideInputChecks.requireNoNull(field.name, cleaned)
               WideInput.binaryInput(field.name, cleaned, present.clone())
             }
+          case source: WideNested =>
+            Some(WideInput.of(source.renamed(field.name)))
           case source: WideUuid =>
             val present = source.present
             if source.msbs.length == batch.length && source.lssbs.length == batch.length then
