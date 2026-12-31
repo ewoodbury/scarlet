@@ -470,6 +470,24 @@ struct, list or map.
 - An item without an alias has the name of the field: `s.a` gives `a`. `l[1]` gives `l[1]`.
 - Refused: a slice `l[1:2]`, and a struct read by a number.
 
+`unnest(l)` gives one row for each element of a list (`SqlUnnest.scala`, `TestSqlUnnest`):
+
+```sql
+SELECT o.id, i.qty, p.name
+FROM orders o, unnest(o.items) i
+JOIN products p ON p.id = i.product_id
+```
+
+- In `FROM` it stands after the table that it reads: after a comma, `CROSS JOIN`, or `JOIN ... ON`,
+  with or without `LATERAL`. A row whose list is null or empty is dropped. `LEFT JOIN unnest(l) u ON
+  true` keeps it, with a null element.
+- `unnest(l) u(x)` names the element `x`, `unnest(l) u` names it `u`, and `unnest(l)` names it
+  `unnest`. When the elements are structs, `u.a` is a field of one.
+- In the select list, `SELECT id, unnest(l) FROM t` opens the rows that `WHERE` left. A select has
+  one such list. With `GROUP BY` it has to be a key.
+- Refused: a map, `WITH ORDINALITY`, `unnest` as the first table of `FROM`, inside another
+  expression or beside a window function, and a `LEFT JOIN` with another condition than `true`.
+
 ## Literals, types, and nulls
 
 `ColumnKind` is `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`, `Date`, `Timestamp`, and

@@ -4,7 +4,7 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.{Alias, Expression}
 import net.sf.jsqlparser.schema.{Column, Table}
-import net.sf.jsqlparser.statement.select.{FromItem, LateralSubSelect, PlainSelect}
+import net.sf.jsqlparser.statement.select.{FromItem, LateralSubSelect, PlainSelect, TableFunction}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{ColumnField, Row}
@@ -20,7 +20,7 @@ import com.ewoodbury.scarlet.sql.internal.SqlConvert.Frame
 private[sql] object SqlNestedFrom:
 
   /** Ends the name of a column that a table has only for a join. It has no width in a message. */
-  private val Hidden = "\u200b"
+  private[internal] val Hidden = "\u200b"
 
   def hidden(field: ColumnField): Boolean = field.name.endsWith(Hidden)
 
@@ -29,7 +29,9 @@ private[sql] object SqlNestedFrom:
       plain: PlainSelect,
       tables: Map[String, Dataset[Row]],
   ): (PlainSelect, Map[String, Dataset[Row]]) =
-    if !SqlFrom.hasJoins(plain) || !suspect(plain, links(plain)) then (plain, tables)
+    val asIs = !SqlFrom.hasJoins(plain) ||
+      !suspect(plain, links(plain)) && !plain.getJoins.asScala.exists(SqlUnnest.called)
+    if asIs then (plain, tables)
     else
       val own = SqlNested.copy(plain)
       (own, compute(own, links(own), tables))
@@ -112,7 +114,7 @@ private[sql] object SqlNestedFrom:
       Vector.empty
     else
       items(plain).zipWithIndex.flatMap {
-        case (_: LateralSubSelect, _) => None
+        case (_: LateralSubSelect | _: TableFunction, _) => None
         case (item, at) =>
           val (name, rows, _) = SqlFrom.opened(item, tables)
           Some((at, Frame(rows, 0, Set(name), tables)))
@@ -171,7 +173,7 @@ private[sql] object SqlNestedFrom:
     }
 
   /** The rows, where every column after the first `width` has a hidden name. */
-  private def hide(frame: Frame, width: Int): Dataset[Row] =
+  private[internal] def hide(frame: Frame, width: Int): Dataset[Row] =
     val fields = SqlConvert.schema(frame)
     if fields.drop(width).forall(hidden) then frame.rows
     else

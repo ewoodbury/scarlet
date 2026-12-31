@@ -47,6 +47,8 @@ private[execution] object Cardinality:
       else math.min(leftEstimate, rightEstimate)
     case Rel.Except(left, _, _) => estimate(left)
     case Rel.Window(input, _, _, _, _) => estimate(input)
+    // The number of elements is not known before the lists are read.
+    case _: Rel.Unnest => Unknown
     case Rel.Sort(input, _, _) => estimate(input)
 
   private def selectivity(compare: ColumnCompare): Double = compare.op match

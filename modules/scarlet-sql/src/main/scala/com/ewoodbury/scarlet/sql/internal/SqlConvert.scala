@@ -212,8 +212,9 @@ private[sql] object SqlConvert:
     val wide = where.fold(ready)(SqlPred.predicate(_, ready))
     // A subquery reads such columns, and a statement of its own must not show them.
     val extra = !(linked eq written)
-    val (plain, filtered) =
-      SqlNested.select(linked, if extra then SqlNestedFrom.shown(wide) else wide, placed)
+    val (listed, opened) =
+      SqlUnnest.select(linked, if extra then SqlNestedFrom.shown(wide) else wide)
+    val (plain, filtered) = SqlNested.select(listed, opened, placed)
     val scoped = filtered.copy(
       windows = SqlWindow.windowsOf(plain),
       width = Some(schema(read.frame).count(field => !extra || !SqlNestedFrom.hidden(field))),
