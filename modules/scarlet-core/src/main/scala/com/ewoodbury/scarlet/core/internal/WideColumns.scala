@@ -106,6 +106,23 @@ private[scarlet] object WideColumns:
     val names = buffers.map(_.field.name)
     require(names.distinct.size == names.size, "column names must be unique")
     new WideColumns(buffers)
+
+  /**
+   * Like [[apply]], in ordinal order, keeping a repeated name. [[apply]], [[ofRead]], and
+   * [[WideColumns.project]] still require unique names.
+   */
+  private[scarlet] def positional(inputs: Vector[WideInput]): WideColumns =
+    require(inputs.nonEmpty, "a wide row needs at least one column")
+    val buffers = inputs.map(_.toColumn)
+    val width = buffers.headOption.map(_.length).getOrElse(0)
+    buffers.foreach { buffer =>
+      require(
+        buffer.length == width,
+        s"column ${buffer.field.name} has length ${buffer.length}, expected $width",
+      )
+    }
+    new WideColumns(buffers)
+
 private[scarlet] final class WideInt32 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Int],
