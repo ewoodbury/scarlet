@@ -6,13 +6,13 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput}
 
 /**
- * The sequential chunked Parquet read: an iterator of column batches, one per row group, in file
- * order. Each batch holds the row group's projected columns; the iterator decodes group by group,
- * so it holds one group plus the file handle, never the whole file. It closes the file at the end
- * of the file and on [[close]], and a decode failure closes it too, so a failed batch read never
- * leaks the handle. At the end of the file [[hasNext]] keeps reporting false; after an explicit
- * [[close]] it refuses further reads. Files with more than one row group on a multi-worker query
- * are read by [[ParallelParquetBatches]] instead.
+ * The sequential chunked Parquet read: an iterator of column batches, one per row group, in the
+ * order of the files. Each batch holds the row group's projected columns; the iterator decodes
+ * group by group, so it holds one group plus the file handle, never the whole file. It closes the
+ * file at the end of the file and on [[close]], and a decode failure closes it too, so a failed
+ * batch read never leaks the handle. At the end of the file [[hasNext]] keeps reporting false;
+ * after an explicit [[close]] it refuses further reads. Files with more than one row group on a
+ * multi-worker query are read by [[ParallelParquetBatches]] instead.
  *
  * When a [[TablePredicate]] hint is present on a row group that survives statistics pruning, the
  * predicate columns are decoded first and evaluated row by row. A group with no surviving rows
@@ -24,7 +24,8 @@ import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideIn
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class ParquetBatches private[parquet] (
-    reader: ParquetFileReader,
+    scan: ParquetScan,
+    onDecode: (Int, Int) => Unit,
     schema: Vector[ColumnField],
     indices: Vector[Int],
     predicate: Option[TablePredicate],
@@ -34,6 +35,7 @@ private[parquet] final class ParquetBatches private[parquet] (
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
 
+  private val groups = scan.reader(onDecode)
   private var pending: Option[Vector[WideInput]] = None
   private var nextGroup = 0
   private var closed = false
@@ -56,11 +58,12 @@ private[parquet] final class ParquetBatches private[parquet] (
     if !closed then
       closed = true
       pending = None
-      reader.close()
+      groups.close()
+      scan.close()
 
   private def fill(): Unit =
     while pending.isEmpty && !closed do
-      if nextGroup >= reader.groupCount then
+      if nextGroup >= scan.groupCount then
         exhausted = true
         close()
       else
@@ -68,9 +71,10 @@ private[parquet] final class ParquetBatches private[parquet] (
         nextGroup += 1
         val batch =
           try
+            val reader = groups.of(group)
             ParquetGroupDecode.batchFor(
               reader,
-              group,
+              group - groups.first,
               schema,
               indices,
               predicate,

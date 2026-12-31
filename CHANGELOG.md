@@ -48,6 +48,9 @@ historical internal PR log is kept separately in
   artifact): a zero-third-party-dependency reader and writer with
   UNCOMPRESSED, SNAPPY, or ZSTD compression, PLAIN and dictionary-encoded
   values, projection pushdown, and row-group statistics filtering.
+- Parquet without a schema: `ParquetReader.source(path)` and `schema(path)`, and
+  Java's `Parquet.scan(path)` and `Parquet.columns(path)`, take the columns from
+  a file, a list of files, or all `.parquet` files below a folder.
 - Umbrella artifact `"com.ewoodbury" %% "scarlet"` bringing in the API, SQL,
   and execution modules; JDK 17 bytecode.
 
