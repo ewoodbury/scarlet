@@ -171,7 +171,9 @@ private[scarlet] enum ColumnExpr:
   /** How many elements a list or entries a map has, as a long. A null one is null. */
   case Size(input: Int)
 
-  /** Whether a list has an element equal to `value`. A null side is null, but for an empty list. */
+  /**
+   * Whether a list has an element equal to `value`. A null side is null, but for an empty list.
+   */
   case HasElement(input: Int, value: Int)
 
   /**
@@ -414,9 +416,12 @@ private[scarlet] object ColumnExpr:
         )
         .map(_ => ColumnKind.Timestamp)
     case ColumnExpr.Field(input, place) =>
-      field(fields, input).map(_.kind).collect { case ColumnKind.Struct(inner) =>
-        inner.lift(place).map(_.kind)
-      }.flatten
+      field(fields, input)
+        .map(_.kind)
+        .collect { case ColumnKind.Struct(inner) =>
+          inner.lift(place).map(_.kind)
+        }
+        .flatten
     case ColumnExpr.Element(input, index) =>
       for
         case ColumnKind.List(element) <- field(fields, input).map(_.kind)

@@ -228,6 +228,12 @@ private[sql] object SqlClauses:
       fromItem(table)
       super.visit(table, context)
 
+    override def visit[S](table: TableFunction, context: S): java.lang.StringBuilder =
+      refuse(!Option(table.getPrefix).forall(lower(_) == "lateral"), table.getPrefix)
+      refuse(table.getWithClause != null, s"WITH ${table.getWithClause}")
+      val _ = table.getFunction.accept(expressions, context)
+      super.visit(table, context)
+
     override def visit[S](brackets: ParenthesedFromItem, context: S): java.lang.StringBuilder =
       fromItem(brackets)
       super.visit(brackets, context)

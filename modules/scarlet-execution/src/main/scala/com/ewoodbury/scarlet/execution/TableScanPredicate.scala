@@ -86,6 +86,7 @@ private[execution] object TableScanPredicate:
       case Rel.Distinct(input) => columnCompares(input, leaf, fields)
       case Rel.Aggregate(input, _, _, _) => columnCompares(input, leaf, fields)
       case Rel.Window(input, _, _, _, _) => columnCompares(input, leaf, fields)
+      case Rel.Unnest(input, _, _, _) => columnCompares(input, leaf, fields)
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
         else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
@@ -212,6 +213,7 @@ private[execution] object TableScanPredicate:
       // never pushed through.
       case Rel.Aggregate(input, _, _, _) => collectPredicate(input, leaf, fields)
       case Rel.Window(input, _, _, _, _) => collectPredicate(input, leaf, fields)
+      case Rel.Unnest(input, _, _, _) => collectPredicate(input, leaf, fields)
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
         else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)

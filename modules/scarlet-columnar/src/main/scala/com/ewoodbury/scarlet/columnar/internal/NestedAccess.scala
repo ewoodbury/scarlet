@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp}
 import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp}
 
 /**
  * Reads inside structs, lists and maps.
@@ -67,6 +67,50 @@ private[scarlet] object NestedAccess:
     BoolColumn.of(out, Validity.pack(length, known), length)
 
   /**
+   * One row for each element of the list `column` in rows `[from, until)`: the columns `keep` of
+   * its row, then the element. A row without elements gives none, or a null one with `outer`.
+   */
+  def unnest(
+      batch: ColumnBatch,
+      column: Int,
+      keep: Vector[Int],
+      outer: Boolean,
+      from: Int,
+      until: Int,
+  ): ColumnBatch =
+    val source = nested(batch.columns(column))
+    def count(row: Int): Int =
+      if source.isValid(row) then source.offsets(row + 1) - source.offsets(row) else 0
+    var total = 0
+    var row = from
+    while row < until do
+      val held = count(row)
+      total = Math.addExact(total, if held == 0 && outer then 1 else held)
+      row += 1
+    val rows = new Array[Int](total)
+    val elements = new Array[Int](total)
+    var next = 0
+    row = from
+    while row < until do
+      val held = count(row)
+      if held == 0 && outer then
+        rows(next) = row
+        elements(next) = -1
+        next += 1
+      else
+        val first = source.offsets(row)
+        var at = 0
+        while at < held do
+          rows(next) = row
+          elements(next) = first + at
+          next += 1
+          at += 1
+      row += 1
+    val kept = keep.map(at => ColumnBatches.gather(batch.columns(at), rows, total, total))
+    val columns = kept :+ pick(source.children(0), elements)
+    new ColumnBatch(columns.map(_.logicalType), columns, total)
+
+  /**
    * Calls `found` for each element of the first child that equals the row's `wanted`, in order.
    * The wanted value is repeated beside each element, so that the kernel of `=` compares them.
    */
@@ -79,7 +123,12 @@ private[scarlet] object NestedAccess:
       val rowOf = new Array[Int](count)
       var row = 0
       while row < length do
-        java.util.Arrays.fill(rowOf, source.offsets(row) - from, source.offsets(row + 1) - from, row)
+        java.util.Arrays.fill(
+          rowOf,
+          source.offsets(row) - from,
+          source.offsets(row + 1) - from,
+          row,
+        )
         row += 1
       val whole = from == 0 && source.children(0).length == count
       val held =

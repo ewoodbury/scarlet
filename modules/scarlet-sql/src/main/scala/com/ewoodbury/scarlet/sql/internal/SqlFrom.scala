@@ -142,6 +142,7 @@ private[sql] object SqlFrom:
     else
       rightItem match
         case lateral: LateralSubSelect if SqlLateral.seesOuter(chain.frame, lateral) => true
+        case table: TableFunction => SqlUnnest.reads(chain.scoped, table)
         case _ =>
           val (rightName, right, _) = opened(rightItem, tables)
           rest.exists(part => linksTables(part, chain, rightName, SqlConvert.fieldsOf(right)))
@@ -153,6 +154,8 @@ private[sql] object SqlFrom:
       rest: List[Expression],
       later: List[Join],
   ): (Chain, List[Expression]) =
+    if SqlUnnest.called(join) then
+      return (unnested(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
     if join.isCross || join.isSemi || join.isNatural || join.isApply then
       SqlConvert.unsupported(join)
     // A right or full join keeps rows that a filter below it would seem to have no match for.
@@ -163,6 +166,10 @@ private[sql] object SqlFrom:
       if join.isSimple && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
     else link(chain, join, tables, rest, open && !outer(join))
+
+  private def unnested(chain: Chain, join: Join, reading: List[Expression]): Chain =
+    val (frame, name, ordinals) = SqlUnnest.join(chain.scoped, join, reading)
+    Chain(frame, chain.sides :+ Side(name, ordinals, aliased = true), chain.reads)
 
   private def turned(join: Join): Boolean = join.isRight || join.isFull
 

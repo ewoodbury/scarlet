@@ -247,7 +247,8 @@ private[execution] object JoinGraph:
     case Expr.Call(op, args) =>
       args.forall(total) && (op match
         case _: ColumnExpr.Compare | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
-            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue | _: ColumnExpr.Lit | _: ColumnExpr.Field | _: ColumnExpr.Element | _: ColumnExpr.Lookup | _: ColumnExpr.Size |
+            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue | _: ColumnExpr.Lit | _: ColumnExpr.Field |
+            _: ColumnExpr.Element | _: ColumnExpr.Lookup | _: ColumnExpr.Size |
             _: ColumnExpr.HasElement =>
           true
         case _ => false)

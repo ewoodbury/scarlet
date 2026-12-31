@@ -19,7 +19,10 @@ private[sql] object SqlNestedReads:
       val own = SqlNestedFrom.names(body)
       val within = in(SqlNestedFrom.all(body))
       (within.columns ++ within.subqueries.flatMap(_.outside)).filter { column =>
-        !SqlNested.qualifiers(column).headOption.exists(name => own.exists(_.equalsIgnoreCase(name)))
+        !SqlNested
+          .qualifiers(column)
+          .headOption
+          .exists(name => own.exists(_.equalsIgnoreCase(name)))
       }
 
   /** An index comes before the list that it reads. */

@@ -9,8 +9,8 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 import com.ewoodbury.scarlet.sql.internal.SqlConvert.Frame
 
 /**
@@ -53,7 +53,11 @@ private[sql] object SqlNested:
       throw ScarletFailure.unsupported("a schema or database name is not supported")
     else throw ScarletFailure.unsupported(s"an array index is not supported here: $column")
 
-  private[sql] final case class Access(base: Int, fields: Vector[String], index: Option[Expression]):
+  private[sql] final case class Access(
+      base: Int,
+      fields: Vector[String],
+      index: Option[Expression],
+  ):
 
     /** Two accesses of one key read the same. Two `?` need not have the same value. */
     def key: Option[String] =
@@ -61,8 +65,8 @@ private[sql] object SqlNested:
         .filterNot(text => index.isDefined && text.contains("?"))
 
   /**
-   * The columns that hold the accesses of one select so far, by [[Access.key]]. The same access
-   * is one column, so that a group key and a select item are the same.
+   * The columns that hold the accesses of one select so far, by [[Access.key]]. The same access is
+   * one column, so that a group key and a select item are the same.
    */
   type Placed = Map[String, String]
 
@@ -231,7 +235,9 @@ private[sql] object SqlNested:
 
   /** The qualifiers of a column, outermost first. */
   private[sql] def qualifiers(column: Column): Vector[String] =
-    Option(column.getTable).flatMap(table => Option(table.getNameParts)).toVector
+    Option(column.getTable)
+      .flatMap(table => Option(table.getNameParts))
+      .toVector
       .flatMap(_.asScala)
       .filter(part => part != null && part.nonEmpty)
       .reverse
@@ -251,13 +257,16 @@ private[sql] object SqlNested:
       val tables = tablesOf(frame)
       val index = Option(column.getArrayConstructor).map(only(_, column))
       def from(base: Column, fields: Vector[String]): Option[Access] =
-        SqlFrom.owned(frame, base).filter { at =>
-          if fields.isEmpty then index.isDefined
-          else
-            SqlConvert.kindAt(frame, at) match
-              case ColumnKind.Struct(_) => true
-              case _ => false
-        }.map(Access(_, fields, index))
+        SqlFrom
+          .owned(frame, base)
+          .filter { at =>
+            if fields.isEmpty then index.isDefined
+            else
+              SqlConvert.kindAt(frame, at) match
+                case ColumnKind.Struct(_) => true
+                case _ => false
+          }
+          .map(Access(_, fields, index))
       val ofTable = names match
         case table +: name +: fields if tables.exists(_.equalsIgnoreCase(table)) =>
           val base = new Column(new Table(table), name)
@@ -337,7 +346,9 @@ private[sql] object SqlNested:
         }
       case _ => ()
 
-  /** After DISTINCT only the listed columns are left, so a sort key names the place of its item. */
+  /**
+   * After DISTINCT only the listed columns are left, so a sort key names the place of its item.
+   */
   private def sortByPlace(plain: PlainSelect): Unit =
     val items = SqlConvert.itemsOf(plain).map(item => SqlConvert.expressionOf(item).toString)
     Option(plain.getOrderByElements).toVector.flatMap(_.asScala).foreach { element =>
