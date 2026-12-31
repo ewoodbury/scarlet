@@ -277,23 +277,23 @@ object ParquetWriter:
     val offsetAt = position()
     out.write(offsetBytes)
     ParquetMeta.ColumnChunkMeta(
-        physicalOf(field.kind),
-        compression.codecId,
-        valueCount,
-        uncompressedTotal,
-        compressedTotal,
-        dataPageOffset,
-        dictionaryOffset,
-        Some(ParquetMeta.ChunkStatistics(Some(nullCount.toLong), chunkMin, chunkMax)),
-        Some(
-          ParquetMeta.PageIndexLocation(
-            columnAt,
-            columnBytes.length,
-            offsetAt,
-            offsetBytes.length,
-          ),
+      physicalOf(field.kind),
+      compression.codecId,
+      valueCount,
+      uncompressedTotal,
+      compressedTotal,
+      dataPageOffset,
+      dictionaryOffset,
+      Some(ParquetMeta.ChunkStatistics(Some(nullCount.toLong), chunkMin, chunkMax)),
+      Some(
+        ParquetMeta.PageIndexLocation(
+          columnAt,
+          columnBytes.length,
+          offsetAt,
+          offsetBytes.length,
         ),
-      )
+      ),
+    )
 
   private final case class EncodedSlice(
       definitions: Array[Int],
@@ -353,13 +353,13 @@ object ParquetWriter:
         maxBytes = bounds._2
         offered = longOffer(values)
       case ColumnKind.Float64 =>
-        val values = gather(where, "Float64", cells, levels) {
-          case Cell.Float64(value) => value
+        val values = gather(where, "Float64", cells, levels) { case Cell.Float64(value) =>
+          value
         }
         PlainCodecs.double(valueOut, values)
       case ColumnKind.Float32 =>
-        val values = gather(where, "Float32", cells, levels) {
-          case Cell.Float32(value) => value
+        val values = gather(where, "Float32", cells, levels) { case Cell.Float32(value) =>
+          value
         }
         PlainCodecs.float(valueOut, values)
       case ColumnKind.Bool =>
@@ -380,8 +380,8 @@ object ParquetWriter:
       case ColumnKind.Time =>
         throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
       case ColumnKind.Binary =>
-        val values = gather(where, "Binary", cells, levels) {
-          case Cell.Binary(value) => value
+        val values = gather(where, "Binary", cells, levels) { case Cell.Binary(value) =>
+          value
         }
         val raw = values.map(_.toArray)
         PlainCodecs.byteArray(valueOut, raw)
@@ -444,8 +444,9 @@ object ParquetWriter:
    * Data page v1 length-prefixes the definition-level section: a four-byte little-endian byte
    * count, then the RLE/bit-packed hybrid runs. The bit width is not stored in the file; both
    * readers derive it from the schema's maximum definition level, which is one for a flat optional
-   * leaf. A leaf below a list has its repetition levels first, in the same form. DuckDB and the Parquet specification agree on this layout. Dictionary data pages put a
-   * one-byte index width and the RLE indices in the value section.
+   * leaf. A leaf below a list has its repetition levels first, in the same form. DuckDB and the
+   * Parquet specification agree on this layout. Dictionary data pages put a one-byte index width
+   * and the RLE indices in the value section.
    */
   private def pageBody(
       leaf: LeafWrite,
@@ -624,38 +625,38 @@ object ParquetWriter:
         }
 
   private def annotateLeaf(element: ThriftStruct, kind: ColumnKind): Unit = kind match
-      case ColumnKind.Utf8 =>
-        element.intField(6, ParquetFormat.ConvertedUtf8.toLong)
-        element.unionField(10, ParquetFormat.LogicalString)(_ => ())
-      case ColumnKind.Decimal(precision, scale) =>
-        if precision > DecimalRules.MaxPrecision then element.intField(2, 16)
-        element.intField(6, ParquetFormat.ConvertedDecimal.toLong)
-        element.intField(7, scale.toLong)
-        element.intField(8, precision.toLong)
-        element.unionField(10, ParquetFormat.LogicalDecimal) { decimal =>
-          decimal.intField(1, scale.toLong)
-          decimal.intField(2, precision.toLong)
-        }
-      case ColumnKind.Date =>
-        element.intField(6, ParquetFormat.ConvertedDate.toLong)
-      case ColumnKind.Timestamp =>
-        element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
-        // Without this, readers take the value for an instant in UTC. It has no zone.
-        element.unionField(10, ParquetFormat.LogicalTimestamp) { timestamp =>
-          timestamp.boolField(1, value = false)
-          timestamp.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
-        }
-      case ColumnKind.Uuid =>
-        // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
-        // bytes are the most-significant long, the last eight the least-significant, both
-        // big-endian.
-        element.intField(2, 16)
-        element.unionField(10, ParquetFormat.LogicalUuid)(_ => ())
-      case _ => ()
+    case ColumnKind.Utf8 =>
+      element.intField(6, ParquetFormat.ConvertedUtf8.toLong)
+      element.unionField(10, ParquetFormat.LogicalString)(_ => ())
+    case ColumnKind.Decimal(precision, scale) =>
+      if precision > DecimalRules.MaxPrecision then element.intField(2, 16)
+      element.intField(6, ParquetFormat.ConvertedDecimal.toLong)
+      element.intField(7, scale.toLong)
+      element.intField(8, precision.toLong)
+      element.unionField(10, ParquetFormat.LogicalDecimal) { decimal =>
+        decimal.intField(1, scale.toLong)
+        decimal.intField(2, precision.toLong)
+      }
+    case ColumnKind.Date =>
+      element.intField(6, ParquetFormat.ConvertedDate.toLong)
+    case ColumnKind.Timestamp =>
+      element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
+      // Without this, readers take the value for an instant in UTC. It has no zone.
+      element.unionField(10, ParquetFormat.LogicalTimestamp) { timestamp =>
+        timestamp.boolField(1, value = false)
+        timestamp.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
+      }
+    case ColumnKind.Uuid =>
+      // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
+      // bytes are the most-significant long, the last eight the least-significant, both
+      // big-endian.
+      element.intField(2, 16)
+      element.unionField(10, ParquetFormat.LogicalUuid)(_ => ())
+    case _ => ()
 
   /**
-   * Walks the cells of a page: present cells fill `levels` and the gathered values, null cells mark
-   * the level absent, anything else refuses by name.
+   * Walks the cells of a page: present cells fill `levels` and the gathered values, null cells
+   * mark the level absent, anything else refuses by name.
    */
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def gather[A: ClassTag](

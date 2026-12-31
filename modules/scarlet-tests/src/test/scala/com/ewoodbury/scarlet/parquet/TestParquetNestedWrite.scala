@@ -81,12 +81,19 @@ final class TestParquetNestedWrite extends NestedAgainstDuckDb:
     )
     def at(x: Int, y: Cell): Cell =
       Cell.Struct(
-        Row(Vector(ColumnField("x", ColumnKind.Int32), ColumnField("y", ColumnKind.Utf8)),
-          Vector(Cell.Int32(x), y)),
+        Row(
+          Vector(ColumnField("x", ColumnKind.Int32), ColumnField("y", ColumnKind.Utf8)),
+          Vector(Cell.Int32(x), y),
+        ),
       )
     val keyed = write(
       ColumnField("m", ColumnKind.Map(point, ColumnKind.List(ColumnKind.Int64))),
-      Cell.Map(Vector(at(1, Cell.Utf8("a")) -> Cell.Null, at(2, Cell.Null) -> Cell.List(Vector.empty[Cell]))),
+      Cell.Map(
+        Vector(
+          at(1, Cell.Utf8("a")) -> Cell.Null,
+          at(2, Cell.Null) -> Cell.List(Vector.empty[Cell]),
+        ),
+      ),
       Cell.Map(Vector.empty[(Cell, Cell)]),
       Cell.Null,
     )

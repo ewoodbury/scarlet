@@ -110,9 +110,13 @@ private[parquet] object NestedShape:
     def repeated: Boolean = element.repetition.contains(ParquetFormat.RepetitionRepeated)
     def optional: Boolean = element.repetition.contains(ParquetFormat.RepetitionOptional)
     def list: Boolean =
-      element.converted.contains(ParquetFormat.ConvertedList) || element.logical.contains(ParquetFormat.LogicalList)
+      element.converted.contains(ParquetFormat.ConvertedList) || element.logical.contains(
+        ParquetFormat.LogicalList,
+      )
     def map: Boolean =
-      element.converted.exists(found => found == ParquetFormat.ConvertedMap || found == ConvertedMapKeyValue) ||
+      element.converted.exists(found =>
+        found == ParquetFormat.ConvertedMap || found == ConvertedMapKeyValue,
+      ) ||
         element.logical.contains(ParquetFormat.LogicalMap)
 
   /** Ends the walk with the reason why the column cannot be read. */

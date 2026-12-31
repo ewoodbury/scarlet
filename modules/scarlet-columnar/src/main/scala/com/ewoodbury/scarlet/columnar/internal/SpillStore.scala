@@ -12,11 +12,7 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.{
-  DecimalRules,
-  EngineConfig,
-  QueryOptionsAccess,
-}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess}
 import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
 
 /**
@@ -602,8 +598,8 @@ private[columnar] object SpillLayout:
 
   /**
    * A struct, list or map. Each batch says which: validity, then 0 for a struct with the count and
-   * the names of its fields, 1 for a list or 2 for a map with `length + 1` offsets. The tag and the
-   * payload of each child follow.
+   * the names of its fields, 1 for a list or 2 for a map with `length + 1` offsets. The tag and
+   * the payload of each child follow.
    */
   val NestedTag: Int = 15
 
