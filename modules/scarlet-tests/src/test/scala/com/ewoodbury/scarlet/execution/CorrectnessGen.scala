@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.core.Row
  * lengths sit on the engine's chunk boundaries. The same seed builds the same case on every
  * machine. `java.util.Random` is the only source of choices.
  *
- * Not drawn yet, so a run cannot speak for them: a second table, joins, set operations,
- * subqueries, a top-level `ORDER BY`, Parquet, text, dates, timestamps, times, decimals, floats,
- * bools, binary, uuid, and a memory limit. Rows above 1,000,000 are not drawn. Of the 300,000 to
- * 1,000,000 band, seven tenths stay at or below 400,000. Windows are drawn.
+ * Not drawn yet, so a run cannot speak for them: set operations, subqueries, Parquet, text,
+ * dates, timestamps, times, decimals, floats, bools, binary, uuid, and a memory limit. Rows
+ * above 1,000,000 are not drawn. Of the 300,000 to 1,000,000 band, seven tenths stay at or
+ * below 400,000.
  */
 @SuppressWarnings(
   Array(
@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, Window, Order
+    case Project, Filter, Group, Join, Window, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -64,9 +64,20 @@ object CorrectnessGen:
       parquet: Boolean = false,
       rowGroupSize: Int = 8192,
       dictionary: Boolean = true,
+      secondColumns: Vector[ColumnData] = Vector.empty,
+      secondRows: Int = 0,
   ):
     def table: Dataset[Row] =
       Dataset.fromColumns(columns.map(scarletColumn))
+
+    /** The second table, present only for [[Shape.Join]]. */
+    def secondTable: Dataset[Row] =
+      Dataset.fromColumns(secondColumns.map(scarletColumn))
+
+    /** Every registered table: `t`, plus `u` for [[Shape.Join]]. */
+    def tables: Map[String, Dataset[Row]] =
+      if secondColumns.isEmpty then Map("t" -> table)
+      else Map("t" -> table, "u" -> secondTable)
 
   final case class Preview(rows: Int, shape: String)
 
@@ -86,23 +97,25 @@ object CorrectnessGen:
     val shape = pickShape(rng, seed)
     val settings = pickSettings(rng)
     val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
-    val sql = statement(rng, shape, columns)
-    // Drawn last so each seed keeps its previous columns and statement. One case in four reads a
-    // Parquet file written by DuckDB instead of an in-memory table.
-    val parquet = rng.nextInt(4) == 0
-    val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
-    val dictionary = rng.nextBoolean()
-    Generated(
-      seed,
-      rows,
-      shape,
-      sql,
-      columns.toVector,
-      settings,
-      parquet,
-      rowGroupSize,
-      dictionary,
-    )
+    if shape == Shape.Join then CorrectnessJoins.generate(seed, rng, rows, settings, columns)
+    else
+      val sql = statement(rng, shape, columns)
+      // Drawn last so each seed keeps its previous columns and statement. One case in four reads a
+      // Parquet file written by DuckDB instead of an in-memory table.
+      val parquet = rng.nextInt(4) == 0
+      val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
+      val dictionary = rng.nextBoolean()
+      Generated(
+        seed,
+        rows,
+        shape,
+        sql,
+        columns.toVector,
+        settings,
+        parquet,
+        rowGroupSize,
+        dictionary,
+      )
 
   /**
    * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search
@@ -119,7 +132,8 @@ object CorrectnessGen:
       else
         val seen = preview(seed)
         val nextSmall =
-          if small.length < 8 && seen.rows <= 1024 then small :+ seed else small
+          if small.length < 8 && seen.rows <= 1024 && seen.shape != "join" then small :+ seed
+          else small
         val tookSmall = nextSmall.length != small.length
         val nextLarge =
           if !tookSmall && large.length < 4 && seen.rows > 131072 && seen.rows <= 262145 &&
@@ -133,6 +147,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Join => "join"
     case Shape.Window => "window"
     case Shape.Order => "order"
 
@@ -162,15 +177,22 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  // Buckets 4 and 5 are shared with Window: a seed-derived side draw splits them
-  // without consuming the main draw, so existing seeds keep their previous shape.
+  // Buckets 4 and 5 are shared by the Join and Window shapes: a seed-derived side draw
+  // splits them three ways without consuming the main draw, so existing seeds keep
+  // their previous shape (0 = Join, 1 = the previous Group/Order occupant, 2 = Window).
   private def pickShape(rng: Random, seed: Long): Shape =
-    val windowSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
+    val side = ((seed * 1099511628211L) >>> 21) % 3
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
-      case 4 => if windowSide then Shape.Window else Shape.Group
-      case _ => if windowSide then Shape.Window else Shape.Order
+      case 4 => side match
+          case 0 => Shape.Join
+          case 1 => Shape.Group
+          case _ => Shape.Window
+      case _ => side match
+          case 0 => Shape.Join
+          case 1 => Shape.Order
+          case _ => Shape.Window
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -244,6 +266,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Join =>
+        throw new IllegalStateException("join shapes build their own statement")
       case Shape.Window =>
         CorrectnessWindows.sql(rng, columns)
       case Shape.Order =>

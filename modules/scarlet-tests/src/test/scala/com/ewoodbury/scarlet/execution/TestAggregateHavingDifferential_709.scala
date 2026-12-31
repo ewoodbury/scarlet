@@ -233,9 +233,6 @@ final class TestAggregateHavingDifferential_709
   }
 
   "global string MIN and MAX" should "agree with DuckDB" in {
-    // Finding: global min/max of Utf8 is refused ("min of Utf8 is not supported") while DuckDB
-    // returns the lexicographic extremes; grouped MIN/MAX(s) do agree (see grouped aggregates).
-    pending
     agree("SELECT MIN(s) AS m FROM g", g)
     agree("SELECT MAX(s) AS m FROM g", g)
   }
