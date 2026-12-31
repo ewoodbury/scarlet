@@ -186,6 +186,7 @@ object ParquetReaderInternal:
           s"column $index is '${leaf.name}' in the file, the schema expects '${field.name}'",
         )
       val fileKind = leaf.kind
+      refuseUnsupported(fileKind)
       if fileKind != field.kind then
         throw new IllegalArgumentException(
           s"column '${field.name}' is ${fileKind.label} in the file, the schema expects " +
@@ -198,7 +199,7 @@ object ParquetReaderInternal:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
   ): Vector[Int] =
-    projection match
+    val found = projection match
       case None => schema.indices.toVector
       case Some(names) =>
         names.foreach { name =>
@@ -208,6 +209,12 @@ object ParquetReaderInternal:
         if names.distinct.length != names.length then
           throw new IllegalArgumentException(s"projection names repeat: ${names.mkString(", ")}")
         names.map(name => schema.indexWhere(_.name == name))
+    found.foreach(index => schema.lift(index).foreach(field => refuseUnsupported(field.kind)))
+    found
+
+  private def refuseUnsupported(kind: ColumnKind): Unit = kind match
+    case ColumnKind.Unsupported(reason) => throw ScarletFailure.unsupported(reason)
+    case _ => ()
 
   /**
    * One table over some files: a [[com.ewoodbury.scarlet.core.TableSource]] that can answer an

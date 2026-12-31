@@ -66,12 +66,15 @@ final class TestThreeValuedLogic1066 extends AnyFlatSpec with SqlQueryCheck:
     agreePaths("select id from t where a is not null order by id", ids(1, 2, 3, 4, 8), input)
   }
 
-  it should "refuse bare boolean columns in predicates" in {
-    refused("select id from t where a and b order by id", "a column", input)
-    refused("select id from t where a or b order by id", "a column", input)
-    refused("select id from t where not a order by id", "a column", input)
-    refused("select id from t where not (a and b) order by id", "a column", input)
-    refused("select id from t where (a and b) or (not a and not b) order by id", "a column", input)
+  it should "agree with DuckDB on bare boolean columns in predicates" in {
+    duckPaths("select id from t where a and b order by id", input)
+    duckPaths("select id from t where a or b order by id", input)
+    duckPaths("select id from t where not a order by id", input)
+    duckPaths("select id from t where not (a and b) order by id", input)
+    duckPaths("select id from t where (a and b) or (not a and not b) order by id", input)
+  }
+
+  it should "refuse the forms of a boolean column that SQL does not have yet" in {
     refused(
       "select id from t where a is true order by id",
       "that SQL syntax is not supported",
@@ -92,22 +95,26 @@ final class TestThreeValuedLogic1066 extends AnyFlatSpec with SqlQueryCheck:
       "that SQL syntax is not supported",
       input,
     )
-    refused(
+  }
+
+  it should "agree with DuckDB on boolean columns as CASE conditions" in {
+    duckPaths(
       "select id, case when a then 1 when b then 2 else 3 end from t order by id",
-      "a column",
       input,
     )
-    refused(
+    duckPaths(
       "select id, case when a and b then 'both' when a then 'a' else 'other' end from t order by id",
-      "a column",
       input,
     )
   }
 
+  it should "count the rows where a boolean column is true" in {
+    duckPaths("select id, count(*) as n from t where a group by id order by id", input)
+  }
+
   it should "refuse boolean aggregates" in {
     refused("select count(a), count(b), count(*) from t", "count of Bool is not supported", input)
-    refused("select count(*) from t where a", "a column", input)
     refused("select count(*) from t where a is true", "that SQL syntax is not supported", input)
     refused("select sum(a) from t", "sum of Bool is not supported", input)
-    refused("select sum(a and b) from t", "a column", input)
+    refused("select sum(a and b) from t", "sum of Bool is not supported", input)
   }

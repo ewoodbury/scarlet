@@ -77,6 +77,7 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
     case Cell.Int32(v) => text(v)
     case Cell.Int64(v) => text(v)
     case Cell.Float64(v) => text(v)
+    case Cell.Float32(v) => text(v)
     case Cell.Bool(v) => text(v)
     case Cell.Utf8(v) => v
     case Cell.Decimal(_, scale, v) => text(java.math.BigDecimal.valueOf(v, scale))
@@ -232,7 +233,6 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
     val _ = Files.createDirectories(dir.resolve("empty"))
     val _ = write("parts/day=1/a.parquet", "SELECT 1 AS id")
     val junk = Files.writeString(dir.resolve("junk.parquet"), "this is not a Parquet file at all")
-    val nested = write("nested.parquet", "SELECT 1 AS id, {'a': 1} AS inner_part")
     refused("empty", "no .parquet files")(ParquetReader.source(dir.resolve("empty")))
     refused("day=1")(ParquetReader.source(dir.resolve("parts")))
     refused("absent.parquet", "does not exist")(
@@ -242,7 +242,183 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
     refused("empty")(ParquetReader.source(Vector.empty[Path]))
     refused("parts")(ParquetReader.source(Vector(dir.resolve("parts"))))
     refused("junk.parquet")(ParquetReader.source(junk))
-    refused("nested.parquet", "inner_part")(ParquetReader.schema(nested))
+  }
+
+  /** `part` with a column of each unreadable kind before, between and after the others. */
+  private def mixed(from: Int, to: Int): String =
+    s"""SELECT {'x': id, 'y': {'z': name}} AS part, id, big, [id, id + 1] AS items, name, f, price,
+       |MAP {coalesce(name, ''): id} AS pairs, day, moment, CAST(id AS UINTEGER) AS plain, flag,
+       |CAST(moment AS TIMESTAMP_NS) AS exact FROM (${part(from, to)})""".stripMargin
+
+  private val unreadable = Vector(
+    "part" -> "struct",
+    "items" -> "list",
+    "pairs" -> "map",
+  )
+
+  test("a file with columns that cannot be read answers the queries that do not use them") {
+    val one = write("mixed/a.parquet", mixed(1, 5000))
+    val two = write("mixed/b.parquet", mixed(5000, 9000))
+    for paths <- Vector(Vector(one), Vector(one, two)) do
+      val source = ParquetReader.source(paths)
+      queries.foreach { sql =>
+        withClue(s"$sql over ${paths.size} files: ")(run(sql, source) shouldBe duck(sql, paths))
+      }
+  }
+
+  test("the schema says which columns cannot be read and why") {
+    val path = write("why.parquet", mixed(1, 10))
+    val schema = ParquetReader.schema(path)
+    schema.map(_.name) shouldBe
+      Vector(
+        "part",
+        "id",
+        "big",
+        "items",
+        "name",
+        "f",
+        "price",
+        "pairs",
+        "day",
+        "moment",
+        "plain",
+        "flag",
+        "exact",
+      )
+    val reasons = schema.collect { case ColumnField(name, ColumnKind.Unsupported(why)) =>
+      name -> why
+    }
+    reasons.map(_._1) shouldBe unreadable.map(_._1)
+    reasons.zip(unreadable).foreach { case ((_, why), (_, word)) => why should include(word) }
+  }
+
+  test("a query that uses a column that cannot be read fails with the reason") {
+    val path = write("use.parquet", mixed(1, 10))
+    val source = ParquetReader.source(path)
+    unreadable.foreach { (name, word) =>
+      Vector(
+        s"select $name from t",
+        s"select id from t where $name is not null",
+        s"select count($name) from t",
+        s"select max($name) from t",
+        s"select $name, count(*) from t group by $name",
+        s"select id from t order by $name",
+        s"select a.id from t a join t b on a.$name = b.$name",
+      ).foreach(sql => withClue(s"$sql: ")(refused(name, word)(run(sql, source))))
+    }
+    refused("part", "struct")(run("select * from t", source))
+    refused("part", "struct")(run("select * from t union all select * from t", source))
+    refused("part", "struct")(Dataset.fromSource(source).collect())
+    refused("part", "struct")(
+      ParquetReader.read(
+        path,
+        ParquetReader.schema(path).map { field =>
+          if field.name == "part" then ColumnField("part", ColumnKind.Int32) else field
+        },
+      ),
+    )
+  }
+
+  test("a file of only nested columns still counts its rows") {
+    val source =
+      ParquetReader.source(write("only.parquet", "SELECT {'a': i} AS s FROM range(70) r(i)"))
+    run("select count(*) from t", source) shouldBe Vector("70")
+  }
+
+  private def resource(name: String): Path =
+    Path.of(getClass.getResource(s"/parquet/$name").toURI)
+
+  test("files of PyArrow and pandas give the timestamps DuckDB reads") {
+    // The files are written by `resources/parquet/generate.py`.
+    val types = resource("pyarrow-types.parquet")
+    val source = ParquetReader.source(types)
+    Vector(
+      "select id, us, ms, name from t order by id",
+      "select min(us), max(us), min(ms), max(ms), count(us) from t",
+      "select id from t where us < timestamp '1970-01-01 00:00:00' order by id",
+      "select id, i8 from t order by id",
+    ).foreach(sql => withClue(s"$sql: ")(run(sql, source) shouldBe duck(sql, Vector(types))))
+    Vector("s" -> "struct", "l" -> "list").foreach { (name, word) =>
+      refused(name, word)(run(s"select $name from t", source))
+    }
+    refused("above the range of Int64")(run("select u64 from t", source))
+    for name <- Vector("pages-v1", "pages-v2", "pages-v1-plain", "pages-v2-plain") do
+      val path = resource(s"$name.parquet")
+      Vector(
+        "select * from t order by id",
+        "select count(*), count(name), sum(n), min(moment), max(moment) from t",
+        "select id, moment from t where n = 7 and id > 900 order by id",
+        "select name, count(*) from t group by name order by name nulls last",
+      ).foreach { sql =>
+        withClue(s"$name, $sql: ")(
+          run(sql, ParquetReader.source(path)) shouldBe duck(sql, Vector(path)),
+        )
+      }
+    val pandas = resource("pandas.parquet")
+    run("select id from t order by id", ParquetReader.source(pandas)) shouldBe Vector("1", "2")
+  }
+
+  /** Queries that read every row, some rows, and few rows of each column. */
+  private def shapes(columns: Vector[String]): Vector[String] =
+    columns.flatMap { name =>
+      Vector(
+        s"select id, $name from t order by id",
+        s"select $name from t where id % 97 = 5 order by id",
+        s"select $name from t where id between 850 and 960 order by id",
+        s"select count($name), min($name), max($name) from t",
+        s"select id from t where $name is null order by id",
+        s"select a.$name from t a join t b on a.id = b.id where b.id = 1500",
+      )
+    }
+
+  private def agrees(file: String, queries: Vector[String]): Unit =
+    val path = resource(s"$file.parquet")
+    queries.foreach { sql =>
+      withClue(s"$file, $sql: ")(
+        run(sql, ParquetReader.source(path)) shouldBe duck(sql, Vector(path)),
+      )
+    }
+
+  test("pages in every value encoding give what DuckDB reads") {
+    val columns = Vector("n", "big", "name", "path", "f", "g")
+    for file <- Vector("encodings-v1", "encodings-v2") do
+      agrees(file, shapes(columns))
+      agrees(
+        file,
+        Vector(
+          "select id, flag, solid from t order by id",
+          "select id from t where flag order by id",
+          "select id from t where not flag order by id",
+          "select id from t where flag and (solid or n = 3) order by id",
+          "select id from t where path = '/data/2024/00100/xx' or name = 'name-3' order by id",
+          "select n, sum(big % 1000) from t group by n order by n nulls last",
+        ),
+      )
+  }
+
+  test("nanoseconds, INT96 and unsigned numbers give what DuckDB reads") {
+    for file <- Vector("stored", "stored-plain") do
+      agrees(file, shapes(Vector("ns", "u8", "u16", "u32", "u64")))
+      agrees(
+        file,
+        Vector(
+          "select id from t where u32 > 4294960000 order by id",
+          "select id from t where ns < timestamp '1950-01-01 00:00:00' order by id",
+        ),
+      )
+    for file <- Vector("int96", "int96-plain") do
+      agrees(file, shapes(Vector("moment")))
+      agrees(
+        file,
+        Vector("select id from t where moment >= timestamp '2000-01-01 00:00:00' order by id"),
+      )
+  }
+
+  test("a value that has no exact Scarlet value fails the query that reads it") {
+    val source = ParquetReader.source(resource("inexact.parquet"))
+    refused("ns", "nanoseconds")(run("select ns from t", source))
+    refused("u64", "9223372036854775808")(run("select u64 from t", source))
+    run("select id from t order by id", source) shouldBe Vector("1", "2")
   }
 
   test("Java scans a file, a list and a folder") {

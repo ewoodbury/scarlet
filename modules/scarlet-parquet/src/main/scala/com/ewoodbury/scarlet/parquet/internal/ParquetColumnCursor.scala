@@ -41,6 +41,7 @@ private[parquet] final class ParquetColumnCursor(
   private var packed: Array[Byte] = Array.emptyByteArray
   private val snappy = new SnappyPage
   private var pageEncoding: Int = -1
+  private var pageSize: Int = 0
   private var pageRow: Int = 0
   private var pageTotal: Int = 0
   private var pageAllPresent: Boolean = true
@@ -92,12 +93,10 @@ private[parquet] final class ParquetColumnCursor(
               val raw = reader.readDecompressedPage(chunk.codec, pageStart, header, where)
               Some(reader.readDictionary(where, leaf, raw, header.numValues))
             }
-        case ParquetFormat.DataPage =>
+        case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
           initDataPage(pageStart, header)
           remainingInChunk -= header.numValues
           loaded = true
-        case ParquetFormat.DataPageV2 =>
-          throw new IllegalArgumentException(s"$where: v2 data pages are not supported")
         case ParquetFormat.IndexPage =>
           throw new IllegalArgumentException(
             s"$where: an index page appears before the data pages",
@@ -124,7 +123,14 @@ private[parquet] final class ParquetColumnCursor(
   /** Loads the page, whole unless it is a long Snappy page of plain values. */
   private def openPage(start: Long, header: ParquetMeta.PageHeaderInfo): Array[Byte] =
     val size = header.uncompressedSize
-    if chunk.codec == ParquetFormat.Snappy && header.encoding == ParquetFormat.Plain &&
+    if !ParquetPageForms.known(leaf, header) then
+      val plain = reader.plainPage(chunk.codec, start, header, leaf, where)
+      val out = reader.blank(plain.length, "decoded", where)
+      System.arraycopy(plain, 0, out, out.length - plain.length, plain.length)
+      pageSize = plain.length
+      ready = out.length
+      out
+    else if chunk.codec == ParquetFormat.Snappy && header.encoding == ParquetFormat.Plain &&
       leaf.physical != ParquetFormat.TypeBoolean && size > PageStep
     then
       val out = reader.blank(size, "uncompressed", where)
@@ -163,13 +169,14 @@ private[parquet] final class ParquetColumnCursor(
   private def initDataPage(start: Long, header: ParquetMeta.PageHeaderInfo): Unit =
     release()
     java.util.Arrays.fill(likeHits, -1)
+    pageSize = header.uncompressedSize
     val raw = openPage(start, header)
     page = raw
     // The page ends where its array ends, so a read past the page fails.
-    val first = raw.length - header.uncompressedSize
+    val first = raw.length - pageSize
     pageFrom = first
     if leaf.optional then need(first + 4L)
-    pageEncoding = header.encoding
+    pageEncoding = ParquetPageForms.encoding(header)
     pageRow = 0
     pageTotal = header.numValues
     if pageTotal == 0 then
@@ -179,7 +186,7 @@ private[parquet] final class ParquetColumnCursor(
       val defLength =
         if leaf.optional then
           val length = Cursor(raw, first).littleEndian(4).toInt
-          if length < 0 || length > header.uncompressedSize - 4 then
+          if length < 0 || length > pageSize - 4 then
             throw new IllegalArgumentException(
               s"$where: the definition-level section claims $length bytes, past the end of the page",
             )
@@ -252,7 +259,7 @@ private[parquet] final class ParquetColumnCursor(
         case ParquetFormat.DictionaryPage =>
           // Remember dictionary offset; load lazily only if a later page is actually read.
           ()
-        case ParquetFormat.DataPage =>
+        case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
           if header.numValues <= left then
             // Skip whole page without decompressing!
             left -= header.numValues

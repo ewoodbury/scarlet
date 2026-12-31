@@ -15,9 +15,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1127: DuckDB-written small and unsigned integer columns. `TINYINT` and `SMALLINT`
  * ride on INT32 and agree with DuckDB, minima and maxima and NULLs included, as do `BIGINT`
- * columns. The unsigned widths (`UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`) are refused by
- * name in `ParquetMeta`: their values above the signed range cannot be represented, and decoding
- * them as signed would return wrong values.
+ * columns. The unsigned widths read as the signed kind that holds them, and a value above the
+ * range of `Int64` is refused rather than decoded as a negative number.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 final class TestParquetDuckDbIntegerWidths1127
@@ -75,7 +74,7 @@ final class TestParquetDuckDbIntegerWidths1127
       "SELECT CAST(4294967295 AS UINTEGER) AS a, CAST(0 AS UINTEGER) AS b " +
         "UNION ALL SELECT CAST(2147483648 AS UINTEGER), CAST(42 AS UINTEGER) " +
         "UNION ALL SELECT CAST(NULL AS UINTEGER), CAST(NULL AS UINTEGER)",
-      intFields(ColumnKind.Int32),
+      intFields(ColumnKind.Int64),
     ),
     (
       "ubig",
@@ -144,7 +143,6 @@ final class TestParquetDuckDbIntegerWidths1127
           case other => fail(s"unexpected $other")
         fail(s"expected $name to be refused")
       catch case e: IllegalArgumentException => e.getMessage
-    thrown should include("unsigned")
     thrown should include(kindName)
 
   "TINYINT columns" should "agree with DuckDB, including NULLs and filters" in {
@@ -168,9 +166,14 @@ final class TestParquetDuckDbIntegerWidths1127
     check("select a, count(*) as c from big group by a")
   }
 
-  "unsigned integer columns" should "be refused by name rather than decoded as signed" in {
-    refused("utiny", "UINT_8")
-    refused("usmall", "UINT_16")
-    refused("uint", "UINT_32")
-    refused("ubig", "UINT_64")
+  "unsigned integer columns" should "agree with DuckDB, including values above the signed range" in {
+    for table <- Vector("utiny", "usmall", "uint") do
+      check(s"select a, b from $table")
+      check(s"select a, b from $table where a > 200")
+      check(s"select min(a), max(a), count(a) from $table")
+      check(s"select a, count(*) as c from $table group by a")
+    check("select b from ubig")
   }
+
+  "an unsigned value above the Int64 range" should "be refused by value rather than decoded as signed" in
+    refused("ubig", "above the range of Int64")
