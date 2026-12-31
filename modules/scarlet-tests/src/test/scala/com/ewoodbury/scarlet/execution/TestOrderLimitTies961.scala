@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.*
  * Assignment 961: `ORDER BY` with `LIMIT`/`OFFSET`, ties, and nulls, verified with
  * [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). Every query carries a
  * unique tiebreak (`id`, or `s` for grouped rows) so the expected order is total where DuckDB's
- * choice among ties would be unspecified. Scarlet sorts nulls last in both directions and refuses
- * `NULLS FIRST`, so `DESC` queries pin `NULLS LAST` explicitly; the refusal is pinned below.
+ * choice among ties would be unspecified. Scarlet sorts nulls last in both directions by default
+ * and honours explicit `NULLS FIRST` / `NULLS LAST`.
  */
 import DifferentialFixtures.input
 
@@ -328,7 +328,7 @@ final class TestOrderLimitTies961 extends AnyFlatSpec with SqlBatch with SqlQuer
     agreePaths("select id, k from e order by k desc nulls last, id offset 2", List.empty, tables)
   }
 
-  "nulls first" should "stay refused" in {
-    refused("select id, k from t order by k asc nulls first", "is not supported", tables)
-    refused("select id, k from t order by k desc nulls first", "is not supported", tables)
+  "nulls first" should "put nulls first" in {
+    val _ = duckPaths("select id, k from t order by k asc nulls first, id", tables)
+    val _ = duckPaths("select id, k from t order by k desc nulls first, id", tables)
   }

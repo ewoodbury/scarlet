@@ -88,7 +88,7 @@ private[scarlet] object WideCast:
     case texts: DictUtf8Column =>
       val text = texts.texts(texts.codes(row))
       DateRule
-        .parseDay(text)
+        .parseDateText(text)
         .getOrElse(throw ScarletFailure.user(s"$text is not a DATE, expected YYYY-MM-DD"))
     case other => throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to date")
 
