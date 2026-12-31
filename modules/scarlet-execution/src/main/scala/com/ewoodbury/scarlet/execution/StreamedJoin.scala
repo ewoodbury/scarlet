@@ -114,9 +114,13 @@ private[execution] object StreamedJoin:
     JoinRuntimePushdown.groupScanInfo(join.right, join.rightKey).isEmpty &&
       JoinRuntimePushdown.largeTable(join.right, join.rightKey, join.left).isEmpty
 
-  /** Each right side by its join, the last join first: its keys filter the scans below it. */
+  /**
+   * Each right side by its join, the last join first: its keys filter the scans below it.
+   * `filters` keeps the bytes of those filters.
+   */
   private def buildsOf(
       plan: Plan,
+      filters: Reservation,
       query: QueryContext,
   ): Vector[Seq[Partition[ColumnSlice]]] =
     plan.stages
@@ -135,6 +139,7 @@ private[execution] object StreamedJoin:
             join.rightKey,
             key.kind,
             TableScanRun.streamedRows(scanned).getOrElse(0L),
+            filters,
           )
         do
           val _ = TableScanRun.installRuntimeFilter(scanned, found, field.name)
@@ -148,12 +153,14 @@ private[execution] object StreamedJoin:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def piped[A](plan: Plan, query: QueryContext)(body: ChunkPipe => A): A =
-    var builds = buildsOf(plan, query)
+    var builds = Vector.empty[Seq[Partition[ColumnSlice]]]
+    val filters = new Reservation(Some(query.memory))
     val waiting = new Reservation(Some(query.memory))
     val hashed = new Reservation(Some(query.memory))
     def reserveWaiting(): Unit =
       waiting.set(HeldBytes.of(builds.iterator.flatMap(ExecutorBounded.batchesOf)))
     try
+      builds = buildsOf(plan, filters, query)
       reserveWaiting()
       val pipe = plan.stages.foldLeft(ChunkPipe.of(plan.parts.schema)) {
         case (pipe, Stage.Narrow(steps)) => pipe.narrow(steps)
@@ -167,6 +174,7 @@ private[execution] object StreamedJoin:
     finally
       waiting.close()
       hashed.close()
+      filters.close()
 
   /** Adds one probe that gives the columns `join.keep` names, in ascending order. */
   private[execution] def probed(

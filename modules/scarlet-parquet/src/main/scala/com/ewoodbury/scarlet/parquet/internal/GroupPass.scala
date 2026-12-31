@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class GroupPass private (
-    reader: ParquetFileReader,
+    val reader: ParquetFileReader,
     group: Int,
     schema: Array[ColumnField],
     leaves: Array[Int],
@@ -200,7 +200,7 @@ private[parquet] object GroupPass:
         val capacity = if filtered then math.min(pass.chunkRows, ChunkSize) else pass.chunkRows
         buffers = slots.map { slot =>
           val chunk = pass.chunks(slot)
-          ColumnBuffer.of(chunk.field, chunk.leaf, capacity)
+          ColumnBuffer.of(chunk.field, chunk.leaf, capacity, pass.reader.building)
         }
       any = true
       var k = 0

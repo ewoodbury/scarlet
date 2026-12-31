@@ -55,6 +55,51 @@ private[execution] object ClusteredGroup:
     ranges.nonEmpty &&
     (high.toDouble - low.toDouble + 1.0) * total.toDouble <= span * rows.toDouble * SampleSlack
 
+  /** Whether the sampled chunks have a key in order, each from where the last one ended. */
+  def inOrder(sample: Vector[ColumnBatch], at: Int): Boolean =
+    val ranges = sample.flatMap(_.columns.lift(at).flatMap(KeyRanges.of))
+    ranges.lazyZip(ranges.drop(1)).forall((one, next) => one.high <= next.low)
+
+  /**
+   * The groups of one partial table that can still count: those that pass `having`, and those of
+   * its least and its greatest key, which its neighbours may have rows of. The others are whole
+   * when [[KeyRanges.meetAtEnds]] holds for the ranges of all partial tables.
+   */
+  def cut(
+      partial: ColumnBatch,
+      fields: Vector[ColumnField],
+      at: Int,
+      range: KeyRanges.Range,
+      having: Vector[NarrowPipeline.Step],
+  ): Vector[ColumnBatch] =
+    val ends = KeyRanges.ends(range)
+    val passed = NarrowPipeline.run(fields, partial, having, 0, partial.length)._2
+    Vector(KeyRanges.common(partial, at, ends), KeyRanges.alone(passed, at, ends))
+      .filter(_.length > 0)
+
+  /**
+   * [[finish]] of tables that were [[cut]] by key `at`, whose ranges before that were `ranges`.
+   */
+  def finishCut(
+      partials: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keyCount: Int,
+      measures: Vector[Measure],
+      at: Int,
+      ranges: Vector[KeyRanges.Range],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val shared = KeyRanges.shared(ranges)
+    val split = partials.map(KeyRanges.split(_, at, shared))
+    val whole = split.map(_._1).filter(_.length > 0)
+    val common = split.map(_._2).filter(_.length > 0)
+    val merged =
+      if common.isEmpty then Vector.empty[ColumnBatch]
+      else
+        val merge = LocalGroup.mergeOf(keyCount, measures)
+        Vector(LocalGroup.Partials(common, fields, merge).finish(common)._2)
+    inParts(whole ++ merged, fields, query)
+
   /**
    * Finishes partial tables whose leading columns are the group keys. None when too many keys are
    * shared, so the caller merges through its exchange. Groups that `having` drops may be left out,

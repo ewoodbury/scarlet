@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import java.nio.charset.StandardCharsets
-
 import com.ewoodbury.scarlet.core.BinaryBytes
 
 /**
@@ -80,7 +78,7 @@ private[parquet] object ParquetBufferWrites:
         addBool(where, buffer, values(index))
       case (ParquetFormat.TypeByteArray, Dictionary.Strings(entries)) =>
         buffer match
-          case typed: Utf8Buffer => typed.addFromDictionary(entries.all, index)
+          case typed: Utf8Buffer => typed.addFromDictionary(entries.texts, index)
           case _ =>
             throw new IllegalArgumentException(
               s"$where: the dictionary kind does not match the leaf's physical type",
@@ -88,7 +86,7 @@ private[parquet] object ParquetBufferWrites:
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values)) =>
         buffer match
           case _: BinaryBuffer => addBinary(where, buffer, BinaryBytes(values(index)))
-          case typed: Utf8Buffer => typed.add(new String(values(index), StandardCharsets.UTF_8))
+          case typed: Utf8Buffer => typed.add(values(index), 0, values(index).length)
           case _ =>
             throw new IllegalArgumentException(
               s"$where: the dictionary kind does not match the leaf's physical type",

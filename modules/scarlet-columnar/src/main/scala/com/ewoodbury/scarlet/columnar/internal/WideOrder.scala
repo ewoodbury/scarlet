@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, FloatOrder, SortKey as OrderBy, TextRule}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, FloatOrder, SortKey as OrderBy, Texts}
 
 /**
  * Global sort and limit of wide batches. Sort orders int, long, double, decimal, string, binary,
@@ -223,7 +223,7 @@ private[scarlet] object WideOrder:
   /** Unboxed max-heap of row indices for [[textTop]] so the hot loop allocates no closures. */
   private final class TextRowHeap(
       capacity: Int,
-      texts: com.ewoodbury.scarlet.core.internal.Texts,
+      texts: Texts,
       codes: Array[Int],
       words: Array[Long],
       allPresent: Boolean,
@@ -523,32 +523,63 @@ private[scarlet] object WideOrder:
           if cmp != 0 then cmp < 0 else left < right,
     )
 
+  /**
+   * The texts of the rows, and the entry that each row has. No codes means that each row has the
+   * entry of its own number.
+   */
   private def textsOf(
       batches: IndexedSeq[ColumnBatch],
       ordinal: Int,
       total: Int,
-  ): (Array[String], Array[Boolean]) =
-    val keys = new Array[String](total)
-    val present = new Array[Boolean](total)
-    var batch = 0
-    var at = 0
-    while batch < batches.size do
-      val column = WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, batch), ordinal)
-      val length = WideOrderColumns.atBatch(batches, batch).length
-      column match
-        case texts: DictUtf8Column =>
-          var row = 0
-          while row < length do
-            if texts.isValid(row) then
-              keys(at) = texts.texts(texts.codes(row))
-              present(at) = true
-            else keys(at) = ""
-            at += 1
-            row += 1
+  ): (Texts, Array[Int], Array[Boolean]) =
+    val columns = batches.map { batch =>
+      WideOrderColumns.columnAt(batch, ordinal) match
+        case texts: DictUtf8Column => texts
         case other =>
           throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+    }.toArray
+    val present = new Array[Boolean](total)
+    // The place of a text among the texts of all batches, or a string where one batch has strings.
+    val encoded = columns.forall(_.texts.encoded)
+    val alone = columns.length == 1
+    val refs = if alone || !encoded then Array.emptyLongArray else new Array[Long](total)
+    val strings = if alone || encoded then Array.empty[String] else Array.fill(total)("")
+    var leaves = Array.empty[Texts]
+    var batch = 0
+    var at = 0
+    while batch < columns.length do
+      val column = columns(batch)
+      val (texts, first) = (column.texts, leaves.length)
+      if refs.length > 0 then
+        leaves = leaves ++ (if texts.picked then texts.leaves else Array(texts))
+      val length = WideOrderColumns.atBatch(batches, batch).length
+      var row = 0
+      while row < length do
+        if column.isValid(row) then
+          present(at) = true
+          val code = column.codes(row)
+          if refs.length > 0 then
+            val ref = if texts.picked then texts.refs(code) else code.toLong
+            refs(at) = ref + (first.toLong << 32)
+          else if strings.length > 0 then strings(at) = texts(code)
+        at += 1
+        row += 1
       batch += 1
-    (keys, present)
+    if alone then (columns(0).texts, columns(0).codes, present)
+    else if encoded then (Texts.pick(leaves, refs, total, false), Array.emptyIntArray, present)
+    else (Texts.of(strings), Array.emptyIntArray, present)
+
+  private def compareTexts(
+      texts: Texts,
+      codes: Array[Int],
+      present: Array[Boolean],
+      left: Int,
+      right: Int,
+  ): Int =
+    // A null row has no entry.
+    if !present(left) || !present(right) then 0
+    else if codes.length == 0 then texts.compare(left, right)
+    else texts.compare(codes(left), codes(right))
 
   private def order(
       batches: IndexedSeq[ColumnBatch],
@@ -562,8 +593,8 @@ private[scarlet] object WideOrder:
   private def orderOfKey(key: SortKey): Array[Int] = key match
     case SortKey.Number(values, present, descending, nullsFirst) =>
       orderOf(values, present, descending, nullsFirst)
-    case SortKey.Text(values, present, descending, nullsFirst) =>
-      orderOfText(values, present, descending, nullsFirst)
+    case SortKey.Text(texts, codes, present, descending, nullsFirst) =>
+      orderOfText(texts, codes, present, descending, nullsFirst)
     case SortKey.Real(values, present, descending, nullsFirst) =>
       orderOfDouble(values, present, descending, nullsFirst)
     case SortKey.Decimal(values, scale, present, descending, nullsFirst) =>
@@ -633,8 +664,8 @@ private[scarlet] object WideOrder:
         val (values, present) = keysOf(batches, ordinal, total)
         SortKey.Number(values, present, descending, nullsFirst)
       case LogicalType.Utf8Dict =>
-        val (values, present) = textsOf(batches, ordinal, total)
-        SortKey.Text(values, present, descending, nullsFirst)
+        val (texts, codes, present) = textsOf(batches, ordinal, total)
+        SortKey.Text(texts, codes, present, descending, nullsFirst)
       case LogicalType.Float64 =>
         val (values, present) = doublesOf(batches, ordinal, total)
         SortKey.Real(values, present, descending, nullsFirst)
@@ -809,11 +840,11 @@ private[scarlet] object WideOrder:
         descending,
         nullsFirst,
       )
-    case SortKey.Text(values, present, descending, nullsFirst) =>
+    case SortKey.Text(texts, codes, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
-        TextRule.compare(values(left), values(right)),
+        compareTexts(texts, codes, present, left, right),
         descending,
         nullsFirst,
       )
@@ -859,7 +890,7 @@ private[scarlet] object WideOrder:
 
   private def keyLength(key: SortKey): Int = key match
     case SortKey.Number(values, _, _, _) => values.length
-    case SortKey.Text(values, _, _, _) => values.length
+    case SortKey.Text(_, _, present, _, _) => present.length
     case SortKey.Real(values, _, _, _) => values.length
     case SortKey.Decimal(values, _, _, _, _) => values.length
     case SortKey.Binary(_, _, present, _, _) => present.length
@@ -882,7 +913,8 @@ private[scarlet] object WideOrder:
         nullsFirst: Boolean,
     )
     case Text(
-        values: Array[String],
+        texts: Texts,
+        codes: Array[Int],
         present: Array[Boolean],
         descending: Boolean,
         nullsFirst: Boolean,
@@ -1006,19 +1038,20 @@ private[scarlet] object WideOrder:
     )
 
   private def orderOfText(
-      keys: Array[String],
+      texts: Texts,
+      codes: Array[Int],
       present: Array[Boolean],
       descending: Boolean,
       nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
-      keys.length,
+      present.length,
       new IndexOrder:
         def before(left: Int, right: Int): Boolean =
           val cmp = placed(
             present(left),
             present(right),
-            TextRule.compare(keys(left), keys(right)),
+            compareTexts(texts, codes, present, left, right),
             descending,
             nullsFirst,
           )

@@ -101,6 +101,17 @@ private[execution] object TableScanStream:
               catch case closing => error.addSuppressed(closing)
               throw error
         case _ => None
+
+    /**
+     * Lets the chunks be read once more, when what [[foldChunks]] made of all of them is thrown
+     * away. The rows count once.
+     */
+    def readAgain(): Unit =
+      input.add(-rows.getAndSet(0L))
+      finished.set(false)
+      closed.set(false)
+      claimed.set(false)
+
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
       else

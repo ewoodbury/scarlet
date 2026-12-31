@@ -4,8 +4,8 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.internal.{ScanBloom, TextRule}
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, TableCompareOp, TablePredicate}
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, Reservation, ScanBloom, TextRule}
 
 /**
  * Compact runtime filter for the build side of an inner hash join. It carries an inclusive min/max
@@ -14,6 +14,7 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, TableCompareOp, TablePredic
  * bloom; a null probe key is kept so the join keeps its own null handling. Builds are skipped for
  * an empty or large build side, or when the build keys are not selective enough.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object RuntimeFilter:
 
   private val MaxBuildRows: Long = 262144L
@@ -54,19 +55,34 @@ private[scarlet] object RuntimeFilter:
    * Builds a filter from `batches` over key ordinal `key`. Returns `None` when the build is empty,
    * too large, too high-cardinality, or of an unsupported kind. An integer build of any size is
    * small enough when the scan it filters, of `probeRows` rows, is [[ProbeShare]] times as large.
+   *
+   * `held` gets the bytes of every array before it is made, and keeps those of the filter. A join
+   * is right without a filter, so one that memory has no room for is not built.
    */
   def build(
       batches: Seq[ColumnBatch],
       key: Int,
       kind: ColumnKind,
       probeRows: Long = 0L,
+      held: Reservation = new Reservation(None),
   ): Option[JoinFilter] =
     val total = batches.iterator.map(_.length.toLong).sum
+    val before = held.bytes
+    def roomFor(make: => Option[JoinFilter]): Option[JoinFilter] =
+      var kept = before
+      try
+        val made = make
+        kept += made.fold(0L)(_.scanBloom.bytes)
+        made
+      catch case _: MemoryLimitExceededException => None
+      finally held.set(kept)
     val small =
       if !supported(kind) || total <= 0L || total > MaxBuildRows then None
-      else hashed(batches, key, kind, total.toInt)
+      else roomFor(hashed(batches, key, kind, total.toInt, held))
     val built = small.orElse {
-      if total > 0L && total <= probeRows / ProbeShare then exact(batches, key, kind) else None
+      if total > 0L && total <= probeRows / ProbeShare then
+        roomFor(exact(batches, key, kind, held))
+      else None
     }
     val _ = (if built.isDefined then builtCount else skippedCount).incrementAndGet()
     built
@@ -76,6 +92,7 @@ private[scarlet] object RuntimeFilter:
       key: Int,
       kind: ColumnKind,
       total: Int,
+      held: Reservation,
   ): Option[JoinFilter] =
     val blocks = ColumnHash.nextPowerOfTwo(math.max(16, total))
     if blocks > MaxBloomBlocks then None
@@ -85,16 +102,23 @@ private[scarlet] object RuntimeFilter:
           MaxDistinctSlots,
           ColumnHash.nextPowerOfTwo(math.max(MinDistinctSlots, total * 2)),
         )
+      // A block for each key, and a hash and a mark for each place among the distinct keys.
+      held.add(blocks * 8L + distinctSlots * 9L)
       val builder = new Builder(kind, blocks, distinctSlots)
       Option.when(absorbBatches(batches, key, kind, builder) && builder.usable)(
-        new JoinFilter(kind, builder.bounds, bitmapped(batches, key, kind, builder)),
+        new JoinFilter(kind, builder.bounds, bitmapped(batches, key, kind, builder, held)),
       )
 
   /**
    * A filter with one bit for each key from the least to the greatest, for a build too large for
    * [[build]]'s other limits. It never takes more than [[WordsPerRow]] longs a build row.
    */
-  private def exact(batches: Seq[ColumnBatch], key: Int, kind: ColumnKind): Option[JoinFilter] =
+  private def exact(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      kind: ColumnKind,
+      held: Reservation,
+  ): Option[JoinFilter] =
     val columns = batches.iterator.filter(_.length > 0).flatMap(_.columns.lift(key)).toVector
     val ranges = columns.flatMap(KeyRanges.of)
     val low = ranges.foldLeft(Long.MaxValue)((least, range) => math.min(least, range.low))
@@ -105,7 +129,7 @@ private[scarlet] object RuntimeFilter:
       .when(
         bitmapKind(kind) && ranges.nonEmpty && high - low >= 0L && words <= rows * WordsPerRow &&
           words <= MaxBitmapWords,
-      )(bitsOf(columns, low, words.toInt))
+      )(bitsOf(columns, low, words.toInt, held))
       .flatten
       .map { bits =>
         // Integer keys are read from the bits. The one full block never drops a key.
@@ -124,18 +148,26 @@ private[scarlet] object RuntimeFilter:
       key: Int,
       kind: ColumnKind,
       builder: Builder,
+      held: Reservation,
   ): ScanBloom =
     builder.bounds match
       case Some(Bounds.Longs(min, max))
           if bitmapKind(kind) && max - min >= 0L && max - min < (1L << 25) =>
-        bitsOf(batches.flatMap(_.columns.lift(key)).toVector, min, ((max - min) >>> 6).toInt + 1)
+        val words = ((max - min) >>> 6).toInt + 1
+        bitsOf(batches.flatMap(_.columns.lift(key)).toVector, min, words, held)
           .fold(new ScanBloom(kind, builder.blocks))(new ScanBloom(kind, builder.blocks, _, min))
       case _ => new ScanBloom(kind, builder.blocks)
 
   /**
    * One bit for each present key, from `low` up; None for a column that is not int, long or date.
    */
-  private def bitsOf(columns: Vector[Column], low: Long, words: Int): Option[Array[Long]] =
+  private def bitsOf(
+      columns: Vector[Column],
+      low: Long,
+      words: Int,
+      held: Reservation,
+  ): Option[Array[Long]] =
+    held.add(HeapArrays.bytes(words, 8))
     val bits = new Array[Long](words)
     val marked = columns.forall {
       case ints: Int32Column =>

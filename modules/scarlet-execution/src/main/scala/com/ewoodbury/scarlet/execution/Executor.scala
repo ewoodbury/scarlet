@@ -907,20 +907,24 @@ private[execution] object Executor:
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val Tree.Join(left, right, _, _, _, outer, _, _) = join
+    val filters = new Reservation(Some(query.memory))
     val (probeParts, buildParts) =
-      JoinFilters.leftFirst(join, query) match
-        case Some(target) =>
-          val leftParts = eval(left, query)
-          JoinFilters.intoRight(target, leftParts, join.leftKey)
-          (leftParts, evalHolding(leftParts, right, query))
-        case None =>
-          if outer then
+      try
+        JoinFilters.leftFirst(join, query) match
+          case Some(target) =>
             val leftParts = eval(left, query)
+            JoinFilters.intoRight(target, leftParts, join.leftKey, filters)
             (leftParts, evalHolding(leftParts, right, query))
-          else
-            val buildParts = eval(right, query)
-            val filter = JoinFilters.intoLeft(join, buildParts, join.rightKey, query)
-            (filter(evalHolding(buildParts, left, query)), buildParts)
+          case None =>
+            if outer then
+              val leftParts = eval(left, query)
+              (leftParts, evalHolding(leftParts, right, query))
+            else
+              val buildParts = eval(right, query)
+              val filter =
+                JoinFilters.intoLeft(join, buildParts, join.rightKey, query, filters)
+              (filter(evalHolding(buildParts, left, query)), buildParts)
+      finally filters.close()
     joined(join, probeParts, buildParts, query)
 
   /** The join of two sides that are in memory. */

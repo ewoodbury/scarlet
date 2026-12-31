@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter
 import com.ewoodbury.scarlet.core.ColumnField
-import com.ewoodbury.scarlet.core.internal.Partition
+import com.ewoodbury.scarlet.core.internal.{Partition, Reservation}
 import com.ewoodbury.scarlet.execution.Executor.Tree
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
@@ -32,12 +32,14 @@ private[execution] object JoinFilters:
 
   /**
    * Pushes the keys of the finished left side, column `key` of `left`, into the scan that
-   * [[leftFirst]] found.
+   * [[leftFirst]] found. `held` keeps the bytes of the filter, which the caller closes after the
+   * scan.
    */
   def intoRight(
       target: (Seq[Partition[?]], ColumnField),
       left: Seq[Partition[ColumnSlice]],
       key: Int,
+      held: Reservation,
   ): Unit =
     val (parts, field) = target
     val slices = left.iterator.flatMap(_.data.iterator).toVector
@@ -52,6 +54,7 @@ private[execution] object JoinFilters:
         key,
         field.kind,
         TableScanRun.streamedRows(parts).getOrElse(0L),
+        held,
       )
       built.foreach { found =>
         val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
@@ -59,13 +62,15 @@ private[execution] object JoinFilters:
 
   /**
    * Pushes the keys of the finished right side of an inner join, column `key` of `right`, into the
-   * scan of the left one. Gives what filters the left rows once more when they are there.
+   * scan of the left one. Gives what filters the left rows once more when they are there. `held`
+   * keeps the bytes of the filter, which the caller closes after that.
    */
   def intoLeft(
       join: Tree.Join,
       right: Seq[Partition[ColumnSlice]],
       key: Int,
       query: QueryContext,
+      held: Reservation,
   ): Seq[Partition[ColumnSlice]] => Seq[Partition[ColumnSlice]] =
     val slices = right.iterator.flatMap(_.data.iterator).toVector
     val buildFields = slices.headOption.map(_.fields)
@@ -81,6 +86,7 @@ private[execution] object JoinFilters:
           key,
           field.kind,
           probeRows.getOrElse(0L),
+          held,
         )
       },
     )
