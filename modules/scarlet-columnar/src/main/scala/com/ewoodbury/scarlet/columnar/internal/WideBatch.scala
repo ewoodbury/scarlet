@@ -684,12 +684,14 @@ private[scarlet] object WideBatch:
 
   private def nestedCell(column: NestedColumn, ordinal: Int, row: Int): Cell =
     def values(child: Column, kind: ColumnKind): Vector[Cell] =
-      Vector.range(column.offsets(row), column.offsets(row + 1)).map(cellOf(child, kind, ordinal, _))
+      Vector
+        .range(column.offsets(row), column.offsets(row + 1))
+        .map(cellOf(child, kind, ordinal, _))
     column.kind match
       case ColumnKind.Struct(fields) =>
-        val cells = fields.zip(column.children).map((field, child) =>
-          cellOf(child, field.kind, ordinal, row),
-        )
+        val cells = fields
+          .zip(column.children)
+          .map((field, child) => cellOf(child, field.kind, ordinal, row))
         Cell.Struct(Row(fields, cells))
       case ColumnKind.List(element) => Cell.List(column.children.flatMap(values(_, element)))
       case ColumnKind.Map(key, value) =>

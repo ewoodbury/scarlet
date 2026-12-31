@@ -95,10 +95,10 @@ private[parquet] final class NestedBuffer(
           at += 1
         if slot != slots then disagree()
         offsets(slots) = elements
-        val children = placed(list.children, first).zip(namesOf(list.kind)).map {
-          case ((child, from), name) =>
+        val children =
+          placed(list.children, first).zip(namesOf(list.kind)).map { case ((child, from), name) =>
             build(ColumnField(name, child.kind), child, from, element, list.repetition, elements)
-        }
+          }
         nested(as, list.kind, offsets, children, present)
 
   /** Each child with the place of its first leaf. */
@@ -119,7 +119,9 @@ private[parquet] final class NestedBuffer(
     new WideNested(as, of, offsets, children, present, !present.contains(false))
 
   private def disagree(): Nothing =
-    throw ScarletFailure.user(s"column '$name': the parts of the ${kind.label} do not fit together")
+    throw ScarletFailure.user(
+      s"column '$name': the parts of the ${kind.label} do not fit together",
+    )
 
 /** The levels and values of one leaf of a nested column. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -192,7 +194,8 @@ private final class NestedLeaf(shape: NestedShape.Leaf):
     def section(from: Int, max: Int): (Array[Int], Int) =
       if max == 0 then (Array.emptyIntArray, from)
       else
-        val length = if page.length - from < 4 then -1 else Cursor(page, from).littleEndian(4).toInt
+        val length =
+          if page.length - from < 4 then -1 else Cursor(page, from).littleEndian(4).toInt
         if length < 0 || length > page.length - from - 4 then
           throw ScarletFailure.user(s"$where: a level section ends past the end of the page")
         (levels(where, page, from + 4, header.numValues, max), from + 4 + length)

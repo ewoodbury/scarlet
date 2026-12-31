@@ -343,7 +343,8 @@ private[scarlet] object WideUnique:
       BinaryKey.hashBinary(binary.bytes, binary.offsets(row), binary.offsets(row + 1))
     case uuid: UuidColumn =>
       BinaryKey.hashUuid(uuid.msbs(row), uuid.lssbs(row))
-    case nested: NestedColumn => com.ewoodbury.scarlet.core.internal.UnsupportedColumn.nested(nested.kind)
+    case nested: NestedColumn =>
+      com.ewoodbury.scarlet.core.internal.UnsupportedColumn.nested(nested.kind)
 
   private def sameCell(
       left: ColumnBatch,

@@ -40,7 +40,9 @@ final class TestNestedShape extends AnyFunSuite with Matchers:
       None,
     )
 
-  /** The kind, and for each leaf the levels at which its slot and its value exist, and its lists. */
+  /**
+   * The kind, and for each leaf the levels at which its slot and its value exist, and its lists.
+   */
   private def shape(elements: SchemaEle*): (String, Vector[(Int, Int, Int)]) =
     NestedShape.of(elements.toVector) match
       case Right(found) =>
@@ -49,7 +51,8 @@ final class TestNestedShape extends AnyFunSuite with Matchers:
 
   test("a list has the shape of the format, and names do not matter") {
     val expected = ("List(Int32)", Vector((2, 3, 1)))
-    for (middle, item) <- Vector("list" -> "element", "bag" -> "array_element", "list" -> "item") do
+    for (middle, item) <- Vector("list" -> "element", "bag" -> "array_element", "list" -> "item")
+    do
       shape(
         element("l", RepetitionOptional, 1, converted = Some(ListMark)),
         element(middle, RepetitionRepeated, 1),
@@ -132,7 +135,10 @@ final class TestNestedShape extends AnyFunSuite with Matchers:
       element("entries", RepetitionRepeated, 1),
       element("key", RepetitionRequired, physical = Text),
     ) should include("without a key and a value")
-    reason(element("s", RepetitionOptional, 2), element("a", RepetitionOptional, physical = Int32)) should
+    reason(
+      element("s", RepetitionOptional, 2),
+      element("a", RepetitionOptional, physical = Int32),
+    ) should
       include("ends too early")
     val deep = Vector.fill(5000)(element("s", RepetitionOptional, 1)) :+
       element("a", RepetitionOptional, physical = Int32)

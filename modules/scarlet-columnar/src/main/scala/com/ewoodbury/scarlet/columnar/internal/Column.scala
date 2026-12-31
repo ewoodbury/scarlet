@@ -828,8 +828,8 @@ private[scarlet] object UuidColumn:
  * of a list, or the keys and the values of a map.
  *
  * A struct has no `offsets`, and its children have a slot for each row. In a list or map, row `r`
- * has the slots from `offsets(r)` until `offsets(r + 1)` of the children. A null row has none. So a
- * null list, an empty list and a list of one null stay different.
+ * has the slots from `offsets(r)` until `offsets(r + 1)` of the children. A null row has none. So
+ * a null list, an empty list and a list of one null stay different.
  */
 private[scarlet] final class NestedColumn private (
     val kind: ColumnKind.Nested,
@@ -889,12 +889,30 @@ private[scarlet] object NestedColumn:
         val children = Vector(none(map.key, 0), none(map.value, 0))
         repeated(map, new Array[Int](length + 1), children, bits, length)
 
+  /** The rows `rowsOf(i)` of each source `i`, one source after the other, `total` rows in all. */
+  def taken(
+      kind: ColumnKind.Nested,
+      sources: Vector[NestedColumn],
+      rowsOf: Int => Array[Int],
+      total: Int,
+  ): NestedColumn =
+    val parts = sources.zipWithIndex.map { (source, index) =>
+      val rows = rowsOf(index)
+      gather(source, rows, rows.length, rows.length)
+    }
+    concat(kind, parts, total)
+
   /** One contiguous range. The elements of a list or map are shared, not copied. */
   def slice(column: NestedColumn, start: Int, length: Int): NestedColumn =
     val validity = Validity.pack(length, row => column.validity.isValid(start + row))
     column.kind match
       case kind: ColumnKind.Struct =>
-        struct(kind, column.children.map(ColumnBatches.childSlice(_, start, length)), validity, length)
+        struct(
+          kind,
+          column.children.map(ColumnBatches.childSlice(_, start, length)),
+          validity,
+          length,
+        )
       case kind: (ColumnKind.List | ColumnKind.Map) =>
         val offsets = java.util.Arrays.copyOfRange(column.offsets, start, start + length + 1)
         repeated(kind, offsets, column.children, validity, length)

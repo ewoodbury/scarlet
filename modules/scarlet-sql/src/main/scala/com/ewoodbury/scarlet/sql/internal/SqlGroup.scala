@@ -305,7 +305,8 @@ private[sql] object SqlGroup:
           ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
           ColumnKind.Uuid =>
         ()
-      case other => throw ScarletFailure.unsupported(s"distinct of ${other.label} is not supported")
+      case other =>
+        throw ScarletFailure.unsupported(s"distinct of ${other.label} is not supported")
 
   private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match

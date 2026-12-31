@@ -815,7 +815,7 @@ private[scarlet] object WideJoin:
       case _ =>
         batches.exists(batch =>
           batch.columns.exists {
-            case _: BinaryColumn | _: UuidColumn => true
+            case _: BinaryColumn | _: UuidColumn | _: NestedColumn => true
             case decimal: DecimalColumn => decimal.isWide
             case _ => false
           },

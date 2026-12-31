@@ -7,9 +7,9 @@ import ParquetMeta.SchemaEle
 /**
  * How a file stores a struct, list or map, or a value in one.
  *
- * A Parquet file has only the leaves. Beside each value of a leaf stand two numbers. The definition
- * level says how many of the optional and repeated groups around the value are there. The
- * repetition level says which of the lists around it goes on, and 0 starts a row.
+ * A Parquet file has only the leaves. Beside each value of a leaf stand two numbers. The
+ * definition level says how many of the optional and repeated groups around the value are there.
+ * The repetition level says which of the lists around it goes on, and 0 starts a row.
  */
 private[parquet] sealed trait NestedShape:
   def kind: ColumnKind
@@ -81,7 +81,11 @@ private[parquet] object NestedShape:
 
   private def refuse(reason: String): Nothing = throw new Refused(reason)
 
-  private def treeOf(elements: Vector[SchemaEle], depth: Int, name: String): (Tree, Vector[SchemaEle]) =
+  private def treeOf(
+      elements: Vector[SchemaEle],
+      depth: Int,
+      name: String,
+  ): (Tree, Vector[SchemaEle]) =
     if depth > MaxDepth then refuse(s"column '$name' has more than $MaxDepth levels")
     elements match
       case element +: rest =>
@@ -114,7 +118,9 @@ private[parquet] object NestedShape:
       val present = if tree.optional then definition + 1 else definition
       contentOf(tree, path, exists, present, repetition)
 
-  /** The shape of `tree` without its own repetition: a slot from `exists`, a value at `present`. */
+  /**
+   * The shape of `tree` without its own repetition: a slot from `exists`, a value at `present`.
+   */
   private def contentOf(
       tree: Tree,
       path: String,
@@ -125,9 +131,9 @@ private[parquet] object NestedShape:
     def struct: NestedShape =
       val children =
         tree.children.map(child => shapeOf(child, under(path, child), exists, present, repetition))
-      val fields = tree.children.zip(children).map((child, shape) =>
-        ColumnField(child.element.name, shape.kind),
-      )
+      val fields = tree.children
+        .zip(children)
+        .map((child, shape) => ColumnField(child.element.name, shape.kind))
       Struct(ColumnKind.Struct(fields), present, children)
 
     if !tree.group then
@@ -139,7 +145,11 @@ private[parquet] object NestedShape:
     else if tree.list then
       tree.children match
         case Vector(middle) if middle.repeated =>
-          listOf(elementOf(middle, tree.element.name, path, present + 1, repetition + 1), present, repetition)
+          listOf(
+            elementOf(middle, tree.element.name, path, present + 1, repetition + 1),
+            present,
+            repetition,
+          )
         case _ => refuse(s"column '$path' is a list without a repeated field")
     else if tree.map then
       tree.children match

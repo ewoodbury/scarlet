@@ -12,7 +12,12 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess, UnsupportedColumn}
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  EngineConfig,
+  QueryOptionsAccess,
+  UnsupportedColumn,
+}
 import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
 
 /**
@@ -624,7 +629,7 @@ private[columnar] object SpillLayout:
     case LogicalType.Time => TimeTag
     case LogicalType.Binary => BinaryTag
     case LogicalType.Uuid => UuidTag
-    case LogicalType.Nested(kind) => UnsupportedColumn.nested(kind)
+    case LogicalType.Nested(kind) => UnsupportedColumn.nestedOnDisk(kind)
 
   /**
    * Column type of `tag` in a file of `version`. Float and bool tags need version 3. A decimal tag

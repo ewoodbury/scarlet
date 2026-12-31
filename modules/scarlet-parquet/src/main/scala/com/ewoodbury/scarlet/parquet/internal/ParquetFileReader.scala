@@ -66,14 +66,14 @@ private[parquet] final class ParquetFileReader(
     }
 
   private def readFlat(groupIndex: Int, leafIndex: Int, buffer: ColumnBuffer): Unit =
-      val chunk = chunkArrays(groupIndex)(leafIndex)
-      val leaf = leafArray(leafIndex)
-      ParquetCompressionCodecs.requireSupported(
-        chunk.codec,
-        s"row group $groupIndex, column '${leaf.name}'",
-      )
-      onDecode(groupIndex, leafIndex)
-      readChunk(groupIndex, leafIndex, chunk, leaf, buffer)
+    val chunk = chunkArrays(groupIndex)(leafIndex)
+    val leaf = leafArray(leafIndex)
+    ParquetCompressionCodecs.requireSupported(
+      chunk.codec,
+      s"row group $groupIndex, column '${leaf.name}'",
+    )
+    onDecode(groupIndex, leafIndex)
+    readChunk(groupIndex, leafIndex, chunk, leaf, buffer)
 
   /**
    * The dictionary entries of one UTF-8 chunk when every data page is dictionary-encoded. A mixed

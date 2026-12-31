@@ -2,14 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.IdentityHashMap
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  Column,
-  ColumnBatch,
-  DictUtf8Column,
-  NestedColumn,
-  Validity,
-  WideBatch,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 

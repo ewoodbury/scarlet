@@ -56,7 +56,10 @@ final class TestParquetNested extends AnyFunSuite with Matchers with BeforeAndAf
         case items: Array[?] => items.toVector.map(text).mkString("[", ", ", "]")
         case other => fail(s"unexpected $other")
     case entries: java.util.Map[?, ?] =>
-      entries.asScala.toVector.map((k, v) => s"${text(k)}=${text(v)}").sorted.mkString("<", ", ", ">")
+      entries.asScala.toVector
+        .map((k, v) => s"${text(k)}=${text(v)}")
+        .sorted
+        .mkString("<", ", ", ">")
     case number: java.math.BigDecimal => number.stripTrailingZeros.toPlainString
     case at: java.sql.Timestamp => at.toLocalDateTime.toString
     case found: String => s"'$found'"
@@ -224,6 +227,29 @@ final class TestParquetNested extends AnyFunSuite with Matchers with BeforeAndAf
     rows.map(_.cells.map(cell).mkString("|")).toVector shouldBe duck("select * from t", path)
   }
 
+  test("with spilling on, a query gives the same rows or says that nested values cannot spill") {
+    val path = write("spill.parquet", deep(3000), "ROW_GROUP_SIZE 700")
+    val before = EngineConfig.get
+    val outcomes = shapes.map { sql =>
+      val expected = duck(sql, path)
+      EngineConfig.set(before.copy(spillEnabled = true, spillBudgetBytes = 2048L))
+      try
+        withClue(s"$sql: ")(run(sql, path) shouldBe expected)
+        "rows"
+      catch
+        case refused: IllegalArgumentException =>
+          withClue(s"$sql: ")(refused.getMessage should include("cannot be written to disk"))
+          "refused"
+      finally EngineConfig.set(before)
+    }
+    outcomes should contain("rows")
+    outcomes should contain("refused")
+    // Within the budget nothing goes to disk, so everything works.
+    EngineConfig.set(before.copy(spillEnabled = true))
+    try same(path, shapes*)
+    finally EngineConfig.set(before)
+  }
+
   test("a damaged file fails with a message or gives rows, and nothing else") {
     val random = new scala.util.Random(5)
     def flat(name: String): Path =
@@ -254,9 +280,10 @@ final class TestParquetNested extends AnyFunSuite with Matchers with BeforeAndAf
           Files.write(path, broken)
           queries.flatMap { sql =>
             try
-              val _ = Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(path)))) match
-                case QueryResult.Rows(rows) => rows.collect().size
-                case QueryResult.Value(_, _) => 1
+              val _ =
+                Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(path)))) match
+                  case QueryResult.Rows(rows) => rows.collect().size
+                  case QueryResult.Value(_, _) => 1
               None
             catch
               case _: IllegalArgumentException | _: UnsupportedOperationException => None

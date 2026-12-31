@@ -137,7 +137,7 @@ private[columnar] object SpillCodec:
         writeValidity(channel, crc, uuid.validity, uuid.length) +
           writeLongs(channel, crc, uuid.msbs, uuid.length) +
           writeLongs(channel, crc, uuid.lssbs, uuid.length)
-      case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
+      case nested: NestedColumn => UnsupportedColumn.nestedOnDisk(nested.kind)
 
   /** One long per row. A kind of more than 18 digits first says whether the high halves follow. */
   private def writeDecimals(channel: FileChannel, crc: CRC32, decimal: DecimalColumn): Long =

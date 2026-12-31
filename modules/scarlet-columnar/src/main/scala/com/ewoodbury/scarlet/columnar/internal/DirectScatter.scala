@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.core.ColumnKind
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.UnsupportedColumn
 
 @SuppressWarnings(
   Array(
@@ -218,7 +218,8 @@ private[scarlet] object DirectScatter:
       case _: DictUtf8Column => new TextFill(layout, sources.map(columnAt[DictUtf8Column](_)))
       case _: BinaryColumn => new BinaryFill(layout, sources.map(columnAt[BinaryColumn](_)))
       case _: UuidColumn => new UuidFill(layout, sources.map(columnAt[UuidColumn](_)))
-      case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
+      case nested: NestedColumn =>
+        new NestedFill(layout, sources.map(columnAt[NestedColumn](_)), nested.kind)
 
   /** The absence words per batch, or `None` when no batch has any. */
   private def absences(columns: Array[Option[Validity]]): Option[Array[Array[Long]]] =
@@ -406,6 +407,31 @@ private[scarlet] object DirectScatter:
       present.copy(batch)
     def column(part: Int): Column =
       UuidColumn.of(msbs(part), lssbs(part), present.merge(part), layout.totals(part))
+
+  /** Each part takes its rows of every batch, and the lists and structs below them. */
+  private final class NestedFill(
+      layout: Layout,
+      columns: Array[NestedColumn],
+      kind: ColumnKind.Nested,
+  ) extends Fill:
+    def pieces: Int = 0
+    def copy(piece: Int): Unit = ()
+    def column(part: Int): Column =
+      NestedColumn.taken(kind, columns.toVector, rowsOf(_, part), layout.totals(part))
+
+    private def rowsOf(batch: Int, part: Int): Array[Int] =
+      val dest = layout.dests(batch)
+      val until =
+        if batch + 1 < layout.batches then layout.starts(batch + 1)(part) else layout.totals(part)
+      val out = new Array[Int](until - layout.starts(batch)(part))
+      var filled = 0
+      var slot = 0
+      while filled < out.length do
+        if dest(slot) == part then
+          out(filled) = if layout.rows(batch) == null then slot else layout.rows(batch)(slot)
+          filled += 1
+        slot += 1
+      out
 
   private final class WideDecimalFill(
       layout: Layout,

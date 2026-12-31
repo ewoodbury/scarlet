@@ -152,9 +152,18 @@ path forms only; the reader opens the file with a `RandomAccessFile`
 | `read` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None, filter: Option[RowGroupFilter] = None): Dataset[Row]` | materializes the whole file in one partition (`ParquetReader.scala:26-30`) |
 | `batches` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None): Iterator[Vector[Column]] & AutoCloseable` | one column batch per row group, in file order; memory stays bounded by the largest row group (`ParquetReader.scala:45-51`) |
 
-It reads files compressed with UNCOMPRESSED, SNAPPY, or ZSTD, with PLAIN or RLE_DICTIONARY
-values and v1 data pages. Other codecs, v2 pages, dictionary-encoded files with other encodings,
-nested schemas, TIMESTAMP(NANOS), TIME, and INT96 columns are refused by name. A bare `BYTE_ARRAY`
+It reads files compressed with UNCOMPRESSED, SNAPPY, or ZSTD, with v1 and v2 data pages. The
+encodings are PLAIN, the dictionary encodings, RLE for booleans, the three delta encodings and
+BYTE_STREAM_SPLIT. A TIMESTAMP(NANOS) or INT96 value must be a whole number of microseconds.
+
+Structs, lists and maps at any depth up to 64 read as `ColumnKind.Struct`, `ColumnKind.List` and
+`ColumnKind.Map`, with the list layouts of old writers. A query can select them, filter other
+columns next to them, sort by other columns, count them, test them for null, and join rows that
+carry them. It cannot yet reach inside them, compare them, group by them, write them, or move them
+to disk, and says so. A file with such a column loses page skipping, not row-group skipping.
+
+A TIME column, a decimal of more than 18 digits, and a codec not named here cannot be read. The
+file still opens, and a query that uses such a column fails with the reason. A bare `BYTE_ARRAY`
 leaf reads as `Binary` and a `FIXED_LEN_BYTE_ARRAY(16)` leaf reads as `Uuid`, whether bare or
 annotated with the logical UUID type; a DATE leaf reads as days since 1970-01-01 and a TIMESTAMP
 leaf as microseconds, with MILLIS scaled by an exact x1000
