@@ -24,7 +24,7 @@ private[scarlet] sealed trait Column:
 
   def isValid(row: Int): Boolean =
     require(row >= 0 && row < length, s"row $row outside column length $length")
-    validity.isValid(row)
+    Validity.isSet(validity.words, row)
 
 private[scarlet] object Column:
 
