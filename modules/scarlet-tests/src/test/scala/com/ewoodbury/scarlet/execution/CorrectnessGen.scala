@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, SetOps, Join, Order
+    case Project, Filter, Group, Subqueries, SetOps, Join, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -147,6 +147,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Subqueries => "subqueries"
     case Shape.SetOps => "setops"
     case Shape.Join => "join"
     case Shape.Order => "order"
@@ -178,16 +179,23 @@ object CorrectnessGen:
     }
 
   private def pickShape(rng: Random, seed: Long): Shape =
-    // Buckets 4 and 5 are shared by the second engine's shapes: seed-derived side draws split
-    // them between Join, SetOps and the previous Group/Order occupants, without consuming the
-    // main draw, so existing seeds keep their previous shape.
+    // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
+    // them between Join, SetOps, Subqueries and the previous Group/Order occupants, without
+    // consuming the main draw, so existing seeds keep their previous shape. The subquery draw
+    // uses a different shift from the join and set-ops draws, so it only splits the seeds that
+    // remain Order.
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
     val setOpsSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
+    val subquerySide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
       case 4 => if joinSide then Shape.Join else Shape.Group
-      case _ => if joinSide then Shape.Join else if setOpsSide then Shape.SetOps else Shape.Order
+      case _ =>
+        if joinSide then Shape.Join
+        else if setOpsSide then Shape.SetOps
+        else if subquerySide then Shape.Subqueries
+        else Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -261,6 +269,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Subqueries =>
+        CorrectnessSubqueries.statement(rng, columns)
       case Shape.SetOps =>
         CorrectnessSetOps.statement(rng, columns)
       case Shape.Join =>
