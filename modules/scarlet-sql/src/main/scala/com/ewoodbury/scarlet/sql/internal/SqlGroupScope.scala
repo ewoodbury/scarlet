@@ -248,7 +248,7 @@ private[sql] object SqlGroupScope:
       SqlPred.comparison(other).forall((_, left, right) => looseSides(List(left, right)))
 
   private def looseSides(sides: List[Expression]): Boolean =
-    val read = sides.filter(side => holds(side) || SqlFrom.columnsIn(side).nonEmpty)
+    val read = sides.filter(side => holds(side) || SqlCommaLink.columnsIn(side).nonEmpty)
     read.sizeIs != 1 || read.exists { side =>
       !aggregate(side) && !SqlConvert.unwrap(side).isInstanceOf[Column]
     }

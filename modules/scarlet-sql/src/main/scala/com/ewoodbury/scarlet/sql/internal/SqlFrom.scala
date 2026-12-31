@@ -35,14 +35,14 @@ import com.ewoodbury.scarlet.core.internal.{JoinKey, ScarletFailure}
  */
 private[sql] object SqlFrom:
 
-  private final case class Side(
+  private[sql] final case class Side(
       name: String,
       ordinals: Vector[Int],
       aliased: Boolean,
       filtered: Boolean = false,
   )
 
-  private final case class Chain(
+  private[sql] final case class Chain(
       frame: SqlConvert.Frame,
       sides: Vector[Side],
       reads: SqlReads = SqlReads.all,
@@ -112,7 +112,7 @@ private[sql] object SqlFrom:
       join: Join,
       tables: Map[String, Dataset[Row]],
       rest: List[Expression],
-  ): Boolean = commaJoin(join) && !attached(chain, join, tables, rest)
+  ): Boolean = SqlCommaLink.commaJoin(join) && !attached(chain, join, tables, rest)
 
   private def pull(
       chain: Chain,
@@ -120,16 +120,11 @@ private[sql] object SqlFrom:
       tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): Option[(Join, List[Join])] =
-    val prefix = tail.takeWhile(commaJoin)
+    val prefix = tail.takeWhile(SqlCommaLink.commaJoin)
     val found = prefix.indexWhere(join => attached(chain, join, tables, rest))
     prefix.lift(found).map { chosen =>
       (chosen, prefix.patch(found, Nil, 1) ::: tail.drop(prefix.size))
     }
-
-  private def commaJoin(join: Join): Boolean =
-    missingOn(join) && join.isSimple && join.getRightItem != null &&
-      !join.isRight && !join.isFull && !join.isCross && !join.isSemi &&
-      !join.isNatural && !join.isApply
 
   private def attached(
       chain: Chain,
@@ -155,7 +150,7 @@ private[sql] object SqlFrom:
       later: List[Join],
   ): (Chain, List[Expression]) =
     if SqlUnnest.called(join) then
-      return (unnested(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
+      return (SqlUnnest.linked(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
     if join.isCross || join.isSemi || join.isNatural || join.isApply then
       SqlConvert.unsupported(join)
     // A right or full join keeps rows that a filter below it would seem to have no match for.
@@ -166,10 +161,6 @@ private[sql] object SqlFrom:
       if join.isSimple && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
     else link(chain, join, tables, rest, open && !outer(join))
-
-  private def unnested(chain: Chain, join: Join, reading: List[Expression]): Chain =
-    val (frame, name, ordinals) = SqlUnnest.join(chain.scoped, join, reading)
-    Chain(frame, chain.sides :+ Side(name, ordinals, aliased = true), chain.reads)
 
   private def turned(join: Join): Boolean = join.isRight || join.isFull
 
@@ -242,34 +233,72 @@ private[sql] object SqlFrom:
     }
     val shared =
       if links.nonEmpty then None else sharedEquality(pending, chain, rightName, rightFields)
-    if links.isEmpty && shared.isEmpty then SqlConvert.unsupported(join)
-    val (equation, kept) = shared match
-      case Some(split) => split
+    val linked =
+      if links.nonEmpty || shared.isDefined then None
+      else
+        SqlCommaLink.prepare(
+          pending,
+          rightName,
+          right,
+          chain.scoped,
+          column => placed(column, chain, rightName, rightFields).exists(_._1),
+          column => placed(column, chain, rightName, rightFields).exists { place => !place._1 },
+        )
+    val scalar =
+      if linked.isDefined || links.nonEmpty || shared.isDefined || pushed.nonEmpty then None
+      else if SqlCommaLink.oneRow(rightItem) then
+        Some(SqlCommaLink.attach(chain, rightName, rightAliased, right))
+      else None
+    if links.isEmpty && shared.isEmpty && linked.isEmpty && scalar.isEmpty then
+      SqlConvert.unsupported(join)
+    linked match
+      case Some(found) =>
+        val joined = SqlCommaLink.place(chain, found) { (base, rows, fields, equation) =>
+          linkOn(
+            base,
+            join,
+            rightName,
+            rows,
+            rightAliased,
+            fields,
+            On(equation, Nil, pushed, Nil),
+          )
+        }
+        (joined, found.kept)
       case None =>
-        val chosen = links match
-          case Nil => SqlConvert.unsupported(join)
-          case head :: tail =>
-            tail.foldLeft(head) { (best, candidate) =>
-              val bestRank = linkRank(best._1, chain, rightName, rightFields)
-              val rank = linkRank(candidate._1, chain, rightName, rightFields)
-              val tighter = rank > bestRank || (rank == bestRank && candidate._2 < best._2)
-              if tighter then candidate else best
-            }
-        val equation =
-          pending.lift(chosen._2).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
-        (equation, pending.patch(chosen._2, Nil, 1))
-    (
-      linkOn(
-        chain,
-        join,
-        rightName,
-        right,
-        rightAliased,
-        rightFields,
-        On(equation, Nil, pushed, Nil),
-      ),
-      kept,
-    )
+        scalar match
+          case Some(attached) => (attached, pending)
+          case None =>
+            val (equation, kept, rows, fields) = shared match
+              case Some((equation, kept)) => (equation, kept, right, rightFields)
+              case None =>
+                val chosen = links match
+                  case Nil => SqlConvert.unsupported(join)
+                  case head :: tail =>
+                    tail.foldLeft(head) { (best, candidate) =>
+                      val bestRank = linkRank(best._1, chain, rightName, rightFields)
+                      val rank = linkRank(candidate._1, chain, rightName, rightFields)
+                      val tighter =
+                        rank > bestRank || (rank == bestRank && candidate._2 < best._2)
+                      if tighter then candidate else best
+                    }
+                val equation = pending
+                  .lift(chosen._2)
+                  .flatMap(equationOf)
+                  .getOrElse(SqlConvert.unsupported(join))
+                (equation, pending.patch(chosen._2, Nil, 1), right, rightFields)
+            (
+              linkOn(
+                chain,
+                join,
+                rightName,
+                rows,
+                rightAliased,
+                fields,
+                On(equation, Nil, pushed, Nil),
+              ),
+              kept,
+            )
 
   private def linkOn(
       chain: Chain,
@@ -448,8 +477,8 @@ private[sql] object SqlFrom:
     else
       val (filters, crossing) =
         rest.partition(part => sideOf(part, chain, rightName, rightFields).isDefined)
-      if crossing.exists(part => columnsIn(part).isEmpty || SqlSubquery.nested(part)) then
-        SqlConvert.unsupported(join)
+      if crossing.exists(part => SqlCommaLink.columnsIn(part).isEmpty || SqlSubquery.nested(part))
+      then SqlConvert.unsupported(join)
       On(chosen, Nil, filters, others ::: crossing)
 
   /**
@@ -495,9 +524,8 @@ private[sql] object SqlFrom:
       val next = SqlPred.predicate(part, current)
       val after = SqlConvert.fieldsOf(next.rows)
       if after.size == before.size then next
-      else if SqlUserCall.contains(part) && after.size > before.size &&
-        after.take(before.size) == before
-      then next.copy(rows = SqlRel.project(next.rows, SqlConvert.identitySpec(before)))
+      else if after.size > before.size && after.take(before.size) == before then
+        next.copy(rows = SqlRel.project(next.rows, SqlConvert.identitySpec(before)))
       else SqlConvert.unsupported(part)
     }
 
@@ -526,7 +554,7 @@ private[sql] object SqlFrom:
   ): Vector[Side] =
     val touched = filters.flatMap { part =>
       if sideOf(part, chain, rightName, rightFields).contains(true) then
-        columnsIn(part).flatMap { column =>
+        SqlCommaLink.columnsIn(part).flatMap { column =>
           locate(column, chain, rightName, rightFields).collect { case (true, ordinal) =>
             ordinal
           }
@@ -590,7 +618,7 @@ private[sql] object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): Option[Boolean] =
-    val columns = columnsIn(expr)
+    val columns = SqlCommaLink.columnsIn(expr)
     if columns.isEmpty || !plainFilter(expr) then None
     else
       val places = columns.map(column => placed(column, chain, rightName, rightFields))
@@ -603,7 +631,7 @@ private[sql] object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): Option[Boolean] =
-    val columns = columnsIn(expr)
+    val columns = SqlCommaLink.columnsIn(expr)
     if columns.isEmpty then None
     else
       val onLeft = columns.map { column =>
@@ -734,7 +762,8 @@ private[sql] object SqlFrom:
       case other => SqlConvert.unsupported(other)
     if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
     val joins = plain.getJoins
-    if joins != null && !joins.isEmpty then SqlConvert.unsupported(joins.get(0))
+    val joined = joins != null && !joins.isEmpty && joins.asScala.forall(SqlCommaLink.commaJoin)
+    if joins != null && !joins.isEmpty && !joined then SqlConvert.unsupported(joins.get(0))
     if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
     if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
     val ordering = plain.getOrderByElements
@@ -743,7 +772,9 @@ private[sql] object SqlFrom:
     SqlClauses.refuseTail(plain)
     val from = plain.getFromItem
     if from == null then SqlConvert.unsupported(plain)
-    val inner = SqlConvert.bind(frame.tables, from)
+    val inner =
+      if joined then SqlSubquery.joinedExists(plain, frame)
+      else SqlConvert.bind(frame.tables, from)
     if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
       throw ScarletFailure.user("exists does not aggregate")
     val where = plain.getWhere
@@ -755,11 +786,14 @@ private[sql] object SqlFrom:
     val leftKind = SqlConvert.kindAt(frame, outerKey)
     val rightKind = SqlConvert.kindAt(inner, innerKey)
     requireJoinKey(leftKind, rightKind)
-    val filtered = local.foldLeft(inner) { (current, part) =>
-      if SqlSubquery.nested(part) then
-        throw ScarletFailure.unsupported("a nested subquery is not supported")
-      SqlPred.predicate(part, current)
-    }
+    val filtered =
+      if joined then inner
+      else
+        local.foldLeft(inner) { (current, part) =>
+          if SqlSubquery.nested(part) then
+            throw ScarletFailure.unsupported("a nested subquery is not supported")
+          SqlPred.predicate(part, current)
+        }
     extra match
       case Some((outerValue, innerValue)) =>
         SqlExists.keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
@@ -1052,7 +1086,7 @@ private[sql] object SqlFrom:
     frame.names.exists(known => known.equalsIgnoreCase(name))
 
   private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
-    columnsIn(expr).exists(column => owned(outer, column).isDefined)
+    SqlCommaLink.columnsIn(expr).exists(column => owned(outer, column).isDefined)
 
   /**
    * An extra outer reference. A column the inner from can resolve stays inner, including an
@@ -1063,7 +1097,7 @@ private[sql] object SqlFrom:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): Boolean =
-    columnsIn(expr).exists { column =>
+    SqlCommaLink.columnsIn(expr).exists { column =>
       owned(inner, column).isEmpty && owned(outer, column).isDefined
     }
 
@@ -1095,33 +1129,6 @@ private[sql] object SqlFrom:
     link match
       case Some((outerKey, innerKey)) => (outerKey, innerKey, local)
       case None => throw ScarletFailure.unsupported(correlationRefused)
-
-  private[sql] def columnsIn(expr: Expression): List[Column] =
-    if expr == null then Nil
-    else
-      SqlConvert.unwrap(expr) match
-        case column: Column => List(column)
-        case function: Function => SqlSubstring.expressions(function).flatMap(columnsIn)
-        case trim: TrimFunction => SqlString.inputs(trim).flatMap(columnsIn)
-        case casted: CastExpression => columnsIn(casted.getLeftExpression)
-        case extract: ExtractExpression => columnsIn(extract.getExpression)
-        case signed: SignedExpression => columnsIn(signed.getExpression)
-        case choice: CaseExpression =>
-          val clauses = choice.getWhenClauses
-          columnsIn(choice.getSwitchExpression) ++ columnsIn(choice.getElseExpression) ++
-            (if clauses == null then Nil else clauses.asScala.toList.flatMap(columnsIn))
-        case when: WhenClause =>
-          columnsIn(when.getWhenExpression) ++ columnsIn(when.getThenExpression)
-        case between: Between =>
-          columnsIn(between.getLeftExpression) ++
-            columnsIn(between.getBetweenExpressionStart) ++
-            columnsIn(between.getBetweenExpressionEnd)
-        case included: InExpression =>
-          columnsIn(included.getLeftExpression) ++ columnsIn(included.getRightExpression)
-        case binary: BinaryExpression =>
-          columnsIn(binary.getLeftExpression) ++ columnsIn(binary.getRightExpression)
-        case not: NotExpression => columnsIn(not.getExpression)
-        case _ => Nil
 
   private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
     val name = column.getColumnName

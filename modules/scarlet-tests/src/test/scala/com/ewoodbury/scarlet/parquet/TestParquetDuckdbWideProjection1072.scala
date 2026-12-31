@@ -193,6 +193,7 @@ final class TestParquetDuckdbWideProjection1072
   }
 
   "filtering on a BOOLEAN column" should "agree with DuckDB" in {
+    // DuckDB keeps the rows whose c4 is true.
     agree("select c0 from t where c4 order by c0")
     agree("select c0 from t where not c4 order by c0")
   }

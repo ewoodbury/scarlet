@@ -11,9 +11,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1104: boolean columns in groups, aggregates and ordering. A plain projection agrees
  * with DuckDB, and so do ORDER BY sorts on a boolean (false before true, NULLs last by default).
- * Every other boolean-specific use — GROUP BY, COUNT, MIN/MAX, BOOL_AND/BOOL_OR, comparisons with
- * literals — is still refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`; DuckDB's expected
- * rows are recorded in the assignment Results.
+ * Every other boolean-specific use — GROUP BY, MIN/MAX, BOOL_AND/BOOL_OR, and distinct-from
+ * comparisons — is still refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`; DuckDB's
+ * expected rows are recorded in the assignment Results. Comparisons with `true` / `false` and bare
+ * boolean predicates now agree with DuckDB (assignment 1431).
  */
 final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -132,17 +133,20 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     refused("select bool_or(flag) from t", "that function is not supported", input)
   }
 
-  it should "refuse boolean comparisons with literals" in {
-    refused(
+  it should "agree for boolean comparisons with literals (1431)" in {
+    agreePaths(
       "select id from t where flag = true order by id",
-      "that SQL syntax is not supported",
+      List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3))),
       input,
     )
-    refused(
+    agreePaths(
       "select id from t where flag <> true order by id",
-      "that SQL syntax is not supported",
+      List(Vector(Cell.Int32(2)), Vector(Cell.Int32(4)), Vector(Cell.Int32(6))),
       input,
     )
+  }
+
+  it should "refuse boolean distinct-from comparisons" in {
     refused(
       "select id from t where flag is distinct from true order by id",
       "that SQL syntax is not supported",
