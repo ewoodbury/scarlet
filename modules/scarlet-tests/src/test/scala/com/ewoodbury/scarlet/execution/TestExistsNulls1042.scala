@@ -191,21 +191,20 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "exists correlated on a null literal" should "be refused by name" in {
-    // DuckDB returns no rows.
-    refused(
+  "exists correlated on a null literal" should "return no rows" in {
+    // DuckDB returns no rows: t.k = null is never true, so the subquery is a constant false.
+    // Assignment 1460 evaluates such an inner-only predicate instead of refusing it.
+    agree(
       "select s.id from s where exists (select 1 from t where t.k = null) order by s.id",
-      "exists needs one outer column",
-      tables,
+      List.empty,
     )
   }
 
-  "uncorrelated exists" should "be refused by name" in {
+  "uncorrelated exists" should "return no rows" in {
     // DuckDB returns no rows (no w exceeds 100).
-    refused(
+    agree(
       "select s.id from s where exists (select 1 from t where t.w > 100) order by s.id",
-      "exists needs one outer column",
-      tables,
+      List.empty,
     )
   }
 

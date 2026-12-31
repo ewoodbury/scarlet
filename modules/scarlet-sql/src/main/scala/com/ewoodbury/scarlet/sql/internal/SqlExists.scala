@@ -1,8 +1,11 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import scala.jdk.CollectionConverters.*
+
 import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.expression.operators.relational.NotEqualsTo
+import net.sf.jsqlparser.expression.operators.relational.{ExistsExpression, NotEqualsTo}
 import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
@@ -29,6 +32,77 @@ private[sql] object SqlExists:
   private val otherName: String = "scarletExistsOther"
   private val hitName: String = "scarletExistsHit"
   private val markName: String = "scarletExistsMark"
+
+  /**
+   * Exists keeps each outer row whose key is in the inner rows. The inner key is one group, so a
+   * repeated match does not multiply the outer row. One `<>` of another outer column uses the
+   * distinct inner values and still emits each outer row once. An exists with no outer reference
+   * is a constant, decided by [[constant]].
+   */
+  def existsFrame(
+      exists: ExistsExpression,
+      frame: SqlConvert.Frame,
+      negated: Boolean,
+  ): SqlConvert.Frame =
+    val reject = exists.isNot != negated
+    val right = exists.getRightExpression
+    if right == null then SqlConvert.unsupported(exists)
+    val plain = SqlConvert.unwrap(right) match
+      case select: ParenthesedSelect =>
+        val body = select.getPlainSelect
+        if body == null then SqlConvert.unsupported(select) else body
+      case other => SqlConvert.unsupported(other)
+    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+    val joins = plain.getJoins
+    val joined = joins != null && !joins.isEmpty && joins.asScala.forall(SqlCommaLink.commaJoin)
+    if joins != null && !joins.isEmpty && !joined then SqlConvert.unsupported(joins.get(0))
+    if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
+    if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
+    val ordering = plain.getOrderByElements
+    if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
+    if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    SqlClauses.refuseTail(plain)
+    val from = plain.getFromItem
+    if from == null then SqlConvert.unsupported(plain)
+    val inner =
+      if joined then SqlSubquery.joinedExists(plain, frame)
+      else SqlConvert.bind(frame.tables, from)
+    if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
+      throw ScarletFailure.user("exists does not aggregate")
+    val (links, local, extra) =
+      if plain.getWhere == null then
+        (Vector.empty[(Int, Int)], Vector.empty[Expression], Option.empty[(Int, Int)])
+      else split(plain.getWhere, frame, inner)
+    val filtered =
+      if joined then inner
+      else
+        local.foldLeft(inner) { (current, part) =>
+          if SqlSubquery.nested(part) then
+            throw ScarletFailure.unsupported("a nested subquery is not supported")
+          SqlPred.predicate(part, current)
+        }
+    if links.isEmpty && extra.isEmpty then constant(frame, filtered, reject)
+    else
+      val (outerKey, innerKey) = links match
+        case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
+        case _ => throw ScarletFailure.user("exists needs one outer column")
+      SqlFrom.requireJoinKey(
+        SqlConvert.kindAt(frame, outerKey),
+        SqlConvert.kindAt(inner, innerKey),
+      )
+      extra match
+        case Some((outerValue, innerValue)) =>
+          keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
+        case None =>
+          val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
+          val grouped = SqlRel.groupOne(filtered.rows, innerKey, innerKey)
+          if reject then
+            val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
+            val built = SqlRel.project(grouped, Vector((0, keyName), (1, countName)))
+            SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
+          else
+            val built = SqlRel.project(grouped, Vector((0, keyName)))
+            frame.copy(rows = SqlRel.join(frame.rows, built, outerKey, 0))
 
   def split(
       where: Expression,
@@ -85,6 +159,48 @@ private[sql] object SqlExists:
       else decided.filterColumn(hitAt, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     // A left join keeps null-key outer rows as unmatched, so reject needs no extra union.
     frame.copy(rows = restore(kept, frame))
+
+  /**
+   * An exists with no outer reference is a constant: it is true for every outer row when the
+   * filtered inner result is not empty, and false for every outer row when it is empty. A constant
+   * key groups the inner result to one row exactly when it is not empty. An inner join on that key
+   * keeps every outer row in the first case and none in the second; a left join with a null test
+   * keeps the outer rows only when the marker is absent.
+   */
+  def constant(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      reject: Boolean,
+  ): SqlConvert.Frame =
+    val width = SqlConvert.schema(frame).size
+    val innerWidth = SqlConvert.fieldsOf(filtered.rows).size
+    val withConst =
+      SqlRel.compute(
+        frame.rows,
+        ColumnExpr.Lit(ColumnLiteral.Int64(1L)),
+        "scarletExistsConst",
+      )
+    val innerConst =
+      SqlRel.compute(
+        filtered.rows,
+        ColumnExpr.Lit(ColumnLiteral.Int64(1L)),
+        "scarletExistsConst",
+      )
+    val grouped = SqlRel.groupOne(innerConst, innerWidth, innerWidth)
+    val hit =
+      SqlRel.project(grouped, Vector((0, "scarletExistsHitKey"), (1, "scarletExistsHit")))
+    val kept =
+      if reject then
+        val joined = SqlRel.leftJoin(withConst, hit, Vector(width), Vector(0))
+        val flagged =
+          SqlRel.compute(joined, ColumnExpr.IsNull(width + 1), "scarletExistsAbsent")
+        SqlRel.filter(
+          flagged,
+          SqlConvert.fieldsOf(joined).size,
+          ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+        )
+      else SqlRel.join(withConst, hit, width, 0)
+    frame.copy(rows = SqlRel.project(kept, SqlConvert.identitySpec(SqlConvert.schema(frame))))
 
   /** Outer ordinal, then inner ordinal, for one `<>` across the exists boundary. */
   private def sides(
