@@ -187,22 +187,27 @@ private[scarlet] object FusedUserCalls:
   )
 
   /**
-   * What the descriptor depends on: the steps, the input field kinds and the batch schema.
-   * Validity does not enter it — presence is read from the banks, not the plan.
+   * What the descriptor depends on: the steps, the input field kinds, the batch schema and whether
+   * the batch is dense. Density decides whether an intermediate result gets a presence array
+   * (`outputPresent()` gives null when dense), and that presence is baked into the descriptor's
+   * `ap`/`bp` slots, so a dense and a non-dense batch need distinct descriptors.
    */
   private final class Shape(
       val fields: Vector[ColumnField],
       val steps: Vector[Step],
       val schema: IndexedSeq[LogicalType],
+      val dense: Boolean,
   ):
     override def hashCode: Int =
       var hash = fields.hashCode
       hash = hash * 31 + steps.hashCode
-      hash * 31 + schema.hashCode
+      hash = hash * 31 + schema.hashCode
+      hash * 31 + (if dense then 1 else 0)
 
     override def equals(other: Any): Boolean = other match
       case shape: Shape =>
-        fields == shape.fields && steps == shape.steps && schema == shape.schema
+        fields == shape.fields && steps == shape.steps && schema == shape.schema &&
+        dense == shape.dense
       case _ => false
 
   private final class CachedShape(
@@ -219,7 +224,7 @@ private[scarlet] object FusedUserCalls:
       steps: Vector[Step],
   ): Option[Ready] =
     bind(fields, batch, steps).flatMap { binding =>
-      val shape = new Shape(fields, steps, batch.schema)
+      val shape = new Shape(fields, steps, batch.schema, binding.banks.dense)
       val found = shapes.get(shape)
       if found != null then Some(new Ready(found.pass, binding.banks))
       else

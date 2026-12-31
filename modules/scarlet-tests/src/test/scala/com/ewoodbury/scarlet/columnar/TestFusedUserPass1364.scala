@@ -250,3 +250,49 @@ final class TestFusedUserPass1364 extends AnyFunSuite with Matchers:
       Vector(Cell.Float64(21.0), Cell.Float64(23.0), Cell.Float64(26.0)),
     )
   }
+
+  test("a chained call after a dense batch keeps nulls in a later batch") {
+    val fields = Vector(ColumnField("n", ColumnKind.Float64))
+    val chain = Vector(
+      Step.Compute(ColumnExpr.UserCall(user("o1"), Vector(0), None), "a"),
+      Step.Compute(ColumnExpr.UserCall(user("o2"), Vector(1), None), "b"),
+    )
+    // Dense batch first: the cached descriptor must not be reused for a
+    // batch whose intermediate result carries nulls.
+    cells(fields, Vector(f64(Array(10.0, 20.0))), chain) shouldBe Vector(
+      Vector(Cell.Float64(11.0), Cell.Float64(13.0)),
+      Vector(Cell.Float64(21.0), Cell.Float64(23.0)),
+    )
+    cells(
+      fields,
+      Vector(f64(Array(10.0, 20.0, 30.0), Array(true, false, true))),
+      chain,
+    ) shouldBe Vector(
+      Vector(Cell.Float64(11.0), Cell.Float64(13.0)),
+      Vector(Cell.Null, Cell.Null),
+      Vector(Cell.Float64(31.0), Cell.Float64(33.0)),
+    )
+  }
+
+  test("a chained call after a batch with nulls keeps a later dense batch dense") {
+    val fields = Vector(ColumnField("n", ColumnKind.Float64))
+    val chain = Vector(
+      Step.Compute(ColumnExpr.UserCall(user("o1"), Vector(0), None), "a"),
+      Step.Compute(ColumnExpr.UserCall(user("o2"), Vector(1), None), "b"),
+    )
+    // Batch with nulls first: the cached descriptor must not be reused for a
+    // dense batch, whose intermediate result has no presence array.
+    cells(
+      fields,
+      Vector(f64(Array(10.0, 20.0, 30.0), Array(true, false, true))),
+      chain,
+    ) shouldBe Vector(
+      Vector(Cell.Float64(11.0), Cell.Float64(13.0)),
+      Vector(Cell.Null, Cell.Null),
+      Vector(Cell.Float64(31.0), Cell.Float64(33.0)),
+    )
+    cells(fields, Vector(f64(Array(10.0, 20.0))), chain) shouldBe Vector(
+      Vector(Cell.Float64(11.0), Cell.Float64(13.0)),
+      Vector(Cell.Float64(21.0), Cell.Float64(23.0)),
+    )
+  }
