@@ -9,13 +9,13 @@ import com.ewoodbury.scarlet.core.{ScarletUnsupportedFailure, ScarletUserFailure
 import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
-  * Assignment 1349: malformed v2 data page headers raise `ScarletUserFailure` with the messages
-  * unchanged; nested-column shapes raise `ScarletUnsupportedFailure` instead. Each case drives
-  * `ParquetV2Pages.read` directly with a synthetic header and a page buffer, and asserts the
-  * exact class with `getClass`, not just the `IllegalArgumentException` superclass. The
-  * repetition-nonzero and definition-level-exceeds-maximum throws are unreachable (the decoder
-  * masks values to the level bit width), so they are not covered here.
-  */
+ * Assignment 1349: malformed v2 data page headers raise `ScarletUserFailure` with the messages
+ * unchanged; nested-column shapes raise `ScarletUnsupportedFailure` instead. Each case drives
+ * `ParquetV2Pages.read` directly with a synthetic header and a page buffer, and asserts the exact
+ * class with `getClass`, not just the `IllegalArgumentException` superclass. The
+ * repetition-nonzero and definition-level-exceeds-maximum throws are unreachable (the decoder
+ * masks values to the level bit width), so they are not covered here.
+ */
 class TestParquetV2PageErrors1349 extends AnyFlatSpec with Matchers:
 
   private val where = "events.id"
@@ -56,8 +56,7 @@ class TestParquetV2PageErrors1349 extends AnyFlatSpec with Matchers:
 
   /** Serves page bytes from a fixed buffer, as the file reader would. */
   private def serve(bytes: Array[Byte]): (Long, Array[Byte], Int, Int, String) => Unit =
-    (offset, dest, from, len, _) =>
-      System.arraycopy(bytes, offset.toInt, dest, from, len)
+    (offset, dest, from, len, _) => System.arraycopy(bytes, offset.toInt, dest, from, len)
 
   private def expectError(
       leaf: LeafSchema,
@@ -76,69 +75,121 @@ class TestParquetV2PageErrors1349 extends AnyFlatSpec with Matchers:
     val out = ByteArrayOutputStream()
     PlainCodecs.int32(out, Array(7, 9))
     val page = out.toByteArray
-    ParquetV2Pages.read(where, required, ParquetFormat.Uncompressed, 0L, header(), serve(page)) shouldBe page
+    ParquetV2Pages.read(
+      where,
+      required,
+      ParquetFormat.Uncompressed,
+      0L,
+      header(),
+      serve(page),
+    ) shouldBe page
   }
 
   it should "refuse a header missing its counts" in {
-    expectError(required, header(numValues = -1), Array.emptyByteArray,
-      s"$where: a v2 data page header is missing its counts")
-    expectError(required, header(numRows = -1), Array.emptyByteArray,
-      s"$where: a v2 data page header is missing its counts")
+    expectError(
+      required,
+      header(numValues = -1),
+      Array.emptyByteArray,
+      s"$where: a v2 data page header is missing its counts",
+    )
+    expectError(
+      required,
+      header(numRows = -1),
+      Array.emptyByteArray,
+      s"$where: a v2 data page header is missing its counts",
+    )
   }
 
   it should "refuse more nulls than values" in {
-    expectError(required, header(numNulls = 3), Array.emptyByteArray,
-      s"$where: a v2 data page reports 3 nulls in 2 values")
+    expectError(
+      required,
+      header(numNulls = 3),
+      Array.emptyByteArray,
+      s"$where: a v2 data page reports 3 nulls in 2 values",
+    )
   }
 
   it should "refuse rows that do not match values" in {
     // Nested columns are an unsupported shape, not a corrupt header.
-    expectError(required, header(numRows = 3), Array.emptyByteArray,
+    expectError(
+      required,
+      header(numRows = 3),
+      Array.emptyByteArray,
       s"$where: a v2 data page holds 2 values in 3 rows; nested columns are not supported",
-      classOf[ScarletUnsupportedFailure])
+      classOf[ScarletUnsupportedFailure],
+    )
   }
 
   it should "refuse a negative level length" in {
-    expectError(required, header(defLen = -1), Array.emptyByteArray,
-      s"$where: a v2 data page has a negative level length")
-    expectError(required, header(repLen = -1), Array.emptyByteArray,
-      s"$where: a v2 data page has a negative level length")
+    expectError(
+      required,
+      header(defLen = -1),
+      Array.emptyByteArray,
+      s"$where: a v2 data page has a negative level length",
+    )
+    expectError(
+      required,
+      header(repLen = -1),
+      Array.emptyByteArray,
+      s"$where: a v2 data page has a negative level length",
+    )
   }
 
   it should "refuse definition bytes on a required leaf" in {
-    expectError(required, header(defLen = 2), Array.emptyByteArray,
-      s"$where: a required leaf carries 2 definition-level bytes")
+    expectError(
+      required,
+      header(defLen = 2),
+      Array.emptyByteArray,
+      s"$where: a required leaf carries 2 definition-level bytes",
+    )
   }
 
   it should "refuse an optional leaf with no definition-level section" in {
-    expectError(optional, header(), Array.emptyByteArray,
-      s"$where: an optional leaf's v2 data page has no definition-level section")
+    expectError(
+      optional,
+      header(),
+      Array.emptyByteArray,
+      s"$where: an optional leaf's v2 data page has no definition-level section",
+    )
   }
 
   it should "refuse level lengths past the uncompressed size" in {
-    expectError(required, header(uncompressedSize = 2, repLen = 3),
+    expectError(
+      required,
+      header(uncompressedSize = 2, repLen = 3),
       Array.emptyByteArray,
-      s"$where: a v2 data page's level lengths exceed its uncompressed size 2")
+      s"$where: a v2 data page's level lengths exceed its uncompressed size 2",
+    )
   }
 
   it should "refuse a truncated definition-level section" in {
     // An RLE run of length 1 whose value byte is missing.
-    expectError(optional, header(numNulls = 1, uncompressedSize = 9, defLen = 1),
+    expectError(
+      optional,
+      header(numNulls = 1, uncompressedSize = 9, defLen = 1),
       Array(2.toByte),
-      s"$where: a v2 data page's level section is truncated or malformed")
+      s"$where: a v2 data page's level section is truncated or malformed",
+    )
   }
 
   it should "refuse definition levels marking the wrong number of nulls" in {
     // Two present levels, but the header claims one null.
     val page = Rle.encode(Array(1, 1), 1) ++ intBytes(Array(10, 20))
-    expectError(optional, header(numNulls = 1, uncompressedSize = 6, compressedSize = 6, defLen = 2),
+    expectError(
+      optional,
+      header(numNulls = 1, uncompressedSize = 6, compressedSize = 6, defLen = 2),
       page,
-      s"$where: a v2 data page's definition levels mark 0 nulls, its header says 1")
+      s"$where: a v2 data page's definition levels mark 0 nulls, its header says 1",
+    )
   }
 
   it should "refuse level lengths past the compressed size" in {
     // valuesSize is 6 (fine), but packedSize is 1 - 2 - 0 = -1.
     val page = Array(4.toByte, 0.toByte)
-    expectError(required, header(uncompressedSize = 8, compressedSize = 1, repLen = 2), page,
-      s"$where: a v2 data page's level lengths exceed its compressed size 1")
+    expectError(
+      required,
+      header(uncompressedSize = 8, compressedSize = 1, repLen = 2),
+      page,
+      s"$where: a v2 data page's level lengths exceed its compressed size 1",
+    )
   }
