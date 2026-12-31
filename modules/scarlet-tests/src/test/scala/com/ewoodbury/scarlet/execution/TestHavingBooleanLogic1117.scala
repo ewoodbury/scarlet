@@ -78,18 +78,16 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "having comparing max with min" should "stay refused by name in SqlGroup: DuckDB returns (1, 2), (null, 2)" in {
-    refused(
+  "having comparing max with min" should "agree with DuckDB" in {
+    duckPaths(
       "select k, count(*) from t group by k having max(v) > min(v) order by k asc nulls last",
-      "that function is not supported",
       tables,
     )
   }
 
-  "having comparing sum with avg" should "stay refused by name in SqlGroup: DuckDB returns (1, 2), (null, 2)" in {
-    refused(
+  "having comparing sum with avg" should "agree with DuckDB" in {
+    duckPaths(
       "select k, count(*) from t group by k having sum(v) > avg(v) order by k asc nulls last",
-      "that function is not supported",
       tables,
     )
   }
@@ -102,7 +100,7 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "having over an expression aggregate" should "stay refused by name in SqlGroup: DuckDB returns (1, 2), (4, 1)" in {
+  "having over an expression aggregate" should "stay refused by name in SqlGroup" in {
     refused(
       "select k, count(*) from t group by k having sum(v + 1) > 20 order by k asc nulls last",
       "that function is not supported",
@@ -151,7 +149,6 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
   }
 
   "having with BETWEEN over an aggregate" should "stay refused by name in SqlGroup" in {
-    // DuckDB returns (1, 2), (4, 1), (null, 2). SqlGroup compare does not take a Between.
     refused(
       "select k, count(*) from t group by k having sum(v) between 10 and 200 order by k asc nulls last",
       "BETWEEN is not supported",

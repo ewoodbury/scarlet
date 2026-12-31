@@ -303,38 +303,21 @@ final class TestWindowsOverAggregates1018 extends AnyFlatSpec with SqlBatch with
     )
   }
 
-  "SUM(COUNT(*)) in one grouped select" should "be refused, as SqlGroup owns grouped selects" in {
-    // DuckDB returns (a, 11), (b, 11), (c, 11), (d, 11).
-    refused(
-      "select g, sum(count(*)) over () as total from t group by g order by g",
-      "a grouped select lists the keys",
-      tables,
-    )
+  "SUM(COUNT(*)) in one grouped select" should "agree with DuckDB" in {
+    duckPaths("select g, sum(count(*)) over () as total from t group by g order by g", tables)
   }
 
-  "RANK() over SUM(x) in one grouped select" should "be refused, as SqlGroup owns grouped selects" in {
-    // DuckDB returns (a, 3), (b, 1), (c, 2), (d, 4).
-    refused(
-      "select g, rank() over (order by sum(x)) as r from t group by g order by g",
-      "a grouped select lists the keys",
-      tables,
-    )
+  "RANK() over SUM(x) in one grouped select" should "agree with DuckDB" in {
+    duckPaths("select g, rank() over (order by sum(x)) as r from t group by g order by g", tables)
   }
 
-  "SUM(SUM(x)) in one grouped select" should "be refused, as SqlGroup owns grouped selects" in {
-    // DuckDB returns (a, 40), (b, 20), (c, 30), (d, null).
-    refused(
-      "select g, sum(sum(x)) over (partition by g) as ps from t group by g order by g",
-      "a grouped select lists the keys",
-      tables,
-    )
+  "SUM(SUM(x)) in one grouped select" should "agree with DuckDB" in {
+    duckPaths("select g, sum(sum(x)) over (partition by g) as ps from t group by g order by g", tables)
   }
 
-  "a window over an ungrouped global aggregate" should "be refused by name" in {
-    // DuckDB returns (11, 11). The parenthesized global aggregate has no supported form.
-    refused(
-      "select n, sum(n) over () as total from (select count(*) as n from t) q",
-      "a parenthesized query is not supported",
+  "a window over an ungrouped global aggregate" should "agree with DuckDB" in {
+    duckPaths(
+      "select n, sum(n) over () as total from (select count(*) as n from t) q order by n",
       tables,
     )
   }

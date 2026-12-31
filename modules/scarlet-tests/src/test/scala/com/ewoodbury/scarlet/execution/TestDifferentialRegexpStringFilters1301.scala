@@ -102,9 +102,10 @@ final class TestDifferentialRegexpStringFilters1301 extends AnyFlatSpec with Sql
   }
 
   "regexp_matches projected then filtered on the outside" should "match DuckDB" in {
-    // Pending: a bare boolean column in WHERE is refused ("a column is not supported") in
-    // SqlPred, and `where m = true` is refused as unsupported syntax. DuckDB returns ids 1, 2, 6.
-    pending
+    duckPaths(
+      "select id from (select id, regexp_matches(s, '^a') as m from t) q where m order by id",
+      input,
+    )
   }
 
   "regexp_matches in WHERE" should "match DuckDB" in {

@@ -87,16 +87,16 @@ final class TestIntegerOverflow_724 extends AnyFlatSpec with SqlBatch with SqlQu
     bothRefuse("SELECT id, i - 1 FROM ov WHERE id = 2", ov)
     bothRefuse("SELECT id, i * 2 FROM ov WHERE id = 1", ov)
     bothRefuse("SELECT id, i * 2 FROM ov WHERE id = 2", ov)
-    // DuckDB promotes int / int to DOUBLE, so Min / -1 is a double there; only Scarlet refuses.
-    refusedAtCollect("SELECT id, i / -1 FROM ov WHERE id = 2", "integer overflow", ov)
+    refusedAtCollect("SELECT id, i // -1 FROM ov WHERE id = 2", "integer overflow", ov)
+    duckPaths("SELECT id, i / -1 AS r FROM ov WHERE id = 2", ov)
   }
 
   "long arithmetic at the extremes" should "be refused by Scarlet and error in DuckDB" in {
     bothRefuse("SELECT id, j + 1 FROM ov WHERE id = 1", ov)
     bothRefuse("SELECT id, j - 1 FROM ov WHERE id = 2", ov)
     bothRefuse("SELECT id, j * 2 FROM ov WHERE id = 1", ov)
-    // DuckDB promotes bigint / bigint to DOUBLE as well; only Scarlet refuses.
-    refusedAtCollect("SELECT id, j / -1 FROM ov WHERE id = 2", "integer overflow", ov)
+    refusedAtCollect("SELECT id, j // -1 FROM ov WHERE id = 2", "integer overflow", ov)
+    duckPaths("SELECT id, j / -1 AS r FROM ov WHERE id = 2", ov)
   }
 
   "constant overflow" should "be refused by Scarlet and error in DuckDB" in {

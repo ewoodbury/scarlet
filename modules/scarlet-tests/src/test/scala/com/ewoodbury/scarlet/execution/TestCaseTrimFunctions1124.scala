@@ -303,8 +303,6 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
   }
 
   "trim" should "refuse as a grouping key" in {
-    // DuckDB returns 8 groups: (), (\tBanana\t, 1), (Apple, 1), (BANANA, 1),
-    // (CAFÉ, 1), (Café, 1), (apple, 2), (NULL, 1).
     refused(
       "select trim(s), count(*) from t group by trim(s) order by 1",
       "that SQL syntax is not supported",
@@ -312,12 +310,8 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "upper of trim" should "refuse as a grouping key" in {
-    refused(
-      "select upper(trim(s)), count(*) from t group by upper(trim(s)) order by 1",
-      "a grouped select lists the keys",
-      tables,
-    )
+  "upper of trim" should "agree with DuckDB as a grouping key" in {
+    duckPaths("select upper(trim(s)), count(*) from t group by upper(trim(s)) order by 1", tables)
   }
 
   "a case function" should "match DuckDB in a filter" in {

@@ -35,25 +35,33 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
   // ----- decoder unit tests -----
 
   "the decoder" should "read a hand-computed INT32 section" in {
-    val bytes = Array[Byte](0x04, 0x01, 0x03, 0x14, 0x05, 0x03, 0x00, 0x05)
-    ParquetDeltaBinary.decodeInts("test", bytes, 0, 3) shouldBe Array(10, 12, 9)
+    // 8 values in blocks of 8: 7, then the deltas -2 -2 -2 1 1 1 1 as 0 0 0 3 3 3 3 above -2.
+    val bytes = Array[Byte](0x08, 0x01, 0x08, 0x0e, 0x03, 0x02, 0xc0.toByte, 0x3f)
+    ParquetDeltaBinary.decodeInts("test", bytes, 0, 8) shouldBe Array(7, 5, 3, 1, 2, 3, 4, 5)
   }
 
   "the decoder" should "read a hand-computed INT64 section across blocks" in {
+    // Eight deltas of 1 fill the first block, and 991 is alone in the second.
     val bytes =
-      Array[Byte](0x02, 0x01, 0x03, 0xc8.toByte, 0x01, 0xd1.toByte, 0x01, 0x00, 0x80.toByte, 0x92.toByte, 0xf4.toByte, 0x01, 0x00)
-    ParquetDeltaBinary.decodeLongs("test", bytes, 0, 3) shouldBe Array(100L, -5L, 2000000L)
+      Array[Byte](0x08, 0x01, 0x0a, 0x02, 0x02, 0x00, 0xbe.toByte, 0x0f, 0x00)
+    ParquetDeltaBinary.decodeLongs("test", bytes, 0, 10) shouldBe
+      Array(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 1000L)
   }
 
   "the decoder" should "round-trip wrapping extremes through the encoder" in {
     val ints = Array(Int.MaxValue, Int.MinValue, 0, -1, Int.MaxValue - 1)
-    ParquetDeltaBinary.decodeInts("test", encode(ints.map(_.toLong), 2, 1, 32), 0, ints.length) shouldBe ints
+    ParquetDeltaBinary.decodeInts(
+      "test",
+      encode(ints.map(_.toLong), 8, 1, 32),
+      0,
+      ints.length,
+    ) shouldBe ints
     val longs = Array(Long.MaxValue, Long.MinValue, -1L, 0L, Long.MaxValue - 1L)
-    ParquetDeltaBinary.decodeLongs("test", encode(longs, 2, 1, 64), 0, longs.length) shouldBe longs
+    ParquetDeltaBinary.decodeLongs("test", encode(longs, 8, 1, 64), 0, longs.length) shouldBe longs
   }
 
   "the decoder" should "refuse a truncated section" in {
-    val bytes = Array[Byte](0x04, 0x01, 0x03, 0x14, 0x05, 0x03, 0x03)
+    val bytes = Array[Byte](0x08, 0x01, 0x03, 0x14, 0x05, 0x03)
     val failure = intercept[IllegalArgumentException] {
       ParquetDeltaBinary.decodeInts("test", bytes, 0, 3)
     }
@@ -61,7 +69,7 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
   }
 
   "the decoder" should "refuse a bit width above the physical width" in {
-    val bytes = Array[Byte](0x04, 0x01, 0x02, 0x00, 0x00, 0x21)
+    val bytes = Array[Byte](0x08, 0x01, 0x02, 0x00, 0x00, 0x21)
     val failure = intercept[IllegalArgumentException] {
       ParquetDeltaBinary.decodeInts("test", bytes, 0, 2)
     }
@@ -91,55 +99,39 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
     if value == 0L then 0 else 64 - java.lang.Long.numberOfLeadingZeros(value)
 
   /** Encodes wrapped `values` (INT32 values as their signed low 32 bits) into a section. */
-  private def encode(values: Array[Long], blockSize: Int, numMiniblocks: Int, width: Int): Array[Byte] =
+  private def encode(
+      values: Array[Long],
+      blockSize: Int,
+      numMiniblocks: Int,
+      width: Int,
+  ): Array[Byte] =
     val out = ByteArrayOutputStream()
     uleb(out, blockSize.toLong)
     uleb(out, numMiniblocks.toLong)
     uleb(out, values.length.toLong)
-    val miniblockSize = blockSize / numMiniblocks
-    var at = 0
-    while at < values.length do
-      val inBlock = math.min(blockSize, values.length - at)
-      zigZag(out, values(at))
-      var previous = wrap(values(at), width)
-      at += 1
-      var remainingInBlock = inBlock - 1
-      var miniblocksDone = 0
-      while miniblocksDone < numMiniblocks do
-        miniblocksDone += 1
-        val take = math.min(miniblockSize, remainingInBlock)
-        remainingInBlock -= take
-        val deltas = new Array[Long](take)
-        var slot = 0
-        while slot < take do
-          deltas(slot) = wrap(values(at) - previous, width)
-          previous = wrap(values(at), width)
-          at += 1
-          slot += 1
-        val minDelta = if take == 0 then 0L else deltas.foldLeft(Long.MaxValue)(math.min)
-        zigZag(out, minDelta)
-        val offsets = deltas.map(d => d - minDelta)
-        offsets.foreach { offset => out.write(bitLength(offset)) }
-        // Pack the offsets little-endian, least-significant bit first.
-        var byteValue = 0
-        var bitsInByte = 0
-        var offsetIndex = 0
-        var bitIndex = 0
-        while offsetIndex < offsets.length do
-          val w = bitLength(offsets(offsetIndex))
-          if w > 0 then
-            byteValue |= ((offsets(offsetIndex) >> bitIndex) & 1L).toInt << bitsInByte
-            bitsInByte += 1
-            bitIndex += 1
-            if bitsInByte == 8 then
-              out.write(byteValue)
-              byteValue = 0
-              bitsInByte = 0
-            if bitIndex == w then
-              offsetIndex += 1
-              bitIndex = 0
-          else offsetIndex += 1
-        if bitsInByte > 0 then out.write(byteValue)
+    zigZag(out, if values.isEmpty then 0L else wrap(values(0), width))
+    val deltas = values.indices.drop(1).map(at => wrap(values(at) - values(at - 1), width))
+    deltas.grouped(blockSize).foreach { block =>
+      val smallest = block.foldLeft(Long.MaxValue)(math.min)
+      zigZag(out, smallest)
+      val each = blockSize / numMiniblocks
+      val packed = Vector.tabulate(numMiniblocks) { at =>
+        // The offsets are unsigned, and in 32 bits they wrap like the deltas.
+        val offsets = block.slice(at * each, (at + 1) * each).map { delta =>
+          if width == 32 then (delta - smallest) & 0xffffffffL else delta - smallest
+        }
+        (offsets, offsets.map(bitLength).foldLeft(0)(math.max))
+      }
+      packed.foreach((_, bits) => out.write(bits))
+      packed.filter(_._1.nonEmpty).foreach { (offsets, bits) =>
+        val bytes = new Array[Byte](each * bits / 8)
+        for (offset, slot) <- offsets.zipWithIndex; bit <- 0 until bits do
+          if ((offset >>> bit) & 1L) == 1L then
+            val at = slot * bits + bit
+            bytes(at / 8) = (bytes(at / 8) | (1 << (at % 8))).toByte
+        out.write(bytes)
+      }
+    }
     out.toByteArray
 
   // ----- v1 fixture builder -----
@@ -195,7 +187,8 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
       }
       (dataOffset, compressed, uncompressed, values)
     }
-    val footer = footerOf(numRows, columns.map(c => (c.name, c.physical, c.optional, c.converted)), written)
+    val footer =
+      footerOf(numRows, columns.map(c => (c.name, c.physical, c.optional, c.converted)), written)
     file.write(footer)
     PlainCodecs.writeLittleEndianInt(file, footer.length)
     file.write(Array[Byte]('P', 'A', 'R', '1'))
@@ -219,7 +212,8 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
         element.intField(1, physical.toLong)
         element.intField(
           3,
-          (if optional then ParquetFormat.RepetitionOptional else ParquetFormat.RepetitionRequired).toLong,
+          (if optional then ParquetFormat.RepetitionOptional
+           else ParquetFormat.RepetitionRequired).toLong,
         )
         element.textField(4, name)
         converted.foreach(c => element.intField(6, c.toLong))
@@ -229,24 +223,25 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
     meta.listHeader(4, 1, Thrift.StructType)
     meta.listStruct { rowGroup =>
       rowGroup.listHeader(1, columns.length, Thrift.StructType)
-      columns.zip(written).foreach { case ((name, physical, _, _), (dataOffset, comp, uncomp, values)) =>
-        rowGroup.listStruct { columnChunk =>
-          columnChunk.longField(2, dataOffset)
-          columnChunk.structField(3) { metaData =>
-            metaData.intField(1, physical.toLong)
-            metaData.listHeader(2, 3, Thrift.I32)
-            metaData.intElement(ParquetFormat.Plain.toLong)
-            metaData.intElement(ParquetFormat.Rle.toLong)
-            metaData.intElement(ParquetFormat.DeltaBinaryPacked.toLong)
-            metaData.listHeader(3, 1, Thrift.Binary)
-            metaData.stringElement(name)
-            metaData.intField(4, ParquetFormat.Uncompressed.toLong)
-            metaData.longField(5, values)
-            metaData.longField(6, uncomp)
-            metaData.longField(7, comp)
-            metaData.longField(9, dataOffset)
+      columns.zip(written).foreach {
+        case ((name, physical, _, _), (dataOffset, comp, uncomp, values)) =>
+          rowGroup.listStruct { columnChunk =>
+            columnChunk.longField(2, dataOffset)
+            columnChunk.structField(3) { metaData =>
+              metaData.intField(1, physical.toLong)
+              metaData.listHeader(2, 3, Thrift.I32)
+              metaData.intElement(ParquetFormat.Plain.toLong)
+              metaData.intElement(ParquetFormat.Rle.toLong)
+              metaData.intElement(ParquetFormat.DeltaBinaryPacked.toLong)
+              metaData.listHeader(3, 1, Thrift.Binary)
+              metaData.stringElement(name)
+              metaData.intField(4, ParquetFormat.Uncompressed.toLong)
+              metaData.longField(5, values)
+              metaData.longField(6, uncomp)
+              metaData.longField(7, comp)
+              metaData.longField(9, dataOffset)
+            }
           }
-        }
       }
       rowGroup.longField(2, written.map(_._2).sum)
       rowGroup.longField(3, numRows)
@@ -282,12 +277,17 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
     header.stop()
     header.bytes
 
-  private def writeV2File(path: Path, numRows: Long, levels: Array[Int], values: Array[Long]): Unit =
+  private def writeV2File(
+      path: Path,
+      numRows: Long,
+      levels: Array[Int],
+      values: Array[Long],
+  ): Unit =
     val file = ByteArrayOutputStream()
     file.write(Array[Byte]('P', 'A', 'R', '1'))
     val repBytes = Rle.encode(Array.fill(levels.length)(0), 0)
     val defBytes = Rle.encode(levels, 1)
-    val deltaBytes = encode(values, 4, 2, 32)
+    val deltaBytes = encode(values, 16, 2, 32)
     val dataOffset = file.size().toLong
     val header = v2PageHeader(
       levels.length,
@@ -331,7 +331,9 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
       val statement = connection.createStatement()
-      val result = statement.executeQuery(s"SELECT CAST($column AS VARCHAR) FROM '${path.toString}' ORDER BY $column")
+      val result = statement.executeQuery(
+        s"SELECT CAST($column AS VARCHAR) FROM '${path.toString}' ORDER BY $column",
+      )
       try
         val out = Vector.newBuilder[Option[String]]
         while result.next() do out += Option(result.getString(1))
@@ -344,7 +346,7 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
   "v1 DELTA_BINARY_PACKED INT32" should "read required values over multiple blocks and miniblocks" in {
     withTempDir { dir =>
       val path = dir.resolve("delta-int32.parquet")
-      val values = (0 until 128).map(i => i * 3 - 191).toArray
+      val values = (0 until 400).map(i => i * 3 - 191).toArray
       writeV1File(
         path,
         values.length.toLong,
@@ -358,7 +360,9 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
         ),
       )
       val schema = Vector(ColumnField("id", ColumnKind.Int32))
-      cellsOf(ParquetReader.read(path, schema)) shouldBe values.map(v => Vector(Cell.Int32(v))).toVector
+      cellsOf(ParquetReader.read(path, schema)) shouldBe values
+        .map(v => Vector(Cell.Int32(v)))
+        .toVector
       duckRows(path, "id") shouldBe values.map(v => Option(v.toString)).toVector
     }
   }
@@ -376,7 +380,7 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
             "lg",
             ParquetFormat.TypeInt64,
             optional = true,
-            Vector(V1Page(levels.length, optionalPayload(levels, encode(values, 2, 1, 64)))),
+            Vector(V1Page(levels.length, optionalPayload(levels, encode(values, 8, 1, 64)))),
           ),
         ),
       )
@@ -426,8 +430,8 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
             ParquetFormat.TypeInt32,
             optional = false,
             Vector(
-              V1Page(3, encode(Array(1L, 2L, 3L), 4, 2, 32)),
-              V1Page(3, encode(Array(10L, 9L, 8L), 4, 2, 32)),
+              V1Page(3, encode(Array(1L, 2L, 3L), 16, 2, 32)),
+              V1Page(3, encode(Array(10L, 9L, 8L), 16, 2, 32)),
             ),
           ),
         ),
@@ -448,7 +452,7 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
             "f",
             ParquetFormat.TypeFloat,
             optional = false,
-            Vector(V1Page(3, encode(Array(1L, 2L, 3L), 4, 2, 32))),
+            Vector(V1Page(3, encode(Array(1L, 2L, 3L), 16, 2, 32))),
           ),
         ),
       )
@@ -462,16 +466,16 @@ class TestParquetDeltaBinary950 extends AnyFlatSpec with Matchers with BeforeAnd
   "v1 DELTA_BINARY_PACKED" should "refuse a truncated value section" in {
     withTempDir { dir =>
       val path = dir.resolve("delta-truncated.parquet")
-      val full = encode(Array(10L, 12L, 9L, 9L, 400L), 4, 2, 32)
+      val full = encode(Array(10L, 12L, 9L, 9L, 400L, 2L, 3L, 4L, 5L), 16, 2, 32)
       writeV1File(
         path,
-        5L,
+        9L,
         Vector(
           V1Column(
             "id",
             ParquetFormat.TypeInt32,
             optional = false,
-            Vector(V1Page(5, full.dropRight(1))),
+            Vector(V1Page(9, full.dropRight(1))),
           ),
         ),
       )

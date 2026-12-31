@@ -26,8 +26,13 @@ import com.ewoodbury.scarlet.sql.QueryResult
  */
 private[sql] object SqlShared:
 
-  private[sql] final class Cache(val mentions: SqlMentions):
-    val rendering: String = mentions.rendering
+  /**
+   * Most statements never ask for their text, and printing it takes longer than a count that the
+   * footer of a file answers. So `text` runs when the first one asks.
+   */
+  private[sql] final class Cache(text: => SqlMentions):
+    lazy val mentions: SqlMentions = text
+    private def rendering: String = mentions.rendering
     private val rows = new java.util.LinkedHashMap[String, QueryResult]()
     private val retained = new java.util.concurrent.atomic.AtomicLong(0L)
 
@@ -142,7 +147,11 @@ private[sql] object SqlShared:
   )(convert: => QueryResult): Dataset[Row] =
     rows(select, tables, SqlConvert.explaining.value)(convert) match
       case QueryResult.Rows(built) => built
-      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
+      case QueryResult.Value(_, _) =>
+        // The same text was read as a scalar before, so its kept answer is not a table.
+        convert match
+          case QueryResult.Rows(built) => built
+          case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
 
   /**
    * The resolved bindings the select can reference, by dataset identity, sorted by name. Bindings

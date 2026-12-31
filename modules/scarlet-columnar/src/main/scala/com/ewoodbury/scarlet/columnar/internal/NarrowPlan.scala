@@ -3,13 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnExpr,
-  ColumnLiteral,
-  CompareOp,
-  DecimalRules,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 import NarrowPipeline.*
 import NarrowKernels.*
@@ -52,6 +46,9 @@ object NarrowPlan:
     // True when a kernel holds the contents of a batch column.
     private var tied = false
     private var held: State = null
+
+    /** Scratch reserved for the pass that is running, or nothing between passes. */
+    private var scratchRoom: Reservation = new Reservation(None)
 
     /** Whether [[rebind]] can give this plan another batch: one chunk, and no batch's contents. */
     def repeats: Boolean = !tied && !ranged && until <= ChunkRows
@@ -545,7 +542,7 @@ object NarrowPlan:
     /**
      * Surviving rows, with every step evaluated (so errors match a full run) and nothing copied.
      */
-    def count(): Long =
+    def count(): Long = withScratch {
       val s = state()
       var total = 0L
       var base = from
@@ -561,8 +558,9 @@ object NarrowPlan:
         total += s.n
         base += rows
       total
+    }
 
-    def sum(ordinal: Int): Option[Long] =
+    def sum(ordinal: Int): Option[Long] = withScratch {
       slots.lift(ordinal).filter(regs(_).kind == L).map { reg =>
         val _ = use(reg)
         val s = state()
@@ -577,8 +575,9 @@ object NarrowPlan:
         }
         total
       }
+    }
 
-    def fold(key: Int, value: Int, sink: RowSink): Boolean =
+    def fold(key: Int, value: Int, sink: RowSink): Boolean = withScratch {
       val wide = (reg: Int) => regs(reg).kind == I || regs(reg).kind == L
       (slots.lift(key).filter(wide), slots.lift(value).filter(wide)) match
         case (Some(k), Some(v)) =>
@@ -604,9 +603,10 @@ object NarrowPlan:
           }
           true
         case _ => false
+    }
 
     /** [[foldAffine]]'s pass: every chunk's survivors, with each source's chunk arrays. */
-    def foldSources(sources: Vector[Int], sink: AffineSink): Boolean =
+    def foldSources(sources: Vector[Int], sink: AffineSink): Boolean = withScratch {
       val wide = (reg: Int) => regs(reg).kind == I || regs(reg).kind == L
       val resolved = sources.map(ordinal => slots.lift(ordinal).filter(wide))
       if resolved.exists(_.isEmpty) then false
@@ -620,6 +620,7 @@ object NarrowPlan:
           sink.chunk(views, s.dense, s.sel, s.n)
         }
         true
+    }
 
     private def state(): State =
       val s = new State(regs.length, math.max(1, math.min(ChunkRows, until - from)))
@@ -676,7 +677,7 @@ object NarrowPlan:
         base += rows
       total
 
-    def execute(): (Vector[ColumnField], ColumnBatch) =
+    def execute(): (Vector[ColumnField], ColumnBatch) = withScratch {
       val length = until - from
       val outputs = slots.distinct.filter(reg => copied(reg)).toArray
       outputs.foreach(use)
@@ -735,6 +736,7 @@ object NarrowPlan:
           case _ => outs(outputs.indexOf(reg)).column(total)
       }
       (fields, new ColumnBatch(columns.map(_.logicalType), columns, total))
+    }
 
     /**
      * True when chunks copy `reg`'s survivors out: a scratch column, or a filtered batch column of
@@ -788,11 +790,37 @@ object NarrowPlan:
             case Reg.Cast(from, _, _) => s.pres(r) = s.pres(from)
             case _ => if reg.nullable then s.pres(r) = new Array[Boolean](m)
 
-    private def scratch(s: State, r: Int, rows: Int): Unit = regs(r).kind match
-      case I => s.ints(r) = new Array[Int](rows)
-      case L | M => s.longs(r) = new Array[Long](rows)
-      case D => s.doubles(r) = new Array[Double](rows)
-      case _ => s.bytes(r) = new Array[Byte](rows)
+    /**
+     * Reserves this pass's scratch until the pass returns. One reservation covers the state, not
+     * each row. Outside a query nothing is counted.
+     */
+    private def withScratch[A](body: => A): A =
+      val room = new Reservation(MemoryScope.current)
+      val previous = scratchRoom
+      scratchRoom = room
+      try body
+      finally
+        scratchRoom = previous
+        room.close()
+
+    private def scratch(s: State, r: Int, rows: Int): Unit =
+      // A full chunk is what ran out of memory. A shorter plan, including the chunk-sized buffer a
+      // repeated plan keeps for a few rows, stays uncounted: an empty result still finishes at a
+      // 1-byte limit.
+      val track = rows >= ChunkRows && until - from >= ChunkRows
+      regs(r).kind match
+        case I =>
+          if track then scratchRoom.add(HeapArrays.bytes(rows, 4))
+          s.ints(r) = new Array[Int](rows)
+        case L | M =>
+          if track then scratchRoom.add(HeapArrays.bytes(rows, 8))
+          s.longs(r) = new Array[Long](rows)
+        case D =>
+          if track then scratchRoom.add(HeapArrays.bytes(rows, 8))
+          s.doubles(r) = new Array[Double](rows)
+        case _ =>
+          if track then scratchRoom.add(HeapArrays.bytes(rows, 1))
+          s.bytes(r) = new Array[Byte](rows)
 
     private def load(s: State, base: Int, rows: Int): Unit =
       s.n = rows

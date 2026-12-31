@@ -2,11 +2,9 @@ package com.ewoodbury.scarlet.javaapi.internal
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
-import scala.util.control.NonFatal
-
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, SchemaProjection}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, UnsupportedColumn}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 import com.ewoodbury.scarlet.javaapi.TableSource
 
@@ -14,6 +12,10 @@ private[javaapi] object TableSources:
 
   private[javaapi] def dataset(source: TableSource): Dataset[com.ewoodbury.scarlet.core.Row] =
     Dataset.fromSource(new Adapter(source))
+
+  /** Opens the scan cursor. Tests use this to see a failure close the cursor. */
+  private[javaapi] def cursor(source: TableSource): ColumnarCursor =
+    new Adapter(source).scan(None, None)
 
   private final class Adapter(source: TableSource) extends CoreSource:
 
@@ -87,16 +89,21 @@ private[javaapi] object TableSources:
         loaded.set(Load.Finished)
         closeIterator()
 
+    @scala.annotation.nowarn("id=E235")
     private def prime(): Unit =
       loaded.get() match
         case Load.Idle =>
           try loaded.set(pull())
-          catch case NonFatal(error) => fail(error)
+          catch case error: Throwable => fail(error)
         case _ => ()
 
+    @scala.annotation.nowarn("id=E235")
+    @SuppressWarnings(Array("org.wartremover.warts.Equals"))
     private def fail(error: Throwable): Nothing =
       try close()
-      catch case NonFatal(closing) => error.addSuppressed(closing)
+      catch
+        case closing: Throwable =>
+          if !(closing eq error) then error.addSuppressed(closing)
       throw error
 
     private def pull(): Load =
@@ -159,6 +166,7 @@ private[javaapi] object TableSources:
     if value == null then Cell.Null
     else
       field.kind match
+        case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
         case ColumnKind.Int32 =>
           boxed(field, value, classOf[Integer])(number => Cell.Int32(number.intValue()))
         case ColumnKind.Int64 =>

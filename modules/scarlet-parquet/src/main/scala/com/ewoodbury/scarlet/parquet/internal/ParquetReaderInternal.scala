@@ -69,17 +69,35 @@ object ParquetReaderInternal:
       compares: Vector[ScanColumnCompare] = Vector.empty,
       limit: Option[Long] = None,
   ): Iterator[Vector[WideInput]] & AutoCloseable =
-    val file = open(path)
+    batchesOf(
+      ParquetFiles.declared(path, schema),
+      projection,
+      predicate,
+      onDecode,
+      bloom,
+      bloomColumn,
+      compares,
+      limit,
+    )
+
+  private def batchesOf(
+      files: ParquetFiles,
+      projection: Option[Vector[String]],
+      predicate: Option[TablePredicate],
+      onDecode: (Int, Int) => Unit,
+      bloom: Option[ScanBloom],
+      bloomColumn: Option[String],
+      compares: Vector[ScanColumnCompare],
+      limit: Option[Long],
+  ): Iterator[Vector[WideInput]] & AutoCloseable =
+    val scan = files.survey()
     try
-      val meta = ParquetMeta.readFooter(file)
-      validate(meta.leaves, schema)
-      val indices = projected(schema, projection)
+      val indices = projected(files.fields, projection)
       val workers = com.ewoodbury.scarlet.core.internal.EngineConfig.get.threadPoolSize
-      if meta.rowGroups.size > 1 && workers > 1 then
-        file.close()
+      if scan.groupCount > 1 && workers > 1 then
+        scan.close()
         new ParallelParquetBatches(
-          path,
-          schema,
+          files,
           indices,
           predicate,
           workers,
@@ -94,8 +112,9 @@ object ParquetReaderInternal:
           ParquetPages.note()
           onDecode(group, column)
         new ParquetBatches(
-          new ParquetFileReader(path, file, meta, noted),
-          schema,
+          scan,
+          noted,
+          files.fields,
           indices,
           predicate,
           bloom,
@@ -104,13 +123,12 @@ object ParquetReaderInternal:
         )
     catch
       case error: RuntimeException =>
-        // The parallel path already closed the probe handle; closing again is a no-op.
-        file.close()
+        // The parallel path already closed the scan; closing again is a no-op.
+        scan.close()
         throw error
 
-  def openCursor(
-      path: Path,
-      fields: Vector[ColumnField],
+  private def openCursor(
+      files: ParquetFiles,
       projection: Option[Seq[String]],
       limit: Option[Long],
       predicate: Option[TablePredicate],
@@ -123,7 +141,7 @@ object ParquetReaderInternal:
       require(listed.nonEmpty, "projection must name a column")
       require(listed.distinct.size == listed.size, "projection names must be unique")
       listed.foreach { name =>
-        if !fields.exists(_.name == name) then
+        if !files.fields.exists(_.name == name) then
           throw new IllegalArgumentException(s"column $name is not in the table")
       }
       listed
@@ -132,15 +150,15 @@ object ParquetReaderInternal:
       require(rows >= 0L, s"limit $rows must not be negative")
     }
     BatchCursor.fromInputs(
-      openBatches(
-        path,
-        fields,
+      batchesOf(
+        files,
         names,
         predicate,
-        bloom = bloom,
-        bloomColumn = bloomColumn,
-        compares = compares,
-        limit = limit,
+        (_, _) => (),
+        bloom,
+        bloomColumn,
+        compares,
+        limit,
       ),
       limit,
     )
@@ -168,6 +186,7 @@ object ParquetReaderInternal:
           s"column $index is '${leaf.name}' in the file, the schema expects '${field.name}'",
         )
       val fileKind = leaf.kind
+      refuseUnsupported(fileKind)
       if fileKind != field.kind then
         throw new IllegalArgumentException(
           s"column '${field.name}' is ${fileKind.label} in the file, the schema expects " +
@@ -180,7 +199,7 @@ object ParquetReaderInternal:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
   ): Vector[Int] =
-    projection match
+    val found = projection match
       case None => schema.indices.toVector
       case Some(names) =>
         names.foreach { name =>
@@ -190,56 +209,68 @@ object ParquetReaderInternal:
         if names.distinct.length != names.length then
           throw new IllegalArgumentException(s"projection names repeat: ${names.mkString(", ")}")
         names.map(name => schema.indexWhere(_.name == name))
+    found.foreach(index => schema.lift(index).foreach(field => refuseUnsupported(field.kind)))
+    found
+
+  private def refuseUnsupported(kind: ColumnKind): Unit = kind match
+    case ColumnKind.Unsupported(reason) => throw ScarletFailure.unsupported(reason)
+    case _ => ()
 
   /**
-   * A parquet [[com.ewoodbury.scarlet.core.TableSource]] that can answer an exact footer aggregate
-   * without opening a column batch. `footer` reads only the file metadata. Scans still go through
-   * [[openBatches]].
+   * One table over some files: a [[com.ewoodbury.scarlet.core.TableSource]] that can answer an
+   * exact footer aggregate without opening a column batch. `footer` reads only the file metadata.
+   * Scans still go through [[openBatches]].
    */
-  final class ParquetTable(val path: Path, fields: Vector[ColumnField])
+  final class ParquetTable private[parquet] (files: ParquetFiles)
       extends BloomTableSource
       with ColumnCompareSource
       with ChunkedTableSource
       with ExactPredicateSource:
 
-    def schema: Vector[ColumnField] = fields
+    /** One file with the schema that the caller wrote down. */
+    def this(path: Path, fields: Vector[ColumnField]) =
+      this(ParquetFiles.declared(path, fields))
+
+    /** The first file. */
+    def path: Path = files.first
+
+    def schema: Vector[ColumnField] = files.fields
 
     // The footer that a query read last, with the id of the query.
-    private val seen = new AtomicReference(Option.empty[(Long, ParquetMeta.FileMeta)])
+    private val seen = new AtomicReference(Option.empty[(Long, ParquetScan)])
 
     /**
      * Footer metadata, validated against [[schema]]. No data page is decoded. A query reads it
-     * once and answers all it asks from that. The next query reads the file again, which may have
-     * been replaced.
+     * once and answers all it asks from that. The next query looks whether the file changed, and
+     * reads it again if so.
      */
-    def footer: ParquetMeta.FileMeta =
+    def footer: ParquetMeta.FileMeta = footers.meta
+
+    /** [[footer]], or `None` when the files do not write column `ordinal` in the same way. */
+    private[parquet] def footerOf(ordinal: Int): Option[ParquetMeta.FileMeta] =
+      val found = footers
+      if found.stored(ordinal) then Some(found.meta) else None
+
+    private def footers: ParquetScan =
       JobScope.current match
-        case None => readFooter()
+        case None => files.footers()
         case Some(job) =>
           seen.get() match
-            case Some((reader, meta)) if reader == job => meta
+            case Some((reader, found)) if reader == job => found
             case _ =>
-              val meta = readFooter()
-              seen.set(Some((job, meta)))
-              meta
-
-    private def readFooter(): ParquetMeta.FileMeta =
-      val file = open(path)
-      try
-        val meta = ParquetMeta.readFooter(file)
-        validate(meta.leaves, fields)
-        meta
-      finally file.close()
+              val found = files.footers()
+              seen.set(Some((job, found)))
+              found
 
     def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
-      openCursor(path, fields, projection, limit, None)
+      openCursor(files, projection, limit, None)
 
     override def scan(
         projection: Option[Seq[String]],
         limit: Option[Long],
         predicate: Option[TablePredicate],
     ): ColumnarCursor =
-      openCursor(path, fields, projection, limit, predicate)
+      openCursor(files, projection, limit, predicate)
 
     def scan(
         projection: Option[Seq[String]],
@@ -248,7 +279,7 @@ object ParquetReaderInternal:
         bloom: Option[ScanBloom],
         bloomColumn: Option[String],
     ): ColumnarCursor =
-      openCursor(path, fields, projection, limit, predicate, bloom, bloomColumn)
+      openCursor(files, projection, limit, predicate, bloom, bloomColumn)
 
     def scanWithCompares(
         projection: Option[Seq[String]],
@@ -256,7 +287,7 @@ object ParquetReaderInternal:
         predicate: Option[TablePredicate],
         compares: Vector[ScanColumnCompare],
     ): ColumnarCursor =
-      openCursor(path, fields, projection, limit, predicate, compares = compares)
+      openCursor(files, projection, limit, predicate, compares = compares)
 
     override def scanFiltered(
         projection: Option[Seq[String]],
@@ -266,7 +297,7 @@ object ParquetReaderInternal:
         bloomColumn: Option[String],
         compares: Vector[ScanColumnCompare],
     ): ColumnarCursor =
-      openCursor(path, fields, projection, limit, predicate, bloom, bloomColumn, compares)
+      openCursor(files, projection, limit, predicate, bloom, bloomColumn, compares)
 
     override def foldChunks[S](
         projection: Option[Seq[String]],
@@ -279,8 +310,7 @@ object ParquetReaderInternal:
         onChunk: (S, Vector[WideInput], ChunkSpan) => Boolean,
     ): Vector[S] =
       ParquetChunkFold.foldChunks(
-        path,
-        fields,
+        files,
         projection.map(_.toVector),
         predicate,
         bloom,

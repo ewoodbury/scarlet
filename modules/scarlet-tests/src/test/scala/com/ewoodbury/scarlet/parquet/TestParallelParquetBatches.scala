@@ -12,7 +12,11 @@ import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{BatchCursor, EngineConfig, WideColumns, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
-import com.ewoodbury.scarlet.parquet.internal.{ParallelParquetBatches, ParquetReaderInternal}
+import com.ewoodbury.scarlet.parquet.internal.{
+  ParallelParquetBatches,
+  ParquetFiles,
+  ParquetReaderInternal,
+}
 
 /**
  * Parallel row-group decode: batches arrive in file order with every row, pushed predicates prune
@@ -131,7 +135,13 @@ class TestParallelParquetBatches extends AnyFlatSpec with Matchers with BeforeAn
           entered.countDown()
           release.await(30, TimeUnit.SECONDS)
       val batches =
-        new ParallelParquetBatches(path, schema, Vector(0, 1, 2), None, workers, onDecode)
+        new ParallelParquetBatches(
+          ParquetFiles.declared(path, schema),
+          Vector(0, 1, 2),
+          None,
+          workers,
+          onDecode,
+        )
       val result = new AtomicReference[Vector[Int]](Vector.empty)
       val error = new AtomicReference[Option[Throwable]](None)
       val consumer = new Thread(() =>
@@ -164,7 +174,13 @@ class TestParallelParquetBatches extends AnyFlatSpec with Matchers with BeforeAn
         if group == 1 then
           later.await(30, TimeUnit.SECONDS)
           throw new IllegalArgumentException("decode failed")
-      val batches = new ParallelParquetBatches(path, schema, Vector(0, 1, 2), None, 2, onDecode)
+      val batches = new ParallelParquetBatches(
+        ParquetFiles.declared(path, schema),
+        Vector(0, 1, 2),
+        None,
+        2,
+        onDecode,
+      )
       val error = new AtomicReference[Option[Throwable]](None)
       val delivered = new AtomicReference[Vector[Int]](Vector.empty)
       val consumer = new Thread(() =>

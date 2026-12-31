@@ -21,7 +21,7 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
   private val keys = Array.tabulate(rows)(row => (row * 7919) % 4001 - 2000)
   private val values = Array.tabulate(rows)(row => (row * 31) % 503 - 250)
   private val present = Array.tabulate(rows)(row => row % 97 != 0)
-  private val filter = "k - k / 3 * 3 <> 0 and v >= 0"
+  private val filter = "k - k // 3 * 3 <> 0 and v >= 0"
 
   private val dense = table(3)(
     WideInput.ints("k", keys),

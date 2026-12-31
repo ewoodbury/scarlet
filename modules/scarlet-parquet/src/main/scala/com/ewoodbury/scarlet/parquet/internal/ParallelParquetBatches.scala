@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import java.io.RandomAccessFile
-import java.nio.file.Path
 import java.util.HashMap
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 import java.util.concurrent.locks.ReentrantLock
@@ -30,8 +28,7 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class ParallelParquetBatches private[parquet] (
-    path: Path,
-    schema: Vector[ColumnField],
+    files: ParquetFiles,
     indices: Vector[Int],
     predicate: Option[TablePredicate],
     workers: Int,
@@ -42,6 +39,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     limit: Option[Long] = None,
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
+
+  private def schema: Vector[ColumnField] = files.fields
 
   private enum Step:
     case Ready, End, Skipped, Wait, Closed
@@ -194,19 +193,19 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       // QueryOptions.current is not bound.
       memoryLimit.set(QueryOptions.current.memoryLimitBytes)
       waiting.set(new Reservation(MemoryScope.current))
-      val probe = new RandomAccessFile(path.toFile, "r")
+      val scan = files.survey()
       try
-        val meta = ParquetMeta.readFooter(probe)
+        val meta = scan.meta
         val leaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
         val columns = ParquetGroupDecode.readColumns(schema, indices, predicate, leaf)
         room.set(Some(ScanRoom.of(meta, columns, workers)))
-        groupCount.set(meta.rowGroups.size)
+        groupCount.set(scan.groupCount)
         groupRows.set(meta.rowGroups.map(_.numRows).toArray)
-      finally probe.close()
+      finally scan.close()
       val snapshot = WorkerLocals.snapshot()
       threads.set((0 until running).toVector.map { worker =>
         val thread = new Thread(
-          () => WorkerLocals.using(snapshot)(runWorker()),
+          () => WorkerLocals.using(snapshot)(runWorker(scan)),
           s"scarlet-parquet-decode-$worker",
         )
         thread.setDaemon(true)
@@ -214,17 +213,12 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         thread
       })
 
-  private def runWorker(): Unit =
-    val opened = new AtomicReference[Option[ParquetFileReader]](None)
-    try
-      val file = new RandomAccessFile(path.toFile, "r")
-      val meta = ParquetMeta.readFooter(file)
-      val noted = (group: Int, column: Int) =>
-        ParquetPages.note()
-        onDecode(group, column)
-      val reader = new ParquetFileReader(path, file, meta, noted)
-      opened.set(Some(reader))
-      decodeLoop(reader)
+  private def runWorker(scan: ParquetScan): Unit =
+    val groups = scan.reader { (group, column) =>
+      ParquetPages.note()
+      onDecode(group, column)
+    }
+    try decodeLoop(groups)
     catch
       case _: InterruptedException =>
         Thread.currentThread().interrupt()
@@ -233,10 +227,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         // decode failures are recorded by `decodeOne`, which releases its claim.
         recordFailure(nextClaim.get(), error, reserved = false)
     finally
-      opened.get().foreach { reader =>
-        try reader.close()
-        catch case _: Exception => ()
-      }
+      try groups.close()
+      catch case _: Exception => ()
       lock.lock()
       try
         dones.incrementAndGet()
@@ -244,11 +236,11 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       finally lock.unlock()
 
   @tailrec
-  private def decodeLoop(reader: ParquetFileReader): Unit =
+  private def decodeLoop(groups: ParquetScan.Groups): Unit =
     claim() match
       case Some(group) =>
-        decodeOne(reader, group)
-        decodeLoop(reader)
+        decodeOne(groups, group)
+        decodeLoop(groups)
       case None => ()
 
   /**
@@ -292,12 +284,13 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   @scala.annotation.nowarn(
     "id=E235",
   ) // The reader waits for this thread, so it must hear of any end.
-  private def decodeOne(reader: ParquetFileReader, group: Int): Unit =
+  private def decodeOne(groups: ParquetScan.Groups, group: Int): Unit =
     try
+      val reader = groups.of(group)
       val batch =
         ParquetGroupDecode.batchFor(
           reader,
-          group,
+          group - groups.first,
           schema,
           indices,
           predicate,
