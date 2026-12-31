@@ -161,6 +161,19 @@ leaf as microseconds, with MILLIS scaled by an exact x1000
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:9-23`).
 The reader also exposes `source(path, fields): TableSource`, a lazy scan over the file that honors
 projection and limit (`ParquetReader.scala:33-37`).
+
+`source(path)`, `source(paths)` and `schema(path)` need no declared schema. In Java these are
+`Parquet.scan(path)`, `Parquet.scan(paths)` and `Parquet.columns(path)`.
+
+- A folder means all files below it that end in `.parquet`, sorted by their path. Files and folders
+  whose names start with `_` or `.` are skipped, and links to other folders are not followed.
+- The first file gives the column names, kinds and order. Every other file must have the same names
+  and kinds, in any order. A file that differs is refused, with both file names and the column.
+- The list of files is made once, when the source is made. A file that is gone when a query runs
+  fails the query, and a file that is added later needs a new source.
+- A folder without such files, a partition folder such as `day=2026-01-01`, and a file with a column
+  that the reader does not map are refused by name. There are no wildcards.
+
 Dictionary-encoded FIXED decimals are read: the reader's dictionary path handles the FIXED case
 with the leaf's type length and a named bounds check
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:148`,

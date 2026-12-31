@@ -201,6 +201,16 @@ adding `"com.ewoodbury" %% "scarlet-parquet" % "0.1.0-SNAPSHOT"` beside the umbr
 small reader and writer that read and write Parquet files with no third-party dependencies —
 the Thrift compact protocol metadata is coded on JDK streams.
 
+A file, a list of files, or a folder of files is a lazy table. The columns come from the files:
+
+```scala
+val orders = Dataset.fromSource(ParquetReader.source(Paths.get("orders/")))
+Sql.run("select country, count(*) from orders group by country", Map("orders" -> orders))
+```
+
+Java uses `Parquet.scan(path)`. A folder means all files below it that end in `.parquet`, and they
+must have the same column names and kinds. A declared schema can also be given:
+
 ```scala
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter, RowGroupFilter}
 
