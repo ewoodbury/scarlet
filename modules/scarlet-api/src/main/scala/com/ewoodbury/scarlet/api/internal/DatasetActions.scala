@@ -74,11 +74,15 @@ private[scarlet] trait DatasetActions[A]:
     QueryOptions.using(options)(new BatchedColumnarCursor(columnarBatches))
 
   private def columnarBatches(using ev: A =:= Row): Vector[ColumnarBatch] =
-    DatasetColumnar.batches(
-      DatasetService.get.executePartitions(DatasetHandles.plan(this)),
-      WideFields.known(DatasetHandles.plan(this)).getOrElse(Vector.empty[ColumnField]),
-      ev,
-    )
+    val plan = DatasetHandles.plan(this)
+    DatasetService.get.executeColumnBatches(DatasetErasure.widePlan(plan)) match
+      case Some(batches) => batches
+      case None =>
+        DatasetColumnar.batches(
+          DatasetService.get.executePartitions(plan),
+          WideFields.known(plan).getOrElse(Vector.empty[ColumnField]),
+          ev,
+        )
 
   /**
    * Action: Executes the plan and returns the count of elements. This triggers computation. A

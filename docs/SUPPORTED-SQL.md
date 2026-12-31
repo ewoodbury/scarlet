@@ -1,0 +1,142 @@
+# Supported SQL
+
+Scarlet runs one statement at a time over in-memory tables, Parquet, CSV, NDJSON,
+and JDBC sources. This page lists the SQL it runs, grouped by clause. Every
+example below is run against DuckDB by
+`TestSupportedSql1214`; examples under "Refused" are refused with the error shown.
+For the full reference, see [SQL-REFERENCE.md](SQL-REFERENCE.md).
+
+The examples use two tables: `t(id, k, v, s)` with rows
+`(1, 1, 10, 'a'), (2, 1, 20, 'b'), (3, 2, 30, 'c'), (4, 2, 40, 'd'), (5, 3, 50, 'e'), (6, 3, 60, 'f')`,
+and `u(id, k, v)` with rows `(2, 1, 20), (3, 3, 30), (7, 1, 70)`.
+
+## Select lists
+
+Columns, expressions, and aliases in the select list:
+
+```sql
+select id, v from t
+select id, v + 1 as w from t
+select distinct k from t order by k
+```
+
+## FROM and joins
+
+Inner joins and left joins on equi keys:
+
+```sql
+select t.id, u.v from t join u on t.id = u.id order by t.id
+select t.id, u.v from t left join u on t.id = u.id order by t.id
+```
+
+## WHERE and expressions
+
+Comparisons, `BETWEEN`, `IN`, `IS NULL`, `NOT`, and arithmetic:
+
+```sql
+select id from t where v >= 30
+select id from t where v between 20 and 40
+select id from t where k in (1, 3)
+select id from t where s = 'c'
+select id from t where v is null
+select id from t where v is not null
+select id from t where not (v < 30)
+select id from t where v / 10 > 2
+```
+
+## GROUP BY and HAVING
+
+Group by one or more keys, then aggregate and filter on the aggregates. A grouped select need
+not list its keys: an aggregate alone answers for each group.
+
+```sql
+select k, count(*) as n from t group by k order by k
+select k, sum(v) as total from t group by k order by k
+select k, count(*) as n from t group by k having count(*) > 1 order by k
+select sum(v) from t group by k order by 1
+```
+
+## Aggregates
+
+Without `GROUP BY`, one row aggregates the whole table:
+
+```sql
+select sum(v), min(v), max(v), avg(v) from t
+```
+
+## Set operations
+
+`UNION`, `UNION ALL`, `INTERSECT`, and `EXCEPT` over two selects:
+
+```sql
+select id from t union select id from u order by 1
+select id from t union all select id from u order by 1
+select id from t intersect select id from u order by 1
+select id from t except select id from u order by 1
+```
+
+## Subqueries and CTEs
+
+`IN` subqueries, scalar subqueries, `EXISTS`, derived tables, and common table
+expressions:
+
+```sql
+select id from t where id in (select id from u)
+select id, v from t where v > (select avg(v) from t)
+select id from t where exists (select 1 from u where u.id = t.id)
+select * from (select id, k from t) d where d.k > 1
+with c as (select id, k from t) select id from c where k > 1
+```
+
+## Windows
+
+Rank and row-number windows ordered by a key:
+
+```sql
+select id, rank() over (order by v) as r from t
+select id, row_number() over (order by v) as r from t
+```
+
+## ORDER BY and LIMIT
+
+Order by a column, with `LIMIT` and `OFFSET`. `NULLS LAST` is the default null
+placement for both directions. `NULLS FIRST` puts nulls before present values:
+
+```sql
+select id from t order by v desc limit 2
+select id from t order by v desc nulls last limit 2
+select id from t order by v nulls first
+select id from t order by id offset 2 limit 2
+```
+
+## Literals and casts
+
+Integer, string, and date literals, and `CAST` to another type:
+
+```sql
+select cast(v as bigint) from t limit 2
+select cast('2024-01-15' as date) from t limit 1
+```
+
+`CASE` picks a value by condition:
+
+```sql
+select case when v >= 40 then 'big' else 'small' end from t
+```
+
+## Refused
+
+These shapes are refused with a named error rather than silently answered:
+
+```sql
+select id from t right join u on t.id = u.id
+```
+
+Right joins are refused: `JOIN is not supported`.
+
+```sql
+select id from t cross join u
+```
+
+Cross joins are refused: `JOIN is not supported`.
+

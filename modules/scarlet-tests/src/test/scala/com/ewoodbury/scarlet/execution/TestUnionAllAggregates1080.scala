@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Assignment 1080: aggregates, joins and ordering over `UNION ALL` of differently filtered
  * branches — complementary filters, an empty branch, a literal branch, a cast-compatible branch,
- * duplicates kept, an empty input table, and four branches. Set-operation ordering and limits
- * were pinned in 973; this suite takes the aggregation and join forms. Row queries run through
+ * duplicates kept, an empty input table, and four branches. Set-operation ordering and limits were
+ * pinned in 973; this suite takes the aggregation and join forms. Row queries run through
  * [[SqlQueryCheck.agreePaths]]; bare aggregates return a scalar value and use the local
  * [[scalarLong]]/[[scalarDouble]] helpers.
  */
@@ -46,7 +46,11 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
 
   private val tables: Map[String, Dataset[Row]] = Map("t" -> t, "u" -> u, "e" -> empty)
 
-  private def scalarPair(sql: String, expected: List[Long], input: Map[String, Dataset[Row]]): Unit =
+  private def scalarPair(
+      sql: String,
+      expected: List[Long],
+      input: Map[String, Dataset[Row]],
+  ): Unit =
     agreePaths(sql, List(expected.toVector.map(Cell.Int64.apply)), input)
 
   private def scalarDouble(sql: String, expected: Double, input: Map[String, Dataset[Row]]): Unit =
@@ -153,7 +157,8 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
   }
 
   "a cast-compatible branch" should "stay refused by name: a cast in a UNION ALL arm" in {
-    // DuckDB returns the Int64 groups k = 1: 3, 2: 2, 3: 1, 4: 1, 9: 1, null: 1. SqlUnion.plainRows
+    /* DuckDB returns the Int64 groups k = 1: 3, 2: 2, 3: 1, 4: 1, 9: 1, null: 1.
+     * SqlUnion.plainRows */
     // takes no cast in an arm.
     refused(
       "select k, count(*) from (select cast(k as bigint) as k, v from t union all select cast(9 as bigint) as k, 999 as v) x " +
@@ -173,12 +178,12 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "a literal string branch" should "stay refused by name: a string literal in a UNION ALL arm" in {
-    // DuckDB returns a: 3, b: 5. SqlExpr.side takes no string literal in this position.
-    refused(
+  "a literal string branch" should "group the string tags" in {
+    // DuckDB returns a: 3, b: 5.
+    agreePaths(
       "select tag, count(*) from (select 'a' as tag, v from t where v > 20 union all select 'b' as tag, v from t where v <= 20) x " +
         "group by tag order by tag",
-      "a string is not supported",
+      List(countRow(Cell.Utf8("a"), 3L), countRow(Cell.Utf8("b"), 5L)),
       tables,
     )
   }

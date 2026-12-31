@@ -67,6 +67,7 @@ object ParquetReaderInternal:
       bloom: Option[ScanBloom] = None,
       bloomColumn: Option[String] = None,
       compares: Vector[ScanColumnCompare] = Vector.empty,
+      limit: Option[Long] = None,
   ): Iterator[Vector[WideInput]] & AutoCloseable =
     val file = open(path)
     try
@@ -86,6 +87,7 @@ object ParquetReaderInternal:
           bloom,
           bloomColumn,
           compares,
+          limit,
         )
       else
         val noted = (group: Int, column: Int) =>
@@ -138,6 +140,7 @@ object ParquetReaderInternal:
         bloom = bloom,
         bloomColumn = bloomColumn,
         compares = compares,
+        limit = limit,
       ),
       limit,
     )

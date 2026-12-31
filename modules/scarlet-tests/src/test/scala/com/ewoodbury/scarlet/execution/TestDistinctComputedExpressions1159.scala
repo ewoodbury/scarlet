@@ -15,9 +15,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `length` returns `Int32` in Scarlet against DuckDB's `Int64`, pinned with `samePaths`. `n / 10`
  * uses Scarlet's integer division, pinned with `samePaths`. `n - n` has no `ORDER BY`, and DuckDB
  * returns those rows in either order, so the pin is Scarlet's order and the same values. A grouped
- * select listing a computed key is refused by the reserved `SqlGroup`, pinned as a refusal.
- * `extract(year ...)`, string joins and grouped-computed derived tables are covered by 1106, 1067
- * and 1018.
+ * select listing a computed key plus `count(*)` agrees with DuckDB, as do grouped inners that omit
+ * the key (1134). `extract(year ...)`, string joins and grouped-computed derived tables are
+ * covered by 1106, 1067 and 1018.
  */
 final class TestDistinctComputedExpressions1159
     extends AnyFlatSpec
@@ -299,10 +299,16 @@ final class TestDistinctComputedExpressions1159
         Vector(Cell.Null),
       ),
     )
-    refusedAtCollect(
+    agree(
       "select distinct v from (select n + 1 as v, count(*) as c from t group by n) q order by v",
-      "grouped select lists the keys",
-      tables,
+      List(
+        Vector(Cell.Int32(-4)),
+        Vector(Cell.Int32(1)),
+        Vector(Cell.Int32(11)),
+        Vector(Cell.Int32(21)),
+        Vector(Cell.Int32(101)),
+        Vector(Cell.Null),
+      ),
     )
   }
 
