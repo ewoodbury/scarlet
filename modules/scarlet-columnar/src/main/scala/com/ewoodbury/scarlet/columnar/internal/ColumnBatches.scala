@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.Texts
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, MemoryScope, Reservation, Texts}
 
 /**
  * A row range of a shared batch. `start` is the first absolute row and `length` is the row count.
@@ -295,10 +295,71 @@ private[scarlet] object ColumnBatches:
         )
       }
       val total = parts.iterator.map(_.length).sum
-      val columns = head.columns.indices.map { ordinal =>
-        append(parts.map(part => ColumnKernel.columnAt(part, ordinal)), total, memo)
-      }.toVector
-      new ColumnBatch(head.schema, columns, total)
+      reserved(concatBytes(head, parts, total)) {
+        val columns = head.columns.indices.map { ordinal =>
+          append(parts.map(part => ColumnKernel.columnAt(part, ordinal)), total, memo)
+        }.toVector
+        new ColumnBatch(head.schema, columns, total)
+      }
+
+  /**
+   * Holds `bytes` for `body` and releases them on every exit. Nothing is counted outside a query.
+   * A refused reservation throws before `body` allocates.
+   */
+  private def reserved[A](bytes: Long)(body: => A): A =
+    val held = new Reservation(MemoryScope.current)
+    try
+      held.add(bytes)
+      body
+    finally held.close()
+
+  /** Bytes of the arrays [[append]] allocates for `parts`, not counting a dictionary remap. */
+  private def concatBytes(head: ColumnBatch, parts: Vector[ColumnBatch], total: Int): Long =
+    head.columns.indices.iterator.map { ordinal =>
+      columnBytes(head, parts, ordinal, total)
+    }.sum
+
+  private def columnBytes(
+      head: ColumnBatch,
+      parts: Vector[ColumnBatch],
+      ordinal: Int,
+      total: Int,
+  ): Long =
+    val validity = validityBytes(total)
+    ColumnKernel.columnAt(head, ordinal) match
+      case _: Int32Column =>
+        HeapArrays.bytes(total, 4) + validity + (if absent(parts, ordinal) then validity else 0L)
+      case _: Int64Column =>
+        HeapArrays.bytes(total, 8) + validity + (if absent(parts, ordinal) then validity else 0L)
+      case _: Float64Column => HeapArrays.bytes(total, 8) + validity
+      case _: Float32Column => HeapArrays.bytes(total, 4) + validity
+      case _: BoolColumn => HeapArrays.bytes(total, 1) + validity
+      case _: DictUtf8Column => HeapArrays.bytes(total, 4) + validity
+      case _: DecimalColumn =>
+        val wide = parts.exists(part => Decimal128.isWide(ColumnKernel.columnAt(part, ordinal)))
+        HeapArrays.bytes(total, 8) + validity + (if wide then HeapArrays.bytes(total, 8) else 0L)
+      case _: DateColumn => HeapArrays.bytes(total, 4) + validity
+      case _: TimestampColumn => HeapArrays.bytes(total, 8) + validity
+      case _: TimeColumn => HeapArrays.bytes(total, 8) + validity
+      case _: BinaryColumn =>
+        val payload = parts.iterator.map { part =>
+          ColumnKernel.columnAt(part, ordinal) match
+            case binary: BinaryColumn => binary.offsets(binary.length)
+            case _ => 0
+        }.sum
+        HeapArrays.bytes(total + 1, 4) + HeapArrays.bytes(payload, 1) + validity
+      case _: UuidColumn => HeapArrays.bytes(total, 8) * 2L + validity
+
+  private def validityBytes(rows: Int): Long =
+    HeapArrays.bytes((rows + 63) >>> 6, 8)
+
+  private def absent(parts: Vector[ColumnBatch], ordinal: Int): Boolean =
+    parts.exists { part =>
+      ColumnKernel.columnAt(part, ordinal) match
+        case column: Int32Column => column.absence.isDefined
+        case column: Int64Column => column.absence.isDefined
+        case _ => false
+    }
 
   /** A zero-row batch of the given logical types and fresh empty columns. */
   private def emptyBatch(types: Vector[LogicalType], columns: Vector[Column]): ColumnBatch =
@@ -669,6 +730,18 @@ private[scarlet] object ColumnBatches:
       dstWords: Array[Long],
       total: Int,
   ): DictUtf8Column =
+    val held = new Reservation(MemoryScope.current)
+    try remapHeld(held, columns, codes, dstWords, total)
+    finally held.close()
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def remapHeld(
+      held: Reservation,
+      columns: Vector[DictUtf8Column],
+      codes: Array[Int],
+      dstWords: Array[Long],
+      total: Int,
+  ): DictUtf8Column =
     val pieces = columns.toArray
     // Batches of one dictionary follow each other, so a repeat is counted once.
     val distinctBound = pieces.indices.iterator
@@ -676,7 +749,9 @@ private[scarlet] object ColumnBatches:
       .map(at => pieces(at).texts.length.toLong)
       .sum
     val acc = DictUtf8Column.Words.withExpected(math.min(distinctBound, total.toLong).toInt)
+    held.add(HeapArrays.bytes(pieces.length, HeapArrays.Reference))
     val seenDicts = new Array[Texts](pieces.length)
+    held.add(HeapArrays.bytes(pieces.length, HeapArrays.Reference))
     val seenRemaps = new Array[Array[Int]](pieces.length)
     var seenCount = 0
     val allValid = columns.forall(column => Validity.livePresent(column.validity, column.length))
@@ -695,6 +770,7 @@ private[scarlet] object ColumnBatches:
           k += 1
         }
         if (remap eq null) then
+          held.add(HeapArrays.bytes(dictionary.length, 4))
           remap = new Array[Int](dictionary.length)
           seenDicts(seenCount) = dictionary
           seenRemaps(seenCount) = remap
