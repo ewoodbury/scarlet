@@ -192,6 +192,11 @@ private[sql] object SqlCoalesce:
             castArm(frame, left, right, ColumnKind.Float64, castLeft = true)
           case (ColumnKind.Float64, ColumnKind.Int64) =>
             castArm(frame, left, right, ColumnKind.Float64, castLeft = false)
+          case (one: ColumnKind.Decimal, other: ColumnKind.Decimal) if one != other =>
+            val target = SqlDecimal.both(one, other)
+            val (first, resized) = SqlDecimal.resize(frame, left, one, target)
+            val (second, also) = SqlDecimal.resize(first, right, other, target)
+            (second, Some(resized), Some(also))
           case _ => (frame, thenArm, elseArm)
       case _ => (frame, thenArm, elseArm)
 

@@ -336,8 +336,12 @@ private[sql] object SqlCast:
       if to == ColumnKind.Utf8 || literalText then SqlString.sideText(inner, frame)
       else SqlExpr.side(inner, frame)
     val from = SqlConvert.kindAt(placed, ordinal)
-    if !allowed(from, to) then SqlConvert.unsupported(cast)
-    placed.bind(ColumnExpr.Cast(ordinal, to))
+    (from, to) match
+      case (short: ColumnKind.Decimal, target: ColumnKind.Decimal) =>
+        SqlDecimal.resize(placed, ordinal, short, target)
+      case _ =>
+        if !allowed(from, to) then SqlConvert.unsupported(cast)
+        placed.bind(ColumnExpr.Cast(ordinal, to))
 
   private def tryColumn(cast: CastExpression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if cast.getFormat != null then SqlConvert.unsupported(cast)

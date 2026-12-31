@@ -50,8 +50,9 @@ final class TestDifferentialCoalesceGreatest1365
     val _ = textFallback
   }
 
-  "coalesce of a decimal with a fractional literal" should "be refused" in {
-    refused("select k, coalesce(dec, 1.25) from t order by k", "not supported", tables)
+  "coalesce of a decimal with a fractional literal" should "match DuckDB" in {
+    duckPaths("select k, coalesce(dec, 1.25) as c from t order by k", tables)
+    duckPaths("select k, coalesce(dec, 1.2575) as c from t order by k", tables)
   }
 
   "coalesce of a date with a date literal" should "match DuckDB" in {
@@ -142,7 +143,7 @@ final class TestDifferentialCoalesceGreatest1365
   "these functions inside aggregates" should "match DuckDB" in {
     val (sum, _) = duckPaths("select sum(coalesce(i, 0)), sum(coalesce(dec, 0)) from t", tables)
     val _ = sum
-    refused("select sum(coalesce(dec, 0.0)) from t", "not supported", tables)
+    duckPaths("select sum(coalesce(dec, 0.0)) as s, count(*) as c from t", tables)
     val (avg, _) = duckPaths("select avg(coalesce(x, 0.0)) from t", tables)
     val _ = avg
     val (minMax, _) = duckPaths(

@@ -315,20 +315,10 @@ private[sql] object SqlCommaLink:
   /** The next helper is past every `eN` the schema already has. */
   private def openSide(rows: Dataset[Row], name: String): SqlConvert.Frame =
     val fields = SqlConvert.fieldsOf(rows)
-    SqlConvert.Frame(rows, freeName(fields), Set(name), Map.empty)
+    SqlConvert.Frame(rows, SqlConvert.freeName(fields), Set(name), Map.empty)
 
   private def openSide(frame: SqlConvert.Frame): SqlConvert.Frame =
-    frame.copy(next = freeName(SqlConvert.fieldsOf(frame.rows)))
-
-  private def freeName(fields: Vector[ColumnField]): Int =
-    val used = fields.flatMap(field => helperIndex(field.name))
-    val floor = used.maxOption.map(_ + 1).getOrElse(0)
-    Iterator.from(floor).find(index => !fields.exists(_.name == s"e$index")).getOrElse(floor)
-
-  private def helperIndex(name: String): Option[Int] =
-    if name.length > 1 && name.charAt(0) == 'e' && name.drop(1).forall(_.isDigit) then
-      name.drop(1).toIntOption
-    else None
+    frame.copy(next = SqlConvert.freeName(SqlConvert.fieldsOf(frame.rows)))
 
   private def sideOnly(expr: Expression, onSide: Column => Boolean): Boolean =
     expr match

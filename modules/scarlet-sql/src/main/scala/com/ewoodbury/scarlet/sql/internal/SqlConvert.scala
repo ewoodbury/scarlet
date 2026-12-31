@@ -242,7 +242,7 @@ private[sql] object SqlConvert:
         if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
         def group(list: PlainSelect): Prepared = SqlGroup.prepare(list, ordinals, exprs, keyed)
         SqlGroupScope.prepare(plain, keyed, ordinals, exprs)(group).getOrElse(group(plain))
-    SqlFinish.finish(plain, prepared)
+    SqlFinish.finish(plain, groupNames(plain, prepared, scoped))
 
   private def select(
       plain: PlainSelect,
@@ -483,8 +483,11 @@ private[sql] object SqlConvert:
               else (builtFrame, ordinal)
             (ready, done :+ (at, field.name))
           }
-        case _ =>
-          val (next, ordinal) = SqlExpr.side(expressionOf(item), current)
+        case bare =>
+          val (next, ordinal) = bare match
+            // Of no kind yet, so an int as in DuckDB. A union gives it the kind of its other side.
+            case _: NullValue => SqlGroupingSets.nullColumn(current, ColumnKind.Int32)
+            case _ => SqlExpr.side(expressionOf(item), current)
           val name = outputName(item, next, ordinal)
           val (ready, at) =
             if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
@@ -831,7 +834,36 @@ private[sql] object SqlConvert:
   private def outputName(item: SelectItem[?], frame: Frame, ordinal: Int): String =
     val alias = item.getAlias
     if alias != null && alias.getName != null && alias.getName.nonEmpty then alias.getName
-    else kindName(frame, ordinal)
+    else writtenName(expressionOf(item), kindName(frame, ordinal), frame)
+
+  /**
+   * An inner join keeps one of its two equal keys. A select of the other key reads that one, and
+   * still has the name of the column it asked for.
+   */
+  private def writtenName(expr: Expression, stored: String, frame: Frame): String =
+    unwrap(expr) match
+      case column: Column if !stored.equalsIgnoreCase(column.getColumnName) =>
+        frame.groups
+          .fold(frame)(_.input)
+          .keptKeys
+          .collectFirst {
+            case (_, name, _) if name.equalsIgnoreCase(column.getColumnName) => name
+          }
+          .getOrElse(stored)
+      case _ => stored
+
+  /** [[writtenName]] for the output of a group. */
+  private def groupNames(plain: PlainSelect, prepared: Prepared, frame: Frame): Prepared =
+    val items = itemsOf(plain)
+    prepared match
+      case Prepared.Rows(rows, spec, origin: Origin.Grouped) if items.sizeIs == spec.size =>
+        val named = items.zip(spec).map { case (item, (ordinal, name)) =>
+          val alias = SqlGroup.aliasOf(item)
+          (ordinal, alias.getOrElse(writtenName(expressionOf(item), name, frame)))
+        }
+        if named.map(_._2) == spec.map(_._2).toList then prepared
+        else Prepared.Rows(rows, uniqueNames(named.toVector), origin)
+      case _ => prepared
 
   private def kindName(frame: Frame, ordinal: Int): String =
     schema(frame).lift(ordinal).map(_.name).getOrElse(s"e${frame.next}")
@@ -890,8 +922,18 @@ private[sql] object SqlConvert:
       )
 
   private[sql] def frameOf(rows: Dataset[Row], fields: Vector[ColumnField]): Frame =
-    val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
-    Frame(rows, start, Set.empty, Map.empty)
+    Frame(rows, freeName(fields), Set.empty, Map.empty)
+
+  /** The number for the next computed column: past every `eN` that the rows already have. */
+  private[sql] def freeName(fields: Vector[ColumnField]): Int =
+    fields
+      .flatMap(field => helperIndex(field.name))
+      .foldLeft(0)((next, used) => math.max(next, used + 1))
+
+  private def helperIndex(name: String): Option[Int] =
+    if name.startsWith("e") && name.length > 1 && name.drop(1).forall(_.isDigit) then
+      name.drop(1).toIntOption.filter(_ < Int.MaxValue)
+    else None
 
   private[sql] def frameOf(rows: Dataset[Row]): Frame =
     frameOf(rows, fieldsOf(rows))
@@ -929,7 +971,7 @@ private[sql] object SqlConvert:
     val ordinals = fieldsOf(rows).indices.toVector
     val scopes =
       if found.aliased then Vector((found.name, ordinals)) else Vector.empty[(String, Vector[Int])]
-    Frame(rows, 0, Set(found.name), tables, scopes)
+    Frame(rows, freeName(fieldsOf(rows)), Set(found.name), tables, scopes)
 
   private[sql] def resolve(
       tables: Map[String, Dataset[Row]],
@@ -982,8 +1024,11 @@ private[sql] object SqlConvert:
     def input: Vector[ColumnField] = width.fold(schema(this))(schema(this).take)
 
     def bind(expr: ColumnExpr): (Frame, Int) =
-      val updated = SqlRel.compute(rows, expr, s"e$next")
-      (copy(rows = updated, next = next + 1), nextColumn(updated))
+      // A table, or a side of a join, may have a column of that name.
+      val fields = schema(this)
+      val free = if fields.exists(_.name == s"e$next") then freeName(fields) else next
+      val updated = SqlRel.compute(rows, expr, s"e$free")
+      (copy(rows = updated, next = free + 1), nextColumn(updated))
 
     /** Computes a column that the statement can read by `name`. */
     def bind(expr: ColumnExpr, name: String): Frame =

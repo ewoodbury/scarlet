@@ -162,7 +162,7 @@ private[sql] object SqlGroupScope:
         case Prepared.Rows(rows, spec, _) =>
           val grouped = SqlConvert.frameOf(listed(rows, spec))
           val over = grouped.copy(
-            next = keyed.next + counted.size,
+            next = math.max(grouped.next, keyed.next + counted.size),
             tables = keyed.tables,
             windows = keyed.windows,
             groups = Some(Groups(keyed, keys.toVector, counted)),
@@ -251,7 +251,15 @@ private[sql] object SqlGroupScope:
     val read = sides.filter(side => holds(side) || SqlCommaLink.columnsIn(side).nonEmpty)
     read.sizeIs != 1 || read.exists { side =>
       !aggregate(side) && !SqlConvert.unwrap(side).isInstanceOf[Column]
-    }
+    } || sides.exists(overSubquery)
+
+  /** Arithmetic on a subquery's value, such as `0.9 * (SELECT avg(x) FROM t)`. */
+  private def overSubquery(side: Expression): Boolean = SqlConvert.unwrap(side) match
+    case math: BinaryExpression =>
+      List(math.getLeftExpression, math.getRightExpression).exists { part =>
+        SqlConvert.unwrap(part).isInstanceOf[Select] || overSubquery(part)
+      }
+    case _ => false
 
   /** Whether a sort key is something else than a select item, its alias or its position. */
   private def looseOrder(expr: Expression, items: List[SelectItem[?]]): Boolean =

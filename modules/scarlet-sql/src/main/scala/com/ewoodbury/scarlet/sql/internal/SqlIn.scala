@@ -39,16 +39,15 @@ private[sql] object SqlIn:
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
-    val ordinal =
-      SqlConvert.plainColumn(left, frame).getOrElse(SqlConvert.unsupported(in))
+    val (placed, ordinal) = SqlExpr.side(left, frame)
     val right = in.getRightExpression
     if right == null then SqlConvert.unsupported(in)
     val (head, rest) = split(right)
-    val kind = SqlConvert.kindAt(frame, ordinal)
+    val kind = SqlConvert.kindAt(placed, ordinal)
     val (built, flag) = opened(head) match
       case list: ExpressionList[?] =>
         val (values, hadNull) = members(list, kind)
-        val (listed, found) = orEqual(frame, ordinal, values, hadNull)
+        val (listed, found) = orEqual(placed, ordinal, values, hadNull)
         if in.isNot then listed.bind(ColumnExpr.Not(found)) else (listed, found)
       case other => SqlConvert.unsupported(other)
     rest match

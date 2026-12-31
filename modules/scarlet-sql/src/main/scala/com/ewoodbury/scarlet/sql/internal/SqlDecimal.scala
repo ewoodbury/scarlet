@@ -30,6 +30,33 @@ private[sql] object SqlDecimal:
       ColumnKind.Decimal(Decimal38.MaxPrecision, math.min(scale, Decimal38.MaxPrecision - whole))
     }
 
+  /**
+   * A decimal in another size, rounded, and refused when a value does not fit. The cast between
+   * two decimals is one to or from more than 18 digits, so two short ones go through 38 digits.
+   */
+  def resize(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      from: ColumnKind.Decimal,
+      target: ColumnKind.Decimal,
+  ): (SqlConvert.Frame, Int) =
+    if from == target then (frame, ordinal)
+    else if long(from) || long(target) then frame.bind(ColumnExpr.Cast(ordinal, target))
+    else
+      val (wide, at) =
+        frame.bind(
+          ColumnExpr.Cast(ordinal, ColumnKind.Decimal(Decimal38.MaxPrecision, from.scale)),
+        )
+      wide.bind(ColumnExpr.Cast(at, target))
+
+  /** The decimal that holds every digit of both. */
+  def both(left: ColumnKind.Decimal, right: ColumnKind.Decimal): ColumnKind.Decimal =
+    val scale = math.max(left.scale, right.scale)
+    val whole = math.max(left.precision - left.scale, right.precision - right.scale)
+    val most = Decimal38.MaxPrecision
+    if whole + scale > most then ColumnKind.Decimal(most, most - whole)
+    else ColumnKind.Decimal(whole + scale, scale)
+
   /** Casts each of `ordinals` to `target`. The map has the new ordinal of each that changed. */
   def cast(
       frame: SqlConvert.Frame,
