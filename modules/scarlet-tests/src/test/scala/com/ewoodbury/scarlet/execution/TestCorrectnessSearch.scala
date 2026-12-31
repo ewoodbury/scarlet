@@ -6,14 +6,22 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.core.Cell
 
 /**
- * Fixed seeds for CI. Eight small cases and four projects on tables past 131,072 rows. Any wrong
- * answer, kind or name mismatch, non-allowlisted refusal, Scarlet error, or DuckDB error fails.
+ * Fixed seeds for CI. Eight small cases and four projects on tables past 131,072 rows, plus two
+ * short join cases. Any wrong answer, kind or name mismatch, non-allowlisted refusal, Scarlet
+ * error, or DuckDB error fails.
  */
 class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
 
   "generated seeds" should "match DuckDB on the fixed list" in {
     val bad =
       CorrectnessGen.ciSeeds.map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
+    bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
+      Vector.empty[String]
+  }
+
+  "join seeds" should "match DuckDB on two fixed join cases" in {
+    val bad =
+      Vector(168L, 159L).map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
     bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
       Vector.empty[String]
   }
