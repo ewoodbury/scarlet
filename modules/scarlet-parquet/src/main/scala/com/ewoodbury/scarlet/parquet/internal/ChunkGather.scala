@@ -83,6 +83,7 @@ private[scarlet] object ChunkGather:
   private[parquet] final class Gathered(field: ColumnField):
     private var ints = Array.emptyIntArray
     private var longs = Array.emptyLongArray
+    private var highs = Array.emptyLongArray
     private var lows = Array.emptyLongArray
     private var doubles = Array.emptyDoubleArray
     private var floats = Array.emptyFloatArray
@@ -124,7 +125,11 @@ private[scarlet] object ChunkGather:
           if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Utf8 =>
           if ints.length < room then ints = new Array[Int](room)
-        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
+        case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+          if longs.length < room then longs = new Array[Long](room)
+          if highs.length < room then highs = new Array[Long](room)
+        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Decimal(_, _) =>
           if longs.length < room then longs = new Array[Long](room)
         case ColumnKind.Float64 =>
           if doubles.length < room then doubles = new Array[Double](room)
@@ -136,8 +141,6 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Uuid =>
           if longs.length < room then longs = new Array[Long](room)
           if lows.length < room then lows = new Array[Long](room)
-        case ColumnKind.Time =>
-          throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
 
     def append(chunk: ReusableChunk, sel: Array[Int], from: Int, rows: Int, at: Int): Unit =
       if coded.isEmpty then chunk.materialize()
@@ -160,7 +163,11 @@ private[scarlet] object ChunkGather:
             copyInts(chunk.codes, sel, from, rows, ints, at)
             // A null row's code is any number, so give it one that is in the dictionary.
             if !chunk.allPresent then clearAbsent(present, ints, at, at + rows)
-        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
+        case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+          copyLongs(chunk.highs, sel, from, rows, highs, at)
+          copyLongs(chunk.longs, sel, from, rows, longs, at)
+        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Decimal(_, _) =>
           copyLongs(chunk.longs, sel, from, rows, longs, at)
         case ColumnKind.Float64 => copyDoubles(chunk.doubles, sel, from, rows, doubles, at)
         case ColumnKind.Float32 => copyFloats(chunk.floats, sel, from, rows, floats, at)
@@ -169,7 +176,6 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Uuid =>
           copyLongs(chunk.msbs, sel, from, rows, longs, at)
           copyLongs(chunk.lssbs, sel, from, rows, lows, at)
-        case ColumnKind.Time => ()
 
     private def opened(room: Int): TextGather = gather match
       case Some(found) if gatherRoom >= room => found
@@ -250,10 +256,25 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Int64 => WideInput.ownedLongs(name, cutLongs(longs), bits, allPresent)
         case ColumnKind.Timestamp =>
           WideInput.ownedNullableTimestamps(name, cutLongs(longs), bits, allPresent)
+        case ColumnKind.Time =>
+          WideInput.ownedNullableTimes(name, cutLongs(longs), bits)
         case ColumnKind.Decimal(p, s) =>
-          val values = cutLongs(longs)
-          if validated then WideInput.trustedNullableDecimals(name, p, s, values, bits, allPresent)
-          else WideInput.ownedDecimals(name, p, s, values, bits, allPresent)
+          if p > DecimalRules.MaxPrecision then
+            val wideBits =
+              if bits.length == rows then bits else java.util.Arrays.copyOf(bits, rows)
+            WideInput.ownedWideDecimals(
+              name,
+              p,
+              s,
+              cutLongs(highs),
+              cutLongs(longs),
+              wideBits,
+            )
+          else
+            val values = cutLongs(longs)
+            if validated then
+              WideInput.trustedNullableDecimals(name, p, s, values, bits, allPresent)
+            else WideInput.ownedDecimals(name, p, s, values, bits, allPresent)
         case ColumnKind.Float64 =>
           val values = if whole then doubles else java.util.Arrays.copyOf(doubles, rows)
           WideInput.ownedDoubles(name, values, bits, allPresent)
@@ -268,14 +289,13 @@ private[scarlet] object ChunkGather:
           WideInput.ownedNullableBinaries(name, values, bits, allPresent)
         case ColumnKind.Uuid =>
           WideInput.ownedNullableUuids(name, cutLongs(longs), cutLongs(lows), bits, allPresent)
-        case ColumnKind.Time =>
-          throw new IllegalArgumentException(s"column '$name': TIME is not supported")
 
     /** The reader of the last full batch is finished with it, or keeps its arrays. */
     def done(again: Boolean): Unit =
       if !again then
         ints = Array.emptyIntArray
         longs = Array.emptyLongArray
+        highs = Array.emptyLongArray
         lows = Array.emptyLongArray
         doubles = Array.emptyDoubleArray
         floats = Array.emptyFloatArray
@@ -285,6 +305,7 @@ private[scarlet] object ChunkGather:
       else if scribble then
         java.util.Arrays.fill(ints, Int.MinValue + 7)
         java.util.Arrays.fill(longs, Long.MinValue + 7L)
+        java.util.Arrays.fill(highs, Long.MinValue + 11L)
         java.util.Arrays.fill(lows, -7L)
         java.util.Arrays.fill(doubles, Double.NaN)
         java.util.Arrays.fill(floats, Float.NaN)

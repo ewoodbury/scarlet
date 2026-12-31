@@ -117,9 +117,15 @@ class TestWideDecimalOutputs extends AnyFlatSpec with Matchers:
     withFile("sums.parquet") { path =>
       ParquetWriter.write(grouped(), path)
       duck(s"read_parquet('$path')") shouldBe written
-      val refusal =
-        the[IllegalArgumentException] thrownBy ParquetReader.read(path, kinds(38)).collect()
-      refusal.getMessage should include("precision 38")
+      val read = ParquetReader.read(path, kinds(38)).collect().toVector.map(_.cells)
+      val expected = sums.zipWithIndex.map { case (value, row) =>
+        val narrow = value.unscaledValue().abs().compareTo(BigInteger.TEN.pow(18)) < 0
+        val cell =
+          if narrow then Cell.Decimal(38, 2, value.unscaledValue().longValue())
+          else Cell.WideDecimal(38, 2, value.unscaledValue())
+        Vector(Cell.Int32(row), cell)
+      } :+ Vector(Cell.Int32(3), Cell.Null)
+      read shouldBe expected
     }
 
   it should "round-trip a sum that is cast to 18 digits" in withFile("short.parquet") { path =>

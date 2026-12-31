@@ -208,7 +208,18 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         val meta = scan.meta
         val leaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
         val columns = ParquetGroupDecode.readColumns(schema, indices, predicate, leaf)
-        room.set(Some(ScanRoom.of(meta, columns, workers)))
+        val wanted = memoryLimit.get() match
+          case Some(max) =>
+            val perGroup = math.max(
+              1L,
+              meta.rowGroups.iterator
+                .map(group => group.numRows * indices.size.toLong * 16L + 64L)
+                .foldLeft(1L)(math.max),
+            )
+            val byLimit = math.max(1L, max / (2L * perGroup)).toInt
+            math.min(workers, byLimit)
+          case None => workers
+        room.set(Some(ScanRoom.of(meta, columns, wanted)))
         groupCount.set(scan.groupCount)
         groupRows.set(meta.rowGroups.map(_.numRows).toArray)
       finally scan.close()

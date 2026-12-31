@@ -9,7 +9,7 @@ import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.{DatasetPlans, EachRow}
 import com.ewoodbury.scarlet.core.internal.{
   Decimal38,
   DecimalRules,
@@ -35,16 +35,20 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * one row group at a time, so memory holds one group plus its page buffers; the path form writes
  * to a temporary sibling file and renames it into place only on success.
  *
+ * Rows are written as the query makes them, and at most one row group of them is in memory. A
+ * query that sorts, groups or joins has its result in memory, as columns, before the first row is
+ * written.
+ *
  * The schema comes from the collection's first row. An empty collection takes its schema from the
  * plan when the plan carries one with at least one column, and writes a file with zero row groups;
  * an empty collection whose schema is not on its plan is refused: there is nothing to derive
  * column names and kinds from. Decimals ride INT32 up to precision 9 and INT64 above it, the
  * unscaled long the wide representation stores; precision above 18 is refused for the same reason.
  * Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated
- * TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
- * FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first eight big-endian
- * bytes are the msb and the last eight the lsb). A struct, list or map is written as the
- * specification describes. Time columns are refused by name in this stage.
+ * TIMESTAMP_MICROS. TIME columns ride INT64 micros annotated TIME_MICROS. Binary columns write
+ * bare BYTE_ARRAY values and UUID columns write FIXED_LEN_BYTE_ARRAY(16) values annotated with the
+ * logical UUID type (the first eight big-endian bytes are the msb and the last eight the lsb). A
+ * struct, list or map is written as the specification describes.
  */
 object ParquetWriter:
 
@@ -85,7 +89,8 @@ object ParquetWriter:
     write(collection, out, rowGroupRows, ParquetCompression.Uncompressed)
 
   /**
-   * Writes and flushes with `compression`; `out` stays open — the caller owns it.
+   * Writes and flushes with `compression`; `out` stays open — the caller owns it. When the query
+   * fails, `out` can have part of a file.
    */
   @SuppressWarnings(
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -123,9 +128,7 @@ object ParquetWriter:
     val rowGroups = ArrayBuffer.empty[ParquetMeta.RowGroupMeta]
     val groupRows = ArrayBuffer.empty[Row]
     var total = 0L
-    val rows = collection.collect().iterator
-    while rows.hasNext do
-      val row = rows.next()
+    EachRow.of(collection) { row =>
       if total == 0 then schema = row.fields
       require(
         row.fields == schema,
@@ -141,6 +144,7 @@ object ParquetWriter:
       val _ = groupRows.addOne(row)
       total += 1
       if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
+    }
     val effectiveSchema =
       if total > 0 then schema
       else
@@ -341,11 +345,15 @@ object ParquetWriter:
         minBytes = bounds._1
         maxBytes = bounds._2
         offered = intOffer(values)
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
-        val expected = if field.kind == ColumnKind.Timestamp then "Timestamp" else "Int64"
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+        val expected = field.kind match
+          case ColumnKind.Timestamp => "Timestamp"
+          case ColumnKind.Time => "Time"
+          case _ => "Int64"
         val values = gather(where, expected, cells, levels) {
           case Cell.Int64(value) => value
           case Cell.Timestamp(value) => value
+          case Cell.Time(value) => value
         }
         PlainCodecs.int64(valueOut, values)
         val bounds = intBounds(values)(PlainCodecs.statInt64)
@@ -377,8 +385,6 @@ object ParquetWriter:
         minBytes = bounds._1
         maxBytes = bounds._2
         offered = byteArrayOffer(encoded)
-      case ColumnKind.Time =>
-        throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
       case ColumnKind.Binary =>
         val values = gather(where, "Binary", cells, levels) { case Cell.Binary(value) =>
           value
@@ -646,6 +652,12 @@ object ParquetWriter:
         timestamp.boolField(1, value = false)
         timestamp.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
       }
+    case ColumnKind.Time =>
+      element.intField(6, ParquetFormat.ConvertedTimeMicros.toLong)
+      element.unionField(10, ParquetFormat.LogicalTime) { time =>
+        time.boolField(1, value = false)
+        time.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
+      }
     case ColumnKind.Uuid =>
       // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
       // bytes are the most-significant long, the last eight the least-significant, both
@@ -727,7 +739,8 @@ object ParquetWriter:
     def before(physical: Int): Boolean = signed(physical, left) < signed(physical, right)
     kind match
       case ColumnKind.Int32 | ColumnKind.Date => before(ParquetFormat.TypeInt32)
-      case ColumnKind.Int64 | ColumnKind.Timestamp => before(ParquetFormat.TypeInt64)
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+        before(ParquetFormat.TypeInt64)
       case ColumnKind.Decimal(precision, _) =>
         before(ParquetFormat.decimalPhysical(precision))
       case _ => java.util.Arrays.compareUnsigned(left, right) < 0
@@ -851,11 +864,9 @@ object ParquetWriter:
     case ColumnKind.Utf8 => ParquetFormat.TypeByteArray
     case ColumnKind.Decimal(precision, _) => ParquetFormat.decimalPhysical(precision)
     case ColumnKind.Date => ParquetFormat.TypeInt32
-    case ColumnKind.Timestamp => ParquetFormat.TypeInt64
+    case ColumnKind.Timestamp | ColumnKind.Time => ParquetFormat.TypeInt64
     case ColumnKind.Binary => ParquetFormat.TypeByteArray
     case ColumnKind.Uuid => ParquetFormat.TypeFixed
-    case ColumnKind.Time =>
-      throw new IllegalArgumentException("a TIME column has no Parquet physical type")
 
   private def checkCell(field: ColumnField, cell: Cell): Unit =
     (field.kind, cell) match
@@ -882,10 +893,7 @@ object ParquetWriter:
       case (ColumnKind.Timestamp, Cell.Timestamp(_) | Cell.Null) => ()
       case (ColumnKind.Binary, Cell.Binary(_) | Cell.Null) => ()
       case (ColumnKind.Uuid, Cell.Uuid(_, _) | Cell.Null) => ()
-      case (ColumnKind.Time, _) =>
-        throw new IllegalArgumentException(
-          s"column '${field.name}' is a TIME, which this writer does not map",
-        )
+      case (ColumnKind.Time, Cell.Time(_) | Cell.Null) => ()
       case _ =>
         throw new IllegalArgumentException(s"${field.name} stores $cell, expected ${field.kind}")
 

@@ -161,7 +161,7 @@ final class TestParquetWriterEmpty1251 extends AnyFlatSpec with Matchers with Be
     }
   }
 
-  "a dataset filtered down to zero rows" should "still refuse a Time column by name" in {
+  "a dataset filtered down to zero rows" should "write a TIME schema with zero rows" in {
     val withTime: Dataset[Row] = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1)),
@@ -172,13 +172,17 @@ final class TestParquetWriterEmpty1251 extends AnyFlatSpec with Matchers with Be
       ),
       1,
     )
-    val failure = intercept[IllegalArgumentException](
-      ParquetWriter.write(
-        withTime.filter(_ => false),
-        NioFiles.createTempFile("1251-time", ".parquet"),
-      ),
-    )
-    failure.getMessage should include("TIME")
+    withPath("scarlet-parquet-1251-time") { path =>
+      ParquetWriter.write(withTime.filter(_ => false), path)
+      ParquetReader
+        .read(
+          path,
+          Vector(ColumnField("id", ColumnKind.Int32), ColumnField("tm", ColumnKind.Time)),
+        )
+        .collect()
+        .toList shouldBe List.empty[Vector[Cell]]
+      duckDescribe(path).map(_._2) shouldBe List("INTEGER", "TIME")
+    }
   }
 
   "an empty dataset with a known schema" should "write a valid zero-row file under every compression" in {
