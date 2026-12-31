@@ -213,8 +213,8 @@ final class TestOuterJoinNulls960 extends AnyFlatSpec with SqlBatch with SqlQuer
 
   "multi-key left join" should "agree with DuckDB" in {
     val _ = duckPaths(
-      "select a.k, a.s, a.v, b.p from a2 left join b2 on a2.k = b2.k and a2.s = b2.s " +
-        "order by a2.k, a2.s, a2.v, b2.p",
+      "select a.k, a.s, a.v, b.p from a2 a left join b2 b on a.k = b.k and a.s = b.s " +
+        "order by a.k, a.s, a.v, b.p",
       tables,
     )
   }

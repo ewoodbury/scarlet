@@ -400,7 +400,8 @@ private[scarlet] object RuntimeFilter:
         case (ColumnKind.Time, typed: TimeColumn) =>
           collectLongs(typed.values, typed.validity.words, typed.length, rows, 0, 0)
         // Text that hardly repeats would need a string for each row. The join looks at its bytes.
-        case (ColumnKind.Utf8, typed: DictUtf8Column) if typed.texts.length <= typed.length / 2 =>
+        case (ColumnKind.Utf8, typed: DictUtf8Column)
+            if typed.texts.length <= math.max(typed.length / 2, FewTexts) =>
           collectUtf8(typed, rows)
         case (ColumnKind.Binary, typed: BinaryColumn) => collectBinary(typed, rows, 0, 0)
         case (ColumnKind.Uuid, typed: UuidColumn) => collectUuid(typed, rows, 0, 0)
@@ -491,6 +492,9 @@ private[scarlet] object RuntimeFilter:
           else dense(row + 1, written, dropped + 1)
       if Validity.livePresent(words, length) then dense(rowStart, writtenStart, 0)
       else loop(rowStart, writtenStart, 0)
+
+    /** Making this many strings costs nothing beside a batch. */
+    private inline val FewTexts = 256
 
     private def collectUtf8(column: DictUtf8Column, rows: Array[Int]): Int =
       val dictionary = column.dictionary

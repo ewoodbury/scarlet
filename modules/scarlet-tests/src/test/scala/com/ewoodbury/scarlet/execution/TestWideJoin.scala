@@ -416,12 +416,13 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
   }
 
-  it should "refuse a string key" in {
+  it should "match a string key" in {
     val left = side(WideInput.strings("k", Array("a")), WideInput.ints("q", Array(1)))
     val right = side(WideInput.strings("k", Array("a")), WideInput.ints("q", Array(2)))
     val joined = left.joinColumns(right, 0, 0)
-    PhysicalPlanner.lower(joined.plan).shouldBeEmpty
-    an[IllegalArgumentException] should be thrownBy joined.collect()
+    PhysicalPlanner.lower(joined.plan).shouldBe(defined)
+    joined.collect().map(_.cells).toVector shouldBe
+      Vector(Vector(Cell.Utf8("a"), Cell.Int32(1), Cell.Int32(2)))
   }
 
   it should "refuse keys of different kinds" in {

@@ -230,7 +230,7 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     refused(
       "select id, (select v from u where u.key = t.key) as v from t",
-      "same int, long, or decimal",
+      "same int, long, decimal, or text",
       Map("t" -> decOuter, "u" -> decWide),
     )
   }

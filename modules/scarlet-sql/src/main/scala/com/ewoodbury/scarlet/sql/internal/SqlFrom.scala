@@ -450,7 +450,9 @@ private[sql] object SqlFrom:
           case Some(true) => (part :: lefts, rights)
           case Some(false) => (lefts, part :: rights)
           case None =>
-            throw ScarletFailure.unsupported("JOIN is not supported")
+            part match
+              case _: EqualsTo => SqlConvert.unsupported(join)
+              case _ => throw ScarletFailure.unsupported("JOIN is not supported")
       }
     val leftFrame = applyFilters(chain.scoped, leftRev.reverse)
     val rightFrame = applyFilters(

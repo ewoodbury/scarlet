@@ -559,6 +559,9 @@ private[execution] object WideGroupSpill:
       if TextRule.compare(a, b) <= 0 then left else right
     case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
       if DecimalRules.compare(a, s1, b, s2) <= 0 then left else right
+    case (Cell.Date(a), Cell.Date(b)) => if a <= b then left else right
+    case (Cell.Timestamp(a), Cell.Timestamp(b)) => if a <= b then left else right
+    case (Cell.Time(a), Cell.Time(b)) => if a <= b then left else right
     case other =>
       throw new IllegalStateException(s"cannot take min of $other")
 
@@ -575,6 +578,9 @@ private[execution] object WideGroupSpill:
       if TextRule.compare(a, b) >= 0 then left else right
     case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
       if DecimalRules.compare(a, s1, b, s2) >= 0 then left else right
+    case (Cell.Date(a), Cell.Date(b)) => if a >= b then left else right
+    case (Cell.Timestamp(a), Cell.Timestamp(b)) => if a >= b then left else right
+    case (Cell.Time(a), Cell.Time(b)) => if a >= b then left else right
     case other =>
       throw new IllegalStateException(s"cannot take max of $other")
 
