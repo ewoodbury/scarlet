@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.TextTrim
+import com.ewoodbury.scarlet.core.internal.{TextRule, TextTrim, Texts}
 
 /**
  * The string builders in `WideText` write `Array[String]` plus presence and intern through
@@ -49,6 +49,32 @@ class TestWideTextPrimitive extends AnyFlatSpec with Matchers:
   it should "keep an empty string empty" in {
     val empties = text(Array(""), Array(0, 0), _ => true)
     expect(WideText.slice(empties, 1, 2, 2), Array(Some(""), Some("")))
+  }
+
+  it should "give the same for bytes as for strings, and make no string" in {
+    val words = Vector("30-741-9187", "", "7", "customer 12", "30-000")
+    val codes = Array(0, 1, 2, 3, 4, 0, 3)
+    val bytes = words.mkString.getBytes(java.nio.charset.StandardCharsets.US_ASCII)
+    val starts = words.scanLeft(0)(_ + _.length).toArray
+    val present = Array.tabulate(codes.length)(_ != 5)
+    val stored = DictUtf8Column.of(
+      Texts.trusted(bytes, starts, words.size, ascii = true),
+      codes,
+      Validity.packed(present),
+      codes.length,
+    )
+    for
+      start <- Vector(1, 2, 6, 40)
+      units <- Vector(0, 1, 2, 100, Int.MaxValue)
+    do
+      val sliced = WideText.slice(stored, start, units, codes.length)
+      sliced.texts.encoded shouldBe true
+      expect(
+        sliced,
+        codes.zip(present).map { (code, held) =>
+          if held then words.lift(code).map(TextRule.slice(_, start, units)) else None
+        },
+      )
   }
 
   "upper/lower/reverse/trim" should "map present rows and keep nulls" in {
