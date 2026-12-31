@@ -9,7 +9,7 @@ import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.{DatasetPlans, EachRow}
 import com.ewoodbury.scarlet.core.internal.{
   Decimal38,
   DecimalRules,
@@ -34,6 +34,10 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * packing is already denser. The file footer names the type-defined column order. Rows are written
  * one row group at a time, so memory holds one group plus its page buffers; the path form writes
  * to a temporary sibling file and renames it into place only on success.
+ *
+ * Rows are written as the query makes them, and at most one row group of them is in memory. A
+ * query that sorts, groups or joins has its result in memory, as columns, before the first row is
+ * written.
  *
  * The schema comes from the collection's first row. An empty collection takes its schema from the
  * plan when the plan carries one with at least one column, and writes a file with zero row groups;
@@ -85,7 +89,8 @@ object ParquetWriter:
     write(collection, out, rowGroupRows, ParquetCompression.Uncompressed)
 
   /**
-   * Writes and flushes with `compression`; `out` stays open — the caller owns it.
+   * Writes and flushes with `compression`; `out` stays open — the caller owns it. When the query
+   * fails, `out` can have part of a file.
    */
   @SuppressWarnings(
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -123,9 +128,7 @@ object ParquetWriter:
     val rowGroups = ArrayBuffer.empty[ParquetMeta.RowGroupMeta]
     val groupRows = ArrayBuffer.empty[Row]
     var total = 0L
-    val rows = collection.collect().iterator
-    while rows.hasNext do
-      val row = rows.next()
+    EachRow.of(collection) { row =>
       if total == 0 then schema = row.fields
       require(
         row.fields == schema,
@@ -141,6 +144,7 @@ object ParquetWriter:
       val _ = groupRows.addOne(row)
       total += 1
       if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
+    }
     val effectiveSchema =
       if total > 0 then schema
       else

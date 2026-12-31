@@ -231,6 +231,19 @@ private[execution] object ExecutorBounded:
         case _ => current
     }
 
+  /** Gives what `pieces` make of each batch of `stream` to `use`, and keeps none of it. */
+  private[execution] def eachSlice(
+      stream: StreamedPartitions,
+      pieces: Vector[Executor.Piece],
+      query: QueryContext,
+  )(use: WideColumnExchange.ColumnSlice => Unit): Unit =
+    stream.iterator.foreach { part =>
+      query.memory.holding(tableOf(part).iterator) {
+        val slice = applyNarrowPieces(sliceOf(part), pieces)
+        query.memory.holding(Iterator.single(slice.batch))(use(slice))
+      }
+    }
+
   private[execution] def evalStreamingChain(
       stream: StreamedPartitions,
       pieces: Vector[Executor.Piece],

@@ -2,16 +2,19 @@ package com.ewoodbury.scarlet.io
 
 import java.io.{BufferedWriter, OutputStream}
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
+import java.util.concurrent.atomic.AtomicLong
 
 import scala.annotation.nowarn
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.EachRow
 import com.ewoodbury.scarlet.core.Row
 import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOutput}
 
 /**
  * Streaming CSV writer: rows are written one at a time through a buffered UTF-8 writer, so the
- * writer holds only the current row while the file grows. The path form writes to a temporary
+ * writer holds only the current row while the file grows. A query that sorts, groups or joins has
+ * its result in memory, as columns, before the first row is written. The path form writes to a temporary
  * sibling file and renames it into place only on success, so a failure partway leaves no
  * complete-looking file.
  *
@@ -64,49 +67,20 @@ object CsvWriter:
       binary = text => if text.isEmpty then "\"\"" else quote(text),
       uuid = quote,
     )
-    writeRows(
-      writer,
-      collection.collect().iterator,
-      0,
-      headerWritten = false,
-      includeHeader,
-      delimiter,
-      quote,
-      style,
-    )
-    writer.flush()
-
-  private def writeRows(
-      writer: BufferedWriter,
-      rows: Iterator[Row],
-      index: Int,
-      headerWritten: Boolean,
-      includeHeader: Boolean,
-      delimiter: Char,
-      quote: String => String,
-      style: CellStyle,
-  ): Unit =
-    if rows.hasNext then
-      val row = rows.next()
-      if !headerWritten && includeHeader then
+    val index = new AtomicLong(0L)
+    EachRow.of(collection) { row =>
+      val at = index.getAndIncrement()
+      if at == 0L && includeHeader then
         writeLine(writer, row.fields.map(field => quote(field.name)), delimiter)
       writeLine(
         writer,
         row.cells.zipWithIndex.map { (cell, column) =>
-          CellText.format(cell, index, column, style, "CSV")
+          CellText.format(cell, at.toInt, column, style, "CSV")
         },
         delimiter,
       )
-      writeRows(
-        writer,
-        rows,
-        index + 1,
-        headerWritten = true,
-        includeHeader,
-        delimiter,
-        quote,
-        style,
-      )
+    }
+    writer.flush()
 
   private def tempDirectory(path: Path): Path =
     path.toAbsolutePath.getParent
