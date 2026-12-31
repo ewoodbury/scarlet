@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 private object ParquetColumnCursor:
@@ -632,6 +633,21 @@ private[parquet] final class ParquetColumnCursor(
           out.lssbs(at) = bigEndian8(bs, 8)
           at += 1
         plainPos = cur.position
+      case (ParquetFormat.TypeFixed, ColumnKind.Decimal(precision, _))
+          if precision > DecimalRules.MaxPrecision =>
+        val byteLen = leaf.typeLength.getOrElse(
+          throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
+        )
+        val highArr = out.ensureHighs()
+        val lowArr = out.ensureLongs()
+        val cur = Cursor(page, p)
+        var at = dstOffset
+        while at < end do
+          val (high, low) = PlainCodecs.readFixed128(cur, byteLen)
+          highArr(at) = high
+          lowArr(at) = low
+          at += 1
+        plainPos = cur.position
       case (
             ParquetFormat.TypeFixed,
             ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Timestamp,
@@ -805,6 +821,27 @@ private[parquet] final class ParquetColumnCursor(
             out.lssbs(at) = 0L
           r += 1
         plainPos = cur.position
+      case (ParquetFormat.TypeFixed, ColumnKind.Decimal(precision, _))
+          if precision > DecimalRules.MaxPrecision =>
+        val byteLen = leaf.typeLength.getOrElse(
+          throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
+        )
+        val highArr = out.ensureHighs()
+        val lowArr = out.ensureLongs()
+        var r = 0
+        while r < take do
+          val at = dstOffset + r
+          if lv(r) == 1 then
+            pres(at) = true
+            val (high, low) = PlainCodecs.readFixed128(cur, byteLen)
+            highArr(at) = high
+            lowArr(at) = low
+          else
+            pres(at) = false
+            highArr(at) = 0L
+            lowArr(at) = 0L
+          r += 1
+        plainPos = cur.position
       case (
             ParquetFormat.TypeFixed,
             ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Timestamp,
@@ -931,6 +968,17 @@ private[parquet] final class ParquetColumnCursor(
             )
           val v = values(c)
           if valid then typed.addValidated(v) else typed.add(v)
+          i += 1
+        true
+      case (Dictionary.Wides(highs, lows), typed: WideDecimalBuffer) =>
+        var i = 0
+        while i < selCount do
+          val c = sc(sel(i))
+          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
+            )
+          typed.add(highs(c), lows(c))
           i += 1
         true
       case (Dictionary.Ints(values, _), typed: LongValueBuffer) =>
@@ -1071,6 +1119,13 @@ private[parquet] final class ParquetColumnCursor(
           val p = basePos + sel(i) * 4
           val bits = Rle.IntView.get(page, p): Int
           typed.add(java.lang.Float.intBitsToFloat(bits))
+          i += 1
+      case (ParquetFormat.TypeFixed, typed: WideDecimalBuffer) =>
+        var i = 0
+        while i < selCount do
+          val cur = Cursor(page, basePos + sel(i) * w)
+          val (high, low) = PlainCodecs.readFixed128(cur, w)
+          typed.add(high, low)
           i += 1
       case (ParquetFormat.TypeFixed, typed: LongValueBuffer) =>
         var i = 0

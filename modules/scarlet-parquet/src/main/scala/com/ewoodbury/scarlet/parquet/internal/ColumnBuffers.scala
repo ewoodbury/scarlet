@@ -3,13 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.{
-  DictHashes,
-  ScarletFailure,
-  UnsupportedColumn,
-  Utf8Codes,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -363,6 +357,107 @@ private[parquet] final class DecimalBuffer(
         fullyPresent = true,
       )
     else WideInput.ownedDecimals(name, precision, scale, values, present, fullyPresent = true)
+
+/** A decimal of 19 through 38 digits, stored as two longs in [[Decimal38]] form. */
+private[parquet] final class WideDecimalBuffer(
+    name: String,
+    precision: Int,
+    scale: Int,
+    initial: Int = 16,
+) extends ValueBuffer(name):
+  private val highsRef = new Array[Array[Long]](1)
+  private val lowsRef = new Array[Array[Long]](1)
+  highsRef(0) = new Array[Long](math.max(16, initial))
+  lowsRef(0) = new Array[Long](math.max(16, initial))
+
+  protected def capacity: Int = lowsRef(0).length
+  protected def growValues(next: Int): Unit =
+    highsRef(0) = java.util.Arrays.copyOf(highsRef(0), next)
+    lowsRef(0) = java.util.Arrays.copyOf(lowsRef(0), next)
+  protected def writeAbsent(slot: Int): Unit =
+    highsRef(0)(slot) = 0L
+    lowsRef(0)(slot) = 0L
+
+  def add(high: Long, low: Long): Unit =
+    val slot = reserve()
+    highsRef(0)(slot) = high
+    lowsRef(0)(slot) = low
+    markPresent(slot)
+
+  def addFixed(cursor: Cursor, byteLength: Int): Unit =
+    val (high, low) = PlainCodecs.readFixed128(cursor, byteLength)
+    add(high, low)
+
+  def addIndexedWides(
+      highs: Array[Long],
+      lows: Array[Long],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val highOut = highsRef(0)
+      val lowOut = lowsRef(0)
+      val size = lows.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw ScarletFailure.user(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          highOut(slot + index) = highs(found)
+          lowOut(slot + index) = lows(found)
+          loop(index + 1)
+      loop(0)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+
+  def input: WideInput =
+    val n = rows
+    val highs =
+      if highsRef(0).length == n then highsRef(0) else java.util.Arrays.copyOf(highsRef(0), n)
+    val lows =
+      if lowsRef(0).length == n then lowsRef(0) else java.util.Arrays.copyOf(lowsRef(0), n)
+    WideInput.ownedWideDecimals(name, precision, scale, highs, lows, presentForInput(n))
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val sourceHighs = highsRef(0)
+    val sourceLows = lowsRef(0)
+    val selectedHighs = new Array[Long](count)
+    val selectedLows = new Array[Long](count)
+    if !anyAbsent then
+      eachRow(count) { index =>
+        val row = rows(index)
+        selectedHighs(index) = sourceHighs(row)
+        selectedLows(index) = sourceLows(row)
+      }
+      WideInput.ownedWideDecimals(
+        name,
+        precision,
+        scale,
+        selectedHighs,
+        selectedLows,
+        allPresent(count),
+      )
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedHighs(index) = sourceHighs(row)
+          selectedLows(index) = sourceLows(row)
+          selectedPresent(index) = true
+      }
+      WideInput.ownedWideDecimals(
+        name,
+        precision,
+        scale,
+        selectedHighs,
+        selectedLows,
+        selectedPresent,
+      )
 
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean, initial: Int = 16)
     extends LongValueBuffer(name, initial):
@@ -778,7 +873,9 @@ private[parquet] object ColumnBuffer:
       case ColumnKind.Bool => BoolBuffer(field.name, initial)
       case ColumnKind.Utf8 => Utf8Buffer(field.name, initial)
       case ColumnKind.Decimal(precision, scale) =>
-        DecimalBuffer(field.name, precision, scale, initial)
+        if precision > DecimalRules.MaxPrecision then
+          WideDecimalBuffer(field.name, precision, scale, initial)
+        else DecimalBuffer(field.name, precision, scale, initial)
       case ColumnKind.Date => DateBuffer(field.name, initial)
       case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis, initial)
       case ColumnKind.Binary => BinaryBuffer(field.name, initial)

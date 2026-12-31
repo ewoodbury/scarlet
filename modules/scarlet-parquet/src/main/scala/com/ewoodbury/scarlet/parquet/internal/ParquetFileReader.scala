@@ -4,7 +4,7 @@ import java.io.RandomAccessFile
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.{ColumnPart, WideInput}
+import com.ewoodbury.scarlet.core.internal.{ColumnPart, DecimalRules, WideInput}
 import com.ewoodbury.scarlet.core.{ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
@@ -656,10 +656,22 @@ private[parquet] final class ParquetFileReader(
             at += 1
           Dictionary.Uuids(msbs, lssbs)
         else
-          val values = new Array[Long](entries)
-          var at = 0
-          PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
-          Dictionary.Ints(values, decimalFits(values))
+          leaf.kind match
+            case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+              val highs = new Array[Long](entries)
+              val lows = new Array[Long](entries)
+              var at = 0
+              while at < entries do
+                val (high, low) = PlainCodecs.readFixed128(cursor, byteLength)
+                highs(at) = high
+                lows(at) = low
+                at += 1
+              Dictionary.Wides(highs, lows)
+            case _ =>
+              val values = new Array[Long](entries)
+              var at = 0
+              PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
+              Dictionary.Ints(values, decimalFits(values))
       case other =>
         throw new IllegalArgumentException(
           s"$where: dictionary entries of physical type $other are not supported",
