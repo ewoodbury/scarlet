@@ -90,6 +90,13 @@ private[parquet] object ParquetBufferWrites:
             throw new IllegalArgumentException(
               s"$where: the dictionary kind does not match the leaf's physical type",
             )
+      case (ParquetFormat.TypeFixed, Dictionary.Wides(highs, lows)) =>
+        buffer match
+          case typed: WideDecimalBuffer => typed.add(highs(index), lows(index))
+          case _ =>
+            throw new IllegalArgumentException(
+              s"$where: the dictionary kind does not match the leaf's physical type",
+            )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values, _)) =>
         addLong(where, buffer, values(index))
       case (ParquetFormat.TypeFixed, Dictionary.Uuids(msbs, lssbs)) =>

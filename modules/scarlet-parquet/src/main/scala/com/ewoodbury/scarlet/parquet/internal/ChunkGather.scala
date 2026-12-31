@@ -83,6 +83,7 @@ private[scarlet] object ChunkGather:
   private[parquet] final class Gathered(field: ColumnField):
     private var ints = Array.emptyIntArray
     private var longs = Array.emptyLongArray
+    private var highs = Array.emptyLongArray
     private var lows = Array.emptyLongArray
     private var doubles = Array.emptyDoubleArray
     private var floats = Array.emptyFloatArray
@@ -124,6 +125,9 @@ private[scarlet] object ChunkGather:
           if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Utf8 =>
           if ints.length < room then ints = new Array[Int](room)
+        case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+          if longs.length < room then longs = new Array[Long](room)
+          if highs.length < room then highs = new Array[Long](room)
         case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
           if longs.length < room then longs = new Array[Long](room)
         case ColumnKind.Float64 =>
@@ -160,6 +164,9 @@ private[scarlet] object ChunkGather:
             copyInts(chunk.codes, sel, from, rows, ints, at)
             // A null row's code is any number, so give it one that is in the dictionary.
             if !chunk.allPresent then clearAbsent(present, ints, at, at + rows)
+        case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+          copyLongs(chunk.highs, sel, from, rows, highs, at)
+          copyLongs(chunk.longs, sel, from, rows, longs, at)
         case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
           copyLongs(chunk.longs, sel, from, rows, longs, at)
         case ColumnKind.Float64 => copyDoubles(chunk.doubles, sel, from, rows, doubles, at)
@@ -251,9 +258,22 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Timestamp =>
           WideInput.ownedNullableTimestamps(name, cutLongs(longs), bits, allPresent)
         case ColumnKind.Decimal(p, s) =>
-          val values = cutLongs(longs)
-          if validated then WideInput.trustedNullableDecimals(name, p, s, values, bits, allPresent)
-          else WideInput.ownedDecimals(name, p, s, values, bits, allPresent)
+          if p > DecimalRules.MaxPrecision then
+            val wideBits =
+              if bits.length == rows then bits else java.util.Arrays.copyOf(bits, rows)
+            WideInput.ownedWideDecimals(
+              name,
+              p,
+              s,
+              cutLongs(highs),
+              cutLongs(longs),
+              wideBits,
+            )
+          else
+            val values = cutLongs(longs)
+            if validated then
+              WideInput.trustedNullableDecimals(name, p, s, values, bits, allPresent)
+            else WideInput.ownedDecimals(name, p, s, values, bits, allPresent)
         case ColumnKind.Float64 =>
           val values = if whole then doubles else java.util.Arrays.copyOf(doubles, rows)
           WideInput.ownedDoubles(name, values, bits, allPresent)
@@ -276,6 +296,7 @@ private[scarlet] object ChunkGather:
       if !again then
         ints = Array.emptyIntArray
         longs = Array.emptyLongArray
+        highs = Array.emptyLongArray
         lows = Array.emptyLongArray
         doubles = Array.emptyDoubleArray
         floats = Array.emptyFloatArray
@@ -285,6 +306,7 @@ private[scarlet] object ChunkGather:
       else if scribble then
         java.util.Arrays.fill(ints, Int.MinValue + 7)
         java.util.Arrays.fill(longs, Long.MinValue + 7L)
+        java.util.Arrays.fill(highs, Long.MinValue + 11L)
         java.util.Arrays.fill(lows, -7L)
         java.util.Arrays.fill(doubles, Double.NaN)
         java.util.Arrays.fill(floats, Float.NaN)

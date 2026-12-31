@@ -115,7 +115,7 @@ private[parquet] object ParquetFormat:
 
   /**
    * The physical type a decimal of the given precision rides on. The format allows INT64 up to 18
-   * digits; a longer decimal is written as 16 bytes, which this module's reader does not take.
+   * digits; a longer decimal is written as 16 bytes and read back as a wide decimal.
    */
   def decimalPhysical(precision: Int): Int =
     if precision <= 9 then TypeInt32 else if precision <= 18 then TypeInt64 else TypeFixed
@@ -231,15 +231,16 @@ private[parquet] final case class LeafSchema(
         require(precision <= 18, s"column '$column' is an INT64 decimal above precision 18")
       case TypeFixed =>
         require(
-          precision <= 18,
+          precision <= 38,
           s"column '$column' is a FIXED decimal of precision $precision, above the reader's " +
-            "18-digit unscaled range",
+            "38-digit range",
         )
         val needed = ParquetFormat.decimalBytes(precision)
+        val limit = if precision <= 18 then 8 else 16
         length.foreach { givenLength =>
           require(
-            givenLength >= needed && givenLength <= 8,
-            s"column '$column' is a FIXED decimal of length $givenLength, precision $precision needs $needed to 8 bytes",
+            givenLength >= needed && givenLength <= limit,
+            s"column '$column' is a FIXED decimal of length $givenLength, precision $precision needs $needed to $limit bytes",
           )
         }
       case _ =>

@@ -168,6 +168,16 @@ private[parquet] object ParquetPageValues:
             typed.add(values(index).toInt),
           )
       case (
+            ParquetFormat.TypeFixed,
+            Dictionary.Wides(highs, lows),
+            typed: WideDecimalBuffer,
+          ) =>
+        if allPresent then typed.addIndexedWides(highs, lows, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(highs(index), lows(index)),
+          )
+      case (
             ParquetFormat.TypeInt32 | ParquetFormat.TypeInt64 | ParquetFormat.TypeFixed,
             Dictionary.Ints(values, decimalValid),
             typed: DecimalBuffer,
@@ -361,6 +371,10 @@ private[parquet] object ParquetPageValues:
           case typed: DecimalBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(
               typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
+            )
+          case typed: WideDecimalBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.addFixed(cursor, byteLength),
             )
           case typed: TimestampBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(

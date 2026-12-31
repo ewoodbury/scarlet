@@ -217,16 +217,22 @@ class TestParquetEdgeDifferential_710 extends AnyFlatSpec with Matchers with Bef
     }
   }
 
-  "decimals" should "refuse a 38-digit decimal past the 18-digit unscaled range" in {
+  "decimals" should "read a 38-digit decimal and refuse a schema that disagrees on precision" in {
     withDuckDb { path =>
       duckExecute(
         s"""COPY (SELECT (CAST(i AS DOUBLE) * 0.0000000001)::DECIMAL(38,10) AS d128
            |FROM range(3) t(i))
            |TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
       )
-      // A declared schema for 38 digits cannot even be built; the reader's own precision
-      // guard refuses the leaf when a 16-byte fixed-length decimal is declared at 18 or less
-      // only, so pin the DuckDB file refusal through a schema it can name.
+      ParquetReader
+        .read(path, Vector(ColumnField("d128", ColumnKind.Decimal(38, 10))))
+        .collect()
+        .toList
+        .map(_.cells) shouldBe List(
+        Vector(Cell.Decimal(38, 10, 0L)),
+        Vector(Cell.Decimal(38, 10, 1L)),
+        Vector(Cell.Decimal(38, 10, 2L)),
+      )
       val failure = intercept[IllegalArgumentException](
         ParquetReader.read(path, Vector(ColumnField("d128", ColumnKind.Decimal(18, 10)))),
       )
