@@ -98,6 +98,14 @@ class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
     floatStatus shouldBe CorrectnessSearch.Status.Agreed
   }
 
+  "set operation seeds" should "match DuckDB on the fixed list" in {
+    val seeds = Vector(9L, 15L)
+    seeds.foreach(seed => CorrectnessGen.preview(seed).shape shouldBe "setops")
+    val bad = seeds.map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
+    bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
+      Vector.empty[String]
+  }
+
   "ordered comparison" should "check the order, tie groups, and only keys under LIMIT" in {
     val names = Vector("a", "b")
     val (orderStatus, _) = CorrectnessSearch.compareForTest(
