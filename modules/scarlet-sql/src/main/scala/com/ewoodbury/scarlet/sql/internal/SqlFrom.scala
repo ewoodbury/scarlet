@@ -1023,7 +1023,10 @@ private[sql] object SqlFrom:
       SqlConvert.schema(frame).exists(field => field.name.equalsIgnoreCase(name))
 
   private def inFrame(frame: SqlConvert.Frame, name: String): Boolean =
-    frame.names.exists(known => known.equalsIgnoreCase(name))
+    frame.names.exists(known => known.equalsIgnoreCase(name)) ||
+      // A grouped frame carries no names of its own; its input frame still
+      // owns the qualifiers, so `t.g` in a HAVING exists is outer.
+      frame.groups.exists(groups => inFrame(groups.input, name))
 
   private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
     SqlCommaLink.columnsIn(expr).exists(column => owned(outer, column).isDefined)

@@ -16,9 +16,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  *
  * No probe query returns a wrong answer. Some shapes are refused by name and pinned with
  * `refused`: `EXISTS` outside a plain WHERE predicate (select list,
- * OR, HAVING), derived tables, and EXISTS without exactly one outer column. Their DuckDB
- * answers are recorded in the assignment's Results; the admitting files (`SqlExists`,
- * `SqlFrom`, `SqlSubquery`) are reserved until `fix/lead-launch-answers` is merged.
+ * OR), derived tables, and EXISTS without exactly one outer column. Their DuckDB
+ * answers are recorded in the assignment's Results. `EXISTS` in HAVING agrees with DuckDB
+ * when the inner query has one outer equi-key.
  */
 final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -181,12 +181,11 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "exists in having" should "be refused by name" in {
+  "exists in having" should "agree with DuckDB" in {
     // DuckDB returns (eu, 4), (us, 4): both regions occur in t.
-    refused(
+    duckPaths(
       "select region, count(*) from s group by region " +
         "having exists (select 1 from t where t.region = s.region) order by region",
-      "exists needs one outer column",
       tables,
     )
   }
