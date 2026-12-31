@@ -1,13 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  HashJoin,
-  JoinProbe,
-  LongHashJoin,
-  WideBatch,
-  WideJoin,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 

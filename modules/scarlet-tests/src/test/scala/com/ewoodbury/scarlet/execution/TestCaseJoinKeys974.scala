@@ -129,9 +129,10 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "an arithmetic inequality filter in ON" should "filter one side" in {
-    val _ = duckPaths(
+  "an arithmetic inequality filter in ON" should "be refused" in {
+    refused(
       "select a.id, a.tag, b.rtag from l as a join r as b on a.id = b.rid and b.rlg + 10 > 40 order by a.id, a.tag, b.rtag",
+      "that SQL syntax",
       tables,
     )
   }

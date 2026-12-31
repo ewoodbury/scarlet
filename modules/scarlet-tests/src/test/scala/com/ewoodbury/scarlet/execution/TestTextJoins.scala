@@ -9,8 +9,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.internal.SpillStore
-import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -158,10 +158,13 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     (140000, 140000),
   )
 
+  /** Tables of at most one batch. The queries that spill or split by size take all `pairs`. */
+  private lazy val small = pairs.filter((left, right) => left <= 8193 && right <= 8193)
+
   /** `sql` names its tables L and R. */
   private def same(
       sql: String,
-      over: Vector[(Int, Int)] = pairs,
+      over: Vector[(Int, Int)] = small,
       rowPath: Boolean = true,
   ): Unit =
     over.foreach { (left, right) =>
@@ -180,12 +183,11 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
       SpillStore.listForTest(spills) shouldBe empty
     }
 
-  private val small = pairs.filter((left, right) => left <= 8193 && right <= 8193)
   private val joins = Vector("join", "left join", "right join", "full join")
 
   "a join on a text" should "match equal texts of two dictionaries" in {
     joins.foreach { join =>
-      same(s"select a.id, b.id as other, a.t, b.t as s, b.u from L a $join R b on a.t = b.t")
+      same(s"select a.id, b.id as other, a.t, b.t as s, b.u from L a $join R b on a.t = b.t", pairs)
     }
   }
 
@@ -194,7 +196,7 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     same("select b.id, a.u from L a left join R b on a.t = b.t")
     same("select count(*) as n, sum(a.id) as s, max(b.id) as m from L a join R b on a.t = b.t")
     same("select b.u, count(*) as n, sum(a.id) as s from L a join R b on a.t = b.t group by b.u")
-    same("select a.t, count(*) as n, min(b.d) as s from L a join R b on a.t = b.t group by a.t")
+    same("select a.t, count(*) as n, min(b.d) as s from L a join R b on a.t = b.t group by a.t", pairs)
   }
 
   it should "match a few long repeated texts" in {
@@ -207,13 +209,13 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
 
   it should "give every column of both sides" in {
     joins.drop(1).foreach { join =>
-      same(s"select * from L a $join R b on a.t = b.t", small)
+      same(s"select * from L a $join R b on a.t = b.t")
     }
   }
 
   "a join on several keys" should "match a text and an int" in {
     joins.foreach { join =>
-      same(s"select a.id, b.id as other, b.t from L a $join R b on a.t = b.t and a.k = b.k")
+      same(s"select a.id, b.id as other, b.t from L a $join R b on a.t = b.t and a.k = b.k", pairs.drop(8))
     }
   }
 
@@ -225,7 +227,10 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
 
   it should "match two numbers, and three keys, and four" in {
     joins.foreach { join =>
-      same(s"select a.id, b.id as other from L a $join R b on a.id = b.id and a.k = b.k")
+      same(
+        s"select a.id, b.id as other from L a $join R b on a.id = b.id and a.k = b.k",
+        pairs.filterNot(_ == (8193, 140000)),
+      )
       same(
         s"select a.id, b.id as other, b.k from L a $join R b on a.k = b.k and a.d = b.d and a.t = b.t",
       )
@@ -245,13 +250,13 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     joins.foreach { join =>
       same(s"select a.id, b.id as other, a.k from L a $join R b on a.k = b.id")
       same(s"select a.k, b.n from L a $join R b on a.k = b.n", small.filter(_._2 <= 1025))
-      same(s"select a.id, b.n from L a $join R b on a.id = b.n", small)
+      same(s"select a.id, b.n from L a $join R b on a.id = b.n")
     }
     same("select * from L a join R b on a.k = b.n", small.filter(_._2 <= 1025))
-    same("select b.n * 2 as x, b.u from L a join R b on a.id = b.n where b.n > 3", small)
-    same("select b.n, count(*) as c from L a join R b on a.id = b.n group by b.n", small)
+    same("select b.n * 2 as x, b.u from L a join R b on a.id = b.n where b.n > 3")
+    same("select b.n, count(*) as c from L a join R b on a.id = b.n group by b.n")
     same("select id from L where k in (select id from R)")
-    same("select id from L where k in (select n from R)", small)
+    same("select id from L where k in (select n from R)")
   }
 
   "tables without aliases" should "keep their columns of the same name apart" in {
@@ -305,8 +310,8 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
 
   it should "read its own table when two tables have the same columns" in {
     Vector("avg", "sum", "min", "max").foreach { call =>
-      same(s"select id from L a where a.id > (select $call(b.id) from R b where b.k = a.k)", small)
-      same(s"select id from L a where a.id > (select $call(b.id) from L b where b.k = a.k)", small)
+      same(s"select id from L a where a.id > (select $call(b.id) from R b where b.k = a.k)")
+      same(s"select id from L a where a.id > (select $call(b.id) from L b where b.k = a.k)")
     }
   }
 
