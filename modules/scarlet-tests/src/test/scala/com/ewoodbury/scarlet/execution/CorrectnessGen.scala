@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64, Utf8, Decimal, Date, Float64
 
   enum Shape:
-    case Project, Filter, Group, Subqueries, SetOps, Join, Window, Order, Types
+    case Project, Filter, Group, Subqueries, SetOps, Join, Window, Order, Types, Star
 
   final case class ColMeta(
       index: Int,
@@ -186,6 +186,7 @@ object CorrectnessGen:
     case Shape.Window => "window"
     case Shape.Order => "order"
     case Shape.Types => "types"
+    case Shape.Star => "star"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -222,9 +223,10 @@ object CorrectnessGen:
     val subquerySide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
     val windowSide = ((seed * 1099511628211L) >>> 13) % 2 == 0
     val typesSide = ((seed * 2862933555777941757L) >>> 1) % 2 == 0
+    val starSide = ((seed * 6364136223846793005L) >>> 7) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
-      case 2 | 3 => Shape.Filter
+      case 2 | 3 => if starSide then Shape.Star else Shape.Filter
       case 4 => if joinSide then Shape.Join else Shape.Group
       case _ =>
         if joinSide then Shape.Join
@@ -304,6 +306,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")}"
       case Shape.Filter =>
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
+      case Shape.Star =>
+        s"select * from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
       case Shape.Subqueries =>
