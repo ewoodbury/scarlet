@@ -64,7 +64,8 @@ dividend's scale, raised to 4 and capped at 8 (`:75-87`). The quotient rounds ha
 (`:125-141`). A present zero divisor throws `IllegalArgumentException("divide by zero")` at
 execution (`DecimalRules.scala:135`, `WideExpr.scala:196-200`). A null divisor stays null and is
 not that throw. A decimal result that needs a 19th digit throws `decimal value does not fit
-precision 18` from `DecimalRules.divide` (`DecimalRules.scala:143-146`, `:259-260`).
+precision 18` from `DecimalRules.divide` (`DecimalRules.scala:143-146`, `:259-260`). Beside a
+decimal of more than 18 digits, as a sum is, every limit of 18 here is 38.
 
 ## Literals, compares, and boolean logic
 

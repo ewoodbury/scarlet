@@ -208,9 +208,12 @@ private[scarlet] object DirectScatter:
           columns.forall(c => c.precision == first.precision && c.scale == first.scale),
           "cannot scatter decimals with different precision or scale",
         )
-        new LongFill(layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          DecimalColumn.trusted(first.precision, first.scale, values, validity, length),
-        )
+        if Decimal128.anyWide(columns) then new WideDecimalFill(layout, columns, first)
+        else
+          new LongFill(layout, columns, columns.map(_.values), None)(
+            (values, validity, length, _) =>
+              DecimalColumn.trusted(first.precision, first.scale, values, validity, length),
+          )
       case _: DictUtf8Column => new TextFill(layout, sources.map(columnAt[DictUtf8Column](_)))
       case _: BinaryColumn => new BinaryFill(layout, sources.map(columnAt[BinaryColumn](_)))
       case _: UuidColumn => new UuidFill(layout, sources.map(columnAt[UuidColumn](_)))
@@ -401,6 +404,29 @@ private[scarlet] object DirectScatter:
       present.copy(batch)
     def column(part: Int): Column =
       UuidColumn.of(msbs(part), lssbs(part), present.merge(part), layout.totals(part))
+
+  private final class WideDecimalFill(
+      layout: Layout,
+      columns: Array[DecimalColumn],
+      first: DecimalColumn,
+  ) extends Fill:
+    private val highs = layout.totals.map(new Array[Long](_))
+    private val lows = layout.totals.map(new Array[Long](_))
+    private val present = new Present(layout, columns)
+    def pieces: Int = layout.batches
+    def copy(batch: Int): Unit =
+      scatter(layout, batch, Decimal128.highsOf(columns(batch)), highs)
+      scatter(layout, batch, columns(batch).lows, lows)
+      present.copy(batch)
+    def column(part: Int): Column =
+      Decimal128.column(
+        first.precision,
+        first.scale,
+        highs(part),
+        lows(part),
+        present.merge(part),
+        layout.totals(part),
+      )
 
   /**
    * Codes move first, still in their batch's dictionary. When the dictionaries differ, each part

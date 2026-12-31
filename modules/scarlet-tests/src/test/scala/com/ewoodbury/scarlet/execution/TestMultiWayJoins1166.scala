@@ -8,15 +8,13 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1166: three- and four-table joins mixing inner and left joins, filters on
- * each side, NULL and duplicate keys, and aggregates on top. Every query runs through
- * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
- * oracle).
+ * Assignment 1166: three- and four-table joins mixing inner and left joins, filters on each side,
+ * NULL and duplicate keys, and aggregates on top. Every query runs through
+ * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
  *
  * Fixtures: `a(id, k)`: (1,1),(2,2),(3,3),(4,NULL),(5,2); `b(k, v)`: (1,10),(2,20),(2,25),
- * (3,30),(NULL,99); `c(k, w)`: (1,100),(2,200),(4,400); `d(k, x)`: (1,7),(3,9);
- * `e(k, v)`: empty; `big(id, k)`: 131,073 rows with `k = (id % 10) + 1`;
- * `small(k, v)`: (1,10),(2,20),(3,30).
+ * (3,30),(NULL,99); `c(k, w)`: (1,100),(2,200),(4,400); `d(k, x)`: (1,7),(3,9); `e(k, v)`: empty;
+ * `big(id, k)`: 131,073 rows with `k = (id % 10) + 1`; `small(k, v)`: (1,10),(2,20),(3,30).
  */
 final class TestMultiWayJoins1166 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -183,7 +181,10 @@ final class TestMultiWayJoins1166 extends AnyFlatSpec with SqlBatch with SqlQuer
   "an inner join on a left-joined column" should "drop null-extended rows" in {
     agree(
       "select a.id, b.v, d.x from a left join b on a.k = b.k join d on b.k = d.k order by a.id",
-      List(Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(7)), Vector(Cell.Int32(3), Cell.Int32(30), Cell.Int32(9))),
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(7)),
+        Vector(Cell.Int32(3), Cell.Int32(30), Cell.Int32(9)),
+      ),
     )
   }
 

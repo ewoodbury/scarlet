@@ -9,17 +9,17 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1075: `CAST` / `TRY_CAST` between VARCHAR, INTEGER, BIGINT, DOUBLE, DATE and
- * BOOLEAN, with whitespace, signs, exponents, invalid text and NULL, inside filters and GROUP
- * BY. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the
- * row path, and the DuckDB oracle.
+ * Assignment 1075: `CAST` / `TRY_CAST` between VARCHAR, INTEGER, BIGINT, DOUBLE, DATE and BOOLEAN,
+ * with whitespace, signs, exponents, invalid text and NULL, inside filters and GROUP BY. Every
+ * agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and
+ * the DuckDB oracle.
  *
  * Column rounding to a whole number now rounds ties to even, as DuckDB does for a column
- * (`WideTryCastSources`); a numeric literal rounds half away from zero, as DuckDB does there. Shapes pinned as named refusals
- * (`CAST is not supported`): anything to BOOLEAN, DOUBLE to INTEGER/VARCHAR, and CAST inside
- * GROUP BY. One shape is pinned pending: a date-only literal cast to TIMESTAMP, which Scarlet
- * returns as int64 seconds where DuckDB returns a timestamp. DuckDB expected rows for both are
- * recorded in the assignment's `## Results`.
+ * (`WideTryCastSources`); a numeric literal rounds half away from zero, as DuckDB does there.
+ * Shapes pinned as named refusals (`CAST is not supported`): anything to BOOLEAN, DOUBLE to
+ * INTEGER/VARCHAR, and CAST inside GROUP BY. One shape is pinned pending: a date-only literal cast
+ * to TIMESTAMP, which Scarlet returns as int64 seconds where DuckDB returns a timestamp. DuckDB
+ * expected rows for both are recorded in the assignment's `## Results`.
  */
 final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -29,7 +29,11 @@ final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with Sq
   private val tables: Map[String, Dataset[Row]] = Map(
     "t" -> DatasetPlans.ofColumns(
       Vector(
-        input("k", ColumnKind.Int32, Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14).map(Cell.Int32.apply)),
+        input(
+          "k",
+          ColumnKind.Int32,
+          Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14).map(Cell.Int32.apply),
+        ),
         input(
           "s",
           ColumnKind.Utf8,
@@ -111,7 +115,10 @@ final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with Sq
   private def refused(sql: String): Unit =
     refused(sql, "CAST is not supported", tables)
 
-  /** Both engines reject the cast: Scarlet with `IllegalArgumentException`, DuckDB with `SQLException`. */
+  /**
+   * Both engines reject the cast: Scarlet with `IllegalArgumentException`, DuckDB with
+   * `SQLException`.
+   */
   private def bothError(sql: String): Unit =
     val thrown = intercept[IllegalArgumentException] {
       Sql.run(sql, tables) match

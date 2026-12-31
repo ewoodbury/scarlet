@@ -25,7 +25,8 @@ private[scarlet] object WideMembers:
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
         ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) |
+        ColumnLiteral.WideDecimal(_, _, _) =>
       false
 
   /** Whether `value` is one of `list` from `at` on. */
@@ -69,7 +70,8 @@ private[scarlet] object WideMembers:
       case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
           ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
           ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-          ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
+          ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) |
+          ColumnLiteral.WideDecimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a filter")
 
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */

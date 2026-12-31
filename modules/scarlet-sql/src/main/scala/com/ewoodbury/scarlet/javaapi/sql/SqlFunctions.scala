@@ -107,7 +107,7 @@ object SqlFunctions:
             s"SQL function $name returns BigDecimal; call decimalResult(precision, scale)",
           )
         case Some((precision, scale)) =>
-          try DecimalRules.check(precision, scale)
+          try DecimalRules.checkInput(precision, scale)
           catch
             case failed: IllegalArgumentException =>
               throw ScarletFailure.user(

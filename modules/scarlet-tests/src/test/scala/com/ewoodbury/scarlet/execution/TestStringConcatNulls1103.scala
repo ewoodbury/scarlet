@@ -9,10 +9,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1103: `||` and `CONCAT` over strings, NULLs, integers, doubles and dates, and
- * the results in `WHERE`, `GROUP BY`, `ORDER BY` and on an empty input. Every agreeing query
- * runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and the DuckDB
- * oracle.
+ * Assignment 1103: `||` and `CONCAT` over strings, NULLs, integers, doubles and dates, and the
+ * results in `WHERE`, `GROUP BY`, `ORDER BY` and on an empty input. Every agreeing query runs
+ * through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and the DuckDB oracle.
  *
  * Floating-point and date operands are pinned as refusals, named after the operand kind, and
  * `GROUP BY` over a concatenation is pinned as a refusal. DuckDB expected rows for the refused
@@ -135,13 +134,21 @@ final class TestStringConcatNulls1103 extends AnyFlatSpec with SqlBatch with Sql
     // DuckDB returns (1, 1.5), (2, 2.0), (3, NULL), (4, 0.25), (5, 1.5), (6, -3.75),
     // (7, 100.0), (8, NULL).
     refused("select k, f || '' as c from t order by k", "|| of Float64 is not supported", tables)
-    refused("select k, s || '' || n || '' || f as c from t order by k", "|| of Float64 is not supported", tables)
+    refused(
+      "select k, s || '' || n || '' || f as c from t order by k",
+      "|| of Float64 is not supported",
+      tables,
+    )
   }
 
   "`CONCAT` with a double" should "be refused by name" in {
     // DuckDB returns (1, ab11.5), (2, 222.0), (3, 333), (4, xy0.25), (5, ab11.5),
     // (6, longer-5-3.75), (7, 0100.0), (8, z).
-    refused("select k, concat(s, n, f) as c from t order by k", "concat of Float64 is not supported", tables)
+    refused(
+      "select k, concat(s, n, f) as c from t order by k",
+      "concat of Float64 is not supported",
+      tables,
+    )
   }
 
   "`||` over a date" should "be refused by name" in {
@@ -154,7 +161,11 @@ final class TestStringConcatNulls1103 extends AnyFlatSpec with SqlBatch with Sql
     // DuckDB returns (1, '2024-02-29 1'), (2, '1970-01-01 22'), (3, ' 333'),
     // (4, '1969-12-31 '), (5, '2024-02-29 1'), (6, '2025-01-01 -5'), (7, ' 0'),
     // (8, '2023-12-31 ').
-    refused("select k, concat(d, ' ', n) as c from t order by k", "concat of Date is not supported", tables)
+    refused(
+      "select k, concat(d, ' ', n) as c from t order by k",
+      "concat of Date is not supported",
+      tables,
+    )
   }
 
   "`CONCAT` with no arguments" should "be refused by name, as DuckDB does" in {
@@ -165,7 +176,10 @@ final class TestStringConcatNulls1103 extends AnyFlatSpec with SqlBatch with Sql
     // DuckDB returns (1, 'ab-1') and (5, 'ab-1'). Scarlet throws
     // IllegalArgumentException: ab-1 is not a date, instead of comparing the joined text.
     intercept[IllegalArgumentException] {
-      Sql.run("select k, s || '-' || n from t where s || '-' || n = 'ab-1' order by k", tables) match
+      Sql.run(
+        "select k, s || '-' || n from t where s || '-' || n = 'ab-1' order by k",
+        tables,
+      ) match
         case QueryResult.Rows(result) => val _ = result.collect()
         case _ => fail("expected rows")
     }

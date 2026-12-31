@@ -28,6 +28,10 @@ class TestExternalUserFacadeV2 extends AnyFunSuite:
     FacadeV2Test.typedColumnArrays()
   }
 
+  test("a decimal sum past 18 digits reads exactly") {
+    FacadeV2Test.longDecimalSums()
+  }
+
   test("a SQL row result streams and a scalar does not") {
     FacadeV2Test.rowStream()
   }

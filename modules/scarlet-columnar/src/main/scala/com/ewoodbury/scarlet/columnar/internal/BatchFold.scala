@@ -103,6 +103,8 @@ private[scarlet] object BatchFold:
         BoolColumn.of(Array(byte), valid, 1)
       case ColumnLiteral.Decimal(precision, scale, number) =>
         DecimalColumn.of(precision, scale, Array(number), valid, 1)
+      case ColumnLiteral.WideDecimal(precision, scale, number) =>
+        Decimal128.build(precision, scale, 1)(_ => number)
       case ColumnLiteral.Utf8(text) =>
         require(text != null, "a string literal must not be null")
         DictUtf8Column.allValid(Array(text))
@@ -128,6 +130,8 @@ private[scarlet] object BatchFold:
     case Cell.Bool(value) => Some(ColumnLiteral.Bool(value))
     case Cell.Decimal(precision, scale, value) =>
       Some(ColumnLiteral.Decimal(precision, scale, value))
+    case Cell.WideDecimal(precision, scale, value) =>
+      Some(ColumnLiteral.WideDecimal(precision, scale, value))
     case Cell.Utf8(value) => Some(ColumnLiteral.Utf8(value))
     case Cell.Date(value) => Some(ColumnLiteral.Date(value))
     case Cell.Timestamp(value) => Some(ColumnLiteral.Timestamp(value))

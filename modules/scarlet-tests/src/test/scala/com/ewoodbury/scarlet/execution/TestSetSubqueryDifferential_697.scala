@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Differential suite for set operations and subqueries against the DuckDB oracle. Every query
- * runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and DuckDB on
- * the same tables, so each case exercises both `columnarExecution` settings. Fixtures carry
- * duplicate keys, NULL keys, and an empty table, and every query is ordered on all of its
- * output columns so row order is part of the comparison.
+ * Differential suite for set operations and subqueries against the DuckDB oracle. Every query runs
+ * through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and DuckDB on the same
+ * tables, so each case exercises both `columnarExecution` settings. Fixtures carry duplicate keys,
+ * NULL keys, and an empty table, and every query is ordered on all of its output columns so row
+ * order is part of the comparison.
  */
 import DifferentialFixtures.input
 
@@ -25,7 +25,14 @@ final class TestSetSubqueryDifferential_697 extends AnyFlatSpec with SqlBatch wi
           input(
             "id",
             ColumnKind.Int32,
-            Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Null, Cell.Int32(2)),
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Null,
+              Cell.Int32(2),
+            ),
           ),
           input(
             "v",
@@ -52,13 +59,22 @@ final class TestSetSubqueryDifferential_697 extends AnyFlatSpec with SqlBatch wi
           input(
             "v",
             ColumnKind.Int64,
-            Vector(Cell.Int64(100), Cell.Int64(200), Cell.Int64(210), Cell.Int64(300), Cell.Int64(400)),
+            Vector(
+              Cell.Int64(100),
+              Cell.Int64(200),
+              Cell.Int64(210),
+              Cell.Int64(300),
+              Cell.Int64(400),
+            ),
           ),
         ),
         2,
       ),
       "empty" -> DatasetPlans.ofColumns(
-        Vector(input("id", ColumnKind.Int32, Vector.empty), input("v", ColumnKind.Int64, Vector.empty)),
+        Vector(
+          input("id", ColumnKind.Int32, Vector.empty),
+          input("v", ColumnKind.Int64, Vector.empty),
+        ),
         1,
       ),
       "labels" -> DatasetPlans.ofColumns(
@@ -186,7 +202,9 @@ final class TestSetSubqueryDifferential_697 extends AnyFlatSpec with SqlBatch wi
 
   "scalar subqueries" should "return one row and NULL" in {
     agree("select id, (select max(v) from lft) as m from rgt order by id, v")
-    agree("select id, (select tag from lookup where lookup.id = lft.id) as tag from lft order by id, v")
+    agree(
+      "select id, (select tag from lookup where lookup.id = lft.id) as tag from lft order by id, v",
+    )
   }
 
   it should "return no rows" in {

@@ -337,7 +337,8 @@ private[scarlet] object WideUnique:
     case bools: BoolColumn => bools.values(row).toInt
     case text: DictUtf8Column => text.texts(text.codes(row)).hashCode
     case decimals: DecimalColumn =>
-      31 * decimals.scale + java.lang.Long.hashCode(decimals.values(row))
+      31 * decimals.scale + java.lang.Long.hashCode(decimals.lows(row)) ^
+        Decimal128.highHash(decimals, row)
     case binary: BinaryColumn =>
       BinaryKey.hashBinary(binary.bytes, binary.offsets(row), binary.offsets(row + 1))
     case uuid: UuidColumn =>
@@ -371,7 +372,8 @@ private[scarlet] object WideUnique:
         case (l: DictUtf8Column, r: DictUtf8Column) =>
           l.texts(l.codes(leftRow)) == r.texts(r.codes(rightRow))
         case (l: DecimalColumn, r: DecimalColumn) =>
-          l.scale == r.scale && l.values(leftRow) == r.values(rightRow)
+          l.scale == r.scale && l.lows(leftRow) == r.lows(rightRow) &&
+          l.highAt(leftRow) == r.highAt(rightRow)
         case (l: BinaryColumn, r: BinaryColumn) =>
           java.util.Arrays.equals(
             l.bytes,

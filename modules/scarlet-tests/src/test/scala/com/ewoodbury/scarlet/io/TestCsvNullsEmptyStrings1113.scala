@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.*
  * Assignment 1113: CSV nulls and empty strings — empty unquoted fields, quoted empty strings
  * (`""`), the literal text `NULL`, whitespace-only fields and missing trailing fields across
  * `Utf8`, `Int32`, `Float64` and `Date` columns, read by Scarlet and by DuckDB's `read_csv` with
- * matching options. Sorted row comparison, since DuckDB's parallel CSV scan does not preserve
- * file order. Shapes Scarlet refuses are pinned by name.
+ * matching options. Sorted row comparison, since DuckDB's parallel CSV scan does not preserve file
+ * order. Shapes Scarlet refuses are pinned by name.
  */
 final class TestCsvNullsEmptyStrings1113 extends AnyFlatSpec with Matchers:
 
@@ -55,12 +55,12 @@ final class TestCsvNullsEmptyStrings1113 extends AnyFlatSpec with Matchers:
             def dbl: Cell =
               if rs.getObject(3) == null then Cell.Null else Cell.Float64(rs.getDouble(3))
             def date: Cell =
-              if rs.getObject(4) == null then
-                Cell.Null
+              if rs.getObject(4) == null then Cell.Null
               else
                 rs.getObject(4) match
                   case d: java.time.LocalDate => Cell.Date(d.toEpochDay.toInt)
-                  case other => throw new IllegalStateException(s"unexpected date ${other.getClass}")
+                  case other =>
+                    throw new IllegalStateException(s"unexpected date ${other.getClass}")
             Vector(text, int, dbl, date) :: loop()
           else List.empty
         loop().reverse

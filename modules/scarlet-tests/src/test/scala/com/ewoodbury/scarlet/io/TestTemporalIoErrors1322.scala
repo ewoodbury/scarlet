@@ -10,12 +10,12 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, ScarletUs
 import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText}
 
 /**
-  * Assignment 1322: malformed dates, times, and timestamps in text I/O raise
-  * `ScarletUserFailure` with the messages unchanged. CSV reads go through `FieldText`, NDJSON
-  * reads and CSV writes through `TemporalCodec`; both layers wrap the failure, preserving it as
-  * the cause. Every case goes through a public entry point and asserts the exact class with
-  * `getClass`, not just the `IllegalArgumentException` superclass.
-  */
+ * Assignment 1322: malformed dates, times, and timestamps in text I/O raise `ScarletUserFailure`
+ * with the messages unchanged. CSV reads go through `FieldText`, NDJSON reads and CSV writes
+ * through `TemporalCodec`; both layers wrap the failure, preserving it as the cause. Every case
+ * goes through a public entry point and asserts the exact class with `getClass`, not just the
+ * `IllegalArgumentException` superclass.
+ */
 class TestTemporalIoErrors1322 extends AnyFlatSpec with Matchers:
 
   private val schema = Vector(

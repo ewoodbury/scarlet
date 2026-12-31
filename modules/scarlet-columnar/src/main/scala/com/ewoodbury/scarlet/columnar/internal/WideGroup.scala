@@ -54,6 +54,31 @@ private[scarlet] object WideGroup:
       textMin: Option[Int] = None,
   ): (Vector[ColumnField], ColumnBatch) =
     val _ = aggregateCalls.incrementAndGet()
+    DecimalKeys.of(batches, fields, (key +: key2.toVector) ++ distinct) match
+      case Some(swap) =>
+        swap.restored(
+          key +: key2.toVector,
+          classic(
+            swap.batches,
+            swap.fields,
+            swap.at(key),
+            measure,
+            key2.map(swap.at),
+            distinct.map(swap.at),
+            textMin,
+          ),
+        )
+      case None => classic(batches, fields, key, measure, key2, distinct, textMin)
+
+  private def classic(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      distinct: Option[Int],
+      textMin: Option[Int],
+  ): (Vector[ColumnField], ColumnBatch) =
     val stringMeasure = textKey(fields, measure)
     val temporalMeasure = dateOrTimestamp(fields, measure)
     refuseSecond(fields, measure, stringMeasure, textMin)
@@ -208,10 +233,22 @@ private[scarlet] object WideGroup:
   /**
    * A list of sums, mins, maxes, and present counts of int, long, or decimal columns, on the same
    * table as the one-measure kernel: one accumulator per measure column. With no key the list is
-   * one group without the table. A decimal sum keeps the source scale, skips nulls, and refuses a
-   * 19th digit. None for a lone decimal key, a distinct beside a decimal, or any other list.
+   * one group without the table. A decimal sum keeps the source scale, skips nulls, and has 38
+   * digits. None for a lone decimal key, a distinct beside a decimal, or any other list.
    */
   def listed(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    DecimalKeys.of(batches, fields, keys ++ DecimalKeys.counted(measures)) match
+      case Some(swap) =>
+        listedBy(swap.batches, swap.fields, keys.map(swap.at), swap.measures(measures))
+          .map(swap.restored(keys, _))
+      case None => listedBy(batches, fields, keys, measures)
+
+  private def listedBy(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       keys: Vector[Int],

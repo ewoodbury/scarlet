@@ -530,6 +530,9 @@ private[sql] object SqlExpr:
     case ColumnKind.Int64 => ColumnLiteral.Int64(value)
     case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
     case ColumnKind.Float32 => ColumnLiteral.Float32(value.toFloat)
+    case ColumnKind.Decimal(precision, scale) if precision > DecimalRules.MaxPrecision =>
+      val exact = java.math.BigDecimal.valueOf(value).setScale(scale)
+      Decimal38.literal(precision, scale, exact.unscaledValue)
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale))
     case other => throw ScarletFailure.unsupported(s"$other is not supported")

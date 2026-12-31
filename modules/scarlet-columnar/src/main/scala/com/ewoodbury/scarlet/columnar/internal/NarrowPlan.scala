@@ -762,7 +762,7 @@ object NarrowPlan:
       case c: Float64Column => s.doubles(r) = c.values
       case c: BoolColumn => s.bytes(r) = c.values
       case c: Float32Column => s.floats(r) = c.values
-      case c: DecimalColumn => s.longs(r) = c.values
+      case c: DecimalColumn => if !c.isWide then s.longs(r) = c.values
       case c: DictUtf8Column => s.ints(r) = c.codes
       case c: DateColumn => s.ints(r) = c.values
       case c: TimestampColumn => s.longs(r) = c.values

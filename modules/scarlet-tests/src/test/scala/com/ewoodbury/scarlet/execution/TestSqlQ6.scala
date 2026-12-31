@@ -20,7 +20,7 @@ class TestSqlQ6 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     val (columnar, plain, shape) = both(sql, tables)
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
-    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 85000L)))
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(38, 4, 85000L)))
   }
 
   protected override def both(

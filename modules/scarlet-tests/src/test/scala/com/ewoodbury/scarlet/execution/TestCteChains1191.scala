@@ -8,9 +8,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
- * DuckDB differential for chains of three to five CTEs, where later CTEs filter, aggregate,
- * join or window over earlier ones. Includes NULL keys and values, an empty intermediate
- * result, a middle `UNION ALL`, and a `LIMIT` inside a middle CTE. Every query runs through
+ * DuckDB differential for chains of three to five CTEs, where later CTEs filter, aggregate, join
+ * or window over earlier ones. Includes NULL keys and values, an empty intermediate result, a
+ * middle `UNION ALL`, and a `LIMIT` inside a middle CTE. Every query runs through
  * [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
  */
 final class TestCteChains1191 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -85,9 +85,11 @@ final class TestCteChains1191 extends AnyFlatSpec with SqlBatch with SqlQueryChe
         "d as (select * from c where n >= 3), " +
         "e as (select id, k, n from d order by id) " +
         "select id, k, n from e",
-      iv(1 -> 1, 2 -> 1, 3 -> 2, 4 -> 2, 7 -> 1, 8 -> 2).zip(
-        List(3, 3, 3, 3, 3, 3).map(n => Cell.Int64(n)),
-      ).map { case (row, n) => row :+ n },
+      iv(1 -> 1, 2 -> 1, 3 -> 2, 4 -> 2, 7 -> 1, 8 -> 2)
+        .zip(
+          List(3, 3, 3, 3, 3, 3).map(n => Cell.Int64(n)),
+        )
+        .map { case (row, n) => row :+ n },
       tables,
     )
   }
@@ -98,9 +100,11 @@ final class TestCteChains1191 extends AnyFlatSpec with SqlBatch with SqlQueryChe
         "b as (select id, k, v, row_number() over (partition by k order by v desc) as rn from a), " +
         "c as (select * from b where rn = 1) " +
         "select id, k, v from c order by k",
-      iv(2 -> 1, 4 -> 2, 5 -> 3).zip(
-        List(20, 40, 50).map(n => Cell.Int32(n)),
-      ).map { case (row, v) => row :+ v },
+      iv(2 -> 1, 4 -> 2, 5 -> 3)
+        .zip(
+          List(20, 40, 50).map(n => Cell.Int32(n)),
+        )
+        .map { case (row, v) => row :+ v },
       tables,
     )
   }

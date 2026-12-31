@@ -63,14 +63,14 @@ class TestLeadGroupAndDecimalLoops extends AnyFlatSpec with Matchers:
     refused should be > 100
   }
 
-  "Grouped decimal sums" should "add what a checked row loop adds and refuse what it refuses" in {
+  "Grouped decimal sums" should "add what exact arithmetic adds, past 18 digits too" in {
     val random = new scala.util.Random(9)
     val kind = ColumnKind.Decimal(18, 0)
     val fields =
       Vector(ColumnField("k", ColumnKind.Int32), ColumnField("a", kind), ColumnField("b", kind))
-    val limit = DecimalRules.pow10(DecimalRules.MaxPrecision)
-    var stored = 0
-    var refused = 0
+    val limit = BigInt(10).pow(DecimalRules.MaxPrecision)
+    var short = 0
+    var long = 0
     for digits <- Seq(3, 14, 15, 16, 17, 18); nulls <- Seq(false, true); _ <- 1 to 12 do
       val top = DecimalRules.pow10(digits)
       def draw(): Option[Long] =
@@ -93,33 +93,28 @@ class TestLeadGroupAndDecimalLoops extends AnyFlatSpec with Matchers:
           )
         new ColumnBatch(columns.map(_.logicalType), columns, part.length)
       }
-      def sumOf(cells: Vector[Option[Long]]): Option[Option[Long]] =
-        cells.flatten.foldLeft(Option(Option.empty[Long])) { (held, value) =>
-          held.map(_.fold(value)(_ + value)).filter(_.abs < limit).map(Some(_))
-        }
+      def sumOf(cells: Vector[Option[Long]]): Option[BigInt] =
+        cells.flatten.map(BigInt(_)).reduceOption(_ + _)
       val sums = data.flatten.groupBy(_._1).map { (key, rows) =>
         key -> (sumOf(rows.map(_._2)), sumOf(rows.map(_._3)))
       }
       val got =
         Try(WideGroup.listed(batches, fields, Vector(0), Vector(Measure.Sum(1), Measure.Sum(2))))
-      if sums.values.exists((a, b) => a.isEmpty || b.isEmpty) then
-        refused += 1
-        got.isFailure shouldBe true
-      else
-        stored += 1
-        val (outFields, out) = got.get.getOrElse(fail("a decimal sum was refused"))
-        val rows = WideBatch.decode(out, outFields).map { row =>
-          def at(ordinal: Int): Option[Long] = row.cells(ordinal) match
-            case Cell.Decimal(_, _, value) => Some(value)
-            case Cell.Null => None
-            case other => fail(s"expected a decimal, got $other")
-          (row.cells(0), (at(2), at(3)))
-        }
-        rows.toMap shouldBe sums.map { (key, pair) =>
-          Cell.Int32(key) -> (pair._1.flatten, pair._2.flatten)
-        }
-    stored should be > 30
-    refused should be > 20
+      if sums.values.exists((a, b) => a.exists(_.abs >= limit) || b.exists(_.abs >= limit)) then
+        long += 1
+      else short += 1
+      val (outFields, out) = got.get.getOrElse(fail("a decimal sum was refused"))
+      val rows = WideBatch.decode(out, outFields).map { row =>
+        def at(ordinal: Int): Option[BigInt] = row.cells(ordinal) match
+          case Cell.Decimal(_, _, value) => Some(BigInt(value))
+          case Cell.WideDecimal(_, _, value) => Some(BigInt(value))
+          case Cell.Null => None
+          case other => fail(s"expected a decimal, got $other")
+        (row.cells(0), (at(2), at(3)))
+      }
+      rows.toMap shouldBe sums.map((key, pair) => Cell.Int32(key) -> pair)
+    short should be > 30
+    long should be > 20
   }
 
   "Two string keys" should "group the same with small and with large dictionaries" in {

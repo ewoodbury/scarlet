@@ -5,9 +5,9 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 /**
  * Decimal measure notes for [[WideGroup]].
  *
- * A null measure counts and is not a sum, min, or max. Sum keeps the unscaled long, skips nulls,
- * and refuses a 19th digit. Min and max compare the unscaled long and do not sum, so a min of
- * values that would overflow a sum still succeeds.
+ * A null measure counts and is not a sum, min, or max. Sum keeps the unscaled long and skips
+ * nulls. A sum that needs a 19th digit moves to the group's [[DecimalCarry]] and starts again from
+ * zero, so no long overflows. Min and max compare the unscaled long and do not sum.
  */
 @SuppressWarnings(
   Array(
@@ -17,7 +17,9 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 )
 private[columnar] object DecimalGroup:
 
-  /** The 18-digit limit, resolved once instead of per row. A sum stays below it. */
+  /**
+   * The 18-digit limit, resolved once instead of per row. The long part of a sum stays below it.
+   */
   val MaxSum: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
 
   inline def rows(
@@ -29,6 +31,7 @@ private[columnar] object DecimalGroup:
       inline high: Array[Long],
       inline sums: Array[Long],
       inline presents: Array[Long],
+      carry: DecimalCarry,
       keepPresent: Boolean,
       sumWanted: Boolean,
       wantMin: Boolean,
@@ -67,6 +70,7 @@ private[columnar] object DecimalGroup:
             wantMin,
             wantMax,
             limit,
+            carry,
           )
           if (keepPresent) then presentsNow(slot) += 1L
       row += 1
@@ -199,28 +203,28 @@ private[columnar] object DecimalGroup:
       wantMin: Boolean,
       wantMax: Boolean,
       limit: Long,
+      carry: DecimalCarry,
   ): Unit =
     if (!seen(slot)) then
       seen(slot) = true
       if (wantMin) then low(slot) = value
       if (wantMax) then high(slot) = value
-      if (sumWanted) then
-        if (value >= limit || value <= -limit) then refuse()
-        sums(slot) = value
+      if (sumWanted) then sums(slot) = value
     else
       if (wantMin && value < low(slot)) then low(slot) = value
       if (wantMax && value > high(slot)) then high(slot) = value
-      if (sumWanted) then add(slot, value, sums, limit)
+      if (sumWanted) then add(slot, value, sums, limit, carry)
 
-  private def add(slot: Int, value: Long, sums: Array[Long], limit: Long): Unit =
-    val current = sums(slot)
-    val total = current + value
-    // Signed overflow: the sum changed sign away from both operands.
-    if (((total ^ current) & (total ^ value)) < 0L || total >= limit || total <= -limit) then
-      refuse()
-    sums(slot) = total
-
-  private def refuse(): Nothing =
-    throw new IllegalArgumentException(
-      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-    )
+  private def add(
+      slot: Int,
+      value: Long,
+      sums: Array[Long],
+      limit: Long,
+      carry: DecimalCarry,
+  ): Unit =
+    // Both have at most 18 digits, so one long holds the total.
+    val total = sums(slot) + value
+    if (total >= limit || total <= -limit) then
+      carry.add(slot, sums.length, total >> 63, total)
+      sums(slot) = 0L
+    else sums(slot) = total

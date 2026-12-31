@@ -103,6 +103,7 @@ private[scarlet] object WideBatch:
     case c: WideTime => c.present
     case c: WideBinary => c.present
     case c: WideUuid => c.present
+    case c: WideInt128 => c.present
 
   private final class AbsentArrays(length: Int):
     lazy val codes: Array[Int] = new Array[Int](length)
@@ -130,6 +131,7 @@ private[scarlet] object WideBatch:
       case c: WideBinary =>
         BinaryColumn.of(shared.offsets, Array.emptyByteArray, validity, c.length)
       case c: WideUuid => UuidColumn.of(c.msbs, c.lssbs, validity, c.length)
+      case c: WideInt128 => int128Column(c, validity)
 
   def filter(batch: ColumnBatch, ordinal: Int, compare: ColumnCompare): ColumnBatch =
     val kind = kindOf(batch, ordinal)
@@ -150,6 +152,11 @@ private[scarlet] object WideBatch:
       val fields = batch.schema.map(logical => ColumnField("c", kindOfType(logical))).toVector
       NarrowPipeline.run(fields, batch, Vector(NarrowPipeline.Step.Filter(ordinal, compare)))._2
     (kind, compare.literal) match
+      case (ColumnKind.Decimal(_, _), _: ColumnLiteral.WideDecimal) =>
+        Decimal128Expr.filter(batch, ordinal, compare)
+      case (_, _: ColumnLiteral.Decimal | _: ColumnLiteral.Decimals)
+          if Decimal128Expr.long(kind) =>
+        Decimal128Expr.filter(batch, ordinal, compare)
       case (ColumnKind.Int32, _: ColumnLiteral.Int32) |
           (ColumnKind.Int64, _: ColumnLiteral.Int64) |
           (ColumnKind.Float64, _: ColumnLiteral.Float64) |
@@ -285,13 +292,21 @@ private[scarlet] object WideBatch:
           row += 1
       case (c: DecimalColumn, ColumnKind.Decimal(precision, scale))
           if c.precision == precision && c.scale == scale =>
-        val values = c.values
         val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Decimal(precision, scale, values(row))
-            else Cell.Null
-          row += 1
+        if c.isWide then
+          while row < length do
+            cells(row)(ordinal) =
+              if Validity.isSet(words, row) then
+                Decimal38.cell(precision, scale, c.highs(row), c.lows(row))
+              else Cell.Null
+            row += 1
+        else
+          val values = c.values
+          while row < length do
+            cells(row)(ordinal) =
+              if Validity.isSet(words, row) then Cell.Decimal(precision, scale, values(row))
+              else Cell.Null
+            row += 1
       case (c: DateColumn, ColumnKind.Date) =>
         val values = c.values
         val words = c.validity.words
@@ -372,6 +387,21 @@ private[scarlet] object WideBatch:
       binaryColumn(binary)
     case uuid: WideUuid =>
       UuidColumn.of(uuid.msbs, uuid.lssbs, bits(uuid), uuid.length)
+    case wide: WideInt128 => int128Column(wide, bits(wide))
+
+  /** The stored arrays are shared, so they are copied before the column zeroes absent slots. */
+  private def int128Column(column: WideInt128, validity: Validity): Column =
+    column.field.kind match
+      case ColumnKind.Decimal(precision, scale) =>
+        Decimal128.column(
+          precision,
+          scale,
+          column.highs.clone(),
+          column.lows.clone(),
+          validity,
+          column.length,
+        )
+      case other => throw new IllegalArgumentException(s"$other has no 128-bit values")
 
   /**
    * A decoder's codes replace per-row hashing. A dictionary far longer than the batch would cost
@@ -426,6 +456,8 @@ private[scarlet] object WideBatch:
     case c: WideTime if c.fullyPresent => Validity.allValid(c.length)
     case c: WideBinary if c.fullyPresent => Validity.allValid(c.length)
     case c: WideUuid if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideInt128 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideInt128 => pack(c.present, c.length)
     case c: WideInt32 => pack(c.present, c.length)
     case c: WideInt64 => pack(c.present, c.length)
     case c: WideFloat64 => pack(c.present, c.length)
@@ -489,7 +521,7 @@ private[scarlet] object WideBatch:
   private def kindOf(batch: ColumnBatch, ordinal: Int): ColumnKind =
     kindOfType(columnAt(batch, ordinal).logicalType)
 
-  private def kindOfType(logical: LogicalType): ColumnKind = logical match
+  private[columnar] def kindOfType(logical: LogicalType): ColumnKind = logical match
     case LogicalType.Int32 => ColumnKind.Int32
     case LogicalType.Int64 => ColumnKind.Int64
     case LogicalType.Float64 => ColumnKind.Float64
@@ -548,7 +580,9 @@ private[scarlet] object WideBatch:
           Cell.Utf8(utf8.texts(utf8.codes(row)))
         case (decimal: DecimalColumn, ColumnKind.Decimal(precision, scale))
             if decimal.precision == precision && decimal.scale == scale =>
-          Cell.Decimal(precision, scale, decimal.values(row))
+          if decimal.isWide then
+            Decimal38.cell(precision, scale, decimal.highs(row), decimal.lows(row))
+          else Cell.Decimal(precision, scale, decimal.values(row))
         case (date: DateColumn, ColumnKind.Date) => Cell.Date(date.values(row))
         case (timestamp: TimestampColumn, ColumnKind.Timestamp) =>
           Cell.Timestamp(timestamp.values(row))
