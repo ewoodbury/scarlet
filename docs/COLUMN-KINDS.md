@@ -15,7 +15,8 @@ row and no array column (`:6-8`). Kernels address columns by ordinal.
 A decimal field calls `DecimalRules.check` (`:28`).
 
 `Cell` (`:268-278`) is one value: `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`,
-`Date(days)`, `Timestamp(micros)`, `Decimal(precision, scale, value)`, or `Null`. `Cell.Null`
+`Date(days)`, `Timestamp(micros)`, `Decimal(precision, scale, value)`,
+`WideDecimal(precision, scale, value)`, or `Null`. `Cell.Null`
 is a clear validity bit, not a stored zero (`:267`). A null slot in a column is `0`, `0L`,
 `0.0`, `0.0f`, `false`, or `""`, and a reader must not treat that slot as a value
 (`WideColumns.scala:10-11`). `WideRow` is `fields` plus `cells` (`WideSchema.scala:280`).
@@ -48,12 +49,24 @@ copied and not retained (`DistCollection.scala:635-636`).
 `DecimalRules` is `private[scarlet]` (`DecimalRules.scala:12`). Hosts meet it through
 `ColumnField`, `WideInput.decimals`, and `ColumnLiteral.Decimal`.
 
-Precision is 1 through 18 (`MaxPrecision`, `:14`). Scale is 0 through that precision (`:21-29`).
+The precision of an input column is 1 through 18 (`MaxPrecision`, `:14`). Scale is 0 through that precision (`:21-29`).
 The stored value is a scaled `Long`: the unscaled integer, multiplied by `10^scale`. It is not
 a `Double` (`:6-8`). `0` fits every precision (`:36-40`). A value with too many digits throws
 `decimal value does not fit precision N` (`:259-260`). A bad precision throws
 `decimal precision N` (`:22-24`). A bad scale throws
 `decimal scale S outside precision P` (`:26-28`).
+
+A result can have 38 digits. The sum of a `decimal(p, s)` column is a `decimal(38, s)`, as in
+DuckDB, and so is what is computed from it. A value of at most 18 digits is a `Cell.Decimal`
+whatever its precision. A longer one is a `Cell.WideDecimal`, whose `value` is the unscaled
+`java.math.BigInteger`. In a `ColumnarBatch`, `longs` refuses a column that has such a value, and
+`decimals` reads any decimal column as `java.math.BigDecimal`. In Java, `Row.decimal` and
+`ColumnView.decimals` do the same, and `Row.values` boxes such a value as its unscaled
+`BigInteger`. A result past 38 digits throws `decimal value does not fit precision 38`.
+`CAST` to a decimal of more than 18 digits is refused.
+
+The rules below are those for decimals of at most 18 digits. When a side has more, 38 takes the
+place of 18.
 
 Add and subtract take the larger scale. Precision is the larger integer width, plus that
 scale, plus one digit. The kind is absent when that precision passes 18 (`:47-57`). Multiply

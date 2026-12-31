@@ -206,7 +206,8 @@ file, which is the writer's documented bound
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:13-26`).
 The schema comes from the collection's first row, so an empty collection is refused, and rows must
 agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:49-65`).
-Decimals ride INT32 up to precision 9 and INT64 above it; precision above 18 is refused. Dates
+Decimals ride INT32 up to precision 9, INT64 up to precision 18, and 16 bytes above it. The
+reader refuses a decimal above precision 18, so cast a sum to `decimal(18, s)` to read it back. Dates
 ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:22-26`).
 

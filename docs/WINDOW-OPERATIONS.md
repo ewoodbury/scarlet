@@ -26,7 +26,7 @@ throws `requirement failed: window needs a function` (`WideWindow.scala:30`).
 | Function | Result kind | Lines |
 | --- | --- | --- |
 | `RowNumber`, `Rank`, `DenseRank`, `Count`, `CountStar` | `Int64`, and a rank is never null | `WindowFn.scala:43-47` |
-| `Sum` | `Int64` for int or long, `Float64` for float or double, decimal at max precision and the input scale | `:66-70` |
+| `Sum` | `Int64` for int or long, `Float64` for float or double, `Decimal(38, scale)` at the input scale | `:66-70` |
 | `Avg` | `Float64` for int, long, float, or double; decimal division when that kind exists | `:72-79` |
 | `Lag`, `Lead`, `FirstValue`, `LastValue` | the source column's kind | `:50-53` |
 

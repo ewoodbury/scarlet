@@ -4,6 +4,8 @@ import java.math.{BigDecimal, BigInteger}
 import java.nio.file.{Files, Path}
 import java.sql.{Connection, DriverManager}
 
+import scala.util.{Failure, Success, Try}
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -66,7 +68,22 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
       val _ = statement.execute(sql)
     finally statement.close()
 
-  private def withDuck[A](rows: Int)(body: (String => Vector[Vector[Any]]) => A): A =
+  /** One value of an answer. A decimal and an integer compare by value, whatever their scale. */
+  private enum Shown:
+    case Absent
+    case Exact(value: BigDecimal)
+    case Near(value: Double)
+    case Text(value: String)
+
+    def same(other: Shown): Boolean = (this, other) match
+      case (Exact(a), Exact(b)) => a.compareTo(b) == 0
+      case (Near(a), Near(b)) =>
+        a == b || math.abs(a - b) <= 1e-13 * math.max(math.abs(a), math.abs(b))
+      case (a, b) => a == b
+
+  private type Answer = Vector[Vector[Shown]]
+
+  private def withDuck[A](rows: Int)(body: (String => Answer) => A): A =
     val _ = Class.forName("org.duckdb.DuckDBDriver")
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
@@ -74,7 +91,7 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
       body(ask(connection, _))
     finally connection.close()
 
-  private def ask(connection: Connection, sql: String): Vector[Vector[Any]] =
+  private def ask(connection: Connection, sql: String): Answer =
     val statement = connection.createStatement()
     try
       val results = statement.executeQuery(sql)
@@ -82,47 +99,46 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
       Iterator
         .continually(results.next())
         .takeWhile(identity)
-        .map(_ =>
-          Vector.tabulate(width) { at =>
-            results.getObject(at + 1) match
-              case null => None
-              case value: BigDecimal => value
-              case value: BigInteger => new BigDecimal(value)
-              case value: java.lang.Integer => BigDecimal.valueOf(value.toLong)
-              case value: java.lang.Long => BigDecimal.valueOf(value)
-              case other => other
-          },
-        )
+        .map(_ => Vector.tabulate(width)(at => duckValue(Option(results.getObject(at + 1)))))
         .toVector
     finally statement.close()
 
-  private def plain(cell: Cell): Any = cell match
-    case Cell.Null => None
-    case Cell.Int32(value) => BigDecimal.valueOf(value.toLong)
-    case Cell.Int64(value) => BigDecimal.valueOf(value)
-    case Cell.Float64(value) => java.lang.Double.valueOf(value)
-    case Cell.Utf8(value) => value
-    case Cell.Bool(value) => java.lang.Boolean.valueOf(value)
-    case other => Decimal38.decimalOf(other).getOrElse(fail(s"unexpected $other"))
+  private def duckValue(value: Option[Object]): Shown = value match
+    case None => Shown.Absent
+    case Some(found: BigDecimal) => Shown.Exact(found)
+    case Some(found: BigInteger) => Shown.Exact(new BigDecimal(found))
+    case Some(found: java.lang.Integer) => Shown.Exact(BigDecimal.valueOf(found.longValue))
+    case Some(found: java.lang.Long) => Shown.Exact(BigDecimal.valueOf(found.longValue))
+    case Some(found: java.lang.Double) => Shown.Near(found.doubleValue)
+    case Some(found) => Shown.Text(String.valueOf(found))
 
-  private def same(left: Any, right: Any): Boolean = (left, right) match
-    case (a: BigDecimal, b: BigDecimal) => a.compareTo(b) == 0
-    case (a: java.lang.Double, b: java.lang.Double) =>
-      a == b || math.abs(a - b) <= 1e-13 * math.max(math.abs(a), math.abs(b))
-    case (a, b) => a == b
+  private def plain(cell: Cell): Shown = cell match
+    case Cell.Null => Shown.Absent
+    case Cell.Int32(value) => Shown.Exact(BigDecimal.valueOf(value.toLong))
+    case Cell.Int64(value) => Shown.Exact(BigDecimal.valueOf(value))
+    case Cell.Float64(value) => Shown.Near(value)
+    case Cell.Utf8(value) => Shown.Text(value)
+    case Cell.Bool(value) => Shown.Text(value.toString)
+    case other => Shown.Exact(Decimal38.decimalOf(other).getOrElse(fail(s"unexpected $other")))
 
-  private def compare(sql: String, ours: Vector[Vector[Any]], theirs: Vector[Vector[Any]]): Unit =
-    withClue(s"$sql: ") {
-      ours.size shouldBe theirs.size
-      ours.zip(theirs).zipWithIndex.foreach { case ((a, b), row) =>
-        if !(a.size == b.size && a.zip(b).forall(same)) then fail(s"row $row is $a, not $b")
-      }
-    }
+  /** What differs between the answers, or an empty text. */
+  private def difference(ours: Answer, theirs: Answer): String =
+    if ours.size != theirs.size then s"${ours.size} rows, not ${theirs.size}"
+    else
+      ours
+        .zip(theirs)
+        .zipWithIndex
+        .collectFirst {
+          case ((a, b), row) if a.size != b.size || !a.zip(b).forall((x, y) => x.same(y)) =>
+            s"row $row is $a, not $b"
+        }
+        .getOrElse("")
 
-  private def run(sql: String, rows: Dataset[Row]): Vector[Vector[Any]] =
+  private def run(sql: String, rows: Dataset[Row]): Answer =
     Sql.run(sql, Map("t" -> rows)) match
       case QueryResult.Rows(found) => found.collect().toVector.map(_.cells.map(plain))
-      case QueryResult.Value(value, _) => Vector(Vector(value.fold[Any](None)(BigDecimal.valueOf)))
+      case QueryResult.Value(value, _) =>
+        Vector(Vector(value.fold(Shown.Absent)(found => Shown.Exact(BigDecimal.valueOf(found)))))
 
   private def withConfig[A](config: EngineConfig => EngineConfig)(body: => A): A =
     val before = EngineConfig.get
@@ -218,12 +234,18 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
   private def check(rows: Int, queries: Vector[String], configs: (EngineConfig => EngineConfig)*)
       : Unit =
     val input = table(rows)
-    withDuck(rows) { duck =>
-      queries.foreach { sql =>
-        val wanted = duck(sql)
-        configs.foreach(config => withConfig(config)(compare(sql, run(sql, input), wanted)))
-      }
+    val wrong = withDuck(rows) { duck =>
+      for
+        sql <- queries
+        wanted = duck(sql)
+        (config, at) <- configs.toVector.zipWithIndex
+        found = Try(withConfig(config)(difference(run(sql, input), wanted))) match
+          case Success(text) => text
+          case Failure(error) => error.toString
+        if found.nonEmpty
+      yield s"config $at, $sql: ${found.take(700)}"
     }
+    withClue(wrong.mkString("\n", "\n", "\n"))(wrong.size shouldBe 0)
 
   Vector(0, 1, 2, 37, 1025, 8193).foreach { rows =>
     s"every shape over $rows rows" should "match DuckDB on both paths" in {

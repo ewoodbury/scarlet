@@ -42,6 +42,7 @@ private[execution] object TableScanPredicate:
     case Cell.Binary(value) => s"binary(${value.length} bytes)"
     case Cell.Uuid(msb, lsb) => s"uuid(${java.util.UUID(msb, lsb)})"
     case Cell.Decimal(_, scale, value) => s"$value scale $scale"
+    case Cell.WideDecimal(_, scale, value) => s"$value scale $scale"
     case Cell.Null => "NULL"
 
   /** The simplified predicate pushable into leaf `leaf` of `rel`. */

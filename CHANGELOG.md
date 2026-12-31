@@ -63,6 +63,11 @@ tagged or published.
   (`line 3, column 'id': ...`), CSV rejects text or whitespace after a closing quote, and
   NDJSON strips one leading UTF-8 BOM. (PR #985, merged as `96fe08b4`.)
 
+- **Breaking change:** a sum of a `decimal(p, s)` column is a `decimal(38, s)`, as in DuckDB, and
+  no longer refuses a 19th digit. A value of more than 18 digits is the new `Cell.WideDecimal`
+  with a `BigInteger`. `ColumnarBatch.decimals` and Java's `ColumnView.decimals` read any decimal
+  column as `BigDecimal`. Input columns keep the limit of 18 digits.
+
 ### Performance
 
 - Dictionary work inside `DictUtf8Column.Words` moved from a `HashMap` to a primitive

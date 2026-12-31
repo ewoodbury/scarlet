@@ -174,7 +174,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    DecimalRules.check(precision, scale)
+    DecimalRules.checkInput(precision, scale)
     val copied = values.clone()
     val bits = present.clone()
     if !decimalsFit(copied, bits, precision) then

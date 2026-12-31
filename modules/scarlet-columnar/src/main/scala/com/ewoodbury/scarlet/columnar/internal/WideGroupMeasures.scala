@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.internal.{Decimal38, TextRule}
  * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
  * The other families stay empty, so a grow copies only the arrays that family notes.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[columnar] final class Measures(
     kind: ColumnKind,
     countPresent: Boolean = false,
@@ -341,6 +341,8 @@ private[columnar] final class Measures(
       case other => throw new IllegalStateException(s"column $ordinal is ${other.logicalType}")
     if wantMin && wideMin.isEmpty then wideMin = Some(new DecimalExtremes(longMin))
     if wantMax && wideMax.isEmpty then wideMax = Some(new DecimalExtremes(longMax))
+    val least = wideMin.orNull
+    val most = wideMax.orNull
     val words = column.validity.words
     val lows = column.lows
     var row = 0
@@ -354,12 +356,10 @@ private[columnar] final class Measures(
           val first = !seen(slot)
           seen(slot) = true
           if sumWanted then carry.add(slot, cap, high, low)
-          wideMin.foreach { least =>
-            if first || least.compare(slot, high, low) < 0 then least.put(slot, high, low)
-          }
-          wideMax.foreach { most =>
-            if first || most.compare(slot, high, low) > 0 then most.put(slot, high, low)
-          }
+          if (least ne null) && (first || least.compare(slot, high, low) < 0) then
+            least.put(slot, high, low)
+          if (most ne null) && (first || most.compare(slot, high, low) > 0) then
+            most.put(slot, high, low)
           if keepPresent then presents(slot) += 1L
       row += 1
 

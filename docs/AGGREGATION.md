@@ -37,7 +37,7 @@ kind as described under `Measure` (`GroupShape.scala:139-149`).
 The count column is always a `Long` (`ColumnKind.Int64`) and counts rows, including rows whose
 measure is null (`WideAggregate.scala:102`, `GroupShape.scala:108`). A sum of an `Int32` or
 `Int64` widens to `Int64`; a sum of a `Float64` or `Float32` is `Float64`; a decimal sum has kind
-`Decimal(18, scale)`; `Min` and `Max` keep the source kind (`WideAggregate.scala:128-133`;
+`Decimal(38, scale)`; `Min` and `Max` keep the source kind (`WideAggregate.scala:128-133`;
 `GroupShape.scala:167-172`, `:143-144`). A listed shape that matches an existing one-key or
 two-key kernel keeps that kernel; otherwise `ColumnLower.lowerGroup` lowers it to
 `PhysicalOp.WideGroupList` (`ColumnLower.scala:121-136`; `GroupShape.scala:25-66`).
@@ -63,7 +63,7 @@ which is not a `Measure` (`Measure.scala:3-9`).
 
 | Measure | Source kinds accepted | Output kind | Null and empty contribution | Source |
 | --- | --- | --- | --- | --- |
-| `Sum(column)` | `Int32`, `Int64`; `Float64`, `Float32`; `Decimal` | `Int32`/`Int64` → `Int64`; `Float64`/`Float32` → `Float64`; `Decimal(_, scale)` → `Decimal(18, scale)` | Null is skipped; a group that saw no present value is null. Long sums wrap; a decimal sum keeps the source scale and refuses a 19th digit | `GroupShape.scala:139-149`, `:167-172`; `GroupList.scala:7-16`, `:110-117`; `WideGroup.scala:14-17` |
+| `Sum(column)` | `Int32`, `Int64`; `Float64`, `Float32`; `Decimal` | `Int32`/`Int64` → `Int64`; `Float64`/`Float32` → `Float64`; `Decimal(_, scale)` → `Decimal(38, scale)` | Null is skipped; a group that saw no present value is null. Long sums wrap; a decimal sum keeps the source scale and refuses a 39th digit | `GroupShape.scala:139-149`, `:167-172`; `GroupList.scala:7-16`, `:110-117`; `WideGroup.scala:14-17` |
 | `Min(column)` / `Max(column)` | `Int32`, `Int64`, `Float64`, `Float32`, `Utf8`, `Decimal`, `Date`, `Timestamp` | The source kind, including decimal precision and scale | Null is skipped; an all-null or empty group emits null. Strings compare with JVM string order | `GroupShape.scala:143-144`, `:174-178`; `GroupList.scala:8-16`, `:119-141` |
 | `Distinct(column)` | `Int32`, `Int64`, `Utf8`, `Decimal`, `Date`, `Timestamp` in the listed/fold path; the classic path and the `groupDistinct` helper accept `Int32`, `Int64`, `Utf8`, `Date`, `Timestamp` (not `Decimal`) | `Int64` | Null is skipped, an empty string counts, all-null is zero; a decimal distinct uses the canonical scaled value | `GroupShape.scala:145-146`, `:186-190`; `GroupList.scala:143-157`, `:180`; `WideAggregate.scala:68-73`; `GroupPlan.scala:120-140` |
 | `Present(column)` | `Int32`, `Int64`, `Float64`, `Float32`, `Utf8`, `Decimal`, `Date`, `Timestamp` | `Int64` | Counts non-null values; zero when every value is null and zero on an empty group | `GroupShape.scala:147-148`, `:180-184`; `GroupList.scala:159-172`, `:181`; `Measure.scala:6-7` |
@@ -92,7 +92,7 @@ stems get a numeric suffix (`sum2`, `min2`, …).
   `Distinct`/`Present` are zero (`GroupList.scala:8-10`, `:28-29`; `WideGroupList.scala:8-11`;
   `ColumnGroup.scala:60-63`). A key whose measures are all null is not dropped.
 - `Sum` of a decimal skips nulls, is null when no value was present, keeps the source scale, and
-  refuses a 19th digit; decimal `Min`/`Max` keep the source precision and scale and are null
+  refuses a 39th digit; decimal `Min`/`Max` keep the source precision and scale and are null
   when nothing was present (`GroupList.scala:12-15`; `GroupList.scala:236-244`).
 
 ## Related aggregates

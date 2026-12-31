@@ -79,7 +79,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "query 6" should "match DuckDB on the claimed revenue" in {
     agree(query6, lineitem, Set("l_shipdate"))
-    scarlet(query6, lineitem).map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 85000L)))
+    scarlet(query6, lineitem).map(_.cells) shouldBe List(Vector(Cell.Decimal(38, 4, 85000L)))
   }
 
   "a decimal average" should "match DuckDB on the present prices" in {
