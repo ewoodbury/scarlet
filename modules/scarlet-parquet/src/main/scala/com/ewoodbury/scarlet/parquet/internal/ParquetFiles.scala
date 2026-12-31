@@ -4,13 +4,16 @@ import java.io.RandomAccessFile
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
+import scala.annotation.nowarn
+import scala.util.control.NonFatal
+
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{
   ColumnField,
   ScarletCancellationException,
   ScarletUnsupportedFailure,
   ScarletUserFailure,
 }
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
 
 /**
  * The files that one table reads, in the order of their rows.
@@ -43,7 +46,7 @@ private[parquet] final class ParquetFiles(
       val file = open(0)
       try new ParquetScan(this, Vector(meta(0, file)), Some(file))
       catch
-        case error: Throwable =>
+        case NonFatal(error) =>
           file.close()
           throw error
     else
@@ -117,6 +120,7 @@ private[parquet] object ParquetFiles:
     if count < Few then Vector.tabulate(count)(read)
     else
       val step = (count + Threads - 1) / Threads
+      @nowarn("id=E235") // The reader waits for this thread, so it must hear of any end.
       def part(from: Int): Either[Throwable, Vector[A]] =
         try
           Right[Throwable, Vector[A]](
@@ -209,7 +213,7 @@ private[parquet] final class ParquetScan(
         val open = files.open(index)
         try (open, files.meta(index, open))
         catch
-          case error: Throwable =>
+          case NonFatal(error) =>
             open.close()
             throw error
     if found.rowGroups.size != starts(index + 1) - starts(index) then

@@ -82,6 +82,6 @@ private[parquet] object ParquetDiscovery:
         )
     }
     if found.isEmpty then throw ScarletFailure.user(s"$folder has no .parquet files")
-    found.sortBy((_, names) => names.mkString("/")).map((_, names) =>
-      names.foldLeft(folder)((path, name) => path.resolve(name)),
-    )
+    found
+      .sortBy((_, names) => names.mkString("/"))
+      .map((_, names) => names.foldLeft(folder)((path, name) => path.resolve(name)))

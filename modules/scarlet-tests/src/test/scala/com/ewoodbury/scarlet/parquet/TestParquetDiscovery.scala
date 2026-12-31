@@ -143,7 +143,11 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
       write("three/a.parquet", part(0, 7000)),
       write("three/b.parquet", part(7000, 7100, "flag, moment, day, price, f, name, big, id")),
       write("three/c.parquet", part(0, 0)),
-      write("three/d.parquet", part(7100, 20000, "name, id, flag, big, moment, f, day, price"), 5000),
+      write(
+        "three/d.parquet",
+        part(7100, 20000, "name, id, flag, big, moment, f, day, price"),
+        5000,
+      ),
     )
     same(ParquetReader.source(paths), paths)
     same(ParquetReader.source(paths.reverse), paths)
@@ -151,7 +155,8 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
   }
 
   test("two hundred small files") {
-    val paths = Vector.tabulate(200)(at => write(s"many/${at + 100}.parquet", part(at * 50, at * 50 + 50)))
+    val paths =
+      Vector.tabulate(200)(at => write(s"many/${at + 100}.parquet", part(at * 50, at * 50 + 50)))
     same(ParquetReader.source(dir.resolve("many")), paths)
   }
 
@@ -161,10 +166,14 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
   }
 
   test("files that write one column in different ways") {
-    val rows = "SELECT CAST(i AS INTEGER) AS id, TIMESTAMP '2021-01-01 00:00:00' + INTERVAL 1 SECOND * i"
+    val rows =
+      "SELECT CAST(i AS INTEGER) AS id, TIMESTAMP '2021-01-01 00:00:00' + INTERVAL 1 SECOND * i"
     val paths = Vector(
       write("mixed/a.parquet", s"$rows AS moment FROM range(0, 100) r(i)"),
-      write("mixed/b.parquet", s"SELECT id, CAST(moment AS TIMESTAMP_MS) AS moment FROM ($rows AS moment FROM range(100, 300) r(i))"),
+      write(
+        "mixed/b.parquet",
+        s"SELECT id, CAST(moment AS TIMESTAMP_MS) AS moment FROM ($rows AS moment FROM range(100, 300) r(i))",
+      ),
     )
     val source = ParquetReader.source(paths)
     Vector(
@@ -179,9 +188,13 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
       write("order/a/z.parquet", part(0, 500), 100),
       write("order/c.parquet", part(900, 1000), 100),
     )
-    val ids = Dataset.fromSource(ParquetReader.source(dir.resolve("order"))).collect().flatMap(_.cells.headOption)
+    val ids = Dataset
+      .fromSource(ParquetReader.source(dir.resolve("order")))
+      .collect()
+      .flatMap(_.cells.headOption)
     ids shouldBe (0 until 1000).map(Cell.Int32(_))
-    val listed = Dataset.fromSource(ParquetReader.source(paths)).collect().flatMap(_.cells.headOption)
+    val listed =
+      Dataset.fromSource(ParquetReader.source(paths)).collect().flatMap(_.cells.headOption)
     listed shouldBe ((500 until 900) ++ (0 until 500) ++ (900 until 1000)).map(Cell.Int32(_))
   }
 
@@ -222,7 +235,9 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
     val nested = write("nested.parquet", "SELECT 1 AS id, {'a': 1} AS inner_part")
     refused("empty", "no .parquet files")(ParquetReader.source(dir.resolve("empty")))
     refused("day=1")(ParquetReader.source(dir.resolve("parts")))
-    refused("absent.parquet", "does not exist")(ParquetReader.source(dir.resolve("absent.parquet")))
+    refused("absent.parquet", "does not exist")(
+      ParquetReader.source(dir.resolve("absent.parquet")),
+    )
     refused("absent.parquet")(ParquetReader.source(Vector(dir.resolve("absent.parquet"))))
     refused("empty")(ParquetReader.source(Vector.empty[Path]))
     refused("parts")(ParquetReader.source(Vector(dir.resolve("parts"))))
@@ -231,7 +246,8 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
   }
 
   test("Java scans a file, a list and a folder") {
-    val paths = Vector(write("java/a.parquet", part(0, 60)), write("java/b.parquet", part(60, 100)))
+    val paths =
+      Vector(write("java/a.parquet", part(0, 60)), write("java/b.parquet", part(60, 100)))
     import com.ewoodbury.scarlet.javaapi.ScarletEngine
     import com.ewoodbury.scarlet.javaapi.parquet.Parquet
     Parquet.columns(dir.resolve("java")).names().toVector shouldBe
