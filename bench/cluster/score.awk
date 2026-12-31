@@ -66,7 +66,7 @@ function build_expect(   i, q) {
       if (query_wanted(q)) add_exp("TPC-H", q)
     }
   }
-  if (part == "all" || part == "click" || part == "click-10m") {
+  if (part == "all" || part == "click" || part == "click-10m" || part == "click-100m") {
     for (i = 0; i <= 42; i++) {
       q = sprintf("Q%02d", i)
       if (query_wanted(q)) add_exp("ClickBench", q)

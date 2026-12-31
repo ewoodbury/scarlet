@@ -61,7 +61,13 @@ echo "sf=${PROFILE_SF:-unset}" >> "$T/ran"
 echo "hits=${PROFILE_HITS:-unset}" >> "$T/ran"
 echo "hits_path=${PROFILE_HITS_PATH:-unset}" >> "$T/ran"
 [ "$answer" = crash ] && exit 9
-if [ "$PROFILE_PART" = "click-10m" ] || [ "$PROFILE_PART" = "click" ]; then
+if [ "${PROFILE_FIRST_RUN:-}" = "1" ]; then
+  case $PROFILE_PART in tpch*) first_suite=tpch ;; *) first_suite=click ;; esac
+  case $answer in *[!0-9.]*) printf 'FIRST %s %s %s  unsupported %s\n' "$first_suite" "$PROFILE_QUERY" "${PROFILE_FIRST_ENGINE:-scarlet}" "$answer" ;;
+  *) printf 'FIRST %s %s %s %s ok\n' "$first_suite" "$PROFILE_QUERY" "${PROFILE_FIRST_ENGINE:-scarlet}" "$answer" ;; esac
+  exit 0
+fi
+if [ "$PROFILE_PART" = "click-10m" ] || [ "$PROFILE_PART" = "click" ] || [ "$PROFILE_PART" = "click-100m" ]; then
   echo "RANKED ClickBench"
   query_name=Q01
 else
@@ -213,6 +219,139 @@ echo "click-10m uses the 10M file at 10000000 rows and reports four passes"
 go_click10m click10mmissing full "$OLD" "$ENGINE" 1 </dev/null
 grep -q 'click-10m data missing' "$T/log" || no "missing 10M data was not named"
 echo "missing 10M data fails naming the path, with no fallback to hits1m"
+
+# Like go_click10m, but for part click-100m. click100mmissing keeps no 100M
+# file, to prove there is no fallback to the 10M or 1M file.
+go_click100m() {
+  T="$TMP/$1"
+  export T
+  if [ "$1" != click100mmissing ]; then
+    mkdir -p "$T/data"
+    : > "$T/data/hits100m.parquet"
+  fi
+  mkdir -p "$T"
+  echo 0 > "$T/n"
+  cat > "$T/plan"
+  set +e
+  PATH="$TMP/bin:$PATH" BENCH_ROOT="$T" BENCH_REPO="$TMP/repo" BENCH_JAVA="$TMP/bin/java" \
+    SBT="$TMP/bin/sbt" BENCH_QUIET_WAIT=0 BENCH_ID=x BENCH_MODE=$2 BENCH_BASE=$3 BENCH_HEAD=$4 \
+    PROFILE_PART=click-100m PROFILE_QUERY=Q01 \
+    sh "$TMP/h/run.sh" > "$T/log" 2>&1
+  rc=$?
+  set -e
+  O="$T/results/x"
+  [ "$rc" -eq "$5" ] || no "$1 exited $rc, wanted $5"
+  [ "$(cat "$O/exit_code")" = "$5" ] || no "$1 wrote exit_code $(cat "$O/exit_code")"
+}
+
+go_click100m click100mquiet full "$OLD" "$ENGINE" 0 <<'P'
+ok match
+ok match
+ok match
+ok match
+P
+passes 4
+[ "$(grep -c '^hits=100000000$' "$T/ran")" -eq 4 ] || no "click-100m did not run at 100000000 hits"
+[ "$(grep -c 'hits_path=.*hits100m.parquet$' "$T/ran")" -eq 4 ] || no "click-100m did not use hits100m.parquet"
+echo "click-100m uses the 100M file at 100000000 rows and reports four passes"
+
+go_click100m click100mmissing full "$OLD" "$ENGINE" 1 </dev/null
+grep -q 'click-100m data missing' "$T/log" || no "missing 100M data was not named"
+echo "missing 100M data fails naming the path, with no fallback to 10M or 1M"
+
+# first-run: one fresh JVM per query, engine and repetition, five each.
+# Two revisions, three TPC-H queries, two engines, five reps: 60 launches.
+go_first() {
+  T="$TMP/$1"
+  export T
+  mkdir -p "$T/data/tpch-sf-10.0"
+  for t in customer lineitem nation orders part partsupp region supplier; do
+    : > "$T/data/tpch-sf-10.0/$t.parquet"
+  done
+  echo 0 > "$T/n"
+  cat > "$T/plan"
+  set +e
+  PATH="$TMP/bin:$PATH" BENCH_ROOT="$T" BENCH_REPO="$TMP/repo" BENCH_JAVA="$TMP/bin/java" \
+    SBT="$TMP/bin/sbt" BENCH_QUIET_WAIT=0 BENCH_ID=x BENCH_MODE=first-run \
+    BENCH_BASE=$2 BENCH_HEAD=$3 PROFILE_PART=tpch-sf10 \
+    sh "$TMP/h/run.sh" > "$T/log" 2>&1
+  rc=$?
+  set -e
+  O="$T/results/x"
+  [ "$rc" -eq "$4" ] || no "$1 exited $rc, wanted $4"
+  [ "$(cat "$O/exit_code")" = "$4" ] || no "$1 wrote exit_code $(cat "$O/exit_code")"
+}
+go_first firstquiet "$OLD" "$ENGINE" 0 <<'P'
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+ok 110
+ok 101
+ok 112
+ok 100
+ok 101
+ok 102
+ok 100
+P
+passes 60
+grep -q '^| head | tpch | Q3 | scarlet | 5 | 102.0 |' "$O/first-run.md" || no "first-run.md lacks the head Q3 scarlet median"
+grep -q '^| base | tpch | Q9 | duck | 5 |' "$O/first-run.md" || no "first-run.md lacks the base Q9 duck row"
+grep -q '^FIRST tpch Q13 scarlet' "$O/first-run/"*.log || no "first-run launches did not print FIRST lines"
+echo "first-run launches 60 fresh JVMs and reports medians and spread"
 
 go_sf10 sf10unexpected full "$OLD" "$ENGINE" 3 <<'P'
 ok unsupported
