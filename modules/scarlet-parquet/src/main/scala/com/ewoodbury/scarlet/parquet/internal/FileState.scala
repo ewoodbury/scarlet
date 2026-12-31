@@ -11,16 +11,18 @@ import scala.jdk.CollectionConverters.*
  * times when its content and its entry last changed. A program can set the first time back, and
  * not the second.
  */
-private[parquet] final case class FileState private (
-    attributes: java.util.Map[String, AnyRef],
-    changedMillis: Long,
-):
+private[parquet] final case class FileState private (attributes: java.util.Map[String, AnyRef]):
 
   /**
    * Whether a later change must show. A clock has steps, so two changes shortly after each other
    * can have the same time, and a file that changed just now is not settled.
    */
-  def settled(nowMillis: Long): Boolean = nowMillis - changedMillis > FileState.SettleMillis
+  def settled(nowMillis: Long): Boolean =
+    val changed = attributes.values.asScala.foldLeft(0L) {
+      case (latest, time: FileTime) => math.max(latest, time.toMillis)
+      case (latest, _) => latest
+    }
+    nowMillis - changed > FileState.SettleMillis
 
 private[parquet] object FileState:
 
@@ -33,11 +35,5 @@ private[parquet] object FileState:
   def of(path: Path): Option[FileState] =
     if !path.getFileSystem.supportedFileAttributeViews.contains("unix") then None
     else
-      try
-        val found = Files.readAttributes(path, Wanted)
-        val changed = found.values.asScala.foldLeft(0L) {
-          case (latest, time: FileTime) => math.max(latest, time.toMillis)
-          case (latest, _) => latest
-        }
-        Some(FileState(found, changed))
+      try Some(FileState(Files.readAttributes(path, Wanted)))
       catch case _: IOException => None

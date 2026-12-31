@@ -477,24 +477,15 @@ private[execution] object TableScanRun:
           closeSuppressed(error)
           throw error
 
+    @scala.annotation.nowarn("id=E235")
     private def closeAll(): Unit =
       stored.foreach(_.close())
-      val failure = new AtomicReference[Option[Throwable]](None)
+      val failure = new AtomicReference[Throwable]()
       streams.forEach { stream =>
         try stream.close()
-        catch
-          case error =>
-            val _ = failure.getAndUpdate { current =>
-              current match
-                case Some(existing) =>
-                  existing.addSuppressed(error)
-                  current
-                case None => Some(error)
-            }
+        catch case error: Throwable => TableScanRun.CloseFailure.keep(failure, error)
       }
-      failure.get() match
-        case Some(error) => throw error
-        case None => ()
+      TableScanRun.CloseFailure.rethrow(failure)
 
     private def closeSuppressed(error: Throwable): Unit =
       stored.foreach(_.close())
@@ -502,3 +493,18 @@ private[execution] object TableScanRun:
         try stream.close()
         catch case closing => error.addSuppressed(closing)
       }
+
+  /**
+   * First close failure wins, stored without allocating a wrapper. Later failures are suppressed
+   * on that first throwable.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  private[execution] object CloseFailure:
+    def keep(failure: AtomicReference[Throwable], error: Throwable): Unit =
+      if !failure.compareAndSet(null, error) then
+        val existing = failure.get()
+        if (existing ne null) && (existing ne error) then existing.addSuppressed(error)
+
+    def rethrow(failure: AtomicReference[Throwable]): Unit =
+      val found = failure.get()
+      if found != null then throw found
