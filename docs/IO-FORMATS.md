@@ -160,7 +160,7 @@ Structs, lists and maps at any depth up to 64 read as `ColumnKind.Struct`, `Colu
 `ColumnKind.Map`, with the list layouts of old writers. A query can select them, filter other
 columns next to them, sort by other columns, count them, test them for null, and join rows that
 carry them, and SQL reads inside them ([SQL-REFERENCE.md](SQL-REFERENCE.md#structs-lists-and-maps)).
-It cannot yet compare them, group by them, write them, or move them to disk, and says so. A file with such a column loses page skipping, not row-group skipping. A query that uses only `s.a`, one field of the elements of a list, or the size of a list reads only the columns of the file that it needs for that.
+It cannot yet compare them or group by them, and says so. A file with such a column loses page skipping, not row-group skipping. A query that uses only `s.a`, one field of the elements of a list, or the size of a list reads only the columns of the file that it needs for that.
 
 A TIME column, a decimal of more than 18 digits, and a codec not named here cannot be read. The
 file still opens, and a query that uses such a column fails with the reason. A bare `BYTE_ARRAY`
@@ -240,6 +240,10 @@ read it back. Dates ride INT32 day counts annotated DATE and timestamps INT64 mi
 Binary columns write bare `BYTE_ARRAY` values and UUID columns write
 `FIXED_LEN_BYTE_ARRAY(16)` values annotated with the logical UUID type; `Time` columns are refused
 by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`).
+
+Structs, lists and maps are written with the standard three-level list and map layouts, so DuckDB
+and PyArrow read them back (`LeafWrite.scala`, `TestParquetNestedWrite`). Every field and element is
+optional and every map key is required. Each leaf inside them has its own statistics.
 
 ## Type mappings
 
