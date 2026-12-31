@@ -15,10 +15,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1198: `count(*)` when no column is read. Ungrouped `count(*)` and grouped `count(*)`
  * with the key selected agree with DuckDB over in-memory tables (0, 3 and 200,000 rows) and over
- * DuckDB-written Parquet with no projected columns. A grouped select that omits the group keys is
- * refused by name in the reserved grouping binder (`SqlGroup`/`SqlParse`, on
- * `fix/lead-launch-answers`); the probes behind this suite found no internal `ScanAlign` error, so
- * those shapes are pinned as refusals rather than fixed here.
+ * DuckDB-written Parquet with no projected columns. Grouped selects that omit the group keys now
+ * agree with DuckDB too, including over Parquet; only `group by ()` is still refused by name.
  */
 final class TestCountNoColumns1198 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -73,14 +71,10 @@ final class TestCountNoColumns1198 extends AnyFlatSpec with SqlQueryCheck:
     duckPaths("select k, count(*) from t group by k", table(200000))
   }
 
-  "grouped count(*) without the keys" should "be refused by name" in {
-    refused("select count(*) from t group by k", "a grouped select lists the keys", table(3))
-    refused(
-      "select count(*) from t group by rollup(k)",
-      "a grouped select lists the keys",
-      table(3),
-    )
-    refused("select count(*) from t group by k, id", "a grouped select lists the keys", table(3))
+  "grouped count(*) without the keys" should "agree with DuckDB" in {
+    duckPathsUnordered("select count(*) from t group by k", table(3))
+    duckPathsUnordered("select count(*) from t group by k, id", table(3))
+    refused("select count(*) from t group by rollup(k)", "a grouped select lists the keys", table(3))
     refused("select count(*) from t group by ()", "a group needs a column", table(3))
   }
 
@@ -132,10 +126,6 @@ final class TestCountNoColumns1198 extends AnyFlatSpec with SqlQueryCheck:
   private def parquetCheck(path: Path, sql: String): Unit =
     parquetAnswers(path, sql) shouldBe duckQuery(path, sql)
 
-  private def parquetRefused(path: Path, sql: String, message: String): Unit =
-    val failure = intercept[IllegalArgumentException] { parquetAnswers(path, sql) }
-    failure.getMessage should include(message)
-
   private def withParquet(data: String, rowGroupSize: Int)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-1198")
     val path = dir.resolve("data.parquet")
@@ -163,11 +153,7 @@ final class TestCountNoColumns1198 extends AnyFlatSpec with SqlQueryCheck:
         path,
         "select k, count(*) from t group by rollup(k)",
       ).sortBy(_.toString)
-      parquetRefused(
-        path,
-        "select count(*) from t group by k",
-        "a grouped select lists the keys",
-      )
+      parquetCheck(path, "select count(*) from t group by k")
     }
   }
 
