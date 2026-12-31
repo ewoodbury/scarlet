@@ -214,14 +214,16 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
   }
 
   "casts from strings, floats, and NULL literals" should "agree with DuckDB" in {
-    // Findings: SqlCast rejects string->numeric casts, float->decimal casts, and
-    // CAST(NULL AS ...) entirely, where DuckDB evaluates all of them. Left pending.
-    pending
+    duckPaths("SELECT id, CAST(s AS INT) AS r FROM d WHERE id IN (1, 2) ORDER BY id", d)
+    duckPaths(
+      "SELECT id, CAST(f AS DECIMAL(10, 2)) AS r FROM d WHERE id IN (1, 2) ORDER BY id",
+      d,
+    )
+    duckPaths("SELECT CAST(NULL AS INT) AS r FROM d WHERE id = 1", d)
   }
 
   "decimal to string casts" should "agree with DuckDB" in {
-    // Finding: CAST(a AS VARCHAR) is not supported in Scarlet. Left pending.
-    pending
+    duckPaths("SELECT id, CAST(a AS VARCHAR) AS r FROM d ORDER BY id", d)
   }
 
   "casts between dates and timestamps" should "agree with DuckDB" in {
@@ -230,9 +232,7 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
   }
 
   "timestamp to string casts" should "agree with DuckDB" in {
-    // Finding: Scarlet renders timestamps as `2024-01-15T00:00:00`, DuckDB as
-    // `2024-01-15 00:00:00`. Left pending as a finding.
-    pending
+    duckPaths("SELECT id, CAST(ts AS VARCHAR) AS r FROM d ORDER BY id", d)
   }
 
   "string to date casts" should "agree between columnar and row paths" in {

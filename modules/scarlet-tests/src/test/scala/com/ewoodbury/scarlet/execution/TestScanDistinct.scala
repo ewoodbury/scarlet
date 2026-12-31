@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Single-column distinct reads only the columns the query names. `COUNT(DISTINCT)` skips nulls.
- * `SELECT DISTINCT` keeps one null. A float keeps one canonical NaN, and `-0.0` stays apart from
- * `0.0`.
+ * `SELECT DISTINCT` keeps one null. A float keeps one canonical NaN. `-0.0` and `0.0` are one
+ * value, and the first zero's bits are kept. The bit count still sees both signs.
  */
 class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
 
@@ -101,17 +101,17 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
     seen.get() shouldBe Vector(Some(Seq("b")))
   }
 
-  it should "keep one NaN and both zero signs" in {
+  it should "keep one NaN and the first signed zero" in {
     val seen = projections()
     val tables = Map("t" -> Dataset.fromSource(source(seen)))
     marks(cells("select distinct g from t", tables)) shouldBe Vector(
       bits(0.0),
-      bits(-0.0),
       bits(Double.NaN),
       bits(1.0),
       "null",
     )
     seen.get() shouldBe Vector(Some(Seq("g")))
+    // This count skips null and still hashes `-0.0` apart from `0.0`.
     val scanned = Dataset.fromSource(source(projections()))
     ExecutionService.get.countWideDistinct(scanned.plan, 6) shouldBe 4L
   }

@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Rel, ScarletFailure, SortKey, WideFields, WideRel}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.sql.{QueryResult, SqlParam}
 
 /**
@@ -33,8 +33,8 @@ private[sql] object SqlFinish:
     prepared match
       case SqlConvert.Prepared.Value(result) =>
         if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
-        refuseTail(plain)
-        result
+        if hasTail(plain) then valueRows(plain, result)
+        else result
       case SqlConvert.Prepared.Rows(rows, spec, origin) =>
         if isSelectDistinct(plain) then
           val projected = project(rows, spec)
@@ -46,12 +46,55 @@ private[sql] object SqlFinish:
           val ordered = order(Tail(plain, spec, origin, None), rows)
           QueryResult.Rows(limit(plain, project(ordered, spec)))
 
-  private def refuseTail(plain: PlainSelect): Unit =
+  private def hasTail(plain: PlainSelect): Boolean =
     val elements = plain.getOrderByElements
-    if elements != null && !elements.isEmpty then SqlConvert.unsupported(elements.get(0))
-    if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
-    if plain.getOffset != null then SqlConvert.unsupported(plain.getOffset)
-    if plain.getFetch != null then SqlConvert.unsupported(plain.getFetch)
+    (elements != null && !elements.isEmpty) || plain.getLimit != null ||
+    plain.getOffset != null || plain.getFetch != null
+
+  /**
+   * A scalar's tail. The single row sorts trivially, so an ORDER BY only names the row: the select
+   * item's alias, the ordinal 1, or the same aggregate expression. LIMIT, OFFSET and FETCH then
+   * drop the row, and the result is a one-column row result, so an empty limit keeps the output
+   * column.
+   */
+  private def valueRows(plain: PlainSelect, result: QueryResult.Value): QueryResult =
+    val items = SqlConvert.itemsOf(plain)
+    val item = items.headOption.getOrElse(SqlConvert.unsupported(plain))
+    Option(plain.getOrderByElements).foreach { elements =>
+      elements.asScala.foreach { element =>
+        SqlOrder.refuseTail(element)
+        checkScalarKey(element, item)
+      }
+    }
+    val name = scalarName(item)
+    val input =
+      result.result match
+        case Some(value) => WideInput.longs(name, Array(value))
+        case None => WideInput.nullableLongs(name, Array(0L), Array(false))
+    val single = DatasetPlans.ofColumns(Vector(input), 1)
+    QueryResult.Rows(applyLimit(single, plain.getLimit, plain.getFetch, plain.getOffset))
+
+  private def checkScalarKey(element: OrderByElement, item: SelectItem[?]): Unit =
+    val expr = SqlConvert.unwrap(element.getExpression)
+    expr match
+      case value: LongValue => val _ = SqlOrder.positionOrdinal(value, 1, element)
+      case column: Column =>
+        val name = Option(column.getColumnName).getOrElse(SqlConvert.unsupported(element))
+        val alias = Option(item.getAlias).map(_.getName)
+        if alias.exists(_.equalsIgnoreCase(name)) then ()
+        else if alias.isEmpty && scalarName(item).equalsIgnoreCase(name) then ()
+        else SqlConvert.unsupported(element)
+      case function: Function =>
+        if sameText(SqlConvert.expressionOf(item), function) then ()
+        else SqlConvert.unsupported(element)
+      case _ => SqlConvert.unsupported(element)
+
+  private def scalarName(item: SelectItem[?]): String =
+    Option(item.getAlias).flatMap(alias => Option(alias.getName).filter(_.nonEmpty)).getOrElse {
+      SqlConvert.expressionOf(item) match
+        case function: Function if star(function) => "count_star()"
+        case other => String.valueOf(other).toLowerCase(Locale.ROOT)
+    }
 
   private def isSelectDistinct(plain: PlainSelect): Boolean =
     val node = plain.getDistinct
@@ -107,12 +150,13 @@ private[sql] object SqlFinish:
       tail: Tail,
       element: OrderByElement,
       rows: Dataset[Row],
-  ): (Dataset[Row], (Int, Boolean)) =
+  ): (Dataset[Row], (Int, Boolean, Boolean)) =
     SqlOrder.refuseTail(element)
     val (next, ordinal) = sortOrdinal(tail, element, rows)
     val fields = fieldsOf(next, element)
     fields.lift(ordinal).map(_.kind) match
-      case Some(kind) if sortable(kind) => (next, (ordinal, !element.isAsc))
+      case Some(kind) if sortable(kind) =>
+        (next, (ordinal, !element.isAsc, SqlOrder.nullsFirst(element)))
       case Some(kind) => throw ScarletFailure.unsupported(s"sort by $kind is not supported")
       case None => SqlConvert.unsupported(element)
 
@@ -132,7 +176,7 @@ private[sql] object SqlFinish:
           case None if SqlFrom.isQualified(column) => None
           case None =>
             requireOneItem(tail, column)
-            aliasOrdinal(column, tail.spec)
+            aliasOrdinal(column, tail)
               .orElse(inputOrdinal(tail, column))
               .orElse(columnOrdinal(column, fields))
         (rows, found.getOrElse(SqlConvert.unsupported(element)))
@@ -230,10 +274,22 @@ private[sql] object SqlFinish:
 
   private def sortable(kind: ColumnKind): Boolean = SqlConvert.sortableKind(kind)
 
-  private def aliasOrdinal(column: Column, spec: Vector[(Int, String)]): Option[Int] =
+  private def aliasOrdinal(column: Column, tail: Tail): Option[Int] =
     val name = column.getColumnName
     if name == null then None
-    else spec.collectFirst { case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal }
+    else
+      val explicit = SqlConvert.itemsOf(tail.plain).zipWithIndex.collectFirst {
+        case (item, index)
+            if Option(item.getAlias).exists(alias => name.equalsIgnoreCase(alias.getName)) =>
+          index
+      }
+      explicit
+        .flatMap(index => tail.spec.lift(index).map(_._1))
+        .orElse(
+          tail.spec.collectFirst {
+            case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal
+          },
+        )
 
   /** Two select items that are different columns of one name are a tie, as in the select list. */
   private def requireOneItem(tail: Tail, column: Column): Unit =
@@ -273,25 +329,27 @@ private[sql] object SqlFinish:
 
   private def applySort(
       rows: Dataset[Row],
-      keys: Vector[(Int, Boolean)],
+      keys: Vector[(Int, Boolean, Boolean)],
   ): Dataset[Row] =
     val fields = fieldsOf(rows, keys)
-    val wideKey = keys.exists { (ordinal, _) =>
+    val wideKey = keys.exists { (ordinal, _, _) =>
       fields.lift(ordinal).exists { field =>
         field.kind match
           case ColumnKind.Float64 | ColumnKind.Decimal(_, _) => true
           case _ => false
       }
     }
-    if keys.size > 2 || wideKey then
-      DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+    // The narrow `SqlRel.sort` keys carry only a direction, so a key that puts nulls first
+    // takes the wide `Rel.Sort`, whose keys carry `nullsFirst`.
+    if keys.size > 2 || wideKey || keys.exists(_._3) then
+      DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromTriples(keys))))
     else
       keys match
-        case Vector((ordinal, descending)) => SqlRel.sort(rows, ordinal, descending)
-        case Vector((ordinal, descending), (second, false)) =>
+        case Vector((ordinal, descending, _)) => SqlRel.sort(rows, ordinal, descending)
+        case Vector((ordinal, descending, _), (second, false, _)) =>
           SqlRel.sort(rows, ordinal, descending, Some(second))
-        case Vector(_, (_, true)) =>
-          DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+        case Vector(_, (_, true, _)) =>
+          DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromTriples(keys))))
         case _ => throw ScarletFailure.user("sort needs a key")
 
   private def project(

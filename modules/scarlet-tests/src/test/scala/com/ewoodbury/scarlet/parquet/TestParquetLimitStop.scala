@@ -8,19 +8,22 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.ParquetMeta
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * A pushed limit stops a Parquet scan before a later row group is decoded. The second group's page
- * is corrupt, so a full read fails and a one-row limit still returns the first row.
+ * is corrupt, so a full read fails and a one-row limit still returns the first row. The parallel
+ * reader reserves each claimed group's rows against the limit, so a prefetched group past the
+ * limit is never decoded; with one worker the sequential reader is lazy by construction.
  */
 class TestParquetLimitStop extends AnyFlatSpec with Matchers:
 
   ExecutionModuleSupport.initialize()
 
-  "a parquet limit" should "stop before a later corrupt row group" in {
+  private def limitStopsBeforeCorrupt(): Unit =
     val schema = Vector(ColumnField("id", ColumnKind.Int32))
     val path = Files.createTempFile("scarlet-parquet-limit", ".parquet")
     try
@@ -54,6 +57,15 @@ class TestParquetLimitStop extends AnyFlatSpec with Matchers:
           case QueryResult.Value(None, _) => fail("expected a scalar value")
       }
     finally Files.deleteIfExists(path)
+
+  "a parquet limit" should "stop before a later corrupt row group" in {
+    limitStopsBeforeCorrupt()
+  }
+
+  it should "stop before a later corrupt row group with one worker" in {
+    EngineConfig.withOverride(EngineConfig.get.copy(threadPoolSize = 1)) {
+      limitStopsBeforeCorrupt()
+    }
   }
 
   it should "deliver the row groups before a corrupt one however the workers race" in {

@@ -255,6 +255,9 @@ private[sql] object SqlConvert:
                 frame,
               ) =>
             global(plain, frame)
+          case Aggregate.Of(name, expr)
+              if (name == "min" || name == "max") && nonNumericExtremum(expr, frame) =>
+            global(plain, frame)
           case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
           case kind =>
             // Explain describes the rows the scalar folds; the fold is an action on them.
@@ -283,6 +286,13 @@ private[sql] object SqlConvert:
     val (placed, ordinal) = SqlExpr.side(expr, frame)
     kindAt(placed, ordinal) match
       case ColumnKind.Decimal(_, _) => true
+      case _ => false
+
+  /** A single min/max of text or a temporal kind needs the global group, not the long fold. */
+  private def nonNumericExtremum(expr: Expression, frame: Frame): Boolean =
+    val (placed, ordinal) = SqlExpr.side(expr, frame)
+    kindAt(placed, ordinal) match
+      case ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
       case _ => false
 
   private def bareStar(items: List[SelectItem[?]]): Boolean = items match
@@ -337,14 +347,9 @@ private[sql] object SqlConvert:
 
   private def countPresent(expr: Expression, frame: Frame): QueryResult.Value =
     val (placed, ordinal) = SqlExpr.side(expr, frame)
-    val filtered = kindAt(placed, ordinal) match
-      case ColumnKind.Binary | ColumnKind.Uuid =>
-        val (flagged, absent) = placed.bind(ColumnExpr.IsNull(ordinal))
-        val (marked, present) = flagged.bind(ColumnExpr.Not(absent))
-        marked.filter(present, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-      case _ =>
-        val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
-        marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    val (flagged, absent) = placed.bind(ColumnExpr.IsNull(ordinal))
+    val (marked, present) = flagged.bind(ColumnExpr.Not(absent))
+    val filtered = marked.filter(present, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     QueryResult.Value(Some(filtered.rows.count()), filtered.rows)
 
   private def scalar(kind: Aggregate, incoming: Frame): QueryResult =
