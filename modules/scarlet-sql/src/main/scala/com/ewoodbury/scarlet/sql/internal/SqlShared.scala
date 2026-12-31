@@ -26,8 +26,13 @@ import com.ewoodbury.scarlet.sql.QueryResult
  */
 private[sql] object SqlShared:
 
-  private[sql] final class Cache(val mentions: SqlMentions):
-    val rendering: String = mentions.rendering
+  /**
+   * Most statements never ask for their text, and printing it takes longer than a count that the
+   * footer of a file answers. So `text` runs when the first one asks.
+   */
+  private[sql] final class Cache(text: => SqlMentions):
+    lazy val mentions: SqlMentions = text
+    private def rendering: String = mentions.rendering
     private val rows = new java.util.LinkedHashMap[String, QueryResult]()
     private val retained = new java.util.concurrent.atomic.AtomicLong(0L)
 
