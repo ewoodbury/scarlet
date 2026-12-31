@@ -178,14 +178,8 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
     )
   }
 
-  "a filter on an unselected boolean" should "stay refused: DuckDB returns ids 0, 2, 4, 6, 8" in {
-    withDuckDb(path =>
-      refused(
-        path,
-        "select id, s from t where flag order by id limit 5",
-        "a column is not supported",
-      ),
-    )
+  "a filter on an unselected boolean" should "agree: DuckDB returns ids 0, 2, 4, 6, 8" in {
+    withDuckDb(path => agree(path, "select id, s from t where flag order by id limit 5"))
   }
 
   "a double projection with a key filter" should "match DuckDB" in {

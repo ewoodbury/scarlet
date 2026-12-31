@@ -192,9 +192,9 @@ final class TestParquetDuckdbWideProjection1072
     agree("select c0, c199 from t order by c199, c0")
   }
 
-  "filtering on a BOOLEAN column" should "be refused by name" in {
+  "filtering on a BOOLEAN column" should "agree with DuckDB" in {
     // DuckDB keeps the rows whose c4 is true.
-    refused("select c0 from t where c4 order by c0", "a column is not supported")
+    agree("select c0 from t where c4 order by c0")
   }
 
   "grouping by a BOOLEAN column" should "be refused by name" in {
