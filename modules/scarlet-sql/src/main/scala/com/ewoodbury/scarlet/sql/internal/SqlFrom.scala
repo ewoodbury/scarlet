@@ -11,7 +11,6 @@ import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{JoinKey, ScarletFailure}
 
@@ -280,9 +279,10 @@ private[sql] object SqlFrom:
     val copied =
       outer && (turned(join) || chain.reads.rightKey(rightName, rightField.name, join))
     val joined =
-      if !outer then leftFrame.rows.joinColumns(rightRows, leftKey, rightKey)
+      if !outer then SqlRel.join(leftFrame.rows, rightRows, leftKey, rightKey)
       else
-        val pairs = (leftKey, rightKey) +: more.toVector.map(equiKeys(_, chain, rightName, rightFields))
+        val pairs =
+          (leftKey, rightKey) +: more.toVector.map(equiKeys(_, chain, rightName, rightFields))
         if pairs.sizeIs > 1 && !pairs.forall(together(leftFields, rightFields)) then
           SqlConvert.unsupported(join)
         val (leftKeys, rightKeys) = pairs.unzip
@@ -418,7 +418,11 @@ private[sql] object SqlFrom:
         !rightFields.lift(key).exists(_.kind == ColumnKind.Utf8)
       }
       .orElse(equations.headOption)
-      .getOrElse(SqlConvert.unsupported(join))
+      .getOrElse {
+        rest.flatMap(equationOf) match
+          case List(computed) => SqlConvert.unsupported(computed)
+          case _ => SqlConvert.unsupported(join)
+      }
     val others = equations.filterNot(_ eq chosen)
     if outer(join) then On(chosen, others, rest, Nil)
     else
@@ -444,6 +448,7 @@ private[sql] object SqlFrom:
       filters.foldLeft((List.empty[Expression], List.empty[Expression])) { (state, part) =>
         val (lefts, rights) = state
         sideOf(part, chain, rightName, rightFields) match
+          case Some(true) if join.isFull => SqlConvert.unsupported(join)
           case Some(true) if outer(join) && !join.isRight =>
             throw ScarletFailure.user("a left join filter must name the right side")
           case Some(false) if turned(join) => SqlConvert.unsupported(join)
@@ -747,7 +752,7 @@ private[sql] object SqlFrom:
           SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
         else
           val built = SqlRel.project(grouped, Vector((0, keyName)))
-          frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
+          frame.copy(rows = SqlRel.join(frame.rows, built, outerKey, 0))
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>

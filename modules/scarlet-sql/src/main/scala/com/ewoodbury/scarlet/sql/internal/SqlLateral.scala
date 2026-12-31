@@ -43,7 +43,7 @@ private[sql] object SqlLateral:
     SqlClauses.refuseGroupedTail(plain)
     val name = aliasOf(lateral)
     val width = SqlConvert.schema(outer).size
-    val joined = outer.rows.joinColumns(rows, outerKey, keyAt)
+    val joined = SqlRel.join(outer.rows, rows, outerKey, keyAt)
     val ordinals = rightOrdinals(width, SqlConvert.fieldsOf(rows).size, keyAt)
     val kept = if selectedKey then Some((name, keyName, outerKey)) else None
     Joined(joined, name, ordinals, kept)

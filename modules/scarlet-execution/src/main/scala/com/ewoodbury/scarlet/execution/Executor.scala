@@ -631,14 +631,11 @@ private[execution] object Executor:
         )
     }
 
-  /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */
+  /** Distinct in-range ordinals. Names can repeat, as those of two joined tables do. */
   private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
     spec.nonEmpty &&
       spec.forall((ordinal, name) => name.nonEmpty && ordinal >= 0 && ordinal < fields.size) &&
-      spec.map(_._1).distinct.size == spec.size &&
-      spec.forall((ordinal, name) =>
-        spec.count(_._2 == name) == 1 || fields.lift(ordinal).exists(_.name == name),
-      )
+      spec.map(_._1).distinct.size == spec.size
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)

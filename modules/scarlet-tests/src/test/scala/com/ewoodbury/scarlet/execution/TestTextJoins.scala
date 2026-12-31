@@ -35,6 +35,7 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     ColumnField("t", ColumnKind.Utf8),
     ColumnField("u", ColumnKind.Utf8),
     ColumnField("d", ColumnKind.Date),
+    ColumnField("n", ColumnKind.Decimal(12, 2)),
   )
 
   /** `t` has about a third as many values as rows, `u` has a few. */
@@ -47,7 +48,8 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
        |  case when i % 11 = 5 then null when i % 101 = 7 then ''
        |    else 'wört ' || ((i * 7 + $shift) % (${rows / 3} + 1)) end as t,
        |  case when i % 7 = 4 then null else 'c' || ((i + $shift) % 5) end as u,
-       |  date '2001-01-01' + ((i + $shift) % 9)::int as d
+       |  date '2001-01-01' + ((i + $shift) % 9)::int as d,
+       |  (((i * 5 + $shift) % 90) / 2.0)::decimal(12, 2) as n
        |from range($rows) r(i)""".stripMargin
 
   override def beforeAll(): Unit =
@@ -110,6 +112,7 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     case Cell.Utf8(v) => v
     case Cell.Date(days) => java.time.LocalDate.ofEpochDay(days.toLong).toString
     case Cell.Bool(v) => s"$v"
+    case Cell.Decimal(_, scale, v) => java.math.BigDecimal.valueOf(v, scale).toPlainString
     case other => fail(s"unexpected $other")
 
   private def answer(sql: String, conf: EngineConfig): Vector[String] =
@@ -195,7 +198,10 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
   }
 
   it should "match a few long repeated texts" in {
-    same("select a.id, b.id as other from L a join R b on a.u = b.u", Vector((1, 1025), (1025, 1025)))
+    same(
+      "select a.id, b.id as other from L a join R b on a.u = b.u",
+      Vector((1, 1025), (1025, 1025)),
+    )
     same("select a.id, b.id as other from L a full join R b on a.u = b.u", Vector((1025, 1)))
   }
 
@@ -220,7 +226,9 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
   it should "match two numbers, and three keys, and four" in {
     joins.foreach { join =>
       same(s"select a.id, b.id as other from L a $join R b on a.id = b.id and a.k = b.k")
-      same(s"select a.id, b.id as other, b.k from L a $join R b on a.k = b.k and a.d = b.d and a.t = b.t")
+      same(
+        s"select a.id, b.id as other, b.k from L a $join R b on a.k = b.k and a.d = b.d and a.t = b.t",
+      )
       same(
         s"select a.id, b.id as other from L a $join R b on a.u = b.u and a.k = b.k and a.d = b.d and a.id = b.id",
       )
@@ -233,11 +241,32 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     }
   }
 
-  it should "filter one side, or both together" in {
+  "a join on one number" should "match an int with a long and with a decimal" in {
+    joins.foreach { join =>
+      same(s"select a.id, b.id as other, a.k from L a $join R b on a.k = b.id")
+      same(s"select a.k, b.n from L a $join R b on a.k = b.n", small.filter(_._2 <= 1025))
+      same(s"select a.id, b.n from L a $join R b on a.id = b.n", small)
+    }
+    same("select id from L where k in (select id from R)")
+    same("select id from L where k in (select n from R)", small)
+  }
+
+  "tables without aliases" should "keep their columns of the same name apart" in {
+    same("select L.k, R.k from L join R on L.id = R.id")
+    same("select R.u, count(*) as c, sum(L.k) as s from L join R on L.id = R.id group by R.u")
+    same("select L.id, R.k as other from L left join R on L.id = R.id where R.k is null")
+    same("select L.id, R.k as other from L join R on L.id = R.id where R.k > 10 and L.k < 30")
+  }
+
+  "a join on several keys" should "filter one side, or both together" in {
     same("select a.id, b.id as other from L a join R b on a.t = b.t and a.k = b.k and a.id > b.id")
     same("select a.id, b.id as other from L a join R b on a.t = b.t and a.u = 'c1' and b.k > 7")
-    same("select a.id, b.id as other from L a left join R b on a.t = b.t and a.k = b.k and b.u = 'c1'")
-    same("select a.id, b.id as other from L a right join R b on a.t = b.t and a.k = b.k and a.u = 'c1'")
+    same(
+      "select a.id, b.id as other from L a left join R b on a.t = b.t and a.k = b.k and b.u = 'c1'",
+    )
+    same(
+      "select a.id, b.id as other from L a right join R b on a.t = b.t and a.k = b.k and a.u = 'c1'",
+    )
   }
 
   it should "find the keys of a comma join" in {

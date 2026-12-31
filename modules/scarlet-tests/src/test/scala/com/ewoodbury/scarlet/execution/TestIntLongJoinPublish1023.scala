@@ -92,21 +92,19 @@ final class TestIntLongJoinPublish1023 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "right join" should "be refused by name" in {
+  "right join" should "agree with DuckDB" in {
     // DuckDB returns (1, 10, 100), (1, 10, 200), (1, 50, 100), (1, 50, 200),
     // (null, null, 400), (null, null, null).
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a right join b on a.k = b.k order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "full outer join" should "be refused by name" in {
+  "full outer join" should "agree with DuckDB" in {
     // DuckDB returns the left-join rows plus (null, null, 400) and (null, null, null).
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a full outer join b on a.k = b.k order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }

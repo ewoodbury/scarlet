@@ -68,7 +68,7 @@ private[sql] object SqlCorrelate:
     if !sameKind(SqlConvert.kindAt(frame, outerKey), SqlConvert.kindAt(filtered, innerKey)) then
       mismatch()
     val pairs = pairRows(filtered.rows, innerKey, selected)
-    val joined = frame.rows.joinColumns(pairs, outerKey, 0)
+    val joined = SqlRel.join(frame.rows, pairs, outerKey, 0)
     val width = SqlConvert.schema(frame).size
     val compared =
       joined.compute(ColumnExpr.Compare(CompareOp.Eq, outerColumn, width), "inEq")
@@ -117,7 +117,7 @@ private[sql] object SqlCorrelate:
     val keys = nullRows(rows, selected, "inNull")
       .groupColumns(innerKey, innerKey)
       .projectColumns(Vector((0, "poison")))
-    frame.rows.joinColumns(keys, outerKey, 0).projectColumns(SqlConvert.outerSpec(frame))
+    SqlRel.join(frame.rows, keys, outerKey, 0).projectColumns(SqlConvert.outerSpec(frame))
 
   /**
    * A null outer value compared with a non-empty inner list is unknown. An empty list, including a
@@ -132,7 +132,7 @@ private[sql] object SqlCorrelate:
   ): Dataset[Row] =
     val nulls = nullRows(frame.rows, outerColumn, "inNull")
     val keys = rows.groupColumns(innerKey, innerKey).projectColumns(Vector((0, "k")))
-    nulls.joinColumns(keys, outerKey, 0).projectColumns(SqlConvert.outerSpec(frame))
+    SqlRel.join(nulls, keys, outerKey, 0).projectColumns(SqlConvert.outerSpec(frame))
 
   private def attached(
       plain: PlainSelect,
@@ -249,7 +249,7 @@ private[sql] object SqlCorrelate:
     val missing = flagged
       .filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       .projectColumns(spec)
-    val joined = present.leftJoinColumns(grouped, outerKey, 0)
+    val joined = SqlRel.leftJoin(present, grouped, Vector(outerKey), Vector(0))
     val valueOrdinal = width + keptBefore(valueAt)
     val withValue = joined.projectColumns(spec :+ ((valueOrdinal, "corr")))
     val combined = withValue.union(nullValue(missing, spec, valueKind))
@@ -294,7 +294,7 @@ private[sql] object SqlCorrelate:
         named(grouped, "count"),
         ColumnCompare(CompareOp.Gt, ColumnLiteral.Int64(1L)),
       )
-    if frame.rows.joinColumns(many, outerKey, 0).count() > 0 then
+    if SqlRel.join(frame.rows, many, outerKey, 0).count() > 0 then
       throw ScarletFailure.user("a correlated scalar returned more than one row")
 
   /** Columns of `grouped` that a join on column 0 still appends before `ordinal`. */

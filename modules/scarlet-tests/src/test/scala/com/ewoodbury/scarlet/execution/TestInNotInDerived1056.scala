@@ -398,13 +398,11 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "IN over a grouped string derived table nested in the subquery" should "stay refused, in SqlFrom.requireJoinKey" in {
-    // DuckDB returns ids 1, 5. The derived table opens, but requireKey takes no Utf8 join key.
-    refused(
+  "IN over a grouped string derived table nested in the subquery" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select id from t where label in " +
         "(select label from (select label, count(*) as c from s2 group by label) d where d.c > 1) " +
         "order by id",
-      "a join key must be an int",
       tables,
     )
   }

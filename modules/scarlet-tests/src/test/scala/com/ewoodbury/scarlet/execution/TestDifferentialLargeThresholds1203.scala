@@ -194,11 +194,10 @@ final class TestDifferentialLargeThresholds1203
     )
   }
 
-  "a join to an equally large table with a key filter" should "be refused by name" in {
-    // DuckDB answers (3, count of k = 3 rows); SqlFrom.splitOn refuses a second ON condition.
-    refused(
-      "select k, count(*) as n from b b1 join b b2 on b2.id = b1.id and b1.k = 3 group by k order by k",
-      "JOIN is not supported",
+  "a join to an equally large table with a key filter" should "match DuckDB at every threshold" in {
+    eachSize(
+      "select b1.k, count(*) as n from b b1 join b b2 on b2.id = b1.id and b1.k = 3 group by b1.k order by b1.k",
+      n => List(Vector(Cell.Int32(3), Cell.Int64(countInGroup(n, 3)))),
     )
   }
 

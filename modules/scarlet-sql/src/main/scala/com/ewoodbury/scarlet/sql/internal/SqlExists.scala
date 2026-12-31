@@ -75,8 +75,8 @@ private[sql] object SqlExists:
       Vector(Measure.Distinct(innerValue), Measure.Min(innerValue)),
     )
     val joined =
-      if reject then frame.rows.leftJoinColumns(grouped, outerKey, 0)
-      else frame.rows.joinColumns(grouped, outerKey, 0)
+      if reject then SqlRel.leftJoin(frame.rows, grouped, Vector(outerKey), Vector(0))
+      else SqlRel.join(frame.rows, grouped, outerKey, 0)
     val width = SqlConvert.schema(frame).size
     val decided = decide(joined, width, outerValue)
     val hitAt = width + 10

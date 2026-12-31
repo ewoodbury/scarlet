@@ -188,8 +188,9 @@ surviving left key (`SqlFrom.scala:16-31`, `:235-244`, `:861-877`). A left outer
 keeps both keys apart: the right key is null on an unmatched row, and the join carries a second
 copy of it when the statement names it or selects `*` (`SqlReads.scala`).
 
-- The `ON` equalities between the two sides are the join key; the other `ON` conjuncts must name one
-  side and filter that side before the join (`SqlFrom.scala:268-282`, `:284-312`). A conjunct naming neither side is
+- The `ON` equalities between the two sides are the join key. Another conjunct that names one side
+  filters that side before the join, and one that names both filters the rows of an inner join; an
+  outer join refuses it with `JOIN is not supported`. A conjunct naming neither side is
   `Join is not supported` (`SqlFrom.scala:304-305`); a left-side conjunct on an outer join is
   `a left join filter must name the right side` (`SqlFrom.scala:300-301`).
 - Both keys must be an int, a long, a decimal, a date, a timestamp, a time, a
@@ -541,7 +542,7 @@ The named refusals the converter raises deliberately:
 | `column <name> is not in the table` | an unknown column | `SqlConvert.scala:648`, `:657`; `SqlFrom.scala:411` |
 | `the table has no wide schema` | a table whose plan carries no wide schema | `SqlConvert.scala:672` |
 | `explain does not compute a scalar` | a `Value` reaches the explain binding | `SqlConvert.scala:104` |
-| `a join key must be an int, a long, a decimal, a date, or a timestamp` | a join, `IN`, or `EXISTS` key of another kind | `SqlFrom.scala:227-229`, `:463-465`; `SqlSubquery.scala:174-176` |
+| `a join key must be an int, a long, a decimal, a date, a timestamp, ...` | a join, `IN`, or `EXISTS` key of another kind | `SqlFrom.scala:227-229`, `:463-465`; `SqlSubquery.scala:174-176` |
 | `table <name> is already joined` | the same table joined twice | `SqlFrom.scala:156`, `:173`, `:195` |
 | `Join is not supported` | an `ON` conjunct naming neither side | `SqlFrom.scala:305` |
 | `a left join filter must name the right side` | a left-side `ON` conjunct on an outer join | `SqlFrom.scala:301` |

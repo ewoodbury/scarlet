@@ -234,7 +234,7 @@ private[sql] object MinMatch:
         )
     val width = SqlConvert.schema(held).size
     val first = outerKeys.lift(0).getOrElse(refuse())
-    val joinedRows = held.rows.joinColumns(mins, first, 0)
+    val joinedRows = SqlRel.join(held.rows, mins, first, 0)
     val keyed = secondKey(held, joinedRows, outerKeys, width)
     val valueAt = width + outerKeys.size - 1
     val compared = keyed.compute(ColumnExpr.Compare(op, outerValue, valueAt), "m")
@@ -271,7 +271,7 @@ private[sql] object MinMatch:
     pairs.lift(0) match
       case Some((outerKey, innerKey)) if restrictible(frame, filtered, pairs) =>
         val keyRows = frame.rows.projectColumns(Vector((outerKey, "k"))).distinct()
-        filtered.copy(rows = filtered.rows.joinColumns(keyRows, innerKey, 0))
+        filtered.copy(rows = SqlRel.join(filtered.rows, keyRows, innerKey, 0))
       case _ => filtered
 
   private def intLong(kind: ColumnKind): Boolean = kind match
@@ -359,7 +359,8 @@ private[sql] object MinMatch:
 
   private def tableScans(rows: Dataset[Row]): Option[Vector[Table]] =
     DatasetPlans.plan(rows) match
-      case Plan.RelOp(_, sources) => Some(sources.map(source => Table(identity(source), Vector.empty)))
+      case Plan.RelOp(_, sources) =>
+        Some(sources.map(source => Table(identity(source), Vector.empty)))
       case scan: Plan.TableScan => Some(Vector(Table(identity(scan), Vector.empty)))
       case _ => None
 
@@ -419,7 +420,8 @@ private[sql] object MinMatch:
       case Plan.RelOp(rel, sources) =>
         // The scans of a tree read its sources from left to right.
         population(rel).filter(_._2.scans.size == sources.size).map { (names, pop) =>
-          val scans = pop.scans.zip(sources).map((table, source) => Table(identity(source), table.names))
+          val scans =
+            pop.scans.zip(sources).map((table, source) => Table(identity(source), table.names))
           (names, pop.copy(scans = scans))
         }
       case scan: Plan.TableScan => namedScan(scan.source.schema, identity(scan))
