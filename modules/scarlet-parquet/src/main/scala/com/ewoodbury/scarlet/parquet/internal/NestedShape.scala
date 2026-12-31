@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import com.ewoodbury.scarlet.core.internal.ColumnPart
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 import ParquetMeta.SchemaEle
@@ -17,14 +18,45 @@ private[parquet] sealed trait NestedShape:
   /** The leaves, in the order of the file. */
   def leaves: Vector[NestedShape.Leaf]
 
+  /**
+   * The leaf that shows the nulls and sizes of the groups around it, or `None` when none is read.
+   */
+  final def shown: Option[Int] = Some(leaves.indexWhere(_.read)).filter(_ >= 0)
+
+  /** This shape with only the leaves in `part` read. A group that is read keeps one leaf. */
+  final def reading(part: ColumnPart): NestedShape =
+    val chosen = this match
+      case leaf: NestedShape.Leaf => leaf
+      case struct: NestedShape.Struct =>
+        struct.copy(children = NestedShape.some(struct.children, part))
+      case list: NestedShape.Repeated =>
+        list.copy(children = NestedShape.some(list.children, part))
+    if part == ColumnPart.Whole then this
+    else if chosen.shown.isDefined then chosen
+    else chosen.only(NestedShape.cheapest(chosen.leaves))
+
+  /** This shape with leaf `at` read and no other. */
+  private def only(at: Int): NestedShape =
+    def inside(children: Vector[NestedShape]): Vector[NestedShape] =
+      children.zip(children.scanLeft(at)((left, child) => left - child.leaves.size)).map(_.only(_))
+    this match
+      case leaf: NestedShape.Leaf => leaf.copy(read = at == 0)
+      case struct: NestedShape.Struct => struct.copy(children = inside(struct.children))
+      case list: NestedShape.Repeated => list.copy(children = inside(list.children))
+
 private[parquet] object NestedShape:
 
   /**
    * One leaf. A slot for it exists from definition level `exists`, and it has a value at
    * `definition`. `repetition` is the number of lists around it.
    */
-  final case class Leaf(schema: LeafSchema, exists: Int, definition: Int, repetition: Int)
-      extends NestedShape:
+  final case class Leaf(
+      schema: LeafSchema,
+      exists: Int,
+      definition: Int,
+      repetition: Int,
+      read: Boolean = true,
+  ) extends NestedShape:
     def kind: ColumnKind = schema.kind
     def leaves: Vector[Leaf] = Vector(this)
 
@@ -47,6 +79,25 @@ private[parquet] object NestedShape:
       children: Vector[NestedShape],
   ) extends NestedShape:
     val leaves: Vector[Leaf] = children.flatMap(_.leaves)
+
+  private def some(children: Vector[NestedShape], part: ColumnPart): Vector[NestedShape] =
+    part match
+      case ColumnPart.Whole => children
+      case ColumnPart.Children(byPlace) =>
+        children.zipWithIndex.map { (child, place) =>
+          byPlace.get(place).fold(child.only(-1))(child.reading)
+        }
+
+  /**
+   * The place of the leaf with the fewest entries, and among those one that is quick to decode.
+   */
+  private def cheapest(leaves: Vector[Leaf]): Int =
+    def cost(leaf: Leaf): (Int, Int) =
+      val slow = leaf.schema.kind match
+        case ColumnKind.Utf8 | ColumnKind.Binary => 1
+        case _ => 0
+      (leaf.repetition, slow)
+    leaves.zipWithIndex.minByOption((leaf, _) => cost(leaf)).fold(0)(_._2)
 
   private val ConvertedMapKeyValue = 2
 

@@ -5,6 +5,7 @@ import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -119,27 +120,19 @@ final class TestParquetNested extends NestedAgainstDuckDb:
     rows.map(_.cells.map(cell).mkString("|")).toVector shouldBe duck("select * from t", path)
   }
 
-  test("with spilling on, a query gives the same rows or says that nested values cannot spill") {
+  test("queries that move nested columns to disk give the same rows") {
     val path = write("spill.parquet", deep(3000), "ROW_GROUP_SIZE 700")
     val before = EngineConfig.get
-    val outcomes = shapes.map { sql =>
+    val spilled = shapes.map { sql =>
       val expected = duck(sql, path)
       EngineConfig.set(before.copy(spillEnabled = true, spillBudgetBytes = 2048L))
       try
-        withClue(s"$sql: ")(run(sql, path) shouldBe expected)
-        "rows"
-      catch
-        case refused: IllegalArgumentException =>
-          withClue(s"$sql: ")(refused.getMessage should include("cannot be written to disk"))
-          "refused"
+        val counted = new CountingSink
+        ColumnMetrics.withSink(counted)(withClue(s"$sql: ")(run(sql, path) shouldBe expected))
+        counted.spillFileCount
       finally EngineConfig.set(before)
     }
-    outcomes should contain("rows")
-    outcomes should contain("refused")
-    // Within the budget nothing goes to disk, so everything works.
-    EngineConfig.set(before.copy(spillEnabled = true))
-    try same(path, shapes*)
-    finally EngineConfig.set(before)
+    spilled.count(_ > 0L) should be > 3
   }
 
   test("a damaged file fails with a message or gives rows, and nothing else") {
