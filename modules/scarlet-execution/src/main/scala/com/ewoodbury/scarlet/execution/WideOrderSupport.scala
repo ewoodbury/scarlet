@@ -157,9 +157,9 @@ private[execution] object WideOrderSupport:
     val values = if descending then Ordering.Boolean.reverse else Ordering.Boolean
     val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) =>
-        (nullRank(row, ordinal, nullsFirst), boolKey(row, ordinal), index),
-      )(using ordering)
+      .sortBy((row, index) => (nullRank(row, ordinal, nullsFirst), boolKey(row, ordinal), index))(
+        using ordering,
+      )
       .map((row, _) => row)
 
   private def orderedDouble(

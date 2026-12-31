@@ -64,11 +64,9 @@ final class TestSqlRegexpMatchesContexts1348 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "regexp_matches as an ORDER BY key with NULLs first" should "be refused" in {
-    // Nulls sort last for ascending and descending keys; NULLS FIRST asks for a different order.
-    refused(
+  "regexp_matches as an ORDER BY key with NULLs first" should "sort the null input first" in {
+    duckPaths(
       "select k, regexp_matches(s, 'an') from t order by regexp_matches(s, 'an') asc nulls first, k",
-      "ORDER BY is not supported",
       texts,
     )
   }
