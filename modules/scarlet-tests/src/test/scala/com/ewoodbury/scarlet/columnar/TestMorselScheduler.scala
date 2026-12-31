@@ -169,6 +169,26 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
     }
   }
 
+  it should "throw the worker Error when recording itself fails" in {
+    val boom = new OutOfMemoryError("morsel")
+    val recording = new OutOfMemoryError("recording")
+    val previous = MorselScheduler.recordHook.get()
+    MorselScheduler.recordHook.set(_ => throw recording)
+    try
+      (1 to 8).foreach { _ =>
+        isolated { (scheduler, _) =>
+          val morsels = (0 until 8).toVector
+          val thrown = intercept[OutOfMemoryError] {
+            scheduler.map(morsels, parallelism = 4) { (index, value) =>
+              if index == 3 then throw boom else value
+            }
+          }
+          thrown should be theSameInstanceAs boom
+        }
+      }
+    finally MorselScheduler.recordHook.set(previous)
+  }
+
   it should "run one morsel, and parallelism of 1, on the caller" in {
     isolated { (scheduler, _) =>
       val caller = Thread.currentThread
