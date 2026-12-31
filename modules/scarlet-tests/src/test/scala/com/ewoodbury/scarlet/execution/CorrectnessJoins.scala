@@ -51,14 +51,14 @@ object CorrectnessJoins:
     val second = secondMeta.map(meta => fill(meta, secondRows, secondNullMode, settings.batch))
     val sql = statement(rng, first, second, firstKeys)
     CorrectnessGen.Generated(
-      seed,
-      rows,
-      CorrectnessGen.Shape.Join,
-      sql,
-      first.toVector,
-      settings,
-      second.toVector,
-      secondRows,
+      seed = seed,
+      rows = rows,
+      shape = CorrectnessGen.Shape.Join,
+      sql = sql,
+      columns = first.toVector,
+      settings = settings,
+      secondColumns = second.toVector,
+      secondRows = secondRows,
     )
 
   private def pickSecondRows(rng: Random): Int =

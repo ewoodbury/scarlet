@@ -1,0 +1,15 @@
+# MiMa backward-compatibility filters for scarlet-core against 0.1.0-SNAPSHOT.
+#
+# One filter per line, of the form:
+#   ProblemFilters.exclude[<Problem type>]("fully.qualified.Class")
+#
+# Add a line only for a reviewed, deliberate pre-1.0 change (see
+# docs/BINARY-COMPATIBILITY.md, "Recording a deliberate pre-1.0 change").
+# Category (c) implementation-facing types are filtered here, never silently
+# ignored: the filter names the class and the PR that added it.
+# Filters below record deliberate pre-1.0 changes made after the baseline commit.
+# ElemKind became private[scarlet] before 0.1 (assignment 1244, PR #1928): a deliberate
+# pre-1.0 hiding of an internal type, recorded here as docs/BINARY-COMPATIBILITY.md asks.
+ProblemFilters.exclude[ClassNoLongerCheckedProblem]("com.ewoodbury.scarlet.core.ElemKind")
+ProblemFilters.exclude[ClassNoLongerCheckedProblem]("com.ewoodbury.scarlet.core.ElemKind$")
+ProblemFilters.exclude[ClassNoLongerCheckedProblem]("com.ewoodbury.scarlet.core.ElemKind$unknown")

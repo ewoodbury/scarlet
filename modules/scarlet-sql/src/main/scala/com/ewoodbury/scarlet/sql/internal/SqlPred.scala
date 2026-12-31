@@ -27,7 +27,11 @@ private[sql] object SqlPred:
         // anti-join's null-key union branch then duplicates only the base frame, not the
         // semi-join chain that would otherwise already sit above it.
         val parts = SqlFrom.conjuncts(and)
-        val (anti, rest) = parts.partition(part => existsPolarity(part).contains(true))
+        // Cheap built-in conjuncts run before a user function conjunct, so a function that can
+        // throw sees only rows the cheaper filters keep.
+        val (withFunction, builtin) = parts.partition(SqlUserCall.contains)
+        val ordered = builtin ++ withFunction
+        val (anti, rest) = ordered.partition(part => existsPolarity(part).contains(true))
         val (plain, semi) = rest.partition(part => !existsPolarity(part).contains(false))
         (plain ++ anti ++ semi).foldLeft(frame)((current, part) => predicate(part, current))
       case or: OrExpression =>
@@ -280,7 +284,7 @@ private[sql] object SqlPred:
           case None => SqlConvert.unsupported(other)
 
   private def boolFunction(function: Function): Boolean =
-    SqlTextCall.boolean(function)
+    SqlTextCall.boolean(function) || SqlUserCall.mentioned(function)
 
   /** `x is not null` and `x notnull` set different fields. */
   private[sql] def notNull(isNull: IsNullExpression): Boolean =

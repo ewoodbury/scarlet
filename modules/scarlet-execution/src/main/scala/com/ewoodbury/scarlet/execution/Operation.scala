@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnPick, Expr, Measure, Plan, Rel}
+import com.ewoodbury.scarlet.core.internal.{ColumnPick, Expr, Plan, Rel}
 
 /**
  * Planner IR for the steps applied inside a stage. [[Stage]] is what runs. [[StageBuilder]] builds
@@ -111,13 +111,6 @@ private[scarlet] final case class CoGroupWideOp(meta: SimpleWideOpMeta) extends 
 /** Keys and schema of a wide-column sort, as the spill path reads them. */
 private[scarlet] final case class WideColumnSortOp(
     keys: Vector[(Int, Boolean)],
-    fields: Vector[ColumnField] = Vector.empty,
-)
-
-/** Keys, measures, and schema of a wide-column group, as the spill path reads them. */
-private[scarlet] final case class WideColumnGroupOp(
-    keys: Vector[Int],
-    measures: Vector[Measure],
     fields: Vector[ColumnField] = Vector.empty,
 )
 

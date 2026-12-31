@@ -214,7 +214,7 @@ private[scarlet] object WideTryCast:
         val ok = new Array[Boolean](texts.dictionary.length)
         var entry = 0
         while (entry < texts.dictionary.length) {
-          DateRule.parseDay(texts.dictionary(entry)) match
+          DateRule.parseDateText(texts.dictionary(entry)) match
             case Some(days) =>
               values(entry) = days
               ok(entry) = true

@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, Join
+    case Project, Filter, Group, Join, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -61,6 +61,9 @@ object CorrectnessGen:
       sql: String,
       columns: Vector[ColumnData],
       settings: Settings,
+      parquet: Boolean = false,
+      rowGroupSize: Int = 8192,
+      dictionary: Boolean = true,
       secondColumns: Vector[ColumnData] = Vector.empty,
       secondRows: Int = 0,
   ):
@@ -95,7 +98,24 @@ object CorrectnessGen:
     val settings = pickSettings(rng)
     val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
     if shape == Shape.Join then CorrectnessJoins.generate(seed, rng, rows, settings, columns)
-    else Generated(seed, rows, shape, statement(rng, shape, columns), columns.toVector, settings)
+    else
+      val sql = statement(rng, shape, columns)
+      // Drawn last so each seed keeps its previous columns and statement. One case in four reads a
+      // Parquet file written by DuckDB instead of an in-memory table.
+      val parquet = rng.nextInt(4) == 0
+      val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
+      val dictionary = rng.nextBoolean()
+      Generated(
+        seed,
+        rows,
+        shape,
+        sql,
+        columns.toVector,
+        settings,
+        parquet,
+        rowGroupSize,
+        dictionary,
+      )
 
   /**
    * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search
@@ -128,6 +148,7 @@ object CorrectnessGen:
     case Shape.Filter => "filter"
     case Shape.Group => "group"
     case Shape.Join => "join"
+    case Shape.Order => "order"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -155,11 +176,12 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  private def pickShape(rng: Random): Shape = rng.nextInt(6) match
+  private def pickShape(rng: Random): Shape = rng.nextInt(7) match
     case 0 | 1 => Shape.Project
     case 2 | 3 => Shape.Filter
-    case 4 => Shape.Join
-    case _ => Shape.Group
+    case 4 => Shape.Group
+    case 5 => Shape.Join
+    case _ => Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -235,6 +257,8 @@ object CorrectnessGen:
         groupSql(rng, columns)
       case Shape.Join =>
         throw new IllegalStateException("join shapes build their own statement")
+      case Shape.Order =>
+        CorrectnessOrder.statement(rng, columns)
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()

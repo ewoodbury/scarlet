@@ -1,0 +1,156 @@
+# One Guaranteed pod whose memory limit is the measurement.
+# The queue drainer fills the placeholders. full/check/target keep job.yaml.
+# No priority class. Requests equal limits. Spill is an emptyDir on disk.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: scarlet-profile-
+  namespace: bench
+  labels:
+    app: scarlet-bench
+    bench.scarlet.dev/id: "__ID__"
+    bench.scarlet.dev/mode: memory
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 4200
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: scarlet-bench
+        bench.scarlet.dev/id: "__ID__"
+        bench.scarlet.dev/mode: memory
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: profile
+          image: ghcr.io/ewoodbury/sjc-devbox@sha256:677f96abaa1069c4fe25463a2f9d8c2c11bacf48c86f1e768722351968db0f15
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/opt/bench/memory-run.sh"]
+          workingDir: /work
+          env:
+            - name: BENCH_BASE
+              value: "__BASE__"
+            - name: BENCH_HEAD
+              value: "__HEAD__"
+            - name: BENCH_MODE
+              value: "memory"
+            - name: BENCH_ID
+              value: "__ID__"
+            - name: BENCH_QUEUED_AT
+              value: "__QUEUED_AT__"
+            - name: BENCH_CPUS
+              value: "8-15"
+            - name: PROFILE_PART
+              value: "tpch-sf10"
+            - name: PROFILE_QUERY
+              value: "__QUERY__"
+            - name: BENCH_ENGINE
+              value: "__ENGINE__"
+            - name: BENCH_MEMORY
+              value: "__MEMORY__"
+            - name: BENCH_SETTINGS
+              value: "__SETTINGS__"
+            - name: BENCH_XMX_PCT
+              value: "__XMX_PCT__"
+            - name: BENCH_POOL_PCT
+              value: "__POOL_PCT__"
+            - name: BENCH_DUCK_MEM_PCT
+              value: "__DUCK_MEM_PCT__"
+            - name: BENCH_DUCK_THREADS
+              value: "__DUCK_THREADS__"
+            - name: BENCH_SPARK_PARTITIONS
+              value: "__SPARK_PARTITIONS__"
+            - name: BENCH_RUN
+              value: "__RUN_N__"
+            - name: BENCH_SPILL_CAP
+              value: "__SPILL_CAP__"
+            - name: BENCH_WARM
+              value: "__WARM__"
+            - name: BENCH_BUILD
+              value: "__BUILD__"
+            - name: BENCH_DEADLINE_S
+              value: "4200"
+          resources:
+            requests:
+              cpu: "8"
+              memory: __MEMORY__
+            limits:
+              cpu: "8"
+              memory: __MEMORY__
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: script
+              mountPath: /opt/bench
+              readOnly: true
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: tools
+              mountPath: /opt/memory-tools
+              readOnly: true
+            # Hadoop's Unix login needs a passwd entry for uid 1000. The image
+            # has none, and the root filesystem is read-only, so these two files
+            # stand in for /etc/passwd and /etc/group.
+            - name: tools
+              mountPath: /etc/passwd
+              subPath: passwd
+              readOnly: true
+            - name: tools
+              mountPath: /etc/group
+              subPath: group
+              readOnly: true
+            - name: work
+              mountPath: /work
+            - name: cache
+              mountPath: /cache
+            - name: results
+              mountPath: /results
+            - name: tmp
+              mountPath: /tmp
+            - name: spill
+              mountPath: /spill
+      volumes:
+        - name: script
+          configMap:
+            name: scarlet-profile-script
+            defaultMode: 0555
+        - name: data
+          hostPath:
+            path: /home/ethanw/scarlet-audit-20261226/data
+            type: Directory
+        - name: tools
+          hostPath:
+            path: /home/ethanw/scarlet-bench/memory-tools
+            type: Directory
+        - name: work
+          hostPath:
+            path: /home/ethanw/scarlet-bench/work
+            type: Directory
+        - name: cache
+          hostPath:
+            path: /home/ethanw/scarlet-bench/cache
+            type: Directory
+        - name: results
+          hostPath:
+            path: /data/opencode-state/scarlet-bench-results
+            type: Directory
+        - name: tmp
+          emptyDir: {}
+        - name: spill
+          emptyDir:
+            sizeLimit: __SPILL_CAP__

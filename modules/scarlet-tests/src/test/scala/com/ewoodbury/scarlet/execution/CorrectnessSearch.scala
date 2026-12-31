@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import java.math.{BigDecimal as JBigDecimal, BigInteger}
+import java.nio.file.Files
 import java.sql.{DriverManager, ResultSet, ResultSetMetaData, Types}
 
 import scala.util.Using
@@ -112,7 +113,8 @@ object CorrectnessSearch:
       seed,
       status,
       generated.rows,
-      CorrectnessGen.shapeName(generated.shape),
+      if generated.parquet then "parquet-" + CorrectnessGen.shapeName(generated.shape)
+      else CorrectnessGen.shapeName(generated.shape),
       millis,
       generated.settings.text,
       generated.sql,
@@ -126,33 +128,87 @@ object CorrectnessSearch:
       duckNames: Vector[String],
       duckRows: Vector[Vector[Cell]],
       floatTolerance: Boolean = false,
+      sql: String = "",
   ): (Status, String) =
     compare(
       Answer(scarletNames, scarletRows.map(_.map(CompareCell.Scarlet.apply))),
       Answer(duckNames, duckRows.map(_.map(CompareCell.Scarlet.apply))),
       floatTolerance,
+      sql,
     )
 
   private def run(generated: CorrectnessGen.Generated): (Status, String, Boolean) =
-    scarletHeld(generated) match
+    if generated.parquet then
+      val path = Files.createTempFile("correctness-parquet-", ".parquet")
+      try
+        CorrectnessParquet.write(generated, path)
+        runParquet(generated, path)
+      finally
+        val _ = Files.deleteIfExists(path)
+    else
+      scarletHeld(generated) match
+        case Held.Stopped(status, detail) => (status, detail, false)
+        case Held.Refused(message, allowlisted) =>
+          duckHeld(generated) match
+            case Held.Table(_) => (Status.Refused, message, allowlisted)
+            case Held.Stopped(Status.DuckDbError, duckDetail) =>
+              (Status.DuckDbError, s"scarlet refused ($message); $duckDetail", false)
+            case Held.Stopped(status, detail) => (status, detail, false)
+            case Held.Refused(other, _) => (Status.Refused, other, allowlisted)
+        case Held.Table(rows) =>
+          duckHeld(generated) match
+            case Held.Stopped(status, detail) => (status, detail, false)
+            case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
+            case Held.Table(other) =>
+              val (status, detail) = compare(rows, other, floatTolerance = false, generated.sql)
+              (status, detail, false)
+
+  /** Both engines read the same Parquet file written by [[CorrectnessParquet]]. */
+  private def runParquet(
+      generated: CorrectnessGen.Generated,
+      path: java.nio.file.Path,
+  ): (Status, String, Boolean) =
+    scarletHeldParquet(generated, path) match
       case Held.Stopped(status, detail) => (status, detail, false)
       case Held.Refused(message, allowlisted) =>
-        duckHeld(generated) match
+        duckHeldParquet(generated, path) match
           case Held.Table(_) => (Status.Refused, message, allowlisted)
           case Held.Stopped(Status.DuckDbError, duckDetail) =>
             (Status.DuckDbError, s"scarlet refused ($message); $duckDetail", false)
           case Held.Stopped(status, detail) => (status, detail, false)
           case Held.Refused(other, _) => (Status.Refused, other, allowlisted)
       case Held.Table(rows) =>
-        duckHeld(generated) match
+        duckHeldParquet(generated, path) match
           case Held.Stopped(status, detail) => (status, detail, false)
           case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
           case Held.Table(other) =>
-            val (status, detail) = compare(rows, other, floatTolerance = false)
+            val (status, detail) = compare(rows, other, floatTolerance = false, generated.sql)
             (status, detail, false)
 
   private def scarletHeld(generated: CorrectnessGen.Generated): Held =
-    try Held.Table(scarletRows(generated))
+    try Held.Table(scarletRows(generated, generated.table))
+    catch
+      case failure: MemoryLimitExceededException =>
+        Held.Refused(
+          oneLine(Option(failure.getMessage).getOrElse("")),
+          allowlisted = generated.settings.spill,
+        )
+      case failure: ScarletUserException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ScarletUnsupportedException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ScarletResourceException =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: ClosedKernelRefusal =>
+        Held.Refused(oneLine(Option(failure.getMessage).getOrElse("")), allowlisted = false)
+      case failure: Throwable =>
+        Held.Stopped(Status.Error, oneLine(shown(failure)))
+
+  private def scarletHeldParquet(
+      generated: CorrectnessGen.Generated,
+      path: java.nio.file.Path,
+  ): Held =
+    try Held.Table(scarletRows(generated, CorrectnessParquet.dataset(generated, path)))
     catch
       case failure: MemoryLimitExceededException =>
         Held.Refused(
@@ -176,7 +232,19 @@ object CorrectnessSearch:
       case NonFatal(failure) =>
         Held.Stopped(Status.DuckDbError, "duck " + oneLine(shown(failure)))
 
-  private def scarletRows(generated: CorrectnessGen.Generated): Answer =
+  private def duckHeldParquet(
+      generated: CorrectnessGen.Generated,
+      path: java.nio.file.Path,
+  ): Held =
+    try Held.Table(duckQuery(CorrectnessParquet.duckSql(generated, path)))
+    catch
+      case NonFatal(failure) =>
+        Held.Stopped(Status.DuckDbError, "duck " + oneLine(shown(failure)))
+
+  private def scarletRows(
+      generated: CorrectnessGen.Generated,
+      table: com.ewoodbury.scarlet.api.Dataset[Row],
+  ): Answer =
     val settings = generated.settings
     val base = EngineConfig.get
     EngineConfig.withOverride(
@@ -189,7 +257,8 @@ object CorrectnessSearch:
         spillBudgetBytes = if settings.spill then settings.spillBudget else base.spillBudgetBytes,
       ),
     ) {
-      Sql.run(generated.sql, generated.tables) match
+      val tables = if generated.secondColumns.nonEmpty then generated.tables else Map("t" -> table)
+      Sql.run(generated.sql, tables) match
         case QueryResult.Rows(found) =>
           val schemaNames = WideFields.known(found.plan).map(_.map(_.name))
           val rows = found.collect().toVector
@@ -216,9 +285,19 @@ object CorrectnessSearch:
         ddl(generated).foreach(sql => statement.execute(sql))
       }
       insert(connection, generated)
-      Using.resource(connection.createStatement()) { statement =>
-        Using.resource(statement.executeQuery(generated.sql))(read)
-      }
+      duckQueryOn(connection, generated.sql)
+    }
+
+  private def duckQuery(sql: String): Answer =
+    val _ = Class.forName("org.duckdb.DuckDBDriver")
+    Using.resource(DriverManager.getConnection("jdbc:duckdb:")) { connection =>
+      duckQueryOn(connection, sql)
+    }
+
+  /** Runs `sql` on an existing connection, whose in-memory tables `duckRows` just built. */
+  private def duckQueryOn(connection: java.sql.Connection, sql: String): Answer =
+    Using.resource(connection.createStatement()) { statement =>
+      Using.resource(statement.executeQuery(sql))(read)
     }
 
   private def ddl(generated: CorrectnessGen.Generated): Vector[String] =
@@ -351,7 +430,26 @@ object CorrectnessSearch:
         count += 1
       count
 
-  private def compare(left: Answer, right: Answer, floatTolerance: Boolean): (Status, String) =
+  private def compare(
+      left: Answer,
+      right: Answer,
+      floatTolerance: Boolean,
+      sql: String,
+  ): (Status, String) =
+    orderSpec(sql) match
+      case Some((names, hasLimit)) =>
+        val leftKeys = names.map(name => left.names.indexOf(name))
+        val rightKeys = names.map(name => right.names.indexOf(name))
+        if leftKeys.forall(_ >= 0) && rightKeys.forall(_ >= 0) then
+          compareOrdered(left, right, leftKeys, rightKeys, hasLimit, floatTolerance)
+        else compareUnordered(left, right, floatTolerance)
+      case None => compareUnordered(left, right, floatTolerance)
+
+  private def compareUnordered(
+      left: Answer,
+      right: Answer,
+      floatTolerance: Boolean,
+  ): (Status, String) =
     val scarlet = sorted(left.rows)
     val duck = sorted(right.rows)
     if scarlet.length != duck.length then
@@ -368,6 +466,159 @@ object CorrectnessSearch:
           firstKindDiff(scarlet, duck) match
             case Some(detail) => (Status.Kind, detail)
             case None => (Status.Agreed, s"rows ${scarlet.length}")
+
+  /** ORDER BY key names and whether the query has a LIMIT. */
+  private def orderSpec(sql: String): Option[(Vector[String], Boolean)] =
+    val lower = sql.toLowerCase(java.util.Locale.ROOT)
+    val at = lower.lastIndexOf(" order by ")
+    if at < 0 then None
+    else
+      val after = lower.substring(at + " order by ".length)
+      val limitAt = after.indexOf(" limit ")
+      val offsetAt = after.indexOf(" offset ")
+      val stops = Vector(limitAt, offsetAt).filter(_ >= 0)
+      val end = stops.foldLeft(after.length)((low, at) => if at < low then at else low)
+      val clause = after.substring(0, end)
+      val names = clause.split(",").toVector.map { part =>
+        val token = part.trim.split("\\s+")(0)
+        val dot = token.lastIndexOf('.')
+        if dot >= 0 then token.substring(dot + 1) else token
+      }
+      Some((names, limitAt >= 0))
+
+  private def sameKeys(
+      left: Vector[CompareCell],
+      right: Vector[CompareCell],
+      leftKeys: Vector[Int],
+      rightKeys: Vector[Int],
+      floatTolerance: Boolean,
+  ): Boolean =
+    var at = 0
+    var same = true
+    while at < leftKeys.length && same do
+      if !sameValue(left(leftKeys(at)), right(rightKeys(at)), floatTolerance) then same = false
+      at += 1
+    same
+
+  private def hasTies(rows: Vector[Vector[CompareCell]], keys: Vector[Int]): Boolean =
+    var at = 1
+    var tied = false
+    while at < rows.length && !tied do
+      if sameKeys(rows(at - 1), rows(at), keys, keys, floatTolerance = false) then tied = true
+      at += 1
+    tied
+
+  private def compareOrdered(
+      left: Answer,
+      right: Answer,
+      leftKeys: Vector[Int],
+      rightKeys: Vector[Int],
+      hasLimit: Boolean,
+      floatTolerance: Boolean,
+  ): (Status, String) =
+    val ls = left.rows
+    val rs = right.rows
+    if ls.length != rs.length then
+      (
+        Status.Wrong,
+        s"row count ${ls.length} vs ${rs.length}; ${sample(ls, rs)}",
+      )
+    else
+      var at = 0
+      var keyDiff = Option.empty[String]
+      while at < ls.length && keyDiff.isEmpty do
+        if !sameKeys(ls(at), rs(at), leftKeys, rightKeys, floatTolerance) then
+          val lk = leftKeys.map(i => showCell(ls(at)(i))).mkString("[", ",", "]")
+          val rk = rightKeys.map(i => showCell(rs(at)(i))).mkString("[", ",", "]")
+          keyDiff = Some(s"order row $at key scarlet $lk duck $rk")
+        at += 1
+      keyDiff match
+        case Some(detail) => (Status.Wrong, detail)
+        case None =>
+          val tied = hasTies(ls, leftKeys)
+          if !tied then
+            var diff = Option.empty[String]
+            at = 0
+            while at < ls.length && diff.isEmpty do
+              if !sameRow(ls(at), rs(at), floatTolerance) then
+                diff = Some(s"row $at scarlet ${show(ls(at))} duck ${show(rs(at))}")
+              at += 1
+            diff match
+              case Some(detail) => (Status.Wrong, detail)
+              case None if left.names != right.names =>
+                (
+                  Status.Name,
+                  s"names ${left.names.mkString(",")} vs ${right.names.mkString(",")}",
+                )
+              case None =>
+                firstKindDiff(ls, rs) match
+                  case Some(detail) => (Status.Kind, detail)
+                  case None => (Status.Agreed, s"rows ${ls.length}")
+          else if hasLimit then
+            if left.names != right.names then
+              (
+                Status.Name,
+                s"names ${left.names.mkString(",")} vs ${right.names.mkString(",")}",
+              )
+            else
+              firstKeyKindDiff(ls, rs, leftKeys, rightKeys) match
+                case Some(detail) => (Status.Kind, detail)
+                case None => (Status.Agreed, s"rows ${ls.length}")
+          else compareTieGroups(left, right, leftKeys, floatTolerance)
+
+  private def firstKeyKindDiff(
+      left: Vector[Vector[CompareCell]],
+      right: Vector[Vector[CompareCell]],
+      leftKeys: Vector[Int],
+      rightKeys: Vector[Int],
+  ): Option[String] =
+    var at = 0
+    var found = Option.empty[String]
+    while at < left.length && found.isEmpty do
+      var k = 0
+      while k < leftKeys.length && found.isEmpty do
+        val lk = kindTag(left(at)(leftKeys(k)))
+        val rk = kindTag(right(at)(rightKeys(k)))
+        if lk != rk then found = Some(s"order row $at key $k scarlet $lk vs duck $rk")
+        k += 1
+      at += 1
+    found
+
+  private def compareTieGroups(
+      left: Answer,
+      right: Answer,
+      leftKeys: Vector[Int],
+      floatTolerance: Boolean,
+  ): (Status, String) =
+    val ls = left.rows
+    val rs = right.rows
+    var at = 0
+    var valueDiff = Option.empty[String]
+    var kindDiff = Option.empty[String]
+    while at < ls.length && valueDiff.isEmpty do
+      var end = at + 1
+      while end < ls.length &&
+        sameKeys(ls(at), ls(end), leftKeys, leftKeys, floatTolerance)
+      do end += 1
+      val lgroup = sorted(ls.slice(at, end))
+      val rgroup = sorted(rs.slice(at, end))
+      var inner = 0
+      while inner < lgroup.length && valueDiff.isEmpty do
+        if !sameRow(lgroup(inner), rgroup(inner), floatTolerance) then
+          valueDiff = Some(
+            s"tie row ${at + inner} scarlet ${show(lgroup(inner))} duck ${show(rgroup(inner))}",
+          )
+        inner += 1
+      if kindDiff.isEmpty then kindDiff = firstKindDiff(lgroup, rgroup)
+      at = end
+    valueDiff match
+      case Some(detail) => (Status.Wrong, detail)
+      case None if left.names != right.names =>
+        (Status.Name, s"names ${left.names.mkString(",")} vs ${right.names.mkString(",")}")
+      case None =>
+        kindDiff match
+          case Some(detail) => (Status.Kind, detail)
+          case None => (Status.Agreed, s"rows ${ls.length}")
 
   private def firstValueDiff(
       scarlet: Vector[Vector[CompareCell]],
