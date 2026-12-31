@@ -233,9 +233,9 @@ final class TestFusedUserFunctions1364 extends AnyFunSuite with Matchers:
     rows(0).values()(1) shouldBe java.lang.Double.valueOf((sumN + size).toDouble)
     rows(0).values()(2) shouldBe java.lang.Double.valueOf((sumN + 2L * size).toDouble)
 
-  test("a left join skips calls on the unmatched row, and a full join is refused") {
+  test("a left join and a full join skip calls on unmatched rows") {
     val left = Table.builder().int32("id", Array(1, 2, 3)).build()
-    val right = Table.builder().int32("id", Array(1, 3)).float64("v", Array(10.0, 30.0)).build()
+    val right = Table.builder().int32("id", Array(1, 3, 4)).float64("v", Array(10.0, 30.0, 40.0)).build()
     val map = tables("l" -> left, "r" -> right)
     withEngine { engine =>
       val rows = engine
@@ -250,10 +250,23 @@ final class TestFusedUserFunctions1364 extends AnyFunSuite with Matchers:
       Option(rows(1).values()(1)).isEmpty shouldBe true
       Option(rows(1).values()(2)).isEmpty shouldBe true
       rows(2).values()(1) shouldBe java.lang.Double.valueOf(31.0)
-      val refused = intercept[Exception] {
-        engine.sql("select l.id, o1(r.v), o2(r.v) from l full join r on l.id = r.id", map).rows()
-      }
-      refused.getMessage should include("not supported")
+      rows(2).values()(2) shouldBe java.lang.Double.valueOf(32.0)
+      val full = engine
+        .sql(
+          "select l.id, o1(r.v), o2(r.v) from l full join r on l.id = r.id order by l.id nulls last",
+          map,
+        )
+        .rows()
+      full.length shouldBe 4
+      full(0).values()(1) shouldBe java.lang.Double.valueOf(11.0)
+      full(0).values()(2) shouldBe java.lang.Double.valueOf(12.0)
+      Option(full(1).values()(1)).isEmpty shouldBe true
+      Option(full(1).values()(2)).isEmpty shouldBe true
+      full(2).values()(1) shouldBe java.lang.Double.valueOf(31.0)
+      full(2).values()(2) shouldBe java.lang.Double.valueOf(32.0)
+      Option(full(3).values()(0)).isEmpty shouldBe true
+      full(3).values()(1) shouldBe java.lang.Double.valueOf(41.0)
+      full(3).values()(2) shouldBe java.lang.Double.valueOf(42.0)
     }
   }
 

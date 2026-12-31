@@ -22,11 +22,20 @@ select distinct k from t order by k
 
 ## FROM and joins
 
-Inner joins and left joins on equi keys:
+Inner, left, right, and full joins on equal columns:
 
 ```sql
 select t.id, u.v from t join u on t.id = u.id order by t.id
 select t.id, u.v from t left join u on t.id = u.id order by t.id
+select t.v, u.id from t right join u on t.id = u.id order by u.id
+select t.id as tid, u.id as uid from t full join u on t.id = u.id order by tid, uid
+```
+
+A key can be several columns, and an inner join takes any other condition beside it:
+
+```sql
+select t.id, u.v from t join u on t.id = u.id and t.v = u.v order by t.id
+select t.id, u.v from t join u on t.k = u.k and t.v < u.v order by t.id, u.v
 ```
 
 ## WHERE and expressions
@@ -129,10 +138,11 @@ select case when v >= 40 then 'big' else 'small' end from t
 These shapes are refused with a named error rather than silently answered:
 
 ```sql
-select id from t right join u on t.id = u.id
+select t.id from t left join u on t.id = u.id and t.v < u.v
 ```
 
-Right joins are refused: `JOIN is not supported`.
+A condition in the `ON` of an outer join that names both sides, other than equal columns, is
+refused: `JOIN is not supported`. An inner join takes it.
 
 ```sql
 select id from t cross join u

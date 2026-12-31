@@ -94,13 +94,14 @@ private[scarlet] object JoinProbe:
   /** Whether a key of this kind has an index that is kept from batch to batch. */
   def keeps(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
-        ColumnKind.Time | ColumnKind.Decimal(_, _) =>
+        ColumnKind.Time | ColumnKind.Decimal(_, _) | ColumnKind.Utf8 =>
       true
     case _ => false
 
   /**
-   * `second` is another pair of keys that match in every row the caller will keep. `held` gets the
-   * bytes of everything the probe keeps. The caller can let go of `right` after this.
+   * `others` are more pairs of keys that are equal in every row the caller will keep, or that
+   * decide what matches when `exact`. `held` gets the bytes of everything the probe keeps. The
+   * caller can let go of `right` after this.
    */
   def of(
       right: Seq[ColumnBatch],
@@ -108,18 +109,22 @@ private[scarlet] object JoinProbe:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
-      second: Option[(Int, Int)],
+      others: Vector[(Int, Int)],
       leftOut: Vector[Int],
       rightOut: Vector[Int],
       held: Reservation,
       outer: Boolean = false,
+      exact: Boolean = false,
   ): JoinProbe =
     val kind = WideJoin.keyKind(leftFields, rightFields, leftKey, rightKey)
     // The other columns are not read, so they are not copied.
-    val read = (rightKey +: (second.map(_._2).toVector ++ rightOut)).distinct
+    val tested = JoinCodes.tested(others, leftFields, rightFields)
+    if exact then JoinCodes.requireAll(others, tested)
+    val read = (rightKey +: (tested.map(_._2) ++ rightOut)).distinct
     val build = gathered(right, read, read.flatMap(rightFields.lift), held)
     new JoinProbe(
-      JoinIndex.of(build, 0, kind, second.map((left, at) => (left, read.indexOf(at))), held),
+      JoinIndex
+        .of(build, 0, kind, tested.map((left, at) => (left, read.indexOf(at))), held, exact),
       build,
       pick(build, rightOut.map(read.indexOf(_))),
       kind,
@@ -131,8 +136,9 @@ private[scarlet] object JoinProbe:
 
   /** About what [[of]] takes for `rows` rows on top of their own columns. */
   def indexBytes(kind: ColumnKind, paired: Boolean, rows: Int): Long =
-    if paired then LongHashJoin.retainedBuildBytes(rows) + rows * 8L
+    if paired then JoinCodes.bytes(rows) + rows * 8L
     else
       kind match
         case ColumnKind.Int32 | ColumnKind.Date => HashJoin.retainedBuildBytes(rows)
+        case ColumnKind.Utf8 => JoinCodes.bytes(rows)
         case _ => LongHashJoin.retainedBuildBytes(rows)

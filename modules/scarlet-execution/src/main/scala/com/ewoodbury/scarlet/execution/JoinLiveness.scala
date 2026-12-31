@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.execution.Executor.{JoinSides, Piece, Tree}
  * surviving positions. A chain that cannot be rewritten keeps the full output.
  *
  * A join below a pruned join is pruned to what the upper one reads, so a column is not gathered
- * once for each join after its last use. A chain above a join also gives it a second pair of keys,
+ * once for each join after its last use. A chain above a join also gives it more pairs of keys,
  * when its first filters compare one column of each side.
  */
 private[execution] object JoinLiveness:
@@ -82,12 +82,12 @@ private[execution] object JoinLiveness:
       (leftNames, rightNames) <- join.sides.names
     yield
       val width = leftNames.size
-      val second = join.sides.second
+      val others = join.sides.others
       def input(output: Int): Int =
         val at = output - width
         if at >= join.rightKey then at + 1 else at
-      val leftNeed = wanted.filter(_ < width) + join.leftKey ++ second.map(_._1)
-      val rightNeed = wanted.filter(_ >= width).map(input) + join.rightKey ++ second.map(_._2)
+      val leftNeed = wanted.filter(_ < width) + join.leftKey ++ others.map(_._1)
+      val rightNeed = wanted.filter(_ >= width).map(input) + join.rightKey ++ others.map(_._2)
       val (left, leftAt, leftKept) = side(join.left, leftNames, leftNeed)
       val (right, rightAt, rightKept) = side(join.right, rightNames, rightNeed)
       val rightKey = rightAt(join.rightKey)
@@ -105,7 +105,7 @@ private[execution] object JoinLiveness:
         keep = Some(keep),
         sides = JoinSides(
           Some((leftKept, rightKept)),
-          second.map((l, r) => (leftAt(l), rightAt(r))),
+          others.map((l, r) => (leftAt(l), rightAt(r))),
         ),
       )
     pruned.getOrElse(
@@ -139,37 +139,54 @@ private[execution] object JoinLiveness:
     case _ => false
 
   /**
-   * `join` with the first pair of columns, one from each input, that the first steps above it keep
-   * only when they are equal. An outer join keeps rows that such a filter has yet to see.
+   * `join` with the pairs of columns, one from each input, that the first steps above it keep only
+   * when they are equal. An outer join keeps rows that such a filter has yet to see, so it has
+   * only the pairs it came with.
    */
   private def paired(join: Tree.Join, pieces: Vector[Piece]): Tree.Join =
     val found = for
       (leftNames, rightNames) <- join.sides.names
       if !join.outer
       case Piece.Narrow(all) <- pieces.headOption
-      steps = all.takeWhile {
+    yield
+      val steps = all.takeWhile {
         case Step.Project(_) => false
         case _ => true
       }
-      width = leftNames.size
-      total = width + rightNames.size - 1
-      computed = steps.collect { case Step.Compute(expr, _) => expr }
-      pair <- steps.collectFirst {
-        case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-            if equalSides(computed.lift(at - total), width, total).isDefined =>
-          equalSides(computed.lift(at - total), width, total)
-      }.flatten
-    yield
-      val (left, output) = pair
-      val right = output - width
-      (left, if right >= join.rightKey then right + 1 else right)
-    join.copy(sides = join.sides.copy(second = found))
+      val width = leftNames.size
+      val total = width + rightNames.size - 1
+      val computed = steps.collect { case Step.Compute(expr, _) => expr }
+      steps
+        .collect { case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
+          equalSides(at - total, computed, width, total)
+        }
+        .flatten
+        .distinct
+        .map { (left, output) =>
+          val right = output - width
+          (left, if right >= join.rightKey then right + 1 else right)
+        }
+    join.copy(sides = join.sides.copy(others = found.getOrElse(join.sides.others)))
 
-  /** The columns `expr` compares, when one is left of `width` and the other right of it. */
-  private def equalSides(expr: Option[ColumnExpr], width: Int, total: Int): Option[(Int, Int)] =
-    expr.collect { case ColumnExpr.Compare(CompareOp.Eq, a, b) => (a min b, a max b) }.filter {
-      (low, high) => low < width && high >= width && high < total
-    }
+  /**
+   * The columns that are equal, one left of `width` and one right of it, wherever the computed
+   * column `at` is true.
+   */
+  private def equalSides(
+      at: Int,
+      computed: Vector[ColumnExpr],
+      width: Int,
+      total: Int,
+  ): Vector[(Int, Int)] =
+    computed.lift(at) match
+      case Some(ColumnExpr.And(a, b)) if a < at + total && b < at + total =>
+        equalSides(a - total, computed, width, total) ++
+          equalSides(b - total, computed, width, total)
+      case Some(ColumnExpr.Compare(CompareOp.Eq, a, b)) =>
+        val (low, high) = (a min b, a max b)
+        if low < width && high >= width && high < total then Vector((low, high))
+        else Vector.empty[(Int, Int)]
+      case _ => Vector.empty[(Int, Int)]
 
   /**
    * Passes `wanted` to the join only together with pieces rewritten onto the compact ordinals. An

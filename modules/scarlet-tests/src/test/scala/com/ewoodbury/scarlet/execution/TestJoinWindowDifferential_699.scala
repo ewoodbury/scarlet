@@ -93,15 +93,11 @@ class TestJoinWindowDifferential_699
     agree("SELECT a.k, a.v, b.p FROM a LEFT JOIN b ON a.k = b.k", ab)
   }
 
-  // Finding (699): RIGHT JOIN is refused by the planner ("JOIN is not supported"); DuckDB
-  // answers it. Recorded here as a support gap, not a wrong result.
-  "right join" should "agree, keeping unmatched builds with NULL payload" ignore {
+  "right join" should "agree, keeping unmatched builds with NULL payload" in {
     agree("SELECT a.k, a.v, b.p FROM a RIGHT JOIN b ON a.k = b.k", ab)
   }
 
-  // Finding (699): FULL OUTER JOIN is refused by the planner ("JOIN is not supported");
-  // DuckDB answers it. Recorded here as a support gap, not a wrong result.
-  "full outer join" should "agree on both sides' unmatched rows" ignore {
+  "full outer join" should "agree on both sides' unmatched rows" in {
     agree("SELECT a.k, a.v, b.p FROM a FULL OUTER JOIN b ON a.k = b.k", ab)
   }
 

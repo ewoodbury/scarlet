@@ -73,7 +73,7 @@ private[sql] object SqlSubquery:
     val (k0, k1) = keys match
       case Vector(first, second) => (first, second)
       case _ => throw ScarletFailure.user("semiPairs requires two keys")
-    val joined = frame.rows.joinColumns(distinctPairs(rows), k0, 0)
+    val joined = SqlRel.join(frame.rows, distinctPairs(rows), k0, 0)
     val width = SqlConvert.schema(frame).size
     val compared =
       joined.compute(ColumnExpr.Compare(CompareOp.Eq, k1, width), "pairEq")
@@ -210,7 +210,7 @@ private[sql] object SqlSubquery:
       else
         nonNull(frame.rows, outerKey, "outerNull", "the outer key did not append")
           .projectColumns(SqlConvert.outerSpec(frame))
-    val joined = source.leftJoinColumns(keys, outerKey, 0)
+    val joined = SqlRel.leftJoin(source, keys, Vector(outerKey), Vector(0))
     val marked =
       joined.filterColumn(width, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)))
     frame.copy(rows = marked.projectColumns(SqlConvert.outerSpec(frame)))
@@ -426,7 +426,7 @@ private[sql] object SqlSubquery:
         unmatched(frame, built, outerColumn, keepNullOuter = kept.count() == 0L)
       else
         val built = kept.projectColumns(Vector((0, keyName)))
-        frame.copy(rows = frame.rows.joinColumns(built, outerColumn, 0))
+        frame.copy(rows = SqlRel.join(frame.rows, built, outerColumn, 0))
 
   private def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
     val flagged = rows.compute(ColumnExpr.IsNull(ordinal), "hasNullFlag")

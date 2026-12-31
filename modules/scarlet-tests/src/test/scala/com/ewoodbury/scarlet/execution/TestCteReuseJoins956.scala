@@ -51,13 +51,10 @@ final class TestCteReuseJoins956 extends AnyFlatSpec with SqlBatch with SqlQuery
     )
   }
 
-  "a cte" should "refuse a self-join whose ON adds a two-sided comparison" in {
-    // DuckDB returns (1, 2): same-cid pairs with a.id < b.id. Scarlet refuses in
-    // SqlFrom.narrow, which only pushes one-sided conjuncts; recorded in Results.
-    refused(
+  "a cte" should "join itself with a two-sided comparison in ON" in {
+    val _ = duckPaths(
       "with o as (select * from orders) select a.id, b.id from o a join o b " +
         "on a.cid = b.cid and a.id < b.id order by a.id",
-      "JOIN is not supported",
       tables,
     )
   }

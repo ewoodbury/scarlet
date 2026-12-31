@@ -96,7 +96,7 @@ private[execution] object KindTable:
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
     case WideLimit(child, _, _) => child.kind
-    case WideJoin(_, _, _, _, _) | WideGroup(_, _, _, _, _, _) | WideGroupList(_, _, _) =>
+    case WideJoin(_, _, _, _, _, _) | WideGroup(_, _, _, _, _, _) | WideGroupList(_, _, _) =>
       PhysicalOp.Kind.Columns
 
   val IntLong: IndexedSeq[LogicalType] = Vector(LogicalType.Int32, LogicalType.Int64)
