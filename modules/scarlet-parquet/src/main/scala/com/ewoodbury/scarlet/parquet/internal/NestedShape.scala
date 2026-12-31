@@ -48,11 +48,7 @@ private[parquet] object NestedShape:
   ) extends NestedShape:
     val leaves: Vector[Leaf] = children.flatMap(_.leaves)
 
-  private val ConvertedMap = 1
   private val ConvertedMapKeyValue = 2
-  private val ConvertedList = 3
-  private val LogicalMap = 2
-  private val LogicalList = 3
 
   /** Deeper columns are refused, so a damaged file cannot use up the stack. */
   private val MaxDepth = 64
@@ -63,10 +59,10 @@ private[parquet] object NestedShape:
     def repeated: Boolean = element.repetition.contains(ParquetFormat.RepetitionRepeated)
     def optional: Boolean = element.repetition.contains(ParquetFormat.RepetitionOptional)
     def list: Boolean =
-      element.converted.contains(ConvertedList) || element.logical.contains(LogicalList)
+      element.converted.contains(ParquetFormat.ConvertedList) || element.logical.contains(ParquetFormat.LogicalList)
     def map: Boolean =
-      element.converted.exists(found => found == ConvertedMap || found == ConvertedMapKeyValue) ||
-        element.logical.contains(LogicalMap)
+      element.converted.exists(found => found == ParquetFormat.ConvertedMap || found == ConvertedMapKeyValue) ||
+        element.logical.contains(ParquetFormat.LogicalMap)
 
   /** Ends the walk with the reason why the column cannot be read. */
   private final class Refused(val reason: String) extends RuntimeException(reason)
