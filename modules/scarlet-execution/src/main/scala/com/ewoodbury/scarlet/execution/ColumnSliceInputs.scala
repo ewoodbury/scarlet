@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.Arrays
+
 import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
@@ -9,15 +11,18 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Rebuilds one `WideInput` per field from executed column batches, without decoding rows. Every
- * batch must have the field width and a column of the field's kind at each ordinal; an outer-join
- * absence mark, a width mismatch, or a kind mismatch declines (`None`) so the caller can fall back
- * to the row path. Absent slots keep the batch's placeholder values, which the builders ignore
- * through the presence array.
+ * batch must have the field width and a column of the field's kind at each ordinal. A width
+ * mismatch or a kind mismatch declines (`None`) so the caller can fall back to the row path. An
+ * `Int32` outer-join absence mark declines too, unless `allowAbsence` is set. Only `Int32` and
+ * `Int64` carry that mark. With `allowAbsence`, a clear validity bit is null, matching
+ * [[com.ewoodbury.scarlet.columnar.internal.WideBatch.cellAt]]. A null placeholder that is not
+ * already the zero the row encoder stores is written on a copy of the published array.
  *
  * Each field is gathered once: batch values are scattered straight into the final array, and the
  * presence array is built from the validity words only when some row is null. A single batch whose
  * value array has no spare capacity is handed to the owned builder as-is, since the column never
- * mutates its arrays after publication.
+ * mutates its arrays after publication. Fully present columns share one read-only all-true
+ * presence array per length from the action's [[PresenceCache]] and skip the validity scan.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ColumnSliceInputs:
@@ -41,18 +46,23 @@ private[execution] object ColumnSliceInputs:
         last = out
         out
 
-  def inputs(batches: Seq[ColumnBatch], fields: Vector[ColumnField]): Option[Vector[WideInput]] =
-    inputs(batches, fields, new PresenceCache)
+  def inputs(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      allowAbsence: Boolean = false,
+  ): Option[Vector[WideInput]] =
+    inputs(batches, fields, new PresenceCache, allowAbsence)
 
   def inputs(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       presence: PresenceCache,
+      allowAbsence: Boolean,
   ): Option[Vector[WideInput]] =
     if batches.exists(batch => batch.columns.length != fields.length) then None
     else
       all(fields.zipWithIndex.map { (field, ordinal) =>
-        column(batches, field, ordinal, presence)
+        column(batches, field, ordinal, presence, allowAbsence)
       })
 
   private def column(
@@ -60,6 +70,7 @@ private[execution] object ColumnSliceInputs:
       field: ColumnField,
       ordinal: Int,
       presence: PresenceCache,
+      allowAbsence: Boolean,
   ): Option[WideInput] =
     field.kind match
       case ColumnKind.Int32 =>
@@ -68,12 +79,11 @@ private[execution] object ColumnSliceInputs:
           ordinal,
           (values, present, dense) => WideInput.ownedInts(field.name, values, present, dense),
           {
-            case column: Int32Column if !(0 until column.length).exists(column.isAbsent) =>
-              Some(column)
+            case column: Int32Column if allowAbsence || !column.anyAbsent => Some(column)
             case _ => None
           },
           {
-            case column: Int32Column => column.values
+            case column: Int32Column => intsOf(column, allowAbsence)
             case _ => throw new IllegalStateException("unexpected column")
           },
           presence,
@@ -88,7 +98,7 @@ private[execution] object ColumnSliceInputs:
             case _ => None
           },
           {
-            case column: Int64Column => column.values
+            case column: Int64Column => longsOf(column, allowAbsence)
             case _ => throw new IllegalStateException("unexpected column")
           },
           presence,
@@ -212,17 +222,65 @@ private[execution] object ColumnSliceInputs:
       // Empty batches contribute no rows, so a partition of one real batch plus empty
       // batches still hands the real batch's exact-length array over as-is.
       val live = found.filter(_.length != 0)
+      def gather(): WideInput =
+        val out = new Array[A](found.iterator.map(_.length).sum)
+        val _ = found.foldLeft(0) { (at, column) =>
+          System.arraycopy(values(column), 0, out, at, column.length)
+          at + column.length
+        }
+        build(out, present, dense)
       live.headOption match
-        case Some(single) if live.size == 1 && values(single).length == single.length =>
-          build(values(single), present, dense)
+        case Some(single) if live.size == 1 =>
+          val taken = values(single)
+          if taken.length == single.length then build(taken, present, dense) else gather()
         case _ =>
-          val out = new Array[A](found.iterator.map(_.length).sum)
-          val _ = found.foldLeft(0) { (at, column) =>
-            System.arraycopy(values(column), 0, out, at, column.length)
-            at + column.length
-          }
-          build(out, present, dense)
+          gather()
     }
+
+  /**
+   * The published int array, or a copy whose null slots hold `0`. Absence uses the validity bit,
+   * which is what the row decoder reads. The published array is not written.
+   */
+  private def intsOf(column: Int32Column, allowAbsence: Boolean): Array[Int] =
+    if allowAbsence && column.anyAbsent then
+      zeroedInts(column.values, column.validity, column.length)
+    else column.values
+
+  /** The published long array, or a copy whose null slots hold `0`. See [[intsOf]]. */
+  private def longsOf(column: Int64Column, allowAbsence: Boolean): Array[Long] =
+    if allowAbsence && column.anyAbsent then
+      zeroedLongs(column.values, column.validity, column.length)
+    else column.values
+
+  private def zeroedInts(values: Array[Int], validity: Validity, length: Int): Array[Int] =
+    var row = 0
+    var dirty = values.length != length
+    while row < length && !dirty do
+      if !validity.isValid(row) && values(row) != 0 then dirty = true
+      row += 1
+    if !dirty then values
+    else
+      val out = Arrays.copyOf(values, length)
+      row = 0
+      while row < length do
+        if !validity.isValid(row) then out(row) = 0
+        row += 1
+      out
+
+  private def zeroedLongs(values: Array[Long], validity: Validity, length: Int): Array[Long] =
+    var row = 0
+    var dirty = values.length != length
+    while row < length && !dirty do
+      if !validity.isValid(row) && values(row) != 0L then dirty = true
+      row += 1
+    if !dirty then values
+    else
+      val out = Arrays.copyOf(values, length)
+      row = 0
+      while row < length do
+        if !validity.isValid(row) then out(row) = 0L
+        row += 1
+      out
 
   /** A boolean column: fill the final array with a plain loop over each batch's values. */
   private def bools(

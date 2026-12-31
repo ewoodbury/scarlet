@@ -173,7 +173,7 @@ private[scarlet] final class WindowStream(
     )
     val kept = math.min(offset, all.length)
     before(call) = Option.when(kept > 0)(rowsOf(all, all.length - kept, kept))
-    WideWindow.copyPicked(all, picked, default)
+    WideWindowPicked.copyPicked(all, picked, default)
 
   private def led(
       batch: ColumnBatch,
@@ -197,7 +197,7 @@ private[scarlet] final class WindowStream(
     val picked = Array.tabulate(batch.length)(row =>
       if places.number(row) + offset <= sizes(row) then row + offset else -1,
     )
-    WideWindow.copyPicked(all, picked, default)
+    WideWindowPicked.copyPicked(all, picked, default)
 
 @SuppressWarnings(
   Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -405,7 +405,7 @@ private[scarlet] object WindowStream:
             seen += 1L
             if last || seen == nth then chosen = row + shift
         def write(row: Int): Unit = picked(row) = chosen
-        def column: Option[Column] = Some(WideWindow.copyPicked(source, picked, None))
+        def column: Option[Column] = Some(WideWindowPicked.copyPicked(source, picked, None))
 
     protected def close(result: Column): Unit =
       found = all.filter(_ => chosen >= 0).map(rowsOf(_, chosen, 1))
