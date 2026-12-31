@@ -69,7 +69,7 @@ private[columnar] object Decimal128Expr:
     }
     val schema = columns.map(_.logicalType)
     val fields = schema.map(logical => ColumnField("c", WideBatch.kindOfType(logical))).toVector
-    val (_, out) = WideExpr.append(new ColumnBatch(schema, columns, batch.length), fields, expr, "c")
+    val (_, out) = WideExpr.append(new ColumnBatch(schema, columns, batch.length), fields, expr, "result")
     ColumnKernel.columnAt(out, columns.length)
 
   private def whole(column: Column): Boolean = column match

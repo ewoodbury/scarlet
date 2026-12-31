@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * `CONCAT_WS` over int, long, decimal, and bool values. Every query runs through
@@ -14,10 +13,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * as a varchar cast does; a non-string separator stays refused. (Assignment 856 accepts float
  * values too, so the former float-refusal case now agrees with DuckDB.)
  */
-final class TestConcatWsNonString811 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestConcatWsNonString811 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(

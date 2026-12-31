@@ -154,7 +154,8 @@ private[sql] object SqlUnion:
    * Both arms onto one schema: the left names, with each column at the common kind of the two
    * arms. An int beside a long becomes Int64; an int beside a decimal becomes that decimal's kind
    * widened to hold the int; two decimals take the wider scale and the wider integer width. Any
-   * other kind pair still disagrees, as before.
+   * float beside an int, long, decimal, or the other float kind becomes Float64. Any other kind
+   * pair still disagrees, as before.
    */
   private def align(
       left: Dataset[Row],
@@ -181,16 +182,10 @@ private[sql] object SqlUnion:
     (left, right) match
       case (ColumnKind.Int32, ColumnKind.Int64) | (ColumnKind.Int64, ColumnKind.Int32) =>
         Some(ColumnKind.Int64)
-      case (int, decimal) if intDigits(int).isDefined =>
-        decimal match
-          case ColumnKind.Decimal(precision, scale) =>
-            Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-          case _ => None
-      case (decimal, int) if intDigits(int).isDefined =>
-        decimal match
-          case ColumnKind.Decimal(precision, scale) =>
-            Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
-          case _ => None
+      case (int, ColumnKind.Decimal(precision, scale)) if intDigits(int).isDefined =>
+        Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
+      case (ColumnKind.Decimal(precision, scale), int) if intDigits(int).isDefined =>
+        Some(ColumnKind.Decimal(intDecimalPrecision(int, precision, scale), scale))
       case (
             ColumnKind.Decimal(leftPrecision, leftScale),
             ColumnKind.Decimal(rightPrecision, rightScale),
@@ -207,6 +202,14 @@ private[sql] object SqlUnion:
             scale,
           ),
         )
+      case (ColumnKind.Float32, ColumnKind.Float64) | (ColumnKind.Float64, ColumnKind.Float32) =>
+        Some(ColumnKind.Float64)
+      case (numeric, float)
+          if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
+        Some(ColumnKind.Float64)
+      case (float, numeric)
+          if isFloat(float) && (intDigits(numeric).isDefined || isDecimal(numeric)) =>
+        Some(ColumnKind.Float64)
       case _ => None
 
   /** Integer digits an int kind occupies, when it is an int kind. */
@@ -214,6 +217,14 @@ private[sql] object SqlUnion:
     case ColumnKind.Int32 => Some(DecimalRules.Int32Precision)
     case ColumnKind.Int64 => Some(DecimalRules.MaxPrecision)
     case _ => None
+
+  private def isFloat(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float32 | ColumnKind.Float64 => true
+    case _ => false
+
+  private def isDecimal(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
 
   /** Decimal precision that holds both the decimal arm and the int arm at its scale. */
   private def intDecimalPrecision(int: ColumnKind, precision: Int, scale: Int): Int =
@@ -249,7 +260,7 @@ private[sql] object SqlUnion:
       target: ColumnKind,
   ): (SqlConvert.Frame, Int) =
     SqlConvert.kindAt(frame, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
         frame.bind(ColumnExpr.Cast(ordinal, target))
       case ColumnKind.Decimal(precision, scale) =>
         target match
@@ -258,6 +269,7 @@ private[sql] object SqlUnion:
             frame.bind(ColumnExpr.Cast(ordinal, target))
           case ColumnKind.Decimal(targetPrecision, targetScale) =>
             widenDecimal(frame, ordinal, scale, targetPrecision, targetScale)
+          case ColumnKind.Float64 => frame.bind(ColumnExpr.Cast(ordinal, target))
           case _ => throw ScarletFailure.user("union column kinds disagree")
       case _ => throw ScarletFailure.user("union column kinds disagree")
 

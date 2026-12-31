@@ -162,30 +162,29 @@ private[scarlet] object WideTryCastSources:
           else out(row) = spaced.substring(0, end)
 
   def roundedInt(value: Double): Int =
-    new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+    new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_EVEN).intValueExact()
 
   def roundedInt(value: java.math.BigDecimal): Int =
-    value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+    value.setScale(0, java.math.RoundingMode.HALF_EVEN).intValueExact()
 
   def roundedLong(value: Double): Long =
     new java.math.BigDecimal(value)
-      .setScale(0, java.math.RoundingMode.HALF_UP)
+      .setScale(0, java.math.RoundingMode.HALF_EVEN)
       .longValueExact()
 
   def roundedLong(value: java.math.BigDecimal): Long =
-    value.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+    value.setScale(0, java.math.RoundingMode.HALF_EVEN).longValueExact()
 
   def scaledDouble(value: Double, precision: Int, scale: Int): Long =
     if (java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value)) then
-      throw new IllegalArgumentException(s"$value does not fit in a DECIMAL($precision, $scale)")
+      throw ScarletFailure.user(s"$value does not fit in a DECIMAL($precision, $scale)")
     else scaled(new java.math.BigDecimal(value), precision, scale)
 
   def scaled(exact: java.math.BigDecimal, precision: Int, scale: Int): Long =
     val unscaled =
       exact.setScale(scale, java.math.RoundingMode.HALF_UP).unscaledValue.longValueExact()
     if (DecimalRules.fits(unscaled, precision)) then unscaled
-    else
-      throw new IllegalArgumentException(s"$exact does not fit in a DECIMAL($precision, $scale)")
+    else throw ScarletFailure.user(s"$exact does not fit in a DECIMAL($precision, $scale)")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def presence(column: Column, length: Int): Array[Boolean] =
@@ -199,17 +198,15 @@ private[scarlet] object WideTryCastSources:
 
   def floatOf(text: String): Float =
     try floatTextOf(text).toFloat
-    catch
-      case _: NumberFormatException => throw new IllegalArgumentException(s"$text is not a number")
+    catch case _: NumberFormatException => throw ScarletFailure.user(s"$text is not a number")
 
   def doubleOf(text: String): Double =
     try floatTextOf(text)
-    catch
-      case _: NumberFormatException => throw new IllegalArgumentException(s"$text is not a number")
+    catch case _: NumberFormatException => throw ScarletFailure.user(s"$text is not a number")
 
   def floatTextOf(text: String): Double =
     val body = trimmed(text)
-    if body.isEmpty then throw new IllegalArgumentException(s"$text is not a number")
+    if body.isEmpty then throw ScarletFailure.user(s"$text is not a number")
     else
       body.toLowerCase(java.util.Locale.ROOT) match
         case "inf" | "+inf" | "infinity" | "+infinity" => Double.PositiveInfinity
@@ -229,20 +226,20 @@ private[scarlet] object WideTryCastSources:
     try whole(text).intValueExact()
     catch
       case _: ArithmeticException =>
-        throw new IllegalArgumentException(s"$text does not fit in an INT32")
+        throw ScarletFailure.user(s"$text does not fit in an INT32")
 
   def longOf(text: String): Long =
     try whole(text).longValueExact()
     catch
       case _: ArithmeticException =>
-        throw new IllegalArgumentException(s"$text does not fit in an INT64")
+        throw ScarletFailure.user(s"$text does not fit in an INT64")
 
   def whole(text: String): java.math.BigDecimal =
     val body = trimmed(text)
-    if body.isEmpty then throw new IllegalArgumentException(s"$text is not a number")
+    if body.isEmpty then throw ScarletFailure.user(s"$text is not a number")
     WideNumberText
       .wholeOf(body)
-      .getOrElse(throw new IllegalArgumentException(s"$text is not a number"))
+      .getOrElse(throw ScarletFailure.user(s"$text is not a number"))
 
   private[scarlet] val MicrosPerDay = 86_400_000_000L
 

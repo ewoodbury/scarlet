@@ -156,6 +156,7 @@ private[scarlet] object Decimal128:
       column: DecimalColumn,
       picked: Int => Int,
       default: Option[ColumnLiteral],
+      length: Int,
   ): DecimalColumn =
     val fallback = default.map { literal =>
       LiteralFold
@@ -169,7 +170,7 @@ private[scarlet] object Decimal128:
           ),
         )
     }
-    build(column.precision, column.scale, column.length) { row =>
+    build(column.precision, column.scale, length) { row =>
       val from = picked(row)
       if from < 0 then fallback.orNull
       else if column.isValid(from) then column.bigAt(from)

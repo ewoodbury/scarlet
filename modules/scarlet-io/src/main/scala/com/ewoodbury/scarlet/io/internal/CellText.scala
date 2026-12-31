@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
 import com.ewoodbury.scarlet.core.Cell
-import com.ewoodbury.scarlet.core.internal.UuidRule
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, UuidRule}
 
 /** How one text writer renders a cell's text and error context. */
 private[io] final case class CellStyle(
@@ -55,7 +55,7 @@ private[io] object CellText:
     try text
     catch
       case error: IllegalArgumentException =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           s"row ${row + 1}, column ${column + 1}: a $kind value has no $formatName form: " +
             error.getMessage,
           error,
@@ -69,6 +69,6 @@ private[io] object CellText:
       formatName: String,
   ): Unit =
     if value.isNaN || value.isInfinite then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"row ${row + 1}, column ${column + 1}: a $kind value of $value has no $formatName form",
       )

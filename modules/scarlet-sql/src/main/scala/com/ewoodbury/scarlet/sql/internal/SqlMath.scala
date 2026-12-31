@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import java.util.Locale
+
 import net.sf.jsqlparser.expression.*
 
 import com.ewoodbury.scarlet.core.ColumnKind
@@ -14,43 +16,26 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, ScarletFa
  */
 private[sql] object SqlMath:
 
-  private val unary: Vector[(Vector[String], Int => ColumnExpr)] = Vector(
-    (Vector("sqrt"), ColumnExpr.Sqrt.apply),
-    (Vector("ln"), ColumnExpr.Ln.apply),
-    (Vector("log10"), ColumnExpr.Log10.apply),
-    (Vector("log2"), ColumnExpr.Log2.apply),
-    (Vector("cbrt"), ColumnExpr.Cbrt.apply),
-    (Vector("exp"), ColumnExpr.Exp.apply),
-  )
-
-  private val binary: Vector[(Vector[String], (Int, Int) => ColumnExpr)] = Vector(
-    (Vector("power", "pow"), ColumnExpr.Power.apply),
-  )
-
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    SqlString.named(name, "pi") || SqlString.named(name, "log") ||
-    unary.exists(names => names._1.exists(SqlString.named(name, _))) ||
-    binary.exists(names => names._1.exists(SqlString.named(name, _)))
+    name != null && (name.toLowerCase(Locale.ROOT) match
+      case "sqrt" | "ln" | "log10" | "log2" | "cbrt" | "exp" | "power" | "pow" | "log" | "pi" =>
+        true
+      case _ => false)
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
     if !mentioned(function) then SqlConvert.unsupported(function)
-    val name = function.getName
-    if SqlString.named(name, "pi") then bindPi(function, frame)
-    else
-      unary.collectFirst {
-        case (names, builder) if names.exists(SqlString.named(name, _)) =>
-          bindUnary(function, frame, builder)
-      } match
-        case Some(bound) => bound
-        case None =>
-          binary.collectFirst {
-            case (names, builder) if names.exists(SqlString.named(name, _)) =>
-              bindBinary(function, frame, builder)
-          } match
-            case Some(bound) => bound
-            case None => bindLog(function, frame)
+    function.getName.toLowerCase(Locale.ROOT) match
+      case "pi" => bindPi(function, frame)
+      case "sqrt" => bindUnary(function, frame, ColumnExpr.Sqrt.apply)
+      case "ln" => bindUnary(function, frame, ColumnExpr.Ln.apply)
+      case "log10" => bindUnary(function, frame, ColumnExpr.Log10.apply)
+      case "log2" => bindUnary(function, frame, ColumnExpr.Log2.apply)
+      case "cbrt" => bindUnary(function, frame, ColumnExpr.Cbrt.apply)
+      case "exp" => bindUnary(function, frame, ColumnExpr.Exp.apply)
+      case "power" | "pow" => bindBinary(function, frame, ColumnExpr.Power.apply)
+      case _ => bindLog(function, frame)
 
   private def bindPi(
       function: Function,

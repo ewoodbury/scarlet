@@ -147,12 +147,12 @@ private[scarlet] object WideWindow:
     sizes
 
   /** 1-based bucket of a row at 1-based `position` in a partition of `size`. */
-  private def tileBucket(position: Long, size: Int, buckets: Int): Long =
+  private[columnar] def tileBucket(position: Long, size: Long, buckets: Int): Long =
     val base = size / buckets
     val extra = size % buckets
     if base == 0 then position
-    else if position <= extra.toLong * (base + 1) then (position - 1) / (base + 1) + 1
-    else extra + (position - extra.toLong * (base + 1) - 1) / base + 1
+    else if position <= extra * (base + 1) then (position - 1) / (base + 1) + 1
+    else extra + (position - extra * (base + 1) - 1) / base + 1
 
   private def measures(
       batch: ColumnBatch,
@@ -233,20 +233,30 @@ private[scarlet] object WideWindow:
       frame: WindowFrame,
   ): Vector[Option[Column]] =
     val writers = calls.map(call => WideWindowWriters.writerOf(batch, call))
+    // Each frame is the one of the row before and one row more.
+    val running = frame.start match
+      case WindowBound.UnboundedPreceding =>
+        frame.end match
+          case WindowBound.CurrentRow => true
+          case _ => false
+      case _ => false
     val length = batch.length
     var row = 0
     while row < length do
       val start = row
       var end = row + 1
       while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      if running then writers.foreach(_.reset())
       var at = start
       while at < end do
-        val (lo, hi) = rowRange(at, frame.start, frame.end, start, end)
-        writers.foreach(_.reset())
-        var slot = lo
-        while slot < hi do
-          writers.foreach(_.add(slot))
-          slot += 1
+        if running then writers.foreach(_.add(at))
+        else
+          val (lo, hi) = rowRange(at, frame.start, frame.end, start, end)
+          writers.foreach(_.reset())
+          var slot = lo
+          while slot < hi do
+            writers.foreach(_.add(slot))
+            slot += 1
         writers.foreach(_.write(at))
         at += 1
       row = end
@@ -630,7 +640,7 @@ private[scarlet] object WideWindow:
         at -= 1
       found
 
-  private def copyPicked(
+  private[columnar] def copyPicked(
       source: Column,
       picked: Array[Int],
       default: Option[ColumnLiteral],
@@ -745,7 +755,7 @@ private[scarlet] object WideWindow:
         // Null slots are absent, as in BatchCodec.
         DictUtf8Column.fromIterable(values)
       case decimals: DecimalColumn if Decimal128Expr.long(decimals) =>
-        Decimal128.shift(decimals, picked, default)
+        Decimal128.shift(decimals, picked, default, length)
       case decimals: DecimalColumn =>
         val fallback = decimalDefault(default, decimals.precision, decimals.scale)
         val values = new Array[Long](length)

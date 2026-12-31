@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.core.internal
 
+import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.{Cell, ColumnKind}
 
 /**
@@ -71,7 +72,7 @@ private[scarlet] object DecimalRules:
     checked(leftPrecision, leftScale, rightPrecision, rightScale) {
       val scale = math.max(leftScale, rightScale)
       val precision = math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1
-      kindOf(precision, scale)
+      if (precision > cap(leftPrecision, rightPrecision)) then None else kindOf(precision, scale)
     }
 
   /**

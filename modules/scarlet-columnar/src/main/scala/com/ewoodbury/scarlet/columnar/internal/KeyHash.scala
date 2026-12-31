@@ -15,7 +15,7 @@ private[scarlet] object KeyHash:
 
   private val Seed = 0x2545f491
 
-  /** False for a float or bool key, which [[of]] does not hash. */
+  /** False for a float or bool key, which the group kernels take another way. */
   def supports(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
         ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
@@ -73,8 +73,10 @@ private[scarlet] object KeyHash:
       case c: BinaryColumn => row => bytesHash(c.bytes, c.offsets(row), c.offsets(row + 1), 1)
       case c: UuidColumn =>
         row => java.lang.Long.hashCode(c.msbs(row) * 31L + c.lssbs(row))
-      case other =>
-        throw new IllegalStateException(s"group key ${other.logicalType} cannot be hashed")
+      case c: Float64Column =>
+        row => java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(c.values(row)))
+      case c: Float32Column => row => java.lang.Float.floatToIntBits(c.values(row))
+      case c: BoolColumn => row => c.values(row).toInt
     row => if Validity.isSet(words, row) then value(row) else NullPart
 
   @tailrec

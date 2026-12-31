@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.{DictHashes, Utf8Codes, WideInput}
+import com.ewoodbury.scarlet.core.internal.{DictHashes, ScarletFailure, Utf8Codes, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -145,7 +145,7 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
         if index < count then
           val found = indices(index)
           if java.lang.Integer.compareUnsigned(found, size) >= 0 then
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"$where: dictionary index $found is outside the $size-entry dictionary",
             )
           values(slot + index) = dictionary(found).toInt
@@ -255,7 +255,7 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
         if index < count then
           val found = indices(index)
           if java.lang.Integer.compareUnsigned(found, size) >= 0 then
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"$where: dictionary index $found is outside the $size-entry dictionary",
             )
           values(slot + index) = dictionary(found)
@@ -373,7 +373,7 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
 
   private def scaledToMicros(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"column '$name' is a TIMESTAMP of $value millis, whose x1000 leaves the micros range",
       )
     else value * 1000L
@@ -579,7 +579,7 @@ private[parquet] final class Utf8Buffer(
         if index < count then
           val found = indices(index)
           if java.lang.Integer.compareUnsigned(found, size) >= 0 then
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"$where: dictionary index $found is outside the $size-entry dictionary",
             )
           if keepCodes then codes(slot + index) = found
@@ -773,6 +773,6 @@ private[parquet] object ColumnBuffer:
       case ColumnKind.Binary => BinaryBuffer(field.name, initial)
       case ColumnKind.Uuid => UuidBuffer(field.name)
       case ColumnKind.Time =>
-        throw new IllegalArgumentException(
+        throw ScarletFailure.unsupported(
           s"column '${field.name}' is a TIME, which this reader does not map",
         )

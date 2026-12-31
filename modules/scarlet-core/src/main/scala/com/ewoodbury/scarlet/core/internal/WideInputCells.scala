@@ -41,7 +41,7 @@ private[scarlet] object WideInputCells:
       case ColumnKind.Utf8 =>
         WideInput.nullableStrings(field.name, fill(textCell, ""), present)
       case ColumnKind.Decimal(precision, scale) =>
-        val wide = cells.exists {
+        val wide = precision > DecimalRules.MaxPrecision || cells.exists {
           case _: Cell.WideDecimal => true
           case _ => false
         }

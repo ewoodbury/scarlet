@@ -17,6 +17,8 @@ import com.ewoodbury.scarlet.core.internal.ScarletFailure
  */
 private[sql] object SqlParse:
 
+  Preload.start()
+
   private[sql] val Capacity: Int = 256
 
   private val calls = new AtomicLong
@@ -37,6 +39,7 @@ private[sql] object SqlParse:
    * is checked here. `timeoutMillis` overrides the parser's own limit.
    */
   private[sql] def parse(text: String, timeoutMillis: Option[Long] = None): Statement =
+    SqlDoubleSlash.check(text)
     val _ = calls.incrementAndGet()
     val used = new AtomicReference[Option[CCJSqlParser]](None)
     val parsed =
@@ -54,10 +57,17 @@ private[sql] object SqlParse:
               val limit = used.get.map(_.getAsLong(Feature.timeOut).longValue).getOrElse(0L)
               throw ScarletFailure.user(s"the statement did not parse within $limit ms", failed)
             case _ => throw failed
-    if used.get.exists(_.getToken(1).kind != CCJSqlParserConstants.EOF) then
+    if used.get.exists(parser => !onlySemicolons(parser, 1)) then
       throw ScarletFailure.unsupported("more than one statement is not supported")
     SqlClauses.check(parsed)
     parsed
+
+  /** Trailing semicolons only: the parser stops at the first one, and the rest must be more. */
+  private def onlySemicolons(parser: CCJSqlParser, index: Int): Boolean =
+    parser.getToken(index).kind match
+      case CCJSqlParserConstants.ST_SEMICOLON => onlySemicolons(parser, index + 1)
+      case CCJSqlParserConstants.EOF => true
+      case _ => false
 
   /**
    * At most [[Capacity]] statements, least recently used out first. The lock is held to look up

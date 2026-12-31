@@ -209,7 +209,7 @@ private[scarlet] object SortRuns:
     def close(): Unit = if opened then batches.close()
 
   /** A null comes after every value in both directions. */
-  private def compare(
+  private[columnar] def compare(
       left: Column,
       leftRow: Int,
       right: Column,

@@ -197,7 +197,8 @@ private[scarlet] object Optimize:
     }
 
   /** A project holding an [[Expr.Opaque]] closure: no rewrite merges, moves, or prunes it. */
-  private def barrier(spec: Vector[(Expr, String)]): Boolean = spec.exists(o => Expr.opaque(o._1))
+  private def barrier(spec: Vector[(Expr, String)]): Boolean =
+    spec.exists(o => Expr.opaque(o._1) || Expr.userFunction(o._1))
 
   private def readsWithin(expr: Expr, size: Int): Boolean =
     Expr.columns(expr).forall(o => o >= 0 && o < size)
@@ -282,6 +283,7 @@ private[scarlet] object Optimize:
         case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
             _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
           true
+        case _: ColumnExpr.UserCall => false
         case _ => false
       val argFields = args.indices.toVector.flatMap(index =>
         kindAt(index).map(kind => ColumnField(s"a$index", kind)),

@@ -107,7 +107,8 @@ private[sql] object SqlShared:
                 case _ => result
       case _ => convert
 
-  private def volatile(text: String): Boolean =
+  /** Whether `text` names something that may differ each time it is asked for. */
+  private[sql] def volatile(text: String): Boolean =
     volatileFragments.exists(fragment => text.toLowerCase(Locale.ENGLISH).contains(fragment))
 
   private def keyOf(select: Select, tables: Map[String, Dataset[Row]]): String =

@@ -1,14 +1,14 @@
 # Computed columns
 
-`DistCollection.compute` appends one column built by a `ColumnExpr`. Checked on `origin/main`
-(`0b0db22b`). The method row is in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Kind storage
+`Dataset.compute` appends one column built by a `ColumnExpr`. Checked on `origin/main`
+(`0b0db22b`). The method row is in [DATASET-API.md](DATASET-API.md). Kind storage
 is in [COLUMN-KINDS.md](COLUMN-KINDS.md). The SQL names for these expressions are in
 [SQL-REFERENCE.md](SQL-REFERENCE.md) (Scalar function catalog). This page is the programmatic
 `compute` path.
 
 ## compute
 
-`compute(expr, name)` requires a `WideRow` collection (`DistCollection.scala:74`). It asks
+`compute(expr, name)` requires a `Row` collection (`Dataset.scala:74`). It asks
 `WideFields.known` for the input fields and throws
 `IllegalArgumentException("a computed column needs known input columns")` when that is empty
 (`:75-77`). A known schema is the one already stored on the plan (`WideFields.scala:3-7`,
@@ -16,13 +16,13 @@ is in [COLUMN-KINDS.md](COLUMN-KINDS.md). The SQL names for these expressions ar
 relational operator `knownRel` can read. A typed element scan, an opaque project, and an
 aggregate or sort that carries a pick return none (`WideFields.scala:47-62`).
 
-The call does not run the rows. It returns a new `DistCollection` whose plan is
-`Rel.Project` (`DistCollection.scala:79-83`). Every input column is kept as `Expr.Col(ordinal)`
+The call does not run the rows. It returns a new `Dataset` whose plan is
+`Rel.Project` (`Dataset.scala:79-83`). Every input column is kept as `Expr.Col(ordinal)`
 under its current name, and `Expr.of(expr)` is appended under `name`. The project pick is the
 default `None` (`Rel.scala:43`), so a later `knownRel` can see the new field
 (`WideFields.scala:53-54`, `Expr.scala:64-75`). An action such as `collect` is what runs it.
 
-`ColumnExpr.checked` runs before that plan is built (`DistCollection.scala:78`,
+`ColumnExpr.checked` runs before that plan is built (`Dataset.scala:78`,
 `ColumnExpr.scala:249-256`):
 
 - `require(name.nonEmpty, "column name must not be empty")`.
@@ -159,18 +159,16 @@ This program lives outside the repository. It doubles `n`, then uppercases `labe
 appended at ordinal 2.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.ColumnExpr
-import com.ewoodbury.scarlet.core.WideInput
 
 object ComputedColumnsExample:
   def main(args: Array[String]): Unit =
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.nullableInts("n", Array(2, 0, 5), Array(true, false, true)),
-        WideInput.strings("label", Array("ab", "cd", "ef")),
-      ),
-      1,
+        Column.nullableInt32("n", Array(2, 0, 5), Array(true, false, true)),
+        Column.utf8("label", Array("ab", "cd", "ef")),
+      )
     )
     val summed = rows.compute(ColumnExpr.Add(0, 0), "twice")
     val marked = summed.compute(ColumnExpr.Upper(1), "upper")

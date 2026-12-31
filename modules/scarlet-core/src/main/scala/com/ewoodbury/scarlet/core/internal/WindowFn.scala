@@ -92,7 +92,7 @@ private[scarlet] object WindowFn:
     case ColumnKind.Int32 | ColumnKind.Int64 => ColumnKind.Int64
     case ColumnKind.Float64 | ColumnKind.Float32 => ColumnKind.Float64
     case ColumnKind.Decimal(_, scale) => ColumnKind.Decimal(Decimal38.MaxPrecision, scale)
-    case other => throw new IllegalArgumentException(s"sum of $other is not supported")
+    case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   /** `min` and `max` preserve the value kind, except for kinds with no order. */
   private def extremeKind(kind: ColumnKind): ColumnKind = kind match
@@ -100,13 +100,13 @@ private[scarlet] object WindowFn:
         ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
         ColumnKind.Time | ColumnKind.Decimal(_, _) =>
       kind
-    case other => throw new IllegalArgumentException(s"min or max of $other is not supported")
+    case other => throw ScarletFailure.unsupported(s"min or max of $other is not supported")
 
   private def averaged(kind: ColumnKind): ColumnKind = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 =>
       ColumnKind.Float64
     case ColumnKind.Decimal(_, _) => ColumnKind.Float64
-    case other => throw new IllegalArgumentException(s"avg of $other is not supported")
+    case other => throw ScarletFailure.unsupported(s"avg of $other is not supported")
 
 /** One window result appended after the input columns. `name` is the output field. */
 private[scarlet] final case class WindowCall(fn: WindowFn, name: String)

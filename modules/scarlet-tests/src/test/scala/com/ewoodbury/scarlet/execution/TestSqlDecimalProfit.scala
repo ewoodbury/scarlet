@@ -123,7 +123,7 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
         |order by value desc""".stripMargin,
       tables,
     ) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 49999950L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 2, 25000000L)),
+      Vector(Cell.Int32(1), Cell.Decimal(38, 2, 49999950L)),
+      Vector(Cell.Int32(2), Cell.Decimal(38, 2, 25000000L)),
     )
   }

@@ -58,6 +58,7 @@ private[parquet] object ParquetFormat:
 
   // Converted types this module maps.
   final val ConvertedUtf8: Int = 0
+  final val ConvertedEnum: Int = 4
   final val ConvertedDecimal: Int = 5
 
   // Converted integer types: files from DuckDB and the Java writer annotate integer columns with
@@ -79,8 +80,10 @@ private[parquet] object ParquetFormat:
   final val ConvertedTimestampMillis: Int = 9
   final val ConvertedTimestampMicros: Int = 10
 
-  // LogicalType union member ids this module maps (field 10 of a SchemaElement).
+  // LogicalType union member ids this module maps (field 10 of a SchemaElement). A flat ENUM
+  // leaf carries UTF-8 bytes like STRING, so it maps to Utf8 as well.
   final val LogicalString: Int = 1
+  final val LogicalEnum: Int = 4
   final val LogicalDecimal: Int = 5
   final val LogicalDate: Int = 6
   final val LogicalTime: Int = 7
@@ -153,8 +156,8 @@ private[parquet] final case class LeafSchema(
         ColumnKind.Int64
       case (TypeFloat, _, _) => ColumnKind.Float32
       case (TypeDouble, _, _) => ColumnKind.Float64
-      case (TypeByteArray, Some(ConvertedUtf8), _) => ColumnKind.Utf8
-      case (TypeByteArray, _, Some(LogicalString)) => ColumnKind.Utf8
+      case (TypeByteArray, Some(ConvertedUtf8 | ConvertedEnum), _) => ColumnKind.Utf8
+      case (TypeByteArray, _, Some(LogicalString | LogicalEnum)) => ColumnKind.Utf8
       case (TypeInt32, Some(ConvertedDecimal), _) | (TypeInt64, Some(ConvertedDecimal), _) |
           (TypeFixed, Some(ConvertedDecimal), _) =>
         decimal(name, physical, typeLength)

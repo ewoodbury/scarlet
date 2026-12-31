@@ -96,10 +96,10 @@ class TestParquetDuckDbDecimalColumns1141
       val tables = Map("t" -> ParquetReader.read(path, schema))
       scarletRows("SELECT sum(a), sum(b), sum(c), sum(d) FROM t", tables) shouldBe List(
         Vector(
-          Cell.Decimal(18, 2, -399L),
-          Cell.Decimal(18, 3, 999918544L),
-          Cell.Decimal(18, 6, 499876543212376545L),
-          Cell.Decimal(18, 0, 123456789012345643L),
+          Cell.Decimal(38, 2, -399L),
+          Cell.Decimal(38, 3, 999918544L),
+          Cell.Decimal(38, 6, 499876543212376545L),
+          Cell.Decimal(38, 0, 123456789012345643L),
         ),
       )
       duckText(

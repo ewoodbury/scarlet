@@ -5,6 +5,7 @@ import java.util.Arrays
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /** Length, presence, and decimal-precision validation shared by the `WideInput` builders. */
 private[scarlet] object WideInputChecks:

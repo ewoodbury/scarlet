@@ -287,21 +287,18 @@ private[sql] object SqlBetween:
         val column = SqlConvert.kindAt(frame, ordinal)
         if column == ColumnKind.Binary || column == ColumnKind.Uuid then
           throw ScarletFailure.unsupported(s"between on $column is not supported")
-        (kindOf(lowExpr, column), kindOf(highExpr, column)) match
-          case (Some(lowKind), Some(highKind))
-              if lowKind == highKind && accepted(lowKind, column) &&
-                fits(column, lowExpr) && fits(column, highExpr) =>
-            Ends.Literals(
-              Bounds(
-                ordinal,
-                valueOf(lowExpr, column, between),
-                valueOf(highExpr, column, between),
-              ),
-            )
-          case (Some(Kind.Number), Some(Kind.Number))
-              if fits(column, lowExpr) && fits(column, highExpr) =>
-            column match
-              case _: ColumnKind.Decimal =>
+        val foldedLow = SqlExpr.foldedLiteral(lowExpr, column)
+        val foldedHigh = SqlExpr.foldedLiteral(highExpr, column)
+        (foldedLow, foldedHigh) match
+          case (Some(low), Some(high))
+              if ColumnCompare(CompareOp.Ge, low)
+                .allows(column) && ColumnCompare(CompareOp.Le, high).allows(column) =>
+            Ends.Literals(Bounds(ordinal, low, high))
+          case _ =>
+            (kindOf(lowExpr, column), kindOf(highExpr, column)) match
+              case (Some(lowKind), Some(highKind))
+                  if lowKind == highKind && accepted(lowKind, column) &&
+                    fits(column, lowExpr) && fits(column, highExpr) =>
                 Ends.Literals(
                   Bounds(
                     ordinal,
@@ -309,14 +306,25 @@ private[sql] object SqlBetween:
                     valueOf(highExpr, column, between),
                   ),
                 )
+              case (Some(Kind.Number), Some(Kind.Number))
+                  if fits(column, lowExpr) && fits(column, highExpr) =>
+                column match
+                  case _: ColumnKind.Decimal =>
+                    Ends.Literals(
+                      Bounds(
+                        ordinal,
+                        valueOf(lowExpr, column, between),
+                        valueOf(highExpr, column, between),
+                      ),
+                    )
+                  case _ => SqlConvert.unsupported(between)
+              case _ if arithmetic(lowExpr) && arithmetic(highExpr) =>
+                Ends.Computed(ordinal, lowExpr, highExpr)
+              case _ if columnBound(lowExpr) || columnBound(highExpr) =>
+                Ends.Placed(left, lowExpr, highExpr)
+              case _ if scalarBound(lowExpr) || scalarBound(highExpr) =>
+                Ends.Placed(left, lowExpr, highExpr)
               case _ => SqlConvert.unsupported(between)
-          case _ if arithmetic(lowExpr) && arithmetic(highExpr) =>
-            Ends.Computed(ordinal, lowExpr, highExpr)
-          case _ if columnBound(lowExpr) || columnBound(highExpr) =>
-            Ends.Placed(left, lowExpr, highExpr)
-          case _ if scalarBound(lowExpr) || scalarBound(highExpr) =>
-            Ends.Placed(left, lowExpr, highExpr)
-          case _ => SqlConvert.unsupported(between)
       case None => Ends.Placed(left, lowExpr, highExpr)
 
   private def scalarBound(expr: Expression): Boolean =

@@ -46,7 +46,7 @@ final class Batch private[javaapi] (private val batch: ColumnarBatch):
   /** The column at `ordinal`, by position. Throws `IllegalArgumentException` when out of range. */
   def column(ordinal: Int): ColumnView =
     if ordinal < 0 || ordinal >= batch.columnCount then
-      throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columnCount}")
+      throw ScarletFailure.user(s"column $ordinal outside width ${batch.columnCount}")
     new ColumnView(batch, ordinal)
 
   /**
@@ -54,7 +54,7 @@ final class Batch private[javaapi] (private val batch: ColumnarBatch):
    */
   def column(name: String): ColumnView =
     val ordinal = batch.fields.indexWhere(field => field.name == name)
-    if ordinal < 0 then throw new IllegalArgumentException(s"batch has no column named $name")
+    if ordinal < 0 then throw ScarletFailure.user(s"batch has no column named $name")
     new ColumnView(batch, ordinal)
 
   /** The row at `index`. Throws `IllegalArgumentException` when out of range. */
@@ -175,5 +175,5 @@ final class ColumnView private[javaapi] (batch: ColumnarBatch, ordinal: Int):
     batch.fields
       .lift(ordinal)
       .getOrElse(
-        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columnCount}"),
+        throw ScarletFailure.user(s"column $ordinal outside width ${batch.columnCount}"),
       )

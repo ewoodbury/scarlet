@@ -1,6 +1,8 @@
 package com.ewoodbury.scarlet.core.internal
 
-import com.ewoodbury.scarlet.core.{Measured, Row}
+import java.util.concurrent.atomic.AtomicLong
+
+import com.ewoodbury.scarlet.core.{ColumnarBatch, Measured, Row}
 
 /**
  * Service Provider Interface for executing plans. This allows the API module to trigger execution
@@ -25,6 +27,13 @@ private[scarlet] trait ExecutionService {
    * caller can fall back to the row path. Row order follows the executor's output.
    */
   def executeWideInputs(plan: Plan[Row]): Option[Vector[WideInput]] = None
+
+  /**
+   * Executes a wide row plan into public columnar batches without decoding rows. `None` when the
+   * plan does not lower to the column executor, so the caller can fall back to the row path. The
+   * batches keep the executor's partition order, row order, and schema.
+   */
+  def executeColumnBatches(plan: Plan[Row]): Option[Vector[ColumnarBatch]] = None
 
   /**
    * Executes a plan and returns the count of results.
@@ -235,7 +244,18 @@ private[scarlet] object ExecutionService {
    */
   private val registration = new Object
 
-  def get: ExecutionService = current
+  def get: ExecutionService =
+    val count = asks.get()
+    count.incrementAndGet()
+    current
+
+  private val asks: ThreadLocal[AtomicLong] = ThreadLocal.withInitial(() => new AtomicLong(0L))
+
+  /**
+   * How often this thread has asked for the service, which it does for every action. When the
+   * number is the same after some work, that work ran no query.
+   */
+  private[scarlet] def asked: Long = asks.get().get()
 
   /** Replaces the installed service. Shares [[registration]] with [[registerIfEmpty]]. */
   def set(service: ExecutionService): Unit =

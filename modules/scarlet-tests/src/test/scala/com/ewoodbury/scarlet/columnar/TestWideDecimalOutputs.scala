@@ -121,7 +121,8 @@ class TestWideDecimalOutputs extends AnyFlatSpec with Matchers:
 
   it should "round-trip a sum that is cast to 18 digits" in withFile("short.parquet") { path =>
     val short = summed(
-      "select g, cast(sum(d) as decimal(18,2)) as v from t where g > 1 group by g order by g",
+      "select g, cast(s as decimal(18,2)) as v " +
+        "from (select g, sum(d) as s from t where g > 1 group by g) x order by g",
     )
     ParquetWriter.write(short, path)
     ParquetReader.read(path, kinds(18)).collect().toVector.map(_.cells) shouldBe

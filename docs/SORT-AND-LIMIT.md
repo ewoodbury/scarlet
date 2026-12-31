@@ -2,14 +2,14 @@
 
 `sortColumn`, the typed `sortBy*` plans, `limitColumns`, and the actions `take` and `first`.
 Checked on `origin/main` (`c93c5a57`). The method rows are in
-[DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). `ORDER BY` and `LIMIT` are in
+[DATASET-API.md](DATASET-API.md). `ORDER BY` and `LIMIT` are in
 [SQL-REFERENCE.md](SQL-REFERENCE.md). Spill budgets are in
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
 ## sortColumn
 
 `sortColumn(ordinal, descending, second = None)` sorts one wide column, then an optional second
-(`DistCollectionSorts.scala:11-27`). The plan must already know its fields. Otherwise the call
+(`DatasetSorts.scala:11-27`). The plan must already know its fields. Otherwise the call
 throws `IllegalArgumentException("sort needs a wide schema")` (`:17-19`). `acceptSort` (`:29-38`)
 refuses an ordinal past the width with `column $ordinal outside width ${fields.size}` (`:31`).
 The accepted kinds are `Int32`, `Int64`, `Utf8`, `Date`, and `Timestamp` (`:33-36`). Anything
@@ -68,7 +68,7 @@ order (`:271-288`).
 Each typed method stores `TypedSort.plan` (`TypedSort.scala:12-16`): `Rel.Sort` of
 `Rel.ElemScan` with an empty key list and `Some(kind)`. The child plan is the rel source.
 There is no second plan node. Wide SQL sorts leave the kind unset (`SortKind.scala:3-7`).
-Generic `sortBy` does not use this. It stores `Plan.SortByOp` (`DistCollectionSorts.scala:45-46`,
+Generic `sortBy` does not use this. It stores `Plan.SortByOp` (`DatasetSorts.scala:45-46`,
 `Plan.scala:170`) and stays on the row path.
 
 | Method | Kind | Order |
@@ -113,11 +113,11 @@ nulls. This is not wide nulls-last.
 ## take, first, and IntTopN
 
 `take(n)` is an action. It runs the plan and returns `List[A]`
-(`DistCollectionActions.scala:137-138`). `first()` is `take(1)`. An empty collection throws
+(`DatasetActions.scala:137-138`). `first()` is `take(1)`. An empty collection throws
 `NoSuchElementException("Collection is empty")` (`:143-144`).
 
 Only `sortByIntValueDesc` has a bounded top-N for `take`. When `n` is below the live row count,
-`take` is a heap of `n` (`DistCollectionSorts.scala:75-76`, `SortForm.scala:29-31`,
+`take` is a heap of `n` (`DatasetSorts.scala:75-76`, `SortForm.scala:29-31`,
 `RunAction.scala:91-104`, `RunSort.scala:12-22`). When `n` covers every live row, `take` is the
 full sort. The other typed sorts decode a prefix of that full order (`RunAction.scala:84-90`).
 `SortByLongValueDesc` says so (`SortForm.scala:70`). `SortByIntLongValueDesc` is not a separate
@@ -133,7 +133,7 @@ on the present-only heap (`:112-127`). The caller then sorts a copy that reads n
 
 ## limitColumns
 
-`limitColumns(count)` is `limitColumns(count, 0)` (`DistCollection.scala:190-191`). The
+`limitColumns(count)` is `limitColumns(count, 0)` (`DatasetColumnBuilders.scala:151-155`). The
 two-argument form drops `skip` rows, then keeps `count`, in the child order (`:193-199`). It stores
 `Rel.Limit` (`:197-199`). It is a transformation, not `take`. A negative count throws
 `limit must not be negative` (`:195`). A negative skip throws `offset must not be negative`
@@ -192,31 +192,29 @@ keeps three rows after skipping two. A one-key descending sort is printed beside
 cells are `Cell.Null`. The second key has no descending flag: `sortColumn` stores it ascending.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.WideInput
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 
 object SortLimitExample:
   def main(args: Array[String]): Unit =
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.nullableInts(
+        Column.nullableInt32(
           "dept",
           Array(2, 1, 2, 1, 0, 1, 2),
           Array(true, true, true, true, false, true, true),
         ),
-        WideInput.nullableStrings(
+        Column.nullableUtf8(
           "name",
           Array("b", "c", "a", "", "m", "a", ""),
           Array(true, true, true, false, true, true, false),
         ),
       ),
-      1,
     )
     show("two keys", rows.sortColumn(0, false, Some(1)))
     show("skip 2 keep 3", rows.sortColumn(0, false, Some(1)).limitColumns(3, 2))
     show("dept descending", rows.sortColumn(0, true))
 
-  private def show(label: String, rows: DistCollection[com.ewoodbury.scarlet.core.WideRow]): Unit =
+  private def show(label: String, rows: Dataset[com.ewoodbury.scarlet.core.Row]): Unit =
     println(label)
     rows.collect().foreach(row => println(row.cells.mkString(",")))
 ```

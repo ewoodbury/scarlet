@@ -208,7 +208,7 @@ class TestCsvFieldText760 extends AnyFlatSpec with Matchers with BeforeAndAfterE
     junk.getMessage should include("unexpected text after the closing quote")
   }
 
-  it should "decode invalid UTF-8 the way main does" in {
+  it should "refuse invalid UTF-8 in a Utf8 field (1292)" in {
     val header = "flag,d,ts,tm,u\n".getBytes(StandardCharsets.UTF_8)
     val badBool = header ++ Array(0xff.toByte) ++
       ",2024-01-15,2024-01-15T00:00:00,00:00:00,550e8400-e29b-41d4-a716-446655440000\n".getBytes(
@@ -219,13 +219,7 @@ class TestCsvFieldText760 extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val headerNum = "i,j,x,dec,s\n".getBytes(StandardCharsets.UTF_8)
     val badUtf8 = headerNum ++ "1,2,3.5,1.25,".getBytes(StandardCharsets.UTF_8) ++
       Array(0xc3.toByte, 0x28.toByte) ++ "\n".getBytes(StandardCharsets.UTF_8)
-    IoTestSupport.cellsOf(readBytes(badUtf8, numSchema)) shouldBe Vector(
-      Vector(
-        Cell.Int32(1),
-        Cell.Int64(2),
-        Cell.Float64(3.5),
-        Cell.Decimal(10, 2, 125),
-        Cell.Utf8("�("),
-      ),
-    )
+    val refused = the[IllegalArgumentException] thrownBy readBytes(badUtf8, numSchema)
+    refused.getMessage should include("line 2, column s")
+    refused.getMessage should include("invalid UTF-8")
   }

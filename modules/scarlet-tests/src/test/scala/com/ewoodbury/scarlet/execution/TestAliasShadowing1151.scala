@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1151: select-list aliases that shadow a source column name, with the shadowed
- * name used in `WHERE`, `GROUP BY`, `HAVING` and `ORDER BY`. DuckDB resolves `WHERE` and
- * `GROUP BY` names against the source columns, and `HAVING` and `ORDER BY` against the alias.
- * Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and
- * the DuckDB oracle).
+ * Assignment 1151: select-list aliases that shadow a source column name, with the shadowed name
+ * used in `WHERE`, `GROUP BY`, `HAVING` and `ORDER BY`. DuckDB resolves `WHERE` and `GROUP BY`
+ * names against the source columns, and `HAVING` and `ORDER BY` against the alias. Every query
+ * runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB
+ * oracle).
  *
  * Fixture `t(id, v, w)`: (1,10,100),(2,20,200),(3,10,300),(4,30,400),(5,20,500).
  */
@@ -133,15 +133,28 @@ final class TestAliasShadowing1151 extends AnyFlatSpec with SqlBatch with SqlQue
   }
 
   "an alias shadowing id" should "sort by the alias in ORDER BY" in {
-    // Pending: Scarlet sorts by the source id, not the alias. DuckDB returns
-    // (1,10),(3,10),(2,20),(5,20),(4,30). Fix belongs in reserved SqlFinish/SqlOrder.
-    pending
+    agree(
+      "select id, v as id from t order by id",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10)),
+        Vector(Cell.Int32(3), Cell.Int32(10)),
+        Vector(Cell.Int32(2), Cell.Int32(20)),
+        Vector(Cell.Int32(5), Cell.Int32(20)),
+        Vector(Cell.Int32(4), Cell.Int32(30)),
+      ),
+    )
   }
 
   "an alias shadowing id in WHERE" should "filter on the source id" in {
-    // Pending: Scarlet sorts by the source id, not the alias. DuckDB returns
-    // (3,10),(2,20),(5,20),(4,30). Fix belongs in reserved SqlFinish/SqlOrder.
-    pending
+    agree(
+      "select id, v as id from t where id > 1 order by id",
+      List(
+        Vector(Cell.Int32(3), Cell.Int32(10)),
+        Vector(Cell.Int32(2), Cell.Int32(20)),
+        Vector(Cell.Int32(5), Cell.Int32(20)),
+        Vector(Cell.Int32(4), Cell.Int32(30)),
+      ),
+    )
   }
 
   "an alias shadowing w in an expression" should "name the computed value" in {
