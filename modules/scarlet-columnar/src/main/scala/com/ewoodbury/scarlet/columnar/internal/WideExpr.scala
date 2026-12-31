@@ -557,7 +557,7 @@ private[scarlet] object WideExpr:
     while (row < length) {
       if (lp(row) && rp(row)) then
         present(row) = true
-        if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
+        if (FloatOrder.passes(op, lv(row).toDouble, rv(row).toDouble)) then out(row) = 1.toByte
       row += 1
     }
     BoolColumn.of(out, Validity.packed(present), length)
@@ -703,20 +703,6 @@ private[scarlet] object WideExpr:
     }
     BoolColumn.of(out, Validity.packed(present), length)
 
-  /** A NaN on either side does not pass, including inequality. */
-  private def relate(op: CompareOp, left: Float, right: Float): Boolean =
-    if (java.lang.Float.isNaN(left) || java.lang.Float.isNaN(right)) then false
-    else
-      op match
-        case CompareOp.Gt => left > right
-        case CompareOp.Ge => left >= right
-        case CompareOp.Lt => left < right
-        case CompareOp.Le => left <= right
-        case CompareOp.Eq => left == right
-        case CompareOp.Ne => left != right
-        case CompareOp.Like | CompareOp.Unlike =>
-          throw new IllegalArgumentException("a pattern is not ordered")
-
   private def asDecimal(column: Column, length: Int): Column =
     WideCast.asDecimal(column, length)
 
@@ -748,9 +734,15 @@ private[scarlet] object WideExpr:
     try parse(bodyOf(text))
     catch case _: NumberFormatException => notNumber(text)
 
-  private[scarlet] def doubleOf(text: String): Double = parseOf(text)(java.lang.Double.parseDouble)
+  private[scarlet] def doubleOf(text: String): Double =
+    parseOf(text) { body =>
+      WideTryCastSources.named(body).getOrElse(java.lang.Double.parseDouble(body))
+    }
 
-  private[scarlet] def floatOf(text: String): Float = parseOf(text)(java.lang.Float.parseFloat)
+  private[scarlet] def floatOf(text: String): Float =
+    parseOf(text) { body =>
+      WideTryCastSources.named(body).map(_.toFloat).getOrElse(java.lang.Float.parseFloat(body))
+    }
 
   private def bodyOf(text: String): String =
     val body = trimmed(text)

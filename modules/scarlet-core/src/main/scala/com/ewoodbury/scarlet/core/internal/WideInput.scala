@@ -478,11 +478,12 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       coded: Option[Utf8Codes],
       fullyPresent: Boolean,
+      textBytes: Long = 0L,
   ): WideInput =
     requireRows(name, values.length, present.length, fullyPresent)
     coded.foreach(view => requireLength(name, values.length, view.codes.length))
     requireNoNull(name, values)
-    new StringInput(name, values, present, fullyPresent, coded)
+    new StringInput(name, values, present, fullyPresent, coded, textBytes)
 
   /**
    * Text held only as dictionary codes, for a reader that never asks for a row's string. `blank`
@@ -777,10 +778,12 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       val fullyPresent: Boolean = false,
       coded: Option[Utf8Codes] = None,
+      textBytes: Long = 0L,
   ) extends WideInput:
     def length: Int = coded.fold(values.length)(_.codes.length)
     private[scarlet] def toColumn: WideColumn =
-      new WideUtf8(ColumnField(name, ColumnKind.Utf8), values, present, fullyPresent, coded)
+      val field = ColumnField(name, ColumnKind.Utf8)
+      new WideUtf8(field, values, present, fullyPresent, coded, textBytes)
 
   private final class FloatInput(
       val name: String,

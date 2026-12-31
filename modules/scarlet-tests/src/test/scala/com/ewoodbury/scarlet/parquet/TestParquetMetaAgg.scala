@@ -46,6 +46,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         "select count(amount) from t",
         "select count(bin) from t",
         "select count(uid) from t",
+        "select count(score) from t",
         "select count(*) from t where id is not null",
         "select count(*) from t where name is not null",
         "select min(id) from t",
@@ -56,7 +57,6 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         ParquetPages.count shouldBe 0
       }
       List(
-        "select count(score) from t",
         "select count(*) from t where id is null",
         "select count(*) from t where id > 0",
         "select count(*) from t where name like '%caf%'",

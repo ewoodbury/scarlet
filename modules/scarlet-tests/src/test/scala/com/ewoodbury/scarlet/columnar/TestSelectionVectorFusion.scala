@@ -255,7 +255,7 @@ class TestSelectionVectorFusion extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "drop NaN and null rows on float32 comparisons and lists" in {
+  it should "put NaN above every number and drop null rows on float32 comparisons and lists" in {
     val source = WideColumns(
       Vector(
         WideInput.nullableFloats(
@@ -273,15 +273,15 @@ class TestSelectionVectorFusion extends AnyFlatSpec with Matchers:
           Vector(Step.Filter(0, compare)),
         )
       WideBatch.decode(batch, fields).map(_.cells.headOption.getOrElse(Cell.Null))
-    select(ColumnCompare(CompareOp.Gt, ColumnLiteral.Float32(0.0f))) shouldBe Vector(
-      Cell.Float32(1.5f),
-    )
-    select(ColumnCompare(CompareOp.Ne, ColumnLiteral.Float32(1.5f))) shouldBe Vector(
-      Cell.Float32(0.0f),
-      Cell.Float32(-0.0f),
-    )
-    select(ColumnCompare(CompareOp.Eq, ColumnLiteral.Float32s(Vector(1.5f, Float.NaN)))) shouldBe
-      Vector(Cell.Float32(1.5f))
+    // As text, because a NaN is not equal to itself in Scala.
+    def texts(compare: ColumnCompare): Vector[String] = select(compare).collect {
+      case Cell.Float32(value) => String.valueOf(value)
+    }
+    texts(ColumnCompare(CompareOp.Gt, ColumnLiteral.Float32(0.0f))) shouldBe Vector("1.5", "NaN")
+    texts(ColumnCompare(CompareOp.Ne, ColumnLiteral.Float32(1.5f))) shouldBe
+      Vector("NaN", "0.0", "-0.0")
+    texts(ColumnCompare(CompareOp.Eq, ColumnLiteral.Float32s(Vector(1.5f, Float.NaN)))) shouldBe
+      Vector("1.5", "NaN")
   }
 
   "IsNull and IsNotNull" should "fuse as boolean computes and filters" in {
@@ -344,7 +344,7 @@ class TestSelectionVectorFusion extends AnyFlatSpec with Matchers:
       val raw = row.cells.lift(6).getOrElse(Cell.Null)
       val statusOk = status == Cell.Utf8("active") || status == Cell.Utf8("pending")
       val fOk = f match
-        case Cell.Float32(value) => !java.lang.Float.isNaN(value) && value >= 0.0f
+        case Cell.Float32(value) => java.lang.Float.isNaN(value) || value >= 0.0f
         case _ => false
       val amountOk = amount match
         case Cell.Decimal(_, _, value) => value > 0L

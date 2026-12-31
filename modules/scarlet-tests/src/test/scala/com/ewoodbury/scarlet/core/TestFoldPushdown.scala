@@ -96,54 +96,43 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     folded(Expr.Call(ColumnExpr.Not(0), Vector(once))) shouldBe Expr.Col(0)
   }
 
-  "not" should "leave a float compare unflipped" in {
+  "not" should "flip a float compare, as NaN has a place in the order" in {
     val fields = Vector(ColumnField("f", ColumnKind.Float64))
-    val compare = Expr.Call(
-      ColumnExpr.Compare(CompareOp.Eq, 0, 1),
+    def compare(op: CompareOp): Expr.Call = Expr.Call(
+      ColumnExpr.Compare(op, 0, 1),
       Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
     )
-    val expr = Expr.Call(ColumnExpr.Not(0), Vector(compare))
-    ExprFold(expr, fields) shouldBe expr
-    val project = Rel.Project(floatScan, Vector(Expr.Col(0) -> "f", expr -> "flag"))
+    def not(op: CompareOp): Expr = Expr.Call(ColumnExpr.Not(0), Vector(compare(op)))
+    ExprFold(not(CompareOp.Eq), fields) shouldBe compare(CompareOp.Ne)
+    ExprFold(not(CompareOp.Ne), fields) shouldBe compare(CompareOp.Eq)
+    ExprFold(not(CompareOp.Gt), fields) shouldBe compare(CompareOp.Le)
+    ExprFold(not(CompareOp.Le), fields) shouldBe compare(CompareOp.Gt)
+    val project =
+      Rel.Project(floatScan, Vector(Expr.Col(0) -> "f", not(CompareOp.Eq) -> "flag"))
     val filtered = Rel.Filter(
       project,
       1,
       ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
     )
-    scanCompare(Optimize.simplify(filtered), CompareOp.Ne) shouldBe false
-    val notEqual = Expr.Call(
-      ColumnExpr.Compare(CompareOp.Ne, 0, 1),
-      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
-    )
-    val below = Expr.Call(
-      ColumnExpr.Compare(CompareOp.Lt, 0, 1),
-      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
-    )
-    val above = Expr.Call(
-      ColumnExpr.Compare(CompareOp.Gt, 0, 1),
-      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
-    )
-    val either = Expr.Call(ColumnExpr.Or(0, 1), Vector(below, above))
-    ExprFold(Expr.Call(ColumnExpr.Not(0), Vector(notEqual)), fields) shouldBe
-      Expr.Call(ColumnExpr.Not(0), Vector(either))
+    scanCompare(Optimize.simplify(filtered), CompareOp.Ne) shouldBe true
   }
 
   "a NaN compare" should "keep the same rows with optimize on and off" in {
     val queries = Vector(
-      "select count(*) from t where not (f = 1.0)",
-      "select count(*) from t where not (f <> 1.0)",
-      "select count(*) from t where not (f > 1.0)",
-      "select count(*) from t where not (f <= 1.0)",
-      "select count(*) from t where f not in (1.0)",
+      "select count(*) from t where not (f = 1.0)" -> 2L,
+      "select count(*) from t where not (f <> 1.0)" -> 1L,
+      "select count(*) from t where not (f > 1.0)" -> 1L,
+      "select count(*) from t where not (f <= 1.0)" -> 2L,
+      "select count(*) from t where f not in (1.0)" -> 2L,
     )
     Vector(doubles, floats).foreach { table =>
       val tables = Map("t" -> table)
-      queries.foreach { sql =>
+      queries.foreach { (sql, expected) =>
         val off = longValue(run(sql, tables, optimize = false))
         val on = longValue(run(sql, tables, optimize = true))
         withClue(sql) {
           on shouldBe off
-          on shouldBe 2L
+          on shouldBe expected
         }
       }
     }

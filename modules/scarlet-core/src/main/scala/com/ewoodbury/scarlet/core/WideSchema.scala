@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
  * order is by Unicode code point. `LIKE` uses `%` and `_` and is case sensitive. Scales align by
  * an exact power of ten. A null does not pass, except inequality with false on a non-bool column,
  * which keeps the null. A Float32 column compares with a Float32 literal, and equality also
- * accepts a list of them. A NaN does not pass an ordered compare or an equality compare. A null
+ * accepts a list of them. A NaN is equal to itself and larger than every other number. A null
  * string literal is refused. Equality against a list of the same kind keeps a present value that
  * the list contains. A null literal is omitted, and it does not change the other literals. `Date`
  * stores days since 1970-01-01. `Timestamp` stores microseconds since 1970-01-01T00:00:00 and has

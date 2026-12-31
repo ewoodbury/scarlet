@@ -22,10 +22,9 @@ import com.ewoodbury.scarlet.core.internal.*
  * null member is unknown, so a miss stays unknown instead of becoming false. A null column value
  * is unknown. One remaining literal is equality. Several are one equality against the list. AND
  * binds tighter than IN, so a following conjunct arrives on this node and is applied after the
- * list. A subquery is one key or a pair. `NOT IN` of one present literal is inequality, except a
- * float or double column, which stays `NOT` of equality so a NaN is kept. Any other `NOT IN` of a
- * literal list names the node. Several literals are `NOT` of the disjunction of their equalities,
- * so a NaN is kept there too, and a null list member keeps no row.
+ * list. A subquery is one key or a pair. `NOT IN` of one present literal is inequality. Any other
+ * `NOT IN` of a literal list names the node. Several literals are `NOT` of the disjunction of
+ * their equalities, and a null list member keeps no row.
  */
 private[sql] object SqlIn:
 
@@ -182,7 +181,7 @@ private[sql] object SqlIn:
       case list: ExpressionList[?] =>
         val kind = SqlConvert.kindAt(based, ordinal)
         val (values, hadNull) = members(list, kind)
-        if in.isNot then notIn(based, ordinal, values, hadNull, kind)
+        if in.isNot then notIn(based, ordinal, values, hadNull)
         else based.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(values, kind)))
       case _ => SqlConvert.unsupported(in)
     rest match
@@ -190,29 +189,25 @@ private[sql] object SqlIn:
       case None => filtered
 
   /**
-   * One present literal is inequality. A float stays `NOT` of equality. Several literals are `NOT`
-   * of the disjunction of their equalities, so a NaN is kept for floats too. A null list member
-   * keeps no row.
+   * One present literal is inequality. Several literals are `NOT` of the disjunction of their
+   * equalities. A null list member keeps no row.
    */
   private def notIn(
       frame: SqlConvert.Frame,
       ordinal: Int,
       values: Vector[ColumnLiteral],
       hadNull: Boolean,
-      kind: ColumnKind,
   ): SqlConvert.Frame =
     if hadNull then SqlParams.nothing(frame)
     else
       values match
         case Vector(single) =>
-          if Expr.floating(kind) then negatedEquality(frame, ordinal, single)
-          else frame.filter(ordinal, ColumnCompare(CompareOp.Ne, single))
+          frame.filter(ordinal, ColumnCompare(CompareOp.Ne, single))
         case many => negatedMembership(frame, ordinal, many)
 
   /**
-   * `NOT (column = one of the literals)`, for several literals. `column <> literal` is false for
-   * NaN, so each literal is an equality joined with OR and negated, exactly as a single float
-   * literal is. A null column value makes every equality unknown, so the row is dropped.
+   * `NOT (column = one of the literals)`, for several literals. A null column value makes every
+   * equality unknown, so the row is dropped.
    */
   private def negatedMembership(
       frame: SqlConvert.Frame,
@@ -226,19 +221,6 @@ private[sql] object SqlIn:
       compared.bind(ColumnExpr.Or(acc, flag))
     }
     val (negated, bit) = folded.bind(ColumnExpr.Not(acc))
-    negated.filter(bit, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-
-  /**
-   * `NOT (column = literal)`. `column <> literal` is false for NaN, and `NOT` of false is true.
-   */
-  private def negatedEquality(
-      frame: SqlConvert.Frame,
-      ordinal: Int,
-      single: ColumnLiteral,
-  ): SqlConvert.Frame =
-    val (withValue, value) = frame.bind(ColumnExpr.Lit(single))
-    val (compared, flag) = withValue.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, value))
-    val (negated, bit) = compared.bind(ColumnExpr.Not(flag))
     negated.filter(bit, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   /** Parentheses around a select. A one-element list stays a list. */
