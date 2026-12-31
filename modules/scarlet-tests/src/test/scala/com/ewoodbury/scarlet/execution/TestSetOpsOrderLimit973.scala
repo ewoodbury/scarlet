@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * name and ordinal, ASC/DESC, NULLS LAST), LIMIT and OFFSET; parenthesized arms with their own
  * ORDER BY/LIMIT; and mixed set operations, where INTERSECT binds tighter than UNION and EXCEPT.
  * Nulls sort last on every key. Every query runs through [[SqlQueryCheck.agreePaths]]: optimize on
- * and off, the row path, and the DuckDB oracle, with pinned expected rows. NULLS FIRST is refused
- * by name.
+ * and off, the row path, and the DuckDB oracle, with pinned expected rows. `NULLS FIRST` puts
+ * nulls first on every key.
  */
 class TestSetOpsOrderLimit973 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -86,12 +86,9 @@ class TestSetOpsOrderLimit973 extends AnyFlatSpec with SqlBatch with SqlQueryChe
     )
   }
 
-  "union ordered by ordinal ascending with nulls first" should "be refused by name" in {
-    refused(
-      "select id from li union select id from ri order by 1 asc nulls first",
-      "NULLS FIRST",
-      tables,
-    )
+  "union ordered by ordinal ascending with nulls first" should "put nulls first" in {
+    val _ =
+      duckPaths("select id from li union select id from ri order by 1 asc nulls first", tables)
   }
 
   "parenthesized arms with their own order and limit" should "limit before combining" in {

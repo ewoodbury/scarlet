@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1209: ORDER BY and LIMIT on a single aggregate without GROUP BY. The scalar path
- * (`Prepared.Value`) previously refused every tail; now an ORDER BY on the alias, ordinal 1 or
- * the same aggregate expression is accepted (a single row sorts trivially) and LIMIT/OFFSET/FETCH
+ * (`Prepared.Value`) previously refused every tail; now an ORDER BY on the alias, ordinal 1 or the
+ * same aggregate expression is accepted (a single row sorts trivially) and LIMIT/OFFSET/FETCH
  * apply to the one row, returning a one-column row result so an empty limit keeps the column.
  * Queries without a tail keep the `QueryResult.Value` path.
  */
@@ -137,6 +137,10 @@ final class TestSqlSingleAggregateTail1209 extends AnyFlatSpec with SqlBatch wit
     refused("select count(*) as n from t order by n limit -1", "limit must not be negative")
   }
 
-  "nulls first" should "be refused by name" in {
-    refused("select count(*) as n from t order by n nulls first limit 1", "ORDER BY")
+  "nulls first" should "match DuckDB" in {
+    agreePaths(
+      "select count(*) as n from t order by n nulls first limit 1",
+      one(Cell.Int64(6)),
+      tables,
+    )
   }

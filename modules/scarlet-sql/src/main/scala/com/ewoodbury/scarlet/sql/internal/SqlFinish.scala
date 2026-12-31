@@ -150,12 +150,13 @@ private[sql] object SqlFinish:
       tail: Tail,
       element: OrderByElement,
       rows: Dataset[Row],
-  ): (Dataset[Row], (Int, Boolean)) =
+  ): (Dataset[Row], (Int, Boolean, Boolean)) =
     SqlOrder.refuseTail(element)
     val (next, ordinal) = sortOrdinal(tail, element, rows)
     val fields = fieldsOf(next, element)
     fields.lift(ordinal).map(_.kind) match
-      case Some(kind) if sortable(kind) => (next, (ordinal, !element.isAsc))
+      case Some(kind) if sortable(kind) =>
+        (next, (ordinal, !element.isAsc, SqlOrder.nullsFirst(element)))
       case Some(kind) => throw ScarletFailure.unsupported(s"sort by $kind is not supported")
       case None => SqlConvert.unsupported(element)
 
@@ -337,25 +338,27 @@ private[sql] object SqlFinish:
 
   private def applySort(
       rows: Dataset[Row],
-      keys: Vector[(Int, Boolean)],
+      keys: Vector[(Int, Boolean, Boolean)],
   ): Dataset[Row] =
     val fields = fieldsOf(rows, keys)
-    val wideKey = keys.exists { (ordinal, _) =>
+    val wideKey = keys.exists { (ordinal, _, _) =>
       fields.lift(ordinal).exists { field =>
         field.kind match
           case ColumnKind.Float64 | ColumnKind.Decimal(_, _) => true
           case _ => false
       }
     }
-    if keys.size > 2 || wideKey then
-      DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+    // The narrow `SqlRel.sort` keys carry only a direction, so a key that puts nulls first
+    // takes the wide `Rel.Sort`, whose keys carry `nullsFirst`.
+    if keys.size > 2 || wideKey || keys.exists(_._3) then
+      DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromTriples(keys))))
     else
       keys match
-        case Vector((ordinal, descending)) => SqlRel.sort(rows, ordinal, descending)
-        case Vector((ordinal, descending), (second, false)) =>
+        case Vector((ordinal, descending, _)) => SqlRel.sort(rows, ordinal, descending)
+        case Vector((ordinal, descending, _), (second, false, _)) =>
           SqlRel.sort(rows, ordinal, descending, Some(second))
-        case Vector(_, (_, true)) =>
-          DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+        case Vector(_, (_, true, _)) =>
+          DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromTriples(keys))))
         case _ => throw ScarletFailure.user("sort needs a key")
 
   private def project(
