@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.core.Cell
 
 /**
  * Fixed seeds for CI. Eight small cases and four projects on tables past 131,072 rows, plus two
- * short join cases, two short subquery cases and two set-operation cases. Any wrong answer, kind or name mismatch, non-allowlisted refusal, Scarlet
- * error, or DuckDB error fails.
+ * short join cases, two short subquery cases, two set-operation cases, two window cases and two
+ * `types` cases. Any wrong answer, kind or name mismatch, non-allowlisted refusal, Scarlet error,
+ * or DuckDB error fails.
  */
 class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
 
