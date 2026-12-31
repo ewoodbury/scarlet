@@ -117,6 +117,7 @@ private[execution] object ResultRows:
 
   /** The object of one value. A null has none. The text of a string is counted by dictionary. */
   private def cellBytes(kind: ColumnKind): Long = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
     case ColumnKind.Int32 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Date |
         ColumnKind.Utf8 =>
       16L

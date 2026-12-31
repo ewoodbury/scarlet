@@ -833,6 +833,11 @@ private[sql] object SqlConvert:
           )
 
   private def inputOrdinal(frame: Frame, column: Column): Int =
+    val found = placeOf(frame, column)
+    schema(frame).lift(found).foreach(field => UnsupportedColumn.check(field.kind))
+    found
+
+  private def placeOf(frame: Frame, column: Column): Int =
     val name = column.getColumnName
     if name == null then unsupported(column)
     SqlFrom.requireTable(frame, column)

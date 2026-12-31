@@ -63,6 +63,8 @@ private[scarlet] object WideUserCall:
         result
       case None =>
         resultKind(function) match
+          case com.ewoodbury.scarlet.core.ColumnKind.Unsupported(reason) =>
+            com.ewoodbury.scarlet.core.internal.UnsupportedColumn.refuse(reason)
           case com.ewoodbury.scarlet.core.ColumnKind.Int32 =>
             ints(function, argColumns, maskColumn, length)
           case com.ewoodbury.scarlet.core.ColumnKind.Int64 =>
