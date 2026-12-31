@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
-import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1103: `||` and `CONCAT` over strings, NULLs, integers, doubles and dates, and
