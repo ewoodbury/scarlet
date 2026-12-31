@@ -39,8 +39,15 @@ private[columnar] object JoinKeys:
   ): Option[LongHashJoin.BuildOnce] =
     val narrow = fits(build, first) && fits(build, second)
     Option.when(narrow) {
-      held.add(build.length * 8L)
-      LongHashJoin.buildOnce(pairs(build, first, second), held)
+      // An int key is widened first.
+      val widened = Vector(first, second).map(ColumnKernel.columnAt(build, _)).count {
+        case _: Int32Column => true
+        case _ => false
+      }
+      held.add(build.length * 8L * (1L + widened))
+      val keys = pairs(build, first, second)
+      held.add(-build.length * 8L * widened)
+      LongHashJoin.buildOnce(keys, held)
     }
 
   /** Both keys of each row in one long. A null or a value past 32 bits matches nothing: null. */

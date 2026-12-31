@@ -23,6 +23,9 @@ private[scarlet] final class ScanBloom(
   def and(more: Vector[(String, ScanBloom)]): ScanBloom =
     if more.isEmpty then this else new ScanBloom(kind, blocks, bits, base, others ++ more)
 
+  /** What the arrays of this filter take, without those of `others`. */
+  def bytes: Long = HeapArrays.bytes(blocks.length, 8) + HeapArrays.bytes(bits.length, 8)
+
   private val mask = blocks.length - 1
   private val exact = bits.length > 0
   private val span = bits.length.toLong * 64L

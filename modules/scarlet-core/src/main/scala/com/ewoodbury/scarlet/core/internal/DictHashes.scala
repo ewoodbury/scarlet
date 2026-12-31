@@ -55,6 +55,14 @@ private[scarlet] final class DictHashes(dictionary: Texts):
       }
     slots ne null
 
+  /** What [[distinct]] and [[values]] have still to make. */
+  def unmade: Long =
+    val hashes = if made eq null then HeapArrays.bytes(dictionary.length, 4) else 0L
+    val table = if single || checked then 0L else HeapArrays.bytes(tableSize, 4)
+    hashes + table
+
+  private def tableSize: Int = Integer.highestOneBit(math.max(dictionary.length, 4)) * 4
+
   /** Names the arrays made so far. */
   def visit(out: HeapArrays): Unit =
     val hashes = made
@@ -70,7 +78,7 @@ private[scarlet] final class DictHashes(dictionary: Texts):
       table(slotOf(table, text)) - 1
 
   private def indexed(hashes: Array[Int]): Array[Int] =
-    val table = new Array[Int](Integer.highestOneBit(math.max(dictionary.length, 4)) * 4)
+    val table = new Array[Int](tableSize)
     var code = 0
     var fresh = true
     while fresh && code < dictionary.length do

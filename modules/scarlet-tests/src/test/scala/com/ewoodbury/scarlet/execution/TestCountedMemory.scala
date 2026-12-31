@@ -28,9 +28,11 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
   private val file = directory.resolve("t.parquet")
   private val original = EngineConfig.get
 
-  // Two arrays of longs, a code and a slot for each text, and a byte for each value. Each group of
-  // the file has a dictionary of 1000 strings with 23 letters.
-  private val decoded = rows * (8L + 8L + 4L + 4L + 3L) + groups * 1000L * (4L + 40L + 23L)
+  /* Two arrays of longs, a code for each text, and a byte for each value. Each group of the file
+   * has */
+  // a dictionary of 1000 texts, kept as the bytes of its page: 23 letters, their length, and where
+  // the text starts.
+  private val decoded = rows * (8L + 8L + 4L + 3L) + groups * 1000L * (23L + 4L + 4L)
 
   override def beforeAll(): Unit =
     super.beforeAll()
