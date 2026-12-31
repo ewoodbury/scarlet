@@ -31,6 +31,7 @@ object CorrectnessParquet:
       val kind = column.kind match
         case CorrectnessGen.GenKind.Int32 => ColumnKind.Int32
         case CorrectnessGen.GenKind.Int64 => ColumnKind.Int64
+        case other => unsupported(other)
       ColumnField(column.name, kind)
     }
 
@@ -68,6 +69,7 @@ object CorrectnessParquet:
         val sqlType = column.kind match
           case CorrectnessGen.GenKind.Int32 => "INTEGER"
           case CorrectnessGen.GenKind.Int64 => "BIGINT"
+          case other => unsupported(other)
         s"${column.name} $sqlType"
       }
       .mkString(", ")
@@ -101,8 +103,14 @@ object CorrectnessParquet:
       val sqlType = column.kind match
         case CorrectnessGen.GenKind.Int32 => Types.INTEGER
         case CorrectnessGen.GenKind.Int64 => Types.BIGINT
+        case other => unsupported(other)
       insert.setNull(index, sqlType)
     else
       column.kind match
         case CorrectnessGen.GenKind.Int32 => insert.setInt(index, column.values(row).toInt)
         case CorrectnessGen.GenKind.Int64 => insert.setLong(index, column.values(row))
+        case other => unsupported(other)
+
+  /** Text, decimal, date and float columns are not written as Parquet cases. */
+  private def unsupported(kind: CorrectnessGen.GenKind): Nothing =
+    throw new IllegalStateException(s"parquet is not drawn for $kind")
