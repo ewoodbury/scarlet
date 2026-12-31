@@ -185,6 +185,28 @@ object Row:
     new Row(FromBatch(batch, index))
 
   /**
+   * Builds one array of batch-backed rows across all partitions without decoding core rows or
+   * boxing cells eagerly.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private[javaapi] def fromBatches(batches: Vector[ColumnarBatch]): Array[Row] =
+    var total = 0L
+    batches.foreach(batch => total += batch.rowCount.toLong)
+    if total > Int.MaxValue.toLong then
+      throw ScarletFailure.user(s"result has $total rows, exceeding Java array length")
+    val out = new Array[Row](total.toInt)
+    var pos = 0
+    batches.foreach { batch =>
+      val count = batch.rowCount
+      var index = 0
+      while index < count do
+        out(pos) = new Row(FromBatch(batch, index))
+        pos += 1
+        index += 1
+    }
+    out
+
+  /**
    * The boxed values of one batch row, read directly from the primitive arrays and presence
    * bitmaps. Throws `IllegalArgumentException` when `index` is out of range.
    */

@@ -48,8 +48,8 @@ final class QueryResult private[javaapi] (
   def rows(): Array[Row] =
     result match
       case ScalaResult.Rows(rows) =>
-        val collected = engine.fold(rows.collect())(bound => bound.collect(rows))
-        collected.toArray.map(row => Row.fromCore(row))
+        val batches = engine.fold(rows.collectColumns())(bound => bound.collectColumns(rows))
+        Row.fromBatches(batches)
       case ScalaResult.Value(_, _) =>
         throw new IllegalStateException("this result is a scalar; rows() needs a row result")
 
