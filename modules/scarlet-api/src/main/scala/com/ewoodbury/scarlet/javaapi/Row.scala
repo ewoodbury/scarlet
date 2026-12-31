@@ -222,6 +222,7 @@ object Row:
       if index < present.length && present(index) then
         fieldArray(ordinal).kind match
           case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+          case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
           case ColumnKind.Int32 => out(ordinal) = Integer.valueOf(rawInts(batch, ordinal)(index))
           case ColumnKind.Int64 =>
             out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
@@ -267,6 +268,7 @@ object Row:
         case Some(field) =>
           field.kind match
             case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+            case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
             case ColumnKind.Int32 => Cell.Int32(rawInts(batch, ordinal)(index))
             case ColumnKind.Int64 => Cell.Int64(rawLongs(batch, ordinal)(index))
             case ColumnKind.Float64 => Cell.Float64(rawDoubles(batch, ordinal)(index))

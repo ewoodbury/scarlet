@@ -161,7 +161,7 @@ private[scarlet] object GroupShape:
     fields.lift(ordinal)
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
         ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
         ColumnKind.Uuid =>
@@ -169,7 +169,7 @@ private[scarlet] object GroupShape:
     case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
-    case ColumnKind.Unsupported(_) => None
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => None
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
     case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
     case ColumnKind.Decimal(_, scale) =>
@@ -179,7 +179,7 @@ private[scarlet] object GroupShape:
       None
 
   private def comparable(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
         ColumnKind.Time =>
@@ -187,7 +187,7 @@ private[scarlet] object GroupShape:
     case ColumnKind.Bool | ColumnKind.Binary | ColumnKind.Uuid => false
 
   private def presentKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
         ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
@@ -195,7 +195,7 @@ private[scarlet] object GroupShape:
     case ColumnKind.Bool => false
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
         ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
         ColumnKind.Uuid =>

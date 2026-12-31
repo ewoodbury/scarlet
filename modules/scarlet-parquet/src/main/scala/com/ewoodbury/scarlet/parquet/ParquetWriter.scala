@@ -321,6 +321,7 @@ object ParquetWriter:
     var offered = Option.empty[(Array[Byte], Array[Int])]
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 | ColumnKind.Date =>
         val expected = if field.kind == ColumnKind.Date then "Date" else "Int32"
         val values = gather(where, expected, groupRows, column, levels) {
@@ -779,6 +780,7 @@ object ParquetWriter:
 
   private def physicalOf(kind: ColumnKind): Int = kind match
     case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
     case ColumnKind.Int32 => ParquetFormat.TypeInt32
     case ColumnKind.Int64 => ParquetFormat.TypeInt64
     case ColumnKind.Float64 => ParquetFormat.TypeDouble

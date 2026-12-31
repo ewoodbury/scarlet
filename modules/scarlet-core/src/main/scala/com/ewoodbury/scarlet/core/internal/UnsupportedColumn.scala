@@ -7,6 +7,10 @@ private[scarlet] object UnsupportedColumn:
 
   def refuse(reason: String): Nothing = throw ScarletFailure.unsupported(reason)
 
+  /** The failure of an operator that does not take structs, lists and maps yet. */
+  def nested(kind: ColumnKind.Nested): Nothing =
+    throw ScarletFailure.unsupported(s"a column of kind ${kind.label} is not supported here")
+
   /** Fails when `kind` is [[ColumnKind.Unsupported]]. */
   def check(kind: ColumnKind): Unit = kind match
     case ColumnKind.Unsupported(reason) => refuse(reason)

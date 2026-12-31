@@ -1086,6 +1086,7 @@ private[scarlet] object WideJoin:
 
   private def emptyColumn(kind: ColumnKind): Column = kind match
     case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
     case ColumnKind.Int32 => Int32Column.of(Array.emptyIntArray, Validity.allValid(0), 0)
     case ColumnKind.Int64 => Int64Column.of(Array.emptyLongArray, Validity.allValid(0), 0)
     case ColumnKind.Float64 => Float64Column.of(Array.emptyDoubleArray, Validity.allValid(0), 0)

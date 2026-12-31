@@ -488,7 +488,7 @@ private[scarlet] object ColumnExpr:
     (isDecimal(left) && decimalPartner(right)) || (isDecimal(right) && decimalPartner(left))
 
   private def decimalPartner(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
         ColumnKind.Float64 =>
       true
@@ -808,7 +808,7 @@ private[scarlet] object ColumnExpr:
     kind == ColumnKind.Int32 || kind == ColumnKind.Int64
 
   private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
     case ColumnKind.Time => clock
     case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |
@@ -832,14 +832,14 @@ private[scarlet] object ColumnExpr:
     yield ColumnKind.Float64
 
   private def mathInput(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary |
         ColumnKind.Uuid | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       false
 
   private def minuteKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
     case ColumnKind.Int32 | ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool |
         ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>

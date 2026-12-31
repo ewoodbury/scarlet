@@ -389,6 +389,14 @@ private[scarlet] object ColumnBatches:
     System.arraycopy(valuesOf(column), start, values, 0, length)
     build(values, validityRange(column.validity, start, length), length)
 
+  /** A part of a child of a nested column. */
+  private[internal] def childSlice(column: Column, start: Int, length: Int): Column =
+    copyColumn(column, start, length)
+
+  /** The parts of one child of a nested column, one after the other. */
+  private[internal] def childConcat(parts: Vector[Column], total: Int): Column =
+    append(parts, total, new DictionaryMemo)
+
   private def copyColumn(column: Column, start: Int, length: Int): Column =
     column match
       case int32: Int32Column =>
@@ -428,6 +436,7 @@ private[scarlet] object ColumnBatches:
         BinaryColumn.slice(binary, start, length)
       case uuid: UuidColumn =>
         UuidColumn.slice(uuid, start, length)
+      case nested: NestedColumn => NestedColumn.slice(nested, start, length)
 
   private def append(columns: Vector[Column], total: Int, memo: DictionaryMemo): Column =
     columns.headOption match
@@ -455,6 +464,9 @@ private[scarlet] object ColumnBatches:
         appendBinary(columns.collect { case column: BinaryColumn => column }, total)
       case Some(_: UuidColumn) =>
         appendUuid(columns.collect { case column: UuidColumn => column }, total)
+      case Some(first: NestedColumn) =>
+        val parts = columns.collect { case column: NestedColumn => column }
+        NestedColumn.concat(first.kind, parts, total)
       case None =>
         throw new IllegalArgumentException("concat needs a column")
 

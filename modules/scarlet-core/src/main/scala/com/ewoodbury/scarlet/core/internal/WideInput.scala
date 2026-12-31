@@ -73,6 +73,7 @@ private[scarlet] object WideInput:
     val present = Array.fill(length)(false)
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 => nullableInts(field.name, Array.ofDim[Int](length), present)
       case ColumnKind.Int64 => nullableLongs(field.name, Array.ofDim[Long](length), present)
       case ColumnKind.Float64 => nullableDoubles(field.name, Array.ofDim[Double](length), present)

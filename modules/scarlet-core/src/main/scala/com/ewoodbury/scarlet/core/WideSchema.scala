@@ -6,8 +6,7 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
  * Schema of one wide row.
  *
  * A wide row is an ordered list of columns. Each column has a name and one kind that already
- * exists. The name is for the job and for error text. Kernels address columns by ordinal. There is
- * no nested row and no array column.
+ * exists. The name is for the job and for error text. Kernels address columns by ordinal.
  *
  * A compare is a closed set: a numeric column against a constant of the same kind, equality on a
  * bool, a decimal against a decimal constant, or a string column against a string literal. String
@@ -24,11 +23,17 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
  *
  * `Unsupported` is a column of a file that Scarlet cannot read, with the reason. A query that does
  * not use the column runs. A query that uses it fails with the reason.
+ *
+ * `Struct`, `List` and `Map` are nested columns. Any value in them can be null, except a map key.
+ * They can be read, filtered by other columns, and returned.
  */
 enum ColumnKind:
   case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp, Time, Binary, Uuid
   case Decimal(precision: Int, scale: Int)
   case Unsupported(reason: String)
+  case Struct(fields: Vector[ColumnField])
+  case List(element: ColumnKind)
+  case Map(key: ColumnKind, value: ColumnKind)
 
   /**
    * Kind name for mismatch text. A decimal's precision and scale sit behind a comma and a space,
@@ -48,6 +53,13 @@ enum ColumnKind:
     case Uuid => "Uuid"
     case Decimal(precision, scale) => s"Decimal($precision, $scale)"
     case Unsupported(_) => "Unsupported"
+    case Struct(fields) =>
+      fields.map(field => s"${field.name}: ${field.kind.label}").mkString("Struct(", ", ", ")")
+    case List(element) => s"List(${element.label})"
+    case Map(key, value) => s"Map(${key.label}, ${value.label})"
+
+object ColumnKind:
+  private[scarlet] type Nested = ColumnKind.Struct | ColumnKind.List | ColumnKind.Map
 
 final case class ColumnField(name: String, kind: ColumnKind):
   require(name.nonEmpty, "column name must not be empty")
@@ -75,6 +87,15 @@ enum Cell:
    * its column holds longer values, so each value has one form.
    */
   case WideDecimal(precision: Int, scale: Int, value: java.math.BigInteger)
+
+  /** The fields of a struct, in their order. */
+  case Struct(row: Row)
+
+  /** The values of a list, in their order. */
+  case List(values: Vector[Cell])
+
+  /** The keys and values of a map, in the order of the file. A key is never [[Null]]. */
+  case Map(entries: Vector[(Cell, Cell)])
   case Null
 
 final case class Row(fields: Vector[ColumnField], cells: Vector[Cell])
