@@ -122,10 +122,9 @@ final class TestGroupByExpressions1077 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse grouping by a CASE expression" in {
-    refused(
+  it should "agree with DuckDB when grouping by a CASE expression" in {
+    duckPaths(
       "select case when v > 15 then 'big' else 'small' end, count(*) from t group by case when v > 15 then 'big' else 'small' end order by 1",
-      "a grouped select lists the keys",
       input,
     )
   }

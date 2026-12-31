@@ -130,61 +130,14 @@ final class TestConditionalAggregates969 extends AnyFlatSpec with SqlBatch with 
     longScalar("select count(case when amt is null then 1 end) as n from s", 1L)
   }
 
-  // Every FILTER form below is refused, never silently ignored: Calcite
-  // parses `FILTER (WHERE ...)` as a window-function spec, and
-  // SqlWindow.refuseExtras refuses it. DuckDB's expected results are in the
-  // comments. Recorded in Results.
-  "filter" should "refuse count with a filter" in {
-    // DuckDB returns 4.
-    refused(
-      "select count(*) filter (where amt > 15) as n from s",
-      "a window function is not supported",
-      tables,
-    )
-  }
-
-  "filter" should "refuse sum with a filter" in {
-    // DuckDB returns 55.
-    refused(
-      "select sum(amt) filter (where region = 'eu') as t from s",
-      "a window function is not supported",
-      tables,
-    )
-  }
-
-  "filter" should "refuse count with a filter per group" in {
-    // DuckDB returns (eu, 2), (us, 2). The grouped binder refuses the
-    // FILTER form before the window check, with its own message.
-    refused(
+  "filter" should "agree with DuckDB for count, sum and distinct" in {
+    duckPaths("select count(*) filter (where amt > 15) as n from s", tables)
+    duckPaths("select sum(amt) filter (where region = 'eu') as t from s", tables)
+    duckPaths(
       "select region, count(*) filter (where amt > 15) as n from s group by region order by region",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
       tables,
     )
-  }
-
-  "filter" should "refuse count distinct with a filter" in {
-    // DuckDB returns 3.
-    refused(
-      "select count(distinct amt) filter (where region = 'eu') as n from s",
-      "a window function is not supported",
-      tables,
-    )
-  }
-
-  "filter" should "refuse count with a filter matching no rows" in {
-    // DuckDB returns 0.
-    refused(
-      "select count(*) filter (where amt > 1000) as n from s",
-      "a window function is not supported",
-      tables,
-    )
-  }
-
-  "filter" should "refuse sum with a filter over an empty input" in {
-    // DuckDB returns NULL.
-    refused(
-      "select sum(amt) filter (where amt > 15) as t from empty",
-      "a window function is not supported",
-      tables,
-    )
+    duckPaths("select count(distinct amt) filter (where region = 'eu') as n from s", tables)
+    duckPaths("select count(*) filter (where amt > 1000) as n from s", tables)
+    duckPaths("select sum(amt) filter (where amt > 15) as t from empty", tables)
   }

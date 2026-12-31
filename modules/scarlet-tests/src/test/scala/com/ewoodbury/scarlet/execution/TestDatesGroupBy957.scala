@@ -401,11 +401,10 @@ final class TestDatesGroupBy957 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "HAVING on an EXTRACT of the key" should "stay refused" in {
-    refused(
+  "HAVING on an EXTRACT of the key" should "agree with DuckDB" in {
+    duckPaths(
       "select extract(month from d) as m, count(*) as c from events " +
         "group by extract(month from d) having extract(month from d) > 1 order by m",
-      "that SQL syntax is not supported",
       tables,
     )
   }

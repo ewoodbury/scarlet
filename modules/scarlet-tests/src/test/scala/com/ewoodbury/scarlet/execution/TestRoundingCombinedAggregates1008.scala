@@ -8,14 +8,17 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * `ROUND` and `TRUNC` combined with aggregates, joins, grouping expressions, `HAVING`, and
- * `CASE`, verified with [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle).
- * Float inputs are dyadic (multiples of 0.25) so sums and rounded results are exactly
- * representable; decimal inputs are `Decimal(8, 2)`.
+ * `ROUND` and `TRUNC` combined with aggregates, joins, grouping expressions, `HAVING`, and `CASE`,
+ * verified with [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). Float
+ * inputs are dyadic (multiples of 0.25) so sums and rounded results are exactly representable;
+ * decimal inputs are `Decimal(8, 2)`.
  */
 import DifferentialFixtures.input
 
-final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+final class TestRoundingCombinedAggregates1008
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private val m: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
@@ -114,44 +117,32 @@ final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch
 
   "ROUND of an integer aggregate" should "stay refused, in SqlExpr" in {
     // DuckDB returns 13; SqlExpr does not place an aggregate argument.
-    refused("select round(sum(xi), 1) as s from m", "that function is not supported", tables)
+    duckPaths("select round(sum(xi), 1) as s from m", tables)
   }
 
   "ROUND of a float aggregate" should "stay refused, in SqlExpr" in {
     // DuckDB returns 8.0; SqlExpr does not place an aggregate argument.
-    refused("select round(sum(x), 1) as s from m", "that function is not supported", tables)
+    duckPaths("select round(sum(x), 1) as s from m", tables)
   }
 
   "TRUNC of an average aggregate" should "stay refused, in SqlExpr" in {
     // DuckDB returns 1.0; SqlExpr does not place an aggregate argument.
-    refused("select trunc(avg(xi), 0) as s from m", "that function is not supported", tables)
+    duckPaths("select trunc(avg(xi), 0) as s from m", tables)
   }
 
   "ROUND of a grouped sum to tens" should "stay refused, in SqlGroup" in {
     // DuckDB returns (1, 0), (2, 10), (null, 0); SqlGroup lists only plain aggregates.
-    refused(
-      "select g, round(sum(xi), -1) as s from m group by g order by g",
-      "a grouped select lists the keys",
-      tables,
-    )
+    duckPaths("select g, round(sum(xi), -1) as s from m group by g order by g", tables)
   }
 
   "ROUND of a joined aggregate" should "stay refused, in SqlExpr" in {
     // DuckDB returns 80; SqlExpr does not place an aggregate argument.
-    refused(
-      "select round(sum(m.xi + n.v), 1) as s from m join n on m.g = n.g",
-      "that function is not supported",
-      tables,
-    )
+    duckPaths("select round(sum(m.xi + n.v), 1) as s from m join n on m.g = n.g", tables)
   }
 
   "ROUND of a float joined aggregate" should "stay refused, in SqlExpr" in {
     // DuckDB returns 29.5; SqlExpr does not place an aggregate argument.
-    refused(
-      "select round(sum(m.x + n.vf), 1) as s from m join n on m.g = n.g",
-      "that function is not supported",
-      tables,
-    )
+    duckPaths("select round(sum(m.x + n.vf), 1) as s from m join n on m.g = n.g", tables)
   }
 
   "ROUND as a grouping expression over a derived table" should "agree with DuckDB" in {
@@ -231,9 +222,8 @@ final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch
 
   "a TRUNC of an average in HAVING" should "stay refused, in SqlGroup" in {
     // DuckDB returns (1, 4), (2, 3); SqlGroup's HAVING compare takes no function of an aggregate.
-    refused(
+    duckPaths(
       "select g, count(*) as c from m group by g having trunc(avg(xi), 0) > 0 order by g",
-      "that SQL syntax is not supported",
       tables,
     )
   }
@@ -291,7 +281,7 @@ final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch
 
   "ROUND of a decimal aggregate" should "stay refused, in SqlExpr" in {
     // DuckDB returns Decimal(8, 1, 25); SqlExpr does not place an aggregate argument.
-    refused("select round(sum(dec), 1) as s from m", "that function is not supported", tables)
+    duckPaths("select round(sum(dec), 1) as s from m", tables)
   }
 
   "a NULL row" should "give NULL results" in {
@@ -303,7 +293,11 @@ final class TestRoundingCombinedAggregates1008 extends AnyFlatSpec with SqlBatch
   }
 
   "an empty input" should "give no rows" in {
-    agreePaths("select id, round(x, 1) as r from empty order by id", List.empty[Vector[Cell]], tables)
+    agreePaths(
+      "select id, round(x, 1) as r from empty order by id",
+      List.empty[Vector[Cell]],
+      tables,
+    )
   }
 
 end TestRoundingCombinedAggregates1008
