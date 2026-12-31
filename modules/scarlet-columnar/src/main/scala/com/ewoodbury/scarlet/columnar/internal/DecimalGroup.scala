@@ -17,7 +17,9 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 )
 private[columnar] object DecimalGroup:
 
-  /** The 18-digit limit, resolved once instead of per row. The long part of a sum stays below it. */
+  /**
+   * The 18-digit limit, resolved once instead of per row. The long part of a sum stays below it.
+   */
   val MaxSum: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
 
   inline def rows(

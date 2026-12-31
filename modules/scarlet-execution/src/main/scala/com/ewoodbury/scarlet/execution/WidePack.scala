@@ -1,7 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, Partition, ScarletFailure, WideColumns, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  Partition,
+  ScarletFailure,
+  WideColumns,
+  WideInput,
+}
 
 /**
  * Packs wide rows into [[WideColumns]] for a stage task, then restores the caller's names.

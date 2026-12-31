@@ -8,6 +8,7 @@ import java.util.concurrent.locks.ReentrantLock
 
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
+import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -21,7 +22,13 @@ import com.ewoodbury.scarlet.core.internal.*
  * fails the read with that error once the groups before it are delivered, and [[close]] stops
  * every worker and closes every handle. Workers start lazily on the first read, so opening a
  * cursor never decodes.
+ *
+ * A pushed `limit` reserves each claimed group's row count before decoding it, so no group
+ * starting past the limit is decoded: a `limit 1` read never touches a corrupt later group. A
+ * batch that decodes fewer rows than its group (a pushed predicate) releases the difference, so
+ * the next group may still be claimed.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class ParallelParquetBatches private[parquet] (
     path: Path,
     schema: Vector[ColumnField],
@@ -32,6 +39,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     bloom: Option[ScanBloom] = None,
     bloomColumn: Option[String] = None,
     compares: Vector[ScanColumnCompare] = Vector.empty,
+    limit: Option[Long] = None,
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
 
@@ -50,8 +58,16 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val threads = new AtomicReference[Vector[Thread]](Vector.empty)
   private val groupCount = new AtomicInteger(-1)
   private val nextExpected = new AtomicInteger(0)
-  private val limit = new AtomicReference[Option[Long]](None)
   private val dones = new AtomicInteger(0)
+  // Row counts by group, from the footer probe in `start`; guarded by `lock` once set.
+  private val groupRows = new AtomicReference[Array[Long]](Array.empty)
+  // Rows reserved by claimed groups, and groups claimed but not yet arrived or failed.
+  // Both are guarded by `lock`.
+  private var reservedRows: Long = 0L
+  private var inFlight: Int = 0
+  private val limitReached = new AtomicBoolean(false)
+  // The memory budget, captured on the consumer thread in `start`.
+  private val memoryLimit = new AtomicReference[Option[Long]](None)
   private val exhausted = new AtomicBoolean(false)
   private val room = new AtomicReference[Option[ScanRoom]](None)
   // The groups in [[arrived]], which are reserved until the reader of this takes them.
@@ -104,6 +120,11 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         case Some((failedAt, error)) if expected >= failedAt || finished => Step.Fail(error)
         case _ =>
           if finished && expected >= groupCount.get() then
+            exhausted.set(true)
+            Step.End
+          else if finished && limitReached.get() then
+            // Every worker stopped claiming once the reserved rows covered the limit,
+            // and no group is in flight, so no more batches will arrive.
             exhausted.set(true)
             Step.End
           else if finished then
@@ -167,9 +188,11 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   private def start(): Unit =
     if started.compareAndSet(false, true) && !closedFlag.get() then
-      // Capture the limit on the consumer thread: workers are new threads, where
+      // Capture the memory limit on the consumer thread: workers are new threads, where
       // QueryOptions.current is not bound.
-      limit.set(QueryOptions.current.memoryLimitBytes)
+      // Capture the memory limit on the consumer thread: workers are new threads, where
+      // QueryOptions.current is not bound.
+      memoryLimit.set(QueryOptions.current.memoryLimitBytes)
       waiting.set(new Reservation(MemoryScope.current))
       val probe = new RandomAccessFile(path.toFile, "r")
       try
@@ -178,6 +201,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         val columns = ParquetGroupDecode.readColumns(schema, indices, predicate, leaf)
         room.set(Some(ScanRoom.of(meta, columns, workers)))
         groupCount.set(meta.rowGroups.size)
+        groupRows.set(meta.rowGroups.map(_.numRows).toArray)
       finally probe.close()
       val snapshot = WorkerLocals.snapshot()
       threads.set((0 until running).toVector.map { worker =>
@@ -190,9 +214,6 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         thread
       })
 
-  @scala.annotation.nowarn(
-    "id=E235",
-  ) // The reader waits for this thread, so it must hear of any end.
   private def runWorker(): Unit =
     val opened = new AtomicReference[Option[ParquetFileReader]](None)
     try
@@ -207,8 +228,10 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     catch
       case _: InterruptedException =>
         Thread.currentThread().interrupt()
-      case error: Throwable =>
-        recordFailure(nextClaim.get(), error)
+      case NonFatal(error) =>
+        // Opening or footer failures happen before this worker claims a group;
+        // decode failures are recorded by `decodeOne`, which releases its claim.
+        recordFailure(nextClaim.get(), error, reserved = false)
     finally
       opened.get().foreach { reader =>
         try reader.close()
@@ -222,34 +245,48 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   @tailrec
   private def decodeLoop(reader: ParquetFileReader): Unit =
-    if !stopping.get() && room.get().forall(_.stays()) then
-      val group = nextClaim.getAndIncrement()
-      if group < groupCount.get() && awaitWindow(group) then
+    claim() match
+      case Some(group) =>
         decodeOne(reader, group)
         decodeLoop(reader)
+      case None => ()
 
   /**
-   * Whether nobody will read `group`, which a worker has claimed. A failure in a later group does
-   * not end the wait: the groups before it are still delivered.
+   * Claims the next group, reserving its row count against `limit` and waiting until it is inside
+   * the prefetch window. `None` when the file is exhausted, the read is stopping, the room is
+   * exhausted, an earlier group failed, or the reserved rows already cover the limit and nothing
+   * is in flight to release any.
    */
-  private def abandoned(group: Int): Boolean =
-    closedFlag.get() || failure.get().exists((failedAt, _) => group >= failedAt)
-
-  /** Waits until `group` is inside the prefetch window. False when it is [[abandoned]]. */
-  private def awaitWindow(group: Int): Boolean =
+  private def claim(): Option[Int] =
     lock.lock()
     try
       @tailrec
-      def waitInside(): Boolean =
-        if abandoned(group) || Thread.currentThread().isInterrupted then false
-        else if group < nextExpected.get() + 2 * running then true
-        else
+      def waitFor(): Option[Int] =
+        if stopping.get() || Thread.currentThread().isInterrupted then None
+        else if !room.get().forall(_.stays()) then None
+        else if nextClaim.get() >= groupCount.get() then None
+        else if failure.get().exists((failedAt, _) => nextClaim.get() >= failedAt) then None
+        else if limit.exists(limit => limit == 0L || (reservedRows >= limit && inFlight == 0)) then
+          limitReached.set(true)
+          None
+        else if limit.exists(limit => reservedRows >= limit) then
           try changed.await()
           catch
             case _: InterruptedException =>
               Thread.currentThread().interrupt()
-          waitInside()
-      waitInside()
+          waitFor()
+        else if nextClaim.get() >= nextExpected.get() + 2 * running then
+          try changed.await()
+          catch
+            case _: InterruptedException =>
+              Thread.currentThread().interrupt()
+          waitFor()
+        else
+          val group = nextClaim.getAndIncrement()
+          reservedRows += groupRows.get()(group)
+          inFlight += 1
+          Some(group)
+      waitFor()
     finally lock.unlock()
 
   @scala.annotation.nowarn(
@@ -272,10 +309,21 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       val overLimit =
         try
           val estimate = retainedArrived() + retainedBytes(batch)
-          limit.get() match
+          memoryLimit.get() match
             case Some(max) if estimate > max =>
+              inFlight -= 1
+              releaseReservation(group, 0L)
+              changed.signalAll()
               Some(new MemoryLimitExceededException(max, estimate))
             case _ =>
+              inFlight -= 1
+              releaseReservation(
+                group,
+                batch
+                  .map(inputs => inputs.headOption.map(_.length).getOrElse(0))
+                  .getOrElse(0)
+                  .toLong,
+              )
               // After a close nobody takes the group.
               if !closedFlag.get() then
                 val size = batch.fold(0L)(WideArrays.bytes)
@@ -285,10 +333,14 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
                 changed.signalAll()
               None
         finally lock.unlock()
-      overLimit.foreach(error => recordFailure(group, error))
+      overLimit.foreach(error => recordFailure(group, error, reserved = false))
     catch
       case error: InterruptedException => throw error
       case error: Throwable => recordFailure(group, error)
+
+  /** Called with [[lock]] held: gives back the rows a finished group did not deliver. */
+  private def releaseReservation(group: Int, delivered: Long): Unit =
+    reservedRows -= groupRows.get()(group) - delivered
 
   /** Retained estimate for one decoded group: 16 bytes per row of each input, plus a header. */
   private def retainedBytes(batch: Option[Vector[WideInput]]): Long =
@@ -300,8 +352,19 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private def retainedArrived(): Long =
     arrived.values().asScala.foldLeft(0L)((acc, batch) => acc + retainedBytes(batch))
 
-  /** Records the earliest failed group, so groups before it are still delivered first. */
-  private def recordFailure(group: Int, error: Throwable): Unit =
+  /**
+   * Records the earliest failed group, so groups before it are still delivered first. Unless
+   * `reserved` is false (the caller already released the claim), the claim's reservation is given
+   * back so no worker waits on a group that will never arrive.
+   */
+  private def recordFailure(group: Int, error: Throwable, reserved: Boolean = true): Unit =
+    if reserved then
+      lock.lock()
+      try
+        inFlight -= 1
+        releaseReservation(group, 0L)
+        changed.signalAll()
+      finally lock.unlock()
     @tailrec
     def record(): Unit =
       val current = failure.get()

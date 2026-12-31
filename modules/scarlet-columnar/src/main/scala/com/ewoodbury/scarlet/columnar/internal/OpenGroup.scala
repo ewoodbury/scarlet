@@ -43,8 +43,9 @@ private[scarlet] object OpenGroup:
       picks: Vector[(Int, Int)],
   )
 
-  /** A new empty table, when there is no key or a key of text and none of a
-   * decimal of more than 18 digits, and no distinct count.
+  /**
+   * A new empty table, when there is no key or a key of text and none of a decimal of more than 18
+   * digits, and no distinct count.
    */
   def of(
       fields: Vector[ColumnField],

@@ -315,7 +315,7 @@ private[sql] object SqlUnion:
           sortKey(element, current, output.size)
       }
       val sorted =
-        DatasetPlans(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+        DatasetPlans(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromTriples(keys))))
       if SqlConvert.fieldsOf(ready).size == output.size then sorted
       else sorted.projectColumns(SqlConvert.identitySpec(output))
 
@@ -323,10 +323,7 @@ private[sql] object SqlUnion:
       element: OrderByElement,
       rows: Dataset[Row],
       width: Int,
-  ): (Dataset[Row], (Int, Boolean)) =
-    // Name the NULLS FIRST refusal here; SqlOrder.refuseTail refuses it only generically.
-    if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) then
-      throw ScarletFailure.unsupported("NULLS FIRST is not supported")
+  ): (Dataset[Row], (Int, Boolean, Boolean)) =
     SqlOrder.refuseTail(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
@@ -345,7 +342,8 @@ private[sql] object SqlUnion:
         val (bound, computed) = SqlExpr.side(expr, SqlConvert.frameOf(rows))
         (bound.rows, computed)
     SqlConvert.fieldsOf(next).lift(ordinal).map(_.kind) match
-      case Some(kind) if SqlConvert.sortableKind(kind) => (next, (ordinal, !element.isAsc))
+      case Some(kind) if SqlConvert.sortableKind(kind) =>
+        (next, (ordinal, !element.isAsc, SqlOrder.nullsFirst(element)))
       case _ => SqlConvert.unsupported(element)
 
   private def limit(

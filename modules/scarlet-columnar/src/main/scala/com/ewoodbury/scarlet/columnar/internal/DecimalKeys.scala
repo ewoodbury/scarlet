@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * Group keys and distinct counts over decimal columns that have values of more than 18 digits.
  *
  * The group tables hash a decimal key as one long. When any batch has a longer value in such a
- * column, a copy of the column as a UUID, whose two longs are the halves of the value, is added
- * to every batch and takes its place as the key. The groups come back with the decimal in place.
- * A value has one 128-bit form at one scale, so equal keys stay equal.
+ * column, a copy of the column as a UUID, whose two longs are the halves of the value, is added to
+ * every batch and takes its place as the key. The groups come back with the decimal in place. A
+ * value has one 128-bit form at one scale, so equal keys stay equal.
  */
 private[columnar] final class DecimalKeys private (
     val batches: Seq[ColumnBatch],

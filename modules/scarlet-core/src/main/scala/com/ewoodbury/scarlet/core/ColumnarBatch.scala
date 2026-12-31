@@ -11,11 +11,12 @@ import com.ewoodbury.scarlet.core.internal.*
  *
  * A batch with a decimal column returns the unscaled `Long` values from [[longs]]; the column's
  * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`. A result column with a value of
- * more than 18 digits has no `Long` form: [[longs]] refuses it and [[decimals]] reads it.
- * A date column returns days since 1970-01-01 from [[dates]]. A timestamp column returns microseconds since 1970-01-01T00:00:00
- * from [[timestamps]] and carries no zone. A time column returns microseconds since midnight from
- * [[times]]. A binary column returns immutable [[BinaryBytes]] values from [[binaries]]. A uuid
- * column returns the two long halves from [[uuidMsbs]] and [[uuidLsbs]].
+ * more than 18 digits has no `Long` form: [[longs]] refuses it and [[decimals]] reads it. A date
+ * column returns days since 1970-01-01 from [[dates]]. A timestamp column returns microseconds
+ * since 1970-01-01T00:00:00 from [[timestamps]] and carries no zone. A time column returns
+ * microseconds since midnight from [[times]]. A binary column returns immutable [[BinaryBytes]]
+ * values from [[binaries]]. A uuid column returns the two long halves from [[uuidMsbs]] and
+ * [[uuidLsbs]].
  */
 final class ColumnarBatch private (private val stored: Vector[WideColumn]):
 

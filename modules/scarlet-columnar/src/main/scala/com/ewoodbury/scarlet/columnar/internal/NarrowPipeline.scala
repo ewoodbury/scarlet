@@ -25,9 +25,10 @@ import com.ewoodbury.scarlet.core.internal.{
  * only selected rows, so a divide by a present zero fails on exactly the rows the column-at-a-time
  * order reaches. Values and nulls follow [[WideExpr]]: a null input gives a null, `WHERE` keeps
  * only true, and a null slot of an output column stores 0. Survivors are copied out once, at the
- * end of the run. Decimal add, subtract, and multiply are exact, by [[NarrowDecimal]]. A text,
- * decimal divide, float, cast, case, or list step, or one on a decimal kind of more than 18
- * digits, runs alone through [[WideExpr]] or [[WideBatch]], and the next run starts after it.
+ * end of the run. Decimal add, subtract, and multiply are exact, by [[NarrowDecimal]]. Consecutive
+ * int, long, and double user calls run in one loop, including a numeric cast between two of them.
+ * A text, decimal divide, float, cast, case, or list step, or one on a decimal kind of more than
+ * 18 digits, runs alone through [[WideExpr]] or [[WideBatch]], and the next run starts after it.
  */
 @SuppressWarnings(
   Array(
@@ -85,8 +86,9 @@ private[scarlet] object NarrowPipeline:
           plan.execute()
         else if !whole then plan.execute()
         else
-          at += 1
-          single(names, rows, steps(at - 1))
+          val (skip, out) = fusedOrSingle(names, rows, steps, at)
+          at += skip
+          out
       names = next._1
       rows = next._2
       start = 0
@@ -126,9 +128,11 @@ private[scarlet] object NarrowPipeline:
       var at = 0
       while at < steps.length && rows.length > 0 do
         val plan = planAt(names, rows, at)
-        val next = if plan == null then single(names, rows, steps(at)) else plan.execute()
+        val (skip, next) =
+          if plan != null then (taken(at), plan.execute())
+          else fusedOrSingle(names, rows, steps, at)
         ran(at) = plan != null && (plan eq plans(at))
-        at += (if plan == null then 1 else taken(at))
+        at += skip
         names = next._1
         rows = next._2
       if at == steps.length then rows else NarrowPipeline.run(names, rows, steps.drop(at))._2
@@ -290,6 +294,17 @@ private[scarlet] object NarrowPipeline:
       case Step.Project(_) => false
       case Step.Filter(_, _) | Step.Compute(_, _) => true
     } < from
+
+  /** One fused user-call run, or the single step at `at` when that run does not apply. */
+  private def fusedOrSingle(
+      names: Vector[ColumnField],
+      rows: ColumnBatch,
+      steps: Vector[Step],
+      at: Int,
+  ): (Int, (Vector[ColumnField], ColumnBatch)) =
+    val fused = FusedUserCalls.take(names, steps, at)
+    if fused > 0 then (fused, FusedUserCalls.run(names, rows, steps.slice(at, at + fused)))
+    else (1, single(names, rows, steps(at)))
 
   private def single(
       fields: Vector[ColumnField],

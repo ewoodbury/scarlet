@@ -9,9 +9,10 @@ import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules}
  * Inner hash join of decimal keys and `Int64` row indices.
  *
  * The table is the long shuffle-hash shape, except the slot key is the canonical scaled long:
- * equal values at different scales share a slot. A null key is not inserted and is not probed.
- * A key of more than 18 digits is found in a map beside the table. Output is `(unscaled, build, probe)` as longs so [[WideJoin]] can gather by those indices. This
- * kernel does not read the spill budget.
+ * equal values at different scales share a slot. A null key is not inserted and is not probed. A
+ * key of more than 18 digits is found in a map beside the table. Output is
+ * `(unscaled, build, probe)` as longs so [[WideJoin]] can gather by those indices. This kernel
+ * does not read the spill budget.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object DecimalHashJoin:

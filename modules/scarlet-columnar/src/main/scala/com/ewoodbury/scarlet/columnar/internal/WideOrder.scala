@@ -4,23 +4,17 @@ import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey as OrderBy, TextRule}
 
 /**
- * Global sort and limit of wide batches.
- *
- * Sort orders one or more int, long, double, decimal, string, binary, or uuid columns. The general
- * path reads each ordered row from the batch that holds it. A later key may descend. A null orders
- * after every present value, in both directions, and stays null. It does not order as zero or as
- * empty. Binary orders as unsigned bytes, shorter prefix first. Uuid orders the most significant
- * long as unsigned, then the least significant long as unsigned, the order DuckDB uses. A single
- * key whose every value is a present int uses the stable radix. A null, or a long that does not
- * fit in an int, stays on the comparison sort. The last key keeps the input index, and a
- * descending key does not reverse that index. The result is one batch. String dictionaries are
- * rebuilt, because codes belong to one batch. String order is
- * [[com.ewoodbury.scarlet.core.internal.TextRule.compare]], not dictionary code order. An
- * ascending sort of int pairs on column 0 with every key present is the typed sortByIntKey kernel
- * instead (see [[intPairs]]).
+ * Global sort and limit of wide batches. Sort orders int, long, double, decimal, string, binary,
+ * or uuid columns. A null orders after every present value, in both directions, unless the key
+ * asks for `nullsFirst`, and stays null. Binary orders as unsigned bytes, shorter prefix first;
+ * uuid orders each long as unsigned. A fully present single int key uses the stable radix, and a
+ * descending key does not reverse the input index. String order is
+ * [[com.ewoodbury.scarlet.core.internal.TextRule.compare]]. Int pairs on column 0 with every key
+ * present use the typed sortByIntKey kernel (see [[intPairs]]).
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideOrder:
+  import WideOrderBatches.*
 
   def sort(
       batches: Seq[ColumnBatch],
@@ -48,10 +42,8 @@ private[scarlet] object WideOrder:
 
   /**
    * One ascending key on column 0 of [Int32, Int32] batches whose every live key is present:
-   * [[RankSplit]], the typed sortByIntKey kernel, sorts each batch as one run on up to parallelism
-   * workers and merges the runs into one batch. Its order is (key, batch, row), the same stable
-   * order as the radix here, and it moves the two columns without an index gather. A null value
-   * stays null. RankSplit orders a null key as zero, so a null key stays here.
+   * [[RankSplit]] sorts each batch and merges the runs. A null key stays here, since RankSplit
+   * orders a null key as zero.
    */
   private def intPairs(
       batches: IndexedSeq[ColumnBatch],
@@ -66,13 +58,7 @@ private[scarlet] object WideOrder:
     if dense then RankSplit.sortAndSplit(batches.toVector, 1, math.max(parallelism, 1)).headOption
     else None
 
-  /**
-   * The first `count` rows of [[sort]], without sorting the rest. Each batch keeps a bounded heap
-   * of its `count` best rows under the same compare, input index last, on up to `parallelism`
-   * workers. Only those rows are copied. When several batches contribute more than `count` rows, a
-   * second heap of size `count` keeps the global survivors, and only that heap is [[sort]]ed. Ties
-   * still keep input order. A `count` that covers every row is [[sort]].
-   */
+  /** The first `count` rows of [[sort]], without sorting the rest. Ties keep input order. */
   def top(
       batches: Seq[ColumnBatch],
       keys: Vector[OrderBy],
@@ -99,10 +85,10 @@ private[scarlet] object WideOrder:
           val rows =
             if keys.length == 1 &&
               columnAt(batch, leadKey.ordinal).logicalType == LogicalType.Utf8Dict
-            then textTop(batch, leadKey.ordinal, leadKey.descending, count)
+            then textTop(batch, leadKey.ordinal, leadKey.descending, leadKey.nullsFirst, count)
             else
               def keyOf(key: OrderBy) =
-                sortKey(local, key.ordinal, key.descending, batch.length)
+                sortKey(local, key.ordinal, key.descending, key.nullsFirst, batch.length)
               val lead = keyOf(leadKey)
               // Later keys only break a tie on the lead, so they are read on the first tie.
               lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
@@ -137,11 +123,7 @@ private[scarlet] object WideOrder:
       row += 1
     heap.kept
 
-  /**
-   * Each row's rank is its lead value in the key's direction, nulls last, so most rows lose to the
-   * root on that alone and sift compares read no column. When the lead is the `only` key, a row
-   * that ties with the root loses too, as it comes later.
-   */
+  /** Rank is the lead value in the key's direction, nulls first or last as the key asks. */
   private def rankedTop(
       until: Int,
       count: Int,
@@ -154,7 +136,7 @@ private[scarlet] object WideOrder:
     var row = 0
     while row < until do
       val rank =
-        if !lead.present(row) then Long.MaxValue
+        if !lead.present(row) then if lead.nullsFirst then Long.MinValue else Long.MaxValue
         else if lead.descending then ~lead.values(row)
         else lead.values(row)
       if rank <= bar then
@@ -165,14 +147,12 @@ private[scarlet] object WideOrder:
       row += 1
     heap.kept
 
-  /**
-   * Text-lead top-k: rank the dictionary once, then each row's unique rank is its dictionary rank
-   * plus its row index, so the heap compares longs and ties keep input order. Nulls rank last.
-   */
+  /** Text-lead top-k: rank is dictionary rank plus row index, so ties keep input order. */
   private def textTop(
       batch: ColumnBatch,
       ordinal: Int,
       descending: Boolean,
+      nullsFirst: Boolean,
       count: Int,
   ): Array[Int] =
     val column = columnAt(batch, ordinal) match
@@ -195,6 +175,7 @@ private[scarlet] object WideOrder:
           val code = codes(row)
           val ascending = order(code)
           (if descending then size - 1 - ascending else ascending).toLong
+        else if nullsFirst then -1L
         else size.toLong
       val unique = (rank << 32) | row.toLong
       if unique <= bar then
@@ -203,12 +184,7 @@ private[scarlet] object WideOrder:
       row += 1
     heap.kept
 
-  /**
-   * The `count` best rows offered, in no order. Each row comes with a rank, smaller first, that
-   * agrees with `before` wherever two ranks differ; equal ranks fall to `before`. The ranks sit
-   * next to the kept rows, so most compares read no source column. A max-heap: the root is the
-   * worst row kept. The one bounded heap behind [[top]] and the typed int-pair take.
-   */
+  /** The `count` best rows offered, in no order. Equal ranks fall to `before`. */
   private[scarlet] final class RowHeap(count: Int, before: (Int, Int) => Boolean):
     private val rows = new Array[Int](count)
     private val ranks = new Array[Long](count)
@@ -375,8 +351,12 @@ private[scarlet] object WideOrder:
       keys: Array[Long],
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
-    radixInts(keys, present, descending).getOrElse(compareInts(keys, present, descending))
+    // The radix runs only when every row is present, so null placement cannot change it.
+    radixInts(keys, present, descending).getOrElse(
+      compareInts(keys, present, descending, nullsFirst),
+    )
 
   /** Stable int radix. [[None]] when a null or a non-int long must use [[compareInts]]. */
   private def radixInts(
@@ -420,6 +400,7 @@ private[scarlet] object WideOrder:
       keys: Array[Long],
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
       keys.length,
@@ -430,6 +411,7 @@ private[scarlet] object WideOrder:
             present(right),
             java.lang.Long.compare(keys(left), keys(right)),
             descending,
+            nullsFirst,
           )
           if cmp != 0 then cmp < 0 else left < right,
     )
@@ -466,19 +448,23 @@ private[scarlet] object WideOrder:
       keys: Vector[OrderBy],
       total: Int,
   ): Array[Int] =
-    val extracted = keys.map(key => sortKey(batches, key.ordinal, key.descending, total)).toArray
+    val extracted =
+      keys.map(key => sortKey(batches, key.ordinal, key.descending, key.nullsFirst, total)).toArray
     orderOfKeys(extracted)
 
   private def orderOfKey(key: SortKey): Array[Int] = key match
-    case SortKey.Number(values, present, descending) => orderOf(values, present, descending)
-    case SortKey.Text(values, present, descending) => orderOfText(values, present, descending)
-    case SortKey.Real(values, present, descending) => orderOfDouble(values, present, descending)
-    case SortKey.Decimal(values, scale, present, descending) =>
-      orderOfDecimal(values, scale, present, descending)
-    case SortKey.Binary(offsets, bytes, present, descending) =>
-      orderOfBinary(offsets, bytes, present, descending)
-    case SortKey.Uuid(msbs, lssbs, present, descending) =>
-      orderOfUuid(msbs, lssbs, present, descending)
+    case SortKey.Number(values, present, descending, nullsFirst) =>
+      orderOf(values, present, descending, nullsFirst)
+    case SortKey.Text(values, present, descending, nullsFirst) =>
+      orderOfText(values, present, descending, nullsFirst)
+    case SortKey.Real(values, present, descending, nullsFirst) =>
+      orderOfDouble(values, present, descending, nullsFirst)
+    case SortKey.Decimal(values, scale, present, descending, nullsFirst) =>
+      orderOfDecimal(values, scale, present, descending, nullsFirst)
+    case SortKey.Binary(offsets, bytes, present, descending, nullsFirst) =>
+      orderOfBinary(offsets, bytes, present, descending, nullsFirst)
+    case SortKey.Uuid(msbs, lssbs, present, descending, nullsFirst) =>
+      orderOfUuid(msbs, lssbs, present, descending, nullsFirst)
 
   private def orderOfKeys(keys: Array[SortKey]): Array[Int] =
     if keys.length == 1 then orderOfKey(keys(0))
@@ -486,20 +472,16 @@ private[scarlet] object WideOrder:
     else radixKeys(keys).getOrElse(compareKeyOrder(keys))
 
   /**
-   * Fewest rows for the multi-key radix. Each of its passes clears and scans 65536 buckets, which
-   * costs more than a compare sort of a top's few winners.
+   * Fewest rows for the multi-key radix; below it a compare sort of the few winners is cheaper.
    */
   private val RadixRows = 1 << 15
 
-  /**
-   * Stable int radix passes, last key first, so each pass keeps the order of the keys after it.
-   * [[None]] when a key is not a fully present int, or a long outside int.
-   */
+  /** Stable int radix passes, last key first. [[None]] when a key is not a fully present int. */
   private def radixKeys(keys: Array[SortKey]): Option[Array[Int]] =
     val rows = keyLength(keys(0))
     val packed = keys.iterator
       .map {
-        case SortKey.Number(values, present, descending) =>
+        case SortKey.Number(values, present, descending, _) =>
           val out = new Array[Int](rows)
           Option.when(packInts(values, present, descending, out))(out)
         case _ => None
@@ -535,31 +517,32 @@ private[scarlet] object WideOrder:
       batches: IndexedSeq[ColumnBatch],
       ordinal: Int,
       descending: Boolean,
+      nullsFirst: Boolean,
       total: Int,
   ): SortKey =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Date | LogicalType.Timestamp |
           LogicalType.Time =>
         val (values, present) = keysOf(batches, ordinal, total)
-        SortKey.Number(values, present, descending)
+        SortKey.Number(values, present, descending, nullsFirst)
       case LogicalType.Utf8Dict =>
         val (values, present) = textsOf(batches, ordinal, total)
-        SortKey.Text(values, present, descending)
+        SortKey.Text(values, present, descending, nullsFirst)
       case LogicalType.Float64 =>
         val (values, present) = doublesOf(batches, ordinal, total)
-        SortKey.Real(values, present, descending)
+        SortKey.Real(values, present, descending, nullsFirst)
       case LogicalType.Decimal(_, _) if Decimal128.anyWide(batches.map(columnAt(_, ordinal))) =>
         val (highs, lows, present) = Decimal128.sortWords(batches.map(columnAt(_, ordinal)), total)
-        SortKey.Uuid(highs, lows, present, descending)
+        SortKey.Uuid(highs, lows, present, descending, nullsFirst)
       case LogicalType.Decimal(_, _) =>
         val (values, scale, present) = decimalsOf(batches, ordinal, total)
-        SortKey.Decimal(values, scale, present, descending)
+        SortKey.Decimal(values, scale, present, descending, nullsFirst)
       case LogicalType.Binary =>
         val (offsets, bytes, present) = binariesOf(batches, ordinal, total)
-        SortKey.Binary(offsets, bytes, present, descending)
+        SortKey.Binary(offsets, bytes, present, descending, nullsFirst)
       case LogicalType.Uuid =>
         val (msbs, lssbs, present) = uuidsOf(batches, ordinal, total)
-        SortKey.Uuid(msbs, lssbs, present, descending)
+        SortKey.Uuid(msbs, lssbs, present, descending, nullsFirst)
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
@@ -693,47 +676,55 @@ private[scarlet] object WideOrder:
       batch += 1
     (msbs, lssbs, present)
 
-  /** A missing key sorts after a present key. Descending flips only the present values. */
+  /** A missing key sorts after a present key unless `nullsFirst`, in either direction. */
   private def placed(
       leftPresent: Boolean,
       rightPresent: Boolean,
       compare: Int,
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Int =
-    if leftPresent != rightPresent then if leftPresent then -1 else 1
+    if leftPresent != rightPresent then
+      if nullsFirst then if leftPresent then 1 else -1
+      else if leftPresent then -1
+      else 1
     else if descending then -compare
     else compare
 
   private def keyCompare(key: SortKey, left: Int, right: Int): Int = key match
-    case SortKey.Number(values, present, descending) =>
+    case SortKey.Number(values, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
         java.lang.Long.compare(values(left), values(right)),
         descending,
+        nullsFirst,
       )
-    case SortKey.Text(values, present, descending) =>
+    case SortKey.Text(values, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
         TextRule.compare(values(left), values(right)),
         descending,
+        nullsFirst,
       )
-    case SortKey.Real(values, present, descending) =>
+    case SortKey.Real(values, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
         java.lang.Double.compare(values(left), values(right)),
         descending,
+        nullsFirst,
       )
-    case SortKey.Decimal(values, scale, present, descending) =>
+    case SortKey.Decimal(values, scale, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
         DecimalRules.compare(values(left), scale, values(right), scale),
         descending,
+        nullsFirst,
       )
-    case SortKey.Binary(offsets, bytes, present, descending) =>
+    case SortKey.Binary(offsets, bytes, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
@@ -746,22 +737,24 @@ private[scarlet] object WideOrder:
           offsets(right + 1),
         ),
         descending,
+        nullsFirst,
       )
-    case SortKey.Uuid(msbs, lssbs, present, descending) =>
+    case SortKey.Uuid(msbs, lssbs, present, descending, nullsFirst) =>
       placed(
         present(left),
         present(right),
         BinaryKey.compareUuid(msbs(left), lssbs(left), msbs(right), lssbs(right)),
         descending,
+        nullsFirst,
       )
 
   private def keyLength(key: SortKey): Int = key match
-    case SortKey.Number(values, _, _) => values.length
-    case SortKey.Text(values, _, _) => values.length
-    case SortKey.Real(values, _, _) => values.length
-    case SortKey.Decimal(values, _, _, _) => values.length
-    case SortKey.Binary(_, _, present, _) => present.length
-    case SortKey.Uuid(_, _, present, _) => present.length
+    case SortKey.Number(values, _, _, _) => values.length
+    case SortKey.Text(values, _, _, _) => values.length
+    case SortKey.Real(values, _, _, _) => values.length
+    case SortKey.Decimal(values, _, _, _, _) => values.length
+    case SortKey.Binary(_, _, present, _, _) => present.length
+    case SortKey.Uuid(_, _, present, _, _) => present.length
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
@@ -773,32 +766,51 @@ private[scarlet] object WideOrder:
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
   private enum SortKey:
-    case Number(values: Array[Long], present: Array[Boolean], descending: Boolean)
-    case Text(values: Array[String], present: Array[Boolean], descending: Boolean)
-    case Real(values: Array[scala.Double], present: Array[Boolean], descending: Boolean)
+    case Number(
+        values: Array[Long],
+        present: Array[Boolean],
+        descending: Boolean,
+        nullsFirst: Boolean,
+    )
+    case Text(
+        values: Array[String],
+        present: Array[Boolean],
+        descending: Boolean,
+        nullsFirst: Boolean,
+    )
+    case Real(
+        values: Array[scala.Double],
+        present: Array[Boolean],
+        descending: Boolean,
+        nullsFirst: Boolean,
+    )
     case Decimal(
         values: Array[Long],
         scale: Int,
         present: Array[Boolean],
         descending: Boolean,
+        nullsFirst: Boolean,
     )
     case Binary(
         offsets: Array[Int],
         bytes: Array[Byte],
         present: Array[Boolean],
         descending: Boolean,
+        nullsFirst: Boolean,
     )
     case Uuid(
         msbs: Array[Long],
         lssbs: Array[Long],
         present: Array[Boolean],
         descending: Boolean,
+        nullsFirst: Boolean,
     )
 
   private def orderOfDouble(
       keys: Array[Double],
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
       keys.length,
@@ -809,6 +821,7 @@ private[scarlet] object WideOrder:
             present(right),
             java.lang.Double.compare(keys(left), keys(right)),
             descending,
+            nullsFirst,
           )
           if cmp != 0 then cmp < 0 else left < right,
     )
@@ -818,6 +831,7 @@ private[scarlet] object WideOrder:
       scale: Int,
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
       keys.length,
@@ -828,6 +842,7 @@ private[scarlet] object WideOrder:
             present(right),
             DecimalRules.compare(keys(left), scale, keys(right), scale),
             descending,
+            nullsFirst,
           )
           if cmp != 0 then cmp < 0 else left < right,
     )
@@ -837,6 +852,7 @@ private[scarlet] object WideOrder:
       bytes: Array[Byte],
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
       present.length,
@@ -854,6 +870,7 @@ private[scarlet] object WideOrder:
               offsets(right + 1),
             ),
             descending,
+            nullsFirst,
           )
           if cmp != 0 then cmp < 0 else left < right,
     )
@@ -863,6 +880,7 @@ private[scarlet] object WideOrder:
       lssbs: Array[Long],
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
       present.length,
@@ -873,6 +891,7 @@ private[scarlet] object WideOrder:
             present(right),
             BinaryKey.compareUuid(msbs(left), lssbs(left), msbs(right), lssbs(right)),
             descending,
+            nullsFirst,
           )
           if cmp != 0 then cmp < 0 else left < right,
     )
@@ -881,6 +900,7 @@ private[scarlet] object WideOrder:
       keys: Array[String],
       present: Array[Boolean],
       descending: Boolean,
+      nullsFirst: Boolean,
   ): Array[Int] =
     sortIndices(
       keys.length,
@@ -891,6 +911,7 @@ private[scarlet] object WideOrder:
             present(right),
             TextRule.compare(keys(left), keys(right)),
             descending,
+            nullsFirst,
           )
           if cmp != 0 then cmp < 0 else left < right,
     )
@@ -941,11 +962,7 @@ private[scarlet] object WideOrder:
       if swapped then System.arraycopy(src, 0, order, 0, length)
       order
 
-  /**
-   * Rows `order` of the batches read as one, in that order. Each index is a row of the
-   * concatenation, and the copy reads that batch directly. String dictionaries keep only the
-   * strings the gathered rows use.
-   */
+  /** Rows `order` of the batches read as one, in that order. */
   private[columnar] def gather(batches: IndexedSeq[ColumnBatch], order: Array[Int]): ColumnBatch =
     val count = order.length
     val head = atBatch(batches, 0)
@@ -1070,26 +1087,20 @@ private[scarlet] object WideOrder:
               case _ => disagree()
         }
         TimeColumn.of(values, validity, count)
-      case first: DecimalColumn if Decimal128.anyWide(batches.map(columnAt(_, ordinal))) =>
-        val (highs, lows) = (new Array[Long](count), new Array[Long](count))
+      case first: DecimalColumn =>
+        val wide = Decimal128.anyWide(batches.map(columnAt(_, ordinal)))
+        val (lows, highs) =
+          (new Array[Long](count), if wide then new Array[Long](count) else Array.emptyLongArray)
         val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
           if valid then
             column match
               case source: DecimalColumn =>
-                highs(slot) = source.highAt(local)
                 lows(slot) = source.lows(local)
+                if wide then highs(slot) = source.highAt(local)
               case _ => disagree()
         }
-        Decimal128.column(first.precision, first.scale, highs, lows, validity, count)
-      case first: DecimalColumn =>
-        val values = new Array[Long](count)
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
-          if valid then
-            column match
-              case source: DecimalColumn => values(slot) = source.values(local)
-              case _ => disagree()
-        }
-        DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
+        if wide then Decimal128.column(first.precision, first.scale, highs, lows, validity, count)
+        else DecimalColumn.trusted(first.precision, first.scale, lows, validity, count)
       case _: DictUtf8Column =>
         val codes = new Array[Int](count)
         val words = DictUtf8Column.Words.empty
@@ -1177,21 +1188,3 @@ private[scarlet] object WideOrder:
 
   private def disagree(): Nothing =
     throw new IllegalArgumentException("sort batches disagree on schema")
-
-  private def sameWidth(batches: IndexedSeq[ColumnBatch]): Unit =
-    val width = atBatch(batches, 0).columns.size
-    var index = 1
-    while index < batches.size do
-      if atBatch(batches, index).columns.size != width then
-        throw new IllegalArgumentException("sort batches have different widths")
-      index += 1
-
-  private def atBatch(batches: IndexedSeq[ColumnBatch], index: Int): ColumnBatch =
-    batches.lift(index).getOrElse {
-      throw new IllegalArgumentException(s"batch $index outside ${batches.size}")
-    }
-
-  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    batch.columns.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}")
-    }

@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * input. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the
  * row path, and the DuckDB oracle.
  *
- * `NULLS FIRST` and function expressions in `ORDER BY` are pinned as refusals, as are ordinals out
- * of range and unknown columns (DuckDB errors on those too). DuckDB expected rows for the refused
- * shapes are recorded in the assignment's `## Results`.
+ * Function expressions in `ORDER BY` are pinned as refusals, as are ordinals out of range and
+ * unknown columns (DuckDB errors on those too). DuckDB expected rows for the refused shapes are
+ * recorded in the assignment's `## Results`.
  */
 final class TestOrderByExpressionsAliases1121 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -143,19 +143,11 @@ final class TestOrderByExpressionsAliases1121 extends AnyFlatSpec with SqlBatch 
     agree("select k, g, v from empty order by v")
   }
 
-  "`NULLS FIRST` in ORDER BY" should "be refused by name" in {
+  "`NULLS FIRST` in ORDER BY" should "put nulls first" in {
     // DuckDB returns (4, NULL, NULL), (7, b, NULL), (2, a, 10), ... for `asc nulls first`
     // and puts the NULLs first for `desc nulls first` as well.
-    refused(
-      "select k, g, v from t order by v asc nulls first",
-      "ORDER BY is not supported",
-      tables,
-    )
-    refused(
-      "select k, g, v from t order by v desc nulls first",
-      "ORDER BY is not supported",
-      tables,
-    )
+    val _ = duckPaths("select k, g, v from t order by v asc nulls first, k", tables)
+    val _ = duckPaths("select k, g, v from t order by v desc nulls first, k", tables)
   }
 
   "function expressions in ORDER BY" should "be refused by name" in {

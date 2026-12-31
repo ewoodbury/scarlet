@@ -71,7 +71,7 @@ private[scarlet] object WideMembers:
           ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
           ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
           ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) |
-        ColumnLiteral.WideDecimal(_, _, _) =>
+          ColumnLiteral.WideDecimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a filter")
 
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */

@@ -20,8 +20,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  *
  * Two shapes are pinned as refusals: `count` of a BOOLEAN column beside another aggregate and
  * equality against a BOOLEAN literal, both refused by name in the reserved `SqlGroup` / predicate
- * binding. A single `count` of a BOOLEAN column still errors instead of refusing by name and is
- * pinned as pending. DuckDB expected rows are recorded in the assignment's `## Results`.
+ * binding. A single `count` of a BOOLEAN column now agrees with DuckDB. DuckDB expected rows are
+ * recorded in the assignment's `## Results`.
  */
 final class TestParquetDuckDbNullsEveryType1085
     extends AnyFlatSpec
@@ -228,12 +228,10 @@ final class TestParquetDuckDbNullsEveryType1085
     }
   }
 
-  "a single count of a BOOLEAN column" should "still error, pending DuckDB parity" in {
-    // DuckDB returns 7. The single-aggregate path throws instead of the named refusal.
+  "a single count of a BOOLEAN column" should "match DuckDB" in {
+    // The single-aggregate path now counts non-null values, as DuckDB does.
     withFile { path =>
-      val thrown =
-        intercept[IllegalArgumentException](scarletRows(path, "select count(ok) from t"))
-      thrown.getMessage should include("Compare(Eq,3,3) does not apply")
+      agreeScalar(path, "select count(ok) from t")
     }
   }
 

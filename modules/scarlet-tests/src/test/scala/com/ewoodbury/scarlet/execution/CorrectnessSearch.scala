@@ -257,7 +257,8 @@ object CorrectnessSearch:
         spillBudgetBytes = if settings.spill then settings.spillBudget else base.spillBudgetBytes,
       ),
     ) {
-      Sql.run(generated.sql, Map("t" -> table)) match
+      val tables = if generated.secondColumns.nonEmpty then generated.tables else Map("t" -> table)
+      Sql.run(generated.sql, tables) match
         case QueryResult.Rows(found) =>
           val schemaNames = WideFields.known(found.plan).map(_.map(_.name))
           val rows = found.collect().toVector
@@ -281,7 +282,7 @@ object CorrectnessSearch:
     val _ = Class.forName("org.duckdb.DuckDBDriver")
     Using.resource(DriverManager.getConnection("jdbc:duckdb:")) { connection =>
       Using.resource(connection.createStatement()) { statement =>
-        val _ = statement.execute(ddl(generated))
+        ddl(generated).foreach(sql => statement.execute(sql))
       }
       insert(connection, generated)
       duckQueryOn(connection, generated.sql)
@@ -299,8 +300,13 @@ object CorrectnessSearch:
       Using.resource(statement.executeQuery(sql))(read)
     }
 
-  private def ddl(generated: CorrectnessGen.Generated): String =
-    val columns = generated.columns
+  private def ddl(generated: CorrectnessGen.Generated): Vector[String] =
+    Vector(createTable("t", generated.columns)) ++
+      (if generated.secondColumns.nonEmpty then Vector(createTable("u", generated.secondColumns))
+       else Vector.empty[String])
+
+  private def createTable(name: String, columns: Vector[CorrectnessGen.ColumnData]): String =
+    val defs = columns
       .map { column =>
         val sqlType = column.kind match
           case CorrectnessGen.GenKind.Int32 => "INTEGER"
@@ -308,17 +314,26 @@ object CorrectnessSearch:
         s"${q(column.name)} $sqlType"
       }
       .mkString(", ")
-    s"create table ${q("t")} ($columns)"
+    s"create table ${q(name)} ($defs)"
 
   private def insert(connection: java.sql.Connection, generated: CorrectnessGen.Generated): Unit =
-    val columns = generated.columns
-    if columns.nonEmpty && generated.rows > 0 then
+    insertTable(connection, "t", generated.columns, generated.rows)
+    if generated.secondColumns.nonEmpty then
+      insertTable(connection, "u", generated.secondColumns, generated.secondRows)
+
+  private def insertTable(
+      connection: java.sql.Connection,
+      name: String,
+      columns: Vector[CorrectnessGen.ColumnData],
+      rows: Int,
+  ): Unit =
+    if columns.nonEmpty && rows > 0 then
       val marks = columns.map(_ => "?").mkString(", ")
       Using.resource(
-        connection.prepareStatement(s"insert into ${q("t")} values ($marks)"),
+        connection.prepareStatement(s"insert into ${q(name)} values ($marks)"),
       ) { insert =>
         var row = 0
-        while row < generated.rows do
+        while row < rows do
           var ordinal = 0
           while ordinal < columns.length do
             bind(insert, ordinal + 1, columns(ordinal), row)

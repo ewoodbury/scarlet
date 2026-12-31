@@ -96,7 +96,8 @@ private[scarlet] object Decimal38:
     else cell(precision, scale, big(high, low))
 
   /** The cell of a total that one long holds, which may have 19 digits. */
-  def cell(precision: Int, scale: Int, value: Long): Cell = cell(precision, scale, value >> 63, value)
+  def cell(precision: Int, scale: Int, value: Long): Cell =
+    cell(precision, scale, value >> 63, value)
 
   /** The value and the scale of a decimal cell, and None for any other cell. */
   def decimalOf(cell: Cell): Option[BigDecimal] = cell match

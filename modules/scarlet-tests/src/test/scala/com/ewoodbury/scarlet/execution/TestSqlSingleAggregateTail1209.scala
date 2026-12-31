@@ -137,6 +137,10 @@ final class TestSqlSingleAggregateTail1209 extends AnyFlatSpec with SqlBatch wit
     refused("select count(*) as n from t order by n limit -1", "limit must not be negative")
   }
 
-  "nulls first" should "be refused by name" in {
-    refused("select count(*) as n from t order by n nulls first limit 1", "ORDER BY")
+  "nulls first" should "match DuckDB" in {
+    agreePaths(
+      "select count(*) as n from t order by n nulls first limit 1",
+      one(Cell.Int64(6)),
+      tables,
+    )
   }

@@ -94,10 +94,10 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "having comparing sum with min and max" should "stay refused by name in SqlGroup: DuckDB returns every non-null group" in {
-    refused(
+  "having comparing sum with min and max" should "keep every non-null group" in {
+    agreePaths(
       "select k, count(*) from t group by k having sum(v) >= min(v) and sum(v) <= max(v) * 2 order by k asc nulls last",
-      "that function is not supported",
+      List(group(Some(1), 2), group(Some(2), 2), group(Some(4), 1), group(None, 2)),
       tables,
     )
   }
@@ -110,10 +110,10 @@ final class TestHavingBooleanLogic1117 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "having over an expression of aggregates" should "stay refused by name in SqlGroup: DuckDB returns (1, 2)" in {
-    refused(
+  "having over an expression of aggregates" should "keep the wide group" in {
+    agreePaths(
       "select k, count(*) from t group by k having count(*) >= 2 and max(v) - min(v) > 5 order by k asc nulls last",
-      "that SQL syntax is not supported",
+      List(group(Some(1), 2)),
       tables,
     )
   }
