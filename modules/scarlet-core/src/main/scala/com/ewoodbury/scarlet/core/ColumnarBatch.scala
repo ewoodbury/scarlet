@@ -10,11 +10,13 @@ import com.ewoodbury.scarlet.core.internal.*
  * modify the returned array. Values at a clear presence bit are placeholders and must be ignored.
  *
  * A batch with a decimal column returns the unscaled `Long` values from [[longs]]; the column's
- * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`. A date column returns days since
- * 1970-01-01 from [[dates]]. A timestamp column returns microseconds since 1970-01-01T00:00:00
- * from [[timestamps]] and carries no zone. A time column returns microseconds since midnight from
- * [[times]]. A binary column returns immutable [[BinaryBytes]] values from [[binaries]]. A uuid
- * column returns the two long halves from [[uuidMsbs]] and [[uuidLsbs]].
+ * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`. A result column with a value of
+ * more than 18 digits has no `Long` form: [[longs]] refuses it and [[decimals]] reads it. A date
+ * column returns days since 1970-01-01 from [[dates]]. A timestamp column returns microseconds
+ * since 1970-01-01T00:00:00 from [[timestamps]] and carries no zone. A time column returns
+ * microseconds since midnight from [[times]]. A binary column returns immutable [[BinaryBytes]]
+ * values from [[binaries]]. A uuid column returns the two long halves from [[uuidMsbs]] and
+ * [[uuidLsbs]].
  */
 final class ColumnarBatch private (private val stored: Vector[WideColumn]):
 
@@ -38,7 +40,21 @@ final class ColumnarBatch private (private val stored: Vector[WideColumn]):
   /** A copy of the `Int64` or `Decimal` values of a column; decimal values are unscaled. */
   def longs(ordinal: Int): Array[Long] = column(ordinal) match
     case found: WideInt64 => copyOf(found.values)
+    case found: WideInt128 =>
+      throw new IllegalArgumentException(
+        s"column $ordinal, ${found.field.name}, has a decimal of more than 18 digits; " +
+          "read it with decimals",
+      )
     case other => mismatch(ordinal, other, "Int64 or Decimal")
+
+  /** The values of a `Decimal` column of any precision, with null for an absent value. */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def decimals(ordinal: Int): Array[java.math.BigDecimal] =
+    val found = column(ordinal)
+    found.field.kind match
+      case ColumnKind.Decimal(_, _) =>
+        Array.tabulate(found.length)(row => Decimal38.decimalOf(found.cell(row)).orNull)
+      case _ => mismatch(ordinal, found, "Decimal")
 
   /** A copy of the `Float64` values of a column. */
   def doubles(ordinal: Int): Array[Double] = column(ordinal) match
@@ -94,6 +110,7 @@ final class ColumnarBatch private (private val stored: Vector[WideColumn]):
   def presence(ordinal: Int): Array[Boolean] = column(ordinal) match
     case found: WideInt32 => copyOf(found.present)
     case found: WideInt64 => copyOf(found.present)
+    case found: WideInt128 => copyOf(found.present)
     case found: WideFloat64 => copyOf(found.present)
     case found: WideFloat32 => copyOf(found.present)
     case found: WideBool => copyOf(found.present)

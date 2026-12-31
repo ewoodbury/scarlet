@@ -166,6 +166,7 @@ object MemoryQuery:
     case Cell.Bool(value) => value.toString
     case Cell.Utf8(value) => value
     case Cell.Decimal(_, scale, value) => new BigDecimal(value).movePointLeft(scale).toPlainString
+    case Cell.WideDecimal(_, scale, value) => new BigDecimal(value, scale).toPlainString
     case Cell.Date(days) => LocalDate.ofEpochDay(days.toLong).toString
     case Cell.Timestamp(micros) => micros.toString
     case Cell.Time(micros) => micros.toString

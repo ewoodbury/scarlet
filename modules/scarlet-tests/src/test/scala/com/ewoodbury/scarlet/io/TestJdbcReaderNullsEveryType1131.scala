@@ -14,10 +14,13 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 /**
  * Assignment 1131: every type the JDBC reader supports, filled with min/max values, an all-`NULL`
  * row and mixed `NULL`s, read through a real DuckDB JDBC connection and compared cell for cell.
- * `Jdbc.source` takes ownership of the `ResultSet`; the connection stays open while the dataset
- * is collected.
+ * `Jdbc.source` takes ownership of the `ResultSet`; the connection stays open while the dataset is
+ * collected.
  */
-final class TestJdbcReaderNullsEveryType1131 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+final class TestJdbcReaderNullsEveryType1131
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()

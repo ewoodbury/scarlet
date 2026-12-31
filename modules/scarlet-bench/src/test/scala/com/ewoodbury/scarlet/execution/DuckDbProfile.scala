@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.internal.{WideInput}
-
 import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager, ResultSet}
 import java.time.LocalDate
@@ -21,7 +19,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{PreparedQuery, QueryResult, Sql, SqlParam}
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{Decimal38, EngineConfig, WideInput}
 
 /** One Java record used by the embedded ingest comparison. */
 final case class ProfileIntPair(k: Int, v: Int)
@@ -710,7 +708,8 @@ object DuckDbProfile:
     case Cell.Float32(value) => value.toString
     case Cell.Bool(value) => value.toString
     case Cell.Utf8(value) => value
-    case Cell.Decimal(_, scale, value) => BigDecimal(value, scale).bigDecimal.toPlainString
+    case _: Cell.Decimal | _: Cell.WideDecimal =>
+      Decimal38.decimalOf(cell).fold("")(_.toPlainString)
     case Cell.Date(days) => LocalDate.ofEpochDay(days.toLong).toString
     case Cell.Timestamp(micros) => micros.toString
     case Cell.Time(micros) => micros.toString

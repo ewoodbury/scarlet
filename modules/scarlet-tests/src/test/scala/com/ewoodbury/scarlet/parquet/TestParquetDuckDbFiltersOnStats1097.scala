@@ -15,11 +15,14 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1097: filters over a DuckDB-written Parquet file with three row groups
  * (2048/2048/1904), where row-group statistics decide pruning. `id` and `v` are sorted, `cat`
- * bands align with the row groups, `name` is low-cardinality and unsorted, and `opt` is null
- * every 1000 rows. Every predicate runs through [[Sql.run]] over [[ParquetReader.source]] and
- * is checked against DuckDB's own `read_parquet` answer on the same file.
+ * bands align with the row groups, `name` is low-cardinality and unsorted, and `opt` is null every
+ * 1000 rows. Every predicate runs through [[Sql.run]] over [[ParquetReader.source]] and is checked
+ * against DuckDB's own `read_parquet` answer on the same file.
  */
-final class TestParquetDuckDbFiltersOnStats1097 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+final class TestParquetDuckDbFiltersOnStats1097
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -49,14 +52,17 @@ final class TestParquetDuckDbFiltersOnStats1097 extends AnyFlatSpec with Matcher
     val file = dir.resolve("data.parquet")
     try
       duckExecute(writeSql(file))
-      withQuery(s"SELECT num_row_groups::BIGINT AS n FROM parquet_file_metadata('${file.toString}')") shouldBe
+      withQuery(
+        s"SELECT num_row_groups::BIGINT AS n FROM parquet_file_metadata('${file.toString}')",
+      ) shouldBe
         Vector(Vector(Some("3")))
       body(file)
     finally
       Files.deleteIfExists(file)
       Files.deleteIfExists(dir)
 
-  private def source(path: Path): Dataset[Row] = Dataset.fromSource(ParquetReader.source(path, schema))
+  private def source(path: Path): Dataset[Row] =
+    Dataset.fromSource(ParquetReader.source(path, schema))
 
   private def scarletRows(path: Path, sql: String): Vector[Vector[Cell]] =
     Sql.run(sql, Map("t" -> source(path))) match
@@ -69,8 +75,9 @@ final class TestParquetDuckDbFiltersOnStats1097 extends AnyFlatSpec with Matcher
       case other => fail(s"expected a scalar count, got $other")
 
   private def duckCount(path: Path, predicate: String): Long =
-    withQuery(s"SELECT count(*)::BIGINT FROM read_parquet('${path.toString}') WHERE $predicate")
-      .headOption
+    withQuery(
+      s"SELECT count(*)::BIGINT FROM read_parquet('${path.toString}') WHERE $predicate",
+    ).headOption
       .flatMap(_.headOption.flatten)
       .flatMap(_.toLongOption)
       .getOrElse(fail(s"no DuckDB count for $predicate"))

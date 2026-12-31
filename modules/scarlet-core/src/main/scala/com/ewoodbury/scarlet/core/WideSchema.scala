@@ -63,6 +63,13 @@ enum Cell:
   case Binary(value: BinaryBytes)
   case Uuid(msb: Long, lsb: Long)
   case Decimal(precision: Int, scale: Int, value: Long)
+
+  /**
+   * A decimal result whose unscaled `value` has 19 through 38 digits. Only a sum, and an
+   * expression over one, has it. A value of at most 18 digits is always a [[Decimal]], also when
+   * its column holds longer values, so each value has one form.
+   */
+  case WideDecimal(precision: Int, scale: Int, value: java.math.BigInteger)
   case Null
 
 final case class Row(fields: Vector[ColumnField], cells: Vector[Cell])

@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import java.math.BigInteger
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -87,7 +89,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     val (columnar, plain, shape) = both(sql, nullablePrices())
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
-    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 2, 400L)))
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(38, 2, 400L)))
     val empty = both(sql, emptyPrices())
     empty._1.map(_.cells) shouldBe empty._2.map(_.cells)
     empty._1.map(_.cells) shouldBe List(Vector(Cell.Null))
@@ -101,12 +103,12 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 200L)),
+      Vector(Cell.Int32(1), Cell.Decimal(38, 2, 200L)),
       Vector(Cell.Int32(2), Cell.Null),
     )
   }
 
-  it should "refuse a total that needs a 19th digit" in {
+  it should "answer a total that needs a 19th digit" in {
     val tables = Map(
       "t" -> DatasetPlans.ofColumns(
         Vector(
@@ -115,10 +117,10 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
         2,
       ),
     )
-    val columnar = the[IllegalArgumentException] thrownBy runSum(tables, columnar = true)
-    val plain = the[IllegalArgumentException] thrownBy runSum(tables, columnar = false)
-    columnar.getMessage shouldBe "decimal value does not fit precision 18"
-    plain.getMessage shouldBe "decimal value does not fit precision 18"
+    val (columnar, plain, _) = both("select sum(price) from t", tables)
+    val total = new BigInteger("1200000000000000000")
+    columnar.map(_.cells) shouldBe List(Vector(Cell.WideDecimal(38, 0, total)))
+    plain.map(_.cells) shouldBe columnar.map(_.cells)
   }
 
   "a decimal min" should "skip nulls and stay null when nothing was present" in {
@@ -401,17 +403,6 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def runSum(
-      tables: Map[String, Dataset[Row]],
-      columnar: Boolean,
-  ): Unit =
-    EngineConfig.set(base.copy(columnarExecution = columnar))
-    Sql.run("select sum(price) from t", tables) match
-      case QueryResult.Rows(rows) =>
-        val _ = rows.collect()
-      case QueryResult.Value(Some(_), _) => fail("expected rows")
-
-      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def runQuotient(
       tables: Map[String, Dataset[Row]],
       columnar: Boolean,

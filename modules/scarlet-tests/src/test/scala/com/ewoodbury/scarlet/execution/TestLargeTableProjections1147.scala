@@ -11,11 +11,11 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1147: projections and column reordering over tables larger than 131,072 rows. The
  * 1,024-row sample queries are checked on all paths and against the DuckDB oracle with
  * [[SqlQueryCheck.duckPaths]]. The two 131,073-row queries (just past the batch boundary) use
- * [[SqlQueryCheck.samePaths]] instead: loading a 131k-row table into the DuckDB oracle costs
- * far more than the Scarlet runs, and the identical shapes are already checked against DuckDB
- * on the sample. That projection includes the nulls in `v`. `s` and `flag` are nullable on
- * both tables. Shapes that Scarlet cannot answer are pinned as pending with DuckDB's expected
- * result noted in the Results on the assignment.
+ * [[SqlQueryCheck.samePaths]] instead: loading a 131k-row table into the DuckDB oracle costs far
+ * more than the Scarlet runs, and the identical shapes are already checked against DuckDB on the
+ * sample. That projection includes the nulls in `v`. `s` and `flag` are nullable on both tables.
+ * Shapes that Scarlet cannot answer are pinned as pending with DuckDB's expected result noted in
+ * the Results on the assignment.
  */
 final class TestLargeTableProjections1147 extends AnyFlatSpec with SqlQueryCheck:
 

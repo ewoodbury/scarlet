@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Hash-partitions batches on an `Int32`, `Int64`, decimal, dictionary string, binary, or uuid key.
@@ -311,10 +310,8 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean,
   ): (Array[Int], Array[Int]) =
     val keys = ColumnHash.decimalAt(batch, keyOrdinal)
-    val keyValues = keys.values
-    val keyScale = keys.scale
     destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
-      Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), parts),
+      Math.floorMod(Decimal128.hash(keys, row), parts),
     )
 
   private def destUtf8(
@@ -570,10 +567,8 @@ private[scarlet] object HashExchange:
     val keys = ColumnHash.decimalAt(batch, keyOrdinal)
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val keyValues = keys.values
-      val keyScale = keys.scale
       assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), numPartitions)
+        Math.floorMod(Decimal128.hash(keys, row), numPartitions)
       }
 
   /**

@@ -17,13 +17,16 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 /**
  * Assignment 1193: Scarlet's CSV writer writes a string fixture with delimiters, quotes, CR/LF
  * newlines, leading and trailing spaces, tabs, non-ASCII text, a lone quote, doubled quotes and
- * edge-delimiter values, then DuckDB `read_csv` reads the file back. Every row round-trips
- * except the empty string, which DuckDB's default `nullstr` reads as NULL (the writer writes
- * both empty strings and NULLs as empty fields, so the distinction is lost on DuckDB's side).
- * NULLs, empty strings and the text `NULL` were covered by 1157; delimiters, quotes, newlines
- * and non-ASCII by 1088; reader-side quoting by 983.
+ * edge-delimiter values, then DuckDB `read_csv` reads the file back. Every row round-trips except
+ * the empty string, which DuckDB's default `nullstr` reads as NULL (the writer writes both empty
+ * strings and NULLs as empty fields, so the distinction is lost on DuckDB's side). NULLs, empty
+ * strings and the text `NULL` were covered by 1157; delimiters, quotes, newlines and non-ASCII by
+ * 1088; reader-side quoting by 983.
  */
-final class TestCsvWriterQuotingDuckDb1193 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+final class TestCsvWriterQuotingDuckDb1193
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -37,7 +40,11 @@ final class TestCsvWriterQuotingDuckDb1193 extends AnyFlatSpec with Matchers wit
     val raw = new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
     (file, raw)
 
-  private def duckRead(file: java.nio.file.Path, columns: String, delimiter: String = ","): List[Vector[Cell]] =
+  private def duckRead(
+      file: java.nio.file.Path,
+      columns: String,
+      delimiter: String = ",",
+  ): List[Vector[Cell]] =
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
       val statement = connection.createStatement()
@@ -57,9 +64,27 @@ final class TestCsvWriterQuotingDuckDb1193 extends AnyFlatSpec with Matchers wit
     finally connection.close()
 
   private val quotingStrings = Vector(
-    "a,b", "say \"hi\"", "line\nbreak", "cr\rbreak", "crlf\r\nbreak", " leading",
-    "trailing ", " both ", "", "placeholder", "\"", "\"\"", "tab\there", "éclair",
-    "multi\nline\nlines", ",leading", "trailing,", "\"quoted\"", "  ", "a\"b\"c", "x\ty",
+    "a,b",
+    "say \"hi\"",
+    "line\nbreak",
+    "cr\rbreak",
+    "crlf\r\nbreak",
+    " leading",
+    "trailing ",
+    " both ",
+    "",
+    "placeholder",
+    "\"",
+    "\"\"",
+    "tab\there",
+    "éclair",
+    "multi\nline\nlines",
+    ",leading",
+    "trailing,",
+    "\"quoted\"",
+    "  ",
+    "a\"b\"c",
+    "x\ty",
   )
 
   private val quotingData: Dataset[Row] = DatasetPlans.ofColumns(
@@ -160,29 +185,30 @@ final class TestCsvWriterQuotingDuckDb1193 extends AnyFlatSpec with Matchers wit
               Cell.Date(rs.getDate(5).toLocalDate.toEpochDay.toInt),
             ) :: loop()
           else List.empty
-        try loop() shouldBe List(
-          Vector(
-            Cell.Int32(-2147483648),
-            Cell.Decimal(9, 2, -9999999L),
-            Cell.Float64(1.5),
-            Cell.Bool(true),
-            Cell.Date(-719162),
-          ),
-          Vector(
-            Cell.Int32(42),
-            Cell.Decimal(9, 2, 0L),
-            Cell.Float64(2.5e300),
-            Cell.Bool(true),
-            Cell.Date(19737),
-          ),
-          Vector(
-            Cell.Int32(2147483647),
-            Cell.Decimal(9, 2, 9999999L),
-            Cell.Float64(-0.0),
-            Cell.Bool(false),
-            Cell.Date(0),
-          ),
-        )
+        try
+          loop() shouldBe List(
+            Vector(
+              Cell.Int32(-2147483648),
+              Cell.Decimal(9, 2, -9999999L),
+              Cell.Float64(1.5),
+              Cell.Bool(true),
+              Cell.Date(-719162),
+            ),
+            Vector(
+              Cell.Int32(42),
+              Cell.Decimal(9, 2, 0L),
+              Cell.Float64(2.5e300),
+              Cell.Bool(true),
+              Cell.Date(19737),
+            ),
+            Vector(
+              Cell.Int32(2147483647),
+              Cell.Decimal(9, 2, 9999999L),
+              Cell.Float64(-0.0),
+              Cell.Bool(false),
+              Cell.Date(0),
+            ),
+          )
         finally rs.close()
       finally connection.close()
     finally

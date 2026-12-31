@@ -5,7 +5,7 @@ import scala.annotation.targetName
 import com.ewoodbury.scarlet.columnar.internal.BinaryKey
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{
-  DecimalRules,
+  Decimal38,
   Partition,
   ScarletFailure,
   SortKey,
@@ -314,9 +314,7 @@ private[execution] object WideOrderSupport:
         case ColumnKind.Float64 =>
           java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
         case ColumnKind.Decimal(_, _) =>
-          val leftKey = decimalKey(left, ordinal)
-          val rightKey = decimalKey(right, ordinal)
-          DecimalRules.compare(leftKey._1, leftKey._2, rightKey._1, rightKey._2)
+          Decimal38.compareCells(decimalKey(left, ordinal), decimalKey(right, ordinal))
         case ColumnKind.Binary =>
           BinaryKey.compareBytes(binaryKey(left, ordinal), binaryKey(right, ordinal))
         case ColumnKind.Uuid =>
@@ -332,15 +330,10 @@ private[execution] object WideOrderSupport:
       throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
     }
 
-  private val decimalAscending: Ordering[(Long, Int)] =
-    Ordering.fromLessThan { (left, right) =>
-      DecimalRules.compare(left._1, left._2, right._1, right._2) < 0
-    }
+  private val decimalAscending: Ordering[Cell] =
+    Ordering.fromLessThan((left, right) => Decimal38.compareCells(left, right) < 0)
 
-  private val decimalDescending: Ordering[(Long, Int)] =
-    Ordering.fromLessThan { (left, right) =>
-      DecimalRules.compare(right._1, right._2, left._1, left._2) < 0
-    }
+  private val decimalDescending: Ordering[Cell] = decimalAscending.reverse
 
   private def orderedDecimal(
       rows: Vector[Row],
@@ -388,9 +381,11 @@ private[execution] object WideOrderSupport:
     case None =>
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
-  private def decimalKey(row: Row, ordinal: Int): (Long, Int) = row.cells.lift(ordinal) match
-    case Some(Cell.Decimal(_, scale, value)) => (value, scale)
-    case Some(Cell.Null) => (0L, 0)
+  private val zero: Cell = Cell.Decimal(1, 0, 0L)
+
+  private def decimalKey(row: Row, ordinal: Int): Cell = row.cells.lift(ordinal) match
+    case Some(cell: (Cell.Decimal | Cell.WideDecimal)) => cell
+    case Some(Cell.Null) => zero
     case Some(other) =>
       throw new IllegalArgumentException(s"sort cell is $other")
     case None =>
