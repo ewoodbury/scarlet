@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
  * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
  * Java type — `Integer` (Int32 and Date, days since 1970-01-01), `Long` (Int64, Timestamp
  * microseconds since 1970-01-01T00:00:00, Time microseconds since midnight, and Decimal unscaled),
- * `java.math.BigInteger` (the unscaled value of a Decimal result of more than 18 digits),
- * `Double` (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
+ * `java.math.BigInteger` (the unscaled value of a Decimal result of more than 18 digits), `Double`
+ * (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
  * `java.util.UUID` (Uuid), and `null` for a null cell.
  *
  * A row built from a columnar batch reads straight from the batch's primitive arrays and presence

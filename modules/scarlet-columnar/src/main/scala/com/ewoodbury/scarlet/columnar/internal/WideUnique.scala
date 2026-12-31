@@ -373,7 +373,7 @@ private[scarlet] object WideUnique:
           l.texts(l.codes(leftRow)) == r.texts(r.codes(rightRow))
         case (l: DecimalColumn, r: DecimalColumn) =>
           l.scale == r.scale && l.lows(leftRow) == r.lows(rightRow) &&
-            l.highAt(leftRow) == r.highAt(rightRow)
+          l.highAt(leftRow) == r.highAt(rightRow)
         case (l: BinaryColumn, r: BinaryColumn) =>
           java.util.Arrays.equals(
             l.bytes,

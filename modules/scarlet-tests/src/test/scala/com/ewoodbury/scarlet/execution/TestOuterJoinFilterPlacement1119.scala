@@ -9,12 +9,12 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 1119: `RIGHT` and `FULL OUTER JOIN` with the same predicate in `ON` versus `WHERE`,
- * predicates on the preserved and the null-extended side, `IS NULL` on the null-extended side,
- * and aggregates over the result. `SqlFrom.step` refuses every `RIGHT`/`FULL` join with
+ * predicates on the preserved and the null-extended side, `IS NULL` on the null-extended side, and
+ * aggregates over the result. `SqlFrom.step` refuses every `RIGHT`/`FULL` join with
  * `JOIN is not supported`, so the placement differences are pinned with `refused` and DuckDB's
  * answers recorded in each test. The empty-side forms that go through `LEFT JOIN` run through
- * [[SqlQueryCheck.agreePaths]]; they project only one side's join key, since projecting both
- * keys crashes in `WidePack` (see 1065).
+ * [[SqlQueryCheck.agreePaths]]; they project only one side's join key, since projecting both keys
+ * crashes in `WidePack` (see 1065).
  */
 final class TestOuterJoinFilterPlacement1119 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

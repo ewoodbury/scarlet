@@ -3,7 +3,14 @@ package com.ewoodbury.scarlet.columnar.internal
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{DateRule, Decimal38, DecimalRules, DictHashes, Texts, Utf8Codes}
+import com.ewoodbury.scarlet.core.internal.{
+  DateRule,
+  Decimal38,
+  DecimalRules,
+  DictHashes,
+  Texts,
+  Utf8Codes,
+}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is
@@ -448,7 +455,9 @@ private[scarlet] final class DecimalColumn private (
     if upper ne null then DecimalColumn.refuseWide()
     unscaled
 
-  /** The low halves of the unscaled values. A column that is not wide has the whole values here. */
+  /**
+   * The low halves of the unscaled values. A column that is not wide has the whole values here.
+   */
   def lows: Array[Long] = unscaled
 
   /** The high halves of a wide column. */

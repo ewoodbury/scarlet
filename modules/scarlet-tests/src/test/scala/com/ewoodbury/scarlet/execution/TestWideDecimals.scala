@@ -234,8 +234,11 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
   private val spillable =
     all.filterNot(sql => sql.contains("count(distinct v)") && sql.contains("group by g order"))
 
-  private def check(rows: Int, queries: Vector[String], configs: (EngineConfig => EngineConfig)*)
-      : Unit =
+  private def check(
+      rows: Int,
+      queries: Vector[String],
+      configs: (EngineConfig => EngineConfig)*,
+  ): Unit =
     val input = table(rows)
     val wrong = withDuck(rows) { duck =>
       for
@@ -314,7 +317,10 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
 
   "a cast that does not fit" should "be refused" in {
     val input = table(2000)
-    refused("select cast(v as decimal(18,2)) from (select sum(big) as v from t) x", input) should include("does not fit")
+    refused(
+      "select cast(v as decimal(18,2)) from (select sum(big) as v from t) x",
+      input,
+    ) should include("does not fit")
   }
 
   "a sum" should "keep its kind in rows and batches" in {
@@ -322,7 +328,10 @@ class TestWideDecimals extends AnyFlatSpec with Matchers:
     Sql.run("select sum(big) as v, sum(small) as w from t", Map("t" -> rows)) match
       case QueryResult.Rows(found) =>
         val cells = found.collect().toVector.flatMap(_.cells)
-        val total = (0 until 100).filter(_ % 17 != 0).map(bigAt).map(BigInteger.valueOf)
+        val total = (0 until 100)
+          .filter(_ % 17 != 0)
+          .map(bigAt)
+          .map(BigInteger.valueOf)
           .foldLeft(BigInteger.ZERO)(_.add(_))
         cells.headOption shouldBe Some(Cell.WideDecimal(38, 2, total))
         cells.lift(1).map(_.getClass.getSimpleName) shouldBe Some("Decimal")

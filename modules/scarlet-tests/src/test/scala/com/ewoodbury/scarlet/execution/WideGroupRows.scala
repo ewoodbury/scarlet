@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.*
  * [[GroupList]] shapes use a small plain-row fold with the same first-seen, null-key, and measure
  * rules. This does not call [[GroupList.fold]].
  *
- * A null key forms its own group. A null measure increments count and is skipped by sum, min, and max. A
- * key whose measures are all null still emits a row. A string measure emits count, min, and max,
- * and has no sum. `textMin` appends the min of one other string. String order is
+ * A null key forms its own group. A null measure increments count and is skipped by sum, min, and
+ * max. A key whose measures are all null still emits a row. A string measure emits count, min, and
+ * max, and has no sum. `textMin` appends the min of one other string. String order is
  * [[TextRule.compare]]. `sum2` appends the sum of one other int or long. `distinct` appends the
  * size of that key's set after those values. Int sums widen to long. Long sums wrap. The plan is
  * not `GroupByKey`, and this fold does not build a list of values.
@@ -439,11 +439,11 @@ private[execution] object WideGroupRows:
       val keyCell = cellAt(row, key)
       {
         val acc = groups.getOrElseUpdate(keyCell, new Acc(distinct.isDefined))
-          acc.count += 1L
-          addMeasure(acc, cellAt(row, measure))
-          noteSecond(acc, row, second)
-          noteSum(acc, row, sum2)
-          distinct.foreach(ordinal => acc.noteDistinct(cellAt(row, ordinal)))
+        acc.count += 1L
+        addMeasure(acc, cellAt(row, measure))
+        noteSecond(acc, row, second)
+        noteSum(acc, row, sum2)
+        distinct.foreach(ordinal => acc.noteDistinct(cellAt(row, ordinal)))
       }
     }
     groups.iterator.map { (keyCell, acc) =>

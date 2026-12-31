@@ -15,16 +15,18 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1085: DuckDB-written Parquet files with NULLs in every supported column type, an
  * all-null row group, an all-null column, and row groups of one row, with filters (including
- * `IS NULL`), counts and aggregates. Every agreeing query is checked against DuckDB's own
- * answer on the same file.
+ * `IS NULL`), counts and aggregates. Every agreeing query is checked against DuckDB's own answer
+ * on the same file.
  *
  * Two shapes are pinned as refusals: `count` of a BOOLEAN column beside another aggregate and
- * equality against a BOOLEAN literal, both refused by name in the reserved `SqlGroup` /
- * predicate binding. A single `count` of a BOOLEAN column still errors instead of refusing by
- * name and is pinned as pending. DuckDB expected rows are recorded in the assignment's
- * `## Results`.
+ * equality against a BOOLEAN literal, both refused by name in the reserved `SqlGroup` / predicate
+ * binding. A single `count` of a BOOLEAN column still errors instead of refusing by name and is
+ * pinned as pending. DuckDB expected rows are recorded in the assignment's `## Results`.
  */
-final class TestParquetDuckDbNullsEveryType1085 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+final class TestParquetDuckDbNullsEveryType1085
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -76,7 +78,8 @@ final class TestParquetDuckDbNullsEveryType1085 extends AnyFlatSpec with Matcher
     try
       val statement = connection.createStatement()
       try
-        val rs = statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
+        val rs =
+          statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
         try
           val cols = rs.getMetaData.getColumnCount
           def loop(acc: List[Vector[Cell]]): List[Vector[Cell]] =
@@ -99,7 +102,9 @@ final class TestParquetDuckDbNullsEveryType1085 extends AnyFlatSpec with Matcher
                     case v: java.sql.Timestamp =>
                       val local = v.toLocalDateTime
                       Cell.Timestamp(
-                        local.toEpochSecond(java.time.ZoneOffset.UTC) * 1_000_000L + local.getNano / 1000L,
+                        local.toEpochSecond(
+                          java.time.ZoneOffset.UTC,
+                        ) * 1_000_000L + local.getNano / 1000L,
                       )
                     case _ => Cell.Utf8(rs.getString(i + 1))
               }
@@ -226,7 +231,8 @@ final class TestParquetDuckDbNullsEveryType1085 extends AnyFlatSpec with Matcher
   "a single count of a BOOLEAN column" should "still error, pending DuckDB parity" in {
     // DuckDB returns 7. The single-aggregate path throws instead of the named refusal.
     withFile { path =>
-      val thrown = intercept[IllegalArgumentException](scarletRows(path, "select count(ok) from t"))
+      val thrown =
+        intercept[IllegalArgumentException](scarletRows(path, "select count(ok) from t"))
       thrown.getMessage should include("Compare(Eq,3,3) does not apply")
     }
   }
@@ -234,8 +240,16 @@ final class TestParquetDuckDbNullsEveryType1085 extends AnyFlatSpec with Matcher
   "equality against a BOOLEAN literal" should "be refused by name" in {
     withFile { path =>
       // DuckDB returns (1, 4, 10) for `ok = true` and (3, 9, 12) for `ok = false`.
-      refused(path, "select k from t where ok = true order by k", "that SQL syntax is not supported")
-      refused(path, "select k from t where ok = false order by k", "that SQL syntax is not supported")
+      refused(
+        path,
+        "select k from t where ok = true order by k",
+        "that SQL syntax is not supported",
+      )
+      refused(
+        path,
+        "select k from t where ok = false order by k",
+        "that SQL syntax is not supported",
+      )
     }
   }
 
@@ -255,8 +269,7 @@ final class TestParquetDuckDbNullsEveryType1085 extends AnyFlatSpec with Matcher
         s"""COPY (SELECT CAST(NULL AS INT) AS k, CAST(NULL AS BIGINT) AS i64,
            |CAST(NULL AS DOUBLE) AS f64, CAST(NULL AS BOOLEAN) AS ok, CAST(NULL AS VARCHAR) AS txt,
            |CAST(NULL AS DATE) AS day, CAST(NULL AS TIMESTAMP) AS moment, CAST(NULL AS INT) AS ghost
-           |WHERE false) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE 4)"""
-          .stripMargin,
+           |WHERE false) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE 4)""".stripMargin,
       )
       agree(path, "select count(*), count(i64), count(txt), count(day), count(moment) from t")
       agree(path, "select k from t where i64 is null order by k")

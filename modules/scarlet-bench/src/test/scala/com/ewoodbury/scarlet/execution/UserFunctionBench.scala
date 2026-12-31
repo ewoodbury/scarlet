@@ -3,7 +3,12 @@ package com.ewoodbury.scarlet.execution
 import java.lang.invoke.MethodHandles
 import java.sql.Connection
 
-import org.duckdb.{DuckDBDataChunkReader, DuckDBFunctions, DuckDBScalarFunction, DuckDBWritableVector}
+import org.duckdb.{
+  DuckDBDataChunkReader,
+  DuckDBFunctions,
+  DuckDBScalarFunction,
+  DuckDBWritableVector,
+}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.internal.EngineConfig
@@ -63,7 +68,8 @@ object UserFunctionBench:
     selected(settings, "UF1") || selected(settings, "UF2")
 
   def run(settings: DuckDbProfile.Settings, connection: Connection): Unit =
-    val path = settings.dir.resolve("tpch-sf-" + settings.scale.toString).resolve("lineitem.parquet")
+    val path =
+      settings.dir.resolve("tpch-sf-" + settings.scale.toString).resolve("lineitem.parquet")
     val schema = DuckDbProfile.schemaOf(connection, path)
     if selected(settings, "UF1") then runInMemory(settings, connection, path, schema)
     if selected(settings, "UF2") then runFair(settings, connection, path, schema)
@@ -111,7 +117,10 @@ object UserFunctionBench:
       val othersBuiltin = (1 to 10)
         .map(index => s"$price + $index.0 as o$index")
         .mkString(", ")
-      measure("builtin_ten_then_cheap", s"select $othersBuiltin, $price * (1.0 - $discount) from lineitem")
+      measure(
+        "builtin_ten_then_cheap",
+        s"select $othersBuiltin, $price * (1.0 - $discount) from lineitem",
+      )
       measure(
         "function_ten_then_cheap",
         s"select $others, cheap($price, $discount) from lineitem",
@@ -141,8 +150,14 @@ object UserFunctionBench:
       println(s"UFBENCH $label ms=${f(timing)} rounds=${settings.rounds}")
     val price = "cast(l_extendedprice as double)"
     val discount = "cast(l_discount as double)"
-    measureScala("fair_scarlet_builtin_cheap_source", s"select $price * (1.0 - $discount) from lineitem")
-    measureScala("fair_scarlet_function_cheap_source", s"select cheap($price, $discount) from lineitem")
+    measureScala(
+      "fair_scarlet_builtin_cheap_source",
+      s"select $price * (1.0 - $discount) from lineitem",
+    )
+    measureScala(
+      "fair_scarlet_function_cheap_source",
+      s"select cheap($price, $discount) from lineitem",
+    )
     val others = (1 to 10).map(index => s"other$index($price) as o$index").mkString(", ")
     val othersBuiltin = (1 to 10)
       .map(index => s"$price + $index.0 as o$index")
@@ -155,7 +170,10 @@ object UserFunctionBench:
       "fair_scarlet_function_ten_then_cheap_source",
       s"select $others, cheap($price, $discount) from lineitem",
     )
-    measureScala("fair_scarlet_builtin_text_source", "select cast(length(l_shipmode) as double) * 0.5 from lineitem")
+    measureScala(
+      "fair_scarlet_builtin_text_source",
+      "select cast(length(l_shipmode) as double) * 0.5 from lineitem",
+    )
     measureScala("fair_scarlet_function_text_source", "select textScore(l_shipmode) from lineitem")
     measureDuckDbFair(settings, connection, path)
 
@@ -178,11 +196,13 @@ object UserFunctionBench:
 
   private def time(warmup: Int, rounds: Int)(action: => Long): Double =
     (0 until warmup).foreach(_ => action)
-    val samples = Vector.fill(rounds) {
-      val started = System.nanoTime()
-      val _ = action
-      (System.nanoTime() - started).toDouble / 1e6
-    }.sorted
+    val samples = Vector
+      .fill(rounds) {
+        val started = System.nanoTime()
+        val _ = action
+        (System.nanoTime() - started).toDouble / 1e6
+      }
+      .sorted
     samples.lift(samples.length / 2).getOrElse(0.0)
 
   private def f(value: Double): String = java.lang.String.format("%.3f", Double.box(value))
@@ -196,7 +216,9 @@ object UserFunctionBench:
       val quoted = path.toAbsolutePath.toString.replace("'", "''")
       val statement = connection.createStatement()
       try
-        val _ = statement.execute(s"CREATE OR REPLACE VIEW lineitem_uf AS SELECT * FROM read_parquet('$quoted')")
+        val _ = statement.execute(
+          s"CREATE OR REPLACE VIEW lineitem_uf AS SELECT * FROM read_parquet('$quoted')",
+        )
       finally statement.close()
       val price = "cast(l_extendedprice as double)"
       val discount = "cast(l_discount as double)"
@@ -214,23 +236,27 @@ object UserFunctionBench:
         }
         println(s"UFBENCH $label ms=${f(timing)} rounds=${settings.rounds}")
       queryTime("fair_duckdb_builtin_cheap", s"select $price * (1.0 - $discount) from lineitem_uf")
-      queryTime("fair_duckdb_builtin_text", "select cast(length(l_shipmode) as double) * 0.5 from lineitem_uf")
+      queryTime(
+        "fair_duckdb_builtin_text",
+        "select cast(length(l_shipmode) as double) * 0.5 from lineitem_uf",
+      )
       val _ = DuckDBFunctions
         .scalarFunction()
         .withName("cheap_java")
         .withParameters(classOf[java.lang.Double], classOf[java.lang.Double])
         .withReturnType(classOf[java.lang.Double])
-        .withVectorizedFunction(new DuckDBScalarFunction:
-          override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
-            val rows = reader.rowCount().toInt
-            val prices = reader.vector(0)
-            val discounts = reader.vector(1)
-            var row = 0
-            while row < rows do
-              val at = row.toLong
-              if prices.isNull(at) || discounts.isNull(at) then output.setNull(at)
-              else output.setDouble(at, cheap(prices.getDouble(at), discounts.getDouble(at)))
-              row += 1
+        .withVectorizedFunction(
+          new DuckDBScalarFunction:
+            override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
+              val rows = reader.rowCount().toInt
+              val prices = reader.vector(0)
+              val discounts = reader.vector(1)
+              var row = 0
+              while row < rows do
+                val at = row.toLong
+                if prices.isNull(at) || discounts.isNull(at) then output.setNull(at)
+                else output.setDouble(at, cheap(prices.getDouble(at), discounts.getDouble(at)))
+                row += 1,
         )
         .register(connection)
       queryTime(
@@ -243,16 +269,20 @@ object UserFunctionBench:
           .withName("text_java")
           .withParameters(classOf[String])
           .withReturnType(classOf[java.lang.Double])
-          .withVectorizedFunction(new DuckDBScalarFunction:
-            override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
-              val rows = reader.rowCount().toInt
-              val texts = reader.vector(0)
-              var row = 0
-              while row < rows do
-                val at = row.toLong
-                if texts.isNull(at) then output.setNull(at)
-                else output.setDouble(at, textScore(texts.getString(at)))
-                row += 1
+          .withVectorizedFunction(
+            new DuckDBScalarFunction:
+              override def apply(
+                  reader: DuckDBDataChunkReader,
+                  output: DuckDBWritableVector,
+              ): Unit =
+                val rows = reader.rowCount().toInt
+                val texts = reader.vector(0)
+                var row = 0
+                while row < rows do
+                  val at = row.toLong
+                  if texts.isNull(at) then output.setNull(at)
+                  else output.setDouble(at, textScore(texts.getString(at)))
+                  row += 1,
           )
           .register(connection)
         queryTime(
@@ -281,24 +311,27 @@ object UserFunctionBench:
       val quoted = path.toAbsolutePath.toString.replace("'", "''")
       val statement = connection.createStatement()
       try
-        val _ = statement.execute(s"CREATE OR REPLACE VIEW lineitem_uf AS SELECT * FROM read_parquet('$quoted')")
+        val _ = statement.execute(
+          s"CREATE OR REPLACE VIEW lineitem_uf AS SELECT * FROM read_parquet('$quoted')",
+        )
       finally statement.close()
       val _ = DuckDBFunctions
         .scalarFunction()
         .withName("cheap_java")
         .withParameters(classOf[java.lang.Double], classOf[java.lang.Double])
         .withReturnType(classOf[java.lang.Double])
-        .withVectorizedFunction(new DuckDBScalarFunction:
-          override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
-            val rows = reader.rowCount().toInt
-            val prices = reader.vector(0)
-            val discounts = reader.vector(1)
-            var row = 0
-            while row < rows do
-              val at = row.toLong
-              if prices.isNull(at) || discounts.isNull(at) then output.setNull(at)
-              else output.setDouble(at, cheap(prices.getDouble(at), discounts.getDouble(at)))
-              row += 1
+        .withVectorizedFunction(
+          new DuckDBScalarFunction:
+            override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
+              val rows = reader.rowCount().toInt
+              val prices = reader.vector(0)
+              val discounts = reader.vector(1)
+              var row = 0
+              while row < rows do
+                val at = row.toLong
+                if prices.isNull(at) || discounts.isNull(at) then output.setNull(at)
+                else output.setDouble(at, cheap(prices.getDouble(at), discounts.getDouble(at)))
+                row += 1,
         )
         .register(connection)
       val price = "cast(l_extendedprice as double)"

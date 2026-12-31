@@ -207,8 +207,7 @@ private[scarlet] object WideInput:
     DecimalRules.check(precision, scale)
     if WideInputChecks.narrowDecimals(highs, lows, present, precision) then
       trustedNullableDecimals(name, precision, scale, lows, present)
-    else
-      new WideDecimalInput(name, precision, scale, highs, lows, present, allSet(present))
+    else new WideDecimalInput(name, precision, scale, highs, lows, present, allSet(present))
 
   def floats(name: String, values: Array[Float]): WideInput =
     nullableFloats(name, values, allPresent(values.length))

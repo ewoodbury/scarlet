@@ -51,10 +51,10 @@ private[execution] object DuckConformance:
 
   /**
    * The tables the SQL names. Suites share one table map across queries, and some maps hold a
-   * table of more than 131,072 rows that most of the queries never read. Loading every table
-   * into DuckDB for each query made those suites spend minutes in row-by-row inserts. A name
-   * that appears only as a column or inside a string literal is loaded too, which costs time
-   * but cannot change the answer. If no table name appears, every table is loaded as before.
+   * table of more than 131,072 rows that most of the queries never read. Loading every table into
+   * DuckDB for each query made those suites spend minutes in row-by-row inserts. A name that
+   * appears only as a column or inside a string literal is loaded too, which costs time but cannot
+   * change the answer. If no table name appears, every table is loaded as before.
    */
   private def referenced(
       sql: String,

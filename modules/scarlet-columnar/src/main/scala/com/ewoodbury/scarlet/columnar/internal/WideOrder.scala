@@ -548,8 +548,7 @@ private[scarlet] object WideOrder:
       case LogicalType.Float64 =>
         val (values, present) = doublesOf(batches, ordinal, total)
         SortKey.Real(values, present, descending)
-      case LogicalType.Decimal(_, _)
-          if Decimal128.anyWide(batches.map(columnAt(_, ordinal))) =>
+      case LogicalType.Decimal(_, _) if Decimal128.anyWide(batches.map(columnAt(_, ordinal))) =>
         val (highs, lows, present) = Decimal128.sortWords(batches.map(columnAt(_, ordinal)), total)
         SortKey.Uuid(highs, lows, present, descending)
       case LogicalType.Decimal(_, _) =>

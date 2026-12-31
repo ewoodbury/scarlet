@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind}
  *
  * Precision is 1 through 18 for an input and 1 through 38 for a result. Scale is 0 through that
  * precision. The long is the unscaled value, multiplied by `10^scale`. The stored value is not a
- * double. A long here never has more than 18 digits, whatever its declared precision; [[Decimal38]]
- * has the longer values. Arithmetic between two kinds of at most 18 digits stays there: a result
- * whose type or value needs a 19th digit refuses. When one side has more, the result has up to 38.
- * Multiply uses a 128-bit product. Divide keeps a scale from 4 through 8 and rounds half away from
- * zero.
+ * double. A long here never has more than 18 digits, whatever its declared precision;
+ * [[Decimal38]] has the longer values. Arithmetic between two kinds of at most 18 digits stays
+ * there: a result whose type or value needs a 19th digit refuses. When one side has more, the
+ * result has up to 38. Multiply uses a 128-bit product. Divide keeps a scale from 4 through 8 and
+ * rounds half away from zero.
  */
 private[scarlet] object DecimalRules:
 
@@ -111,8 +111,8 @@ private[scarlet] object DecimalRules:
     }
 
   /**
-   * Result kind of a divide. Precision is the [[cap]]. Scale is the dividend's scale, raised to 4 and
-   * capped at 8.
+   * Result kind of a divide. Precision is the [[cap]]. Scale is the dividend's scale, raised to 4
+   * and capped at 8.
    */
   def divKind(
       leftPrecision: Int,

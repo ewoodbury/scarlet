@@ -495,8 +495,8 @@ private[scarlet] object WideExpr:
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
           ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
-          ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) |
-          ColumnLiteral.Decimals(_, _, _) | ColumnLiteral.WideDecimal(_, _, _) =>
+          ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) | ColumnLiteral.Decimals(_, _, _) |
+          ColumnLiteral.WideDecimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

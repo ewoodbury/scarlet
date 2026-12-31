@@ -4,7 +4,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnExpr, ColumnLiteral, CompareOp, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnCompare,
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DecimalRules,
+}
 
 /**
  * Runs a partition's narrow steps: filter, project, and compute.
@@ -21,8 +27,7 @@ import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnExpr, ColumnLit
  * only true, and a null slot of an output column stores 0. Survivors are copied out once, at the
  * end of the run. Decimal add, subtract, and multiply are exact, by [[NarrowDecimal]]. A text,
  * decimal divide, float, cast, case, or list step, or one on a decimal kind of more than 18
- * digits, runs alone through [[WideExpr]] or
- * [[WideBatch]], and the next run starts after it.
+ * digits, runs alone through [[WideExpr]] or [[WideBatch]], and the next run starts after it.
  */
 @SuppressWarnings(
   Array(

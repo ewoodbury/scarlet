@@ -14,13 +14,13 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1180: DuckDB writes the same mixed-type table over `range(6000)` with
- * `ROW_GROUP_SIZE 2048` (three row groups) under each of the SNAPPY, ZSTD and UNCOMPRESSED
- * codecs. Scans, filters on unselected columns and aggregates through [[Sql.run]] over
- * [[ParquetReader.source]] are compared cell for cell against DuckDB reading the same file
- * with `read_parquet`. NULLs, duplicate keys and empty inputs are included. Query outputs
- * stick to int/long/double/varchar/bool so the DuckDB JDBC values map onto [[Cell]] exactly.
- * Codec round-trips and the LZ4 refusal by name are already covered by
- * `TestParquetCompression` and `TestParquetInterop`.
+ * `ROW_GROUP_SIZE 2048` (three row groups) under each of the SNAPPY, ZSTD and UNCOMPRESSED codecs.
+ * Scans, filters on unselected columns and aggregates through [[Sql.run]] over
+ * [[ParquetReader.source]] are compared cell for cell against DuckDB reading the same file with
+ * `read_parquet`. NULLs, duplicate keys and empty inputs are included. Query outputs stick to
+ * int/long/double/varchar/bool so the DuckDB JDBC values map onto [[Cell]] exactly. Codec
+ * round-trips and the LZ4 refusal by name are already covered by `TestParquetCompression` and
+ * `TestParquetInterop`.
  */
 final class TestParquetDuckDbCompressionCodecs1180
     extends AnyFlatSpec
@@ -103,7 +103,8 @@ final class TestParquetDuckDbCompressionCodecs1180
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
       val statement = connection.createStatement()
-      val rs = statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
+      val rs =
+        statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
       val rows =
         try
           val cols = rs.getMetaData.getColumnCount
@@ -139,8 +140,9 @@ final class TestParquetDuckDbCompressionCodecs1180
   "each codec file" should "have three row groups" in {
     codecs.foreach { codec =>
       withCodec(codec) { path =>
-        withQuery(s"SELECT num_row_groups FROM parquet_file_metadata('${path.toString}')") { rows =>
-          rows shouldBe Vector(Vector(Some("3")))
+        withQuery(s"SELECT num_row_groups FROM parquet_file_metadata('${path.toString}')") {
+          rows =>
+            rows shouldBe Vector(Vector(Some("3")))
         }
       }
     }
@@ -160,12 +162,17 @@ final class TestParquetDuckDbCompressionCodecs1180
 
   "a filter on an unselected date" should "match DuckDB under each codec" in {
     codecs.foreach(codec =>
-      agree(codec, "select id, k from t where d >= date '2024-01-11' and d < date '2024-01-21' order by id"),
+      agree(
+        codec,
+        "select id, k from t where d >= date '2024-01-11' and d < date '2024-01-21' order by id",
+      ),
     )
   }
 
   "a filter on an unselected long" should "match DuckDB under each codec" in {
-    codecs.foreach(codec => agree(codec, "select id, s from t where w > 100000000 order by id limit 5"))
+    codecs.foreach(codec =>
+      agree(codec, "select id, s from t where w > 100000000 order by id limit 5"),
+    )
   }
 
   "a filter on an unselected double" should "match DuckDB under each codec" in {
@@ -173,7 +180,9 @@ final class TestParquetDuckDbCompressionCodecs1180
   }
 
   "a band over a row-group boundary" should "match DuckDB under each codec" in {
-    codecs.foreach(codec => agree(codec, "select id from t where id between 4096 and 4100 order by id"))
+    codecs.foreach(codec =>
+      agree(codec, "select id from t where id between 4096 and 4100 order by id"),
+    )
   }
 
   "a group count by string" should "match DuckDB under each codec" in {
@@ -206,7 +215,10 @@ final class TestParquetDuckDbCompressionCodecs1180
         duckExecute(
           s"""COPY (SELECT CAST(i AS INT) AS id FROM range(0) t(i)) TO '${file.toString}' (FORMAT PARQUET, COMPRESSION '$codec')""",
         )
-        ParquetReader.read(file, Vector(ColumnField("id", ColumnKind.Int32))).collect().size shouldBe 0
+        ParquetReader
+          .read(file, Vector(ColumnField("id", ColumnKind.Int32)))
+          .collect()
+          .size shouldBe 0
       finally
         Files.deleteIfExists(file)
         Files.deleteIfExists(dir)

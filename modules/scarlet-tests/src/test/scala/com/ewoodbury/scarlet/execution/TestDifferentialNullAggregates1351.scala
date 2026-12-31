@@ -7,13 +7,16 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
-  * Assignment 1351: null-heavy aggregates against the DuckDB oracle through
-  * [[SqlQueryCheck.duckPaths]] (optimize on and off, the row path, and DuckDB). Group 1 has
-  * every value NULL, group 2 mixes values and NULLs, the NULL group key mixes both, and group 3
-  * is fully present. Any mismatch is recorded as `pending` with DuckDB's answer in a comment
-  * rather than weakened; main code is untouched.
-  */
-final class TestDifferentialNullAggregates1351 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+ * Assignment 1351: null-heavy aggregates against the DuckDB oracle through
+ * [[SqlQueryCheck.duckPaths]] (optimize on and off, the row path, and DuckDB). Group 1 has every
+ * value NULL, group 2 mixes values and NULLs, the NULL group key mixes both, and group 3 is fully
+ * present. Any mismatch is recorded as `pending` with DuckDB's answer in a comment rather than
+ * weakened; main code is untouched.
+ */
+final class TestDifferentialNullAggregates1351
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private val input: Map[String, Dataset[Row]] = table(2)(
     WideInput.nullableInts(

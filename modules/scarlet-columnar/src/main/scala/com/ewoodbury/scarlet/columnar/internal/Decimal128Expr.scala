@@ -69,7 +69,8 @@ private[columnar] object Decimal128Expr:
     }
     val schema = columns.map(_.logicalType)
     val fields = schema.map(logical => ColumnField("c", WideBatch.kindOfType(logical))).toVector
-    val (_, out) = WideExpr.append(new ColumnBatch(schema, columns, batch.length), fields, expr, "result")
+    val (_, out) =
+      WideExpr.append(new ColumnBatch(schema, columns, batch.length), fields, expr, "result")
     ColumnKernel.columnAt(out, columns.length)
 
   private def whole(column: Column): Boolean = column match
@@ -103,8 +104,7 @@ private[columnar] object Decimal128Expr:
     val whole =
       Validity.livePresent(left.validity, length) && Validity.livePresent(right.validity, length)
     if whole then Validity.allValid(length)
-    else
-      Validity.pack(length, row => left.validity.isValid(row) && right.validity.isValid(row))
+    else Validity.pack(length, row => left.validity.isValid(row) && right.validity.isValid(row))
 
   /** `10^gap` times the largest magnitude, or -1 when either is not known to stay in 18 digits. */
   private def bound(column: DecimalColumn, gap: Int): Long =
@@ -234,8 +234,7 @@ private[columnar] object Decimal128Expr:
         right.highAt(rightRow),
         right.lows(rightRow),
       )
-    else
-      Decimal38.compare(left.bigAt(leftRow), left.scale, right.bigAt(rightRow), right.scale)
+    else Decimal38.compare(left.bigAt(leftRow), left.scale, right.bigAt(rightRow), right.scale)
 
   /** The value of each row at another scale. */
   private def rescaled(
@@ -248,7 +247,8 @@ private[columnar] object Decimal128Expr:
     if column.scale == scale then Decimal128.retyped(column, precision, scale)
     else
       Decimal128.build(precision, scale, length) { row =>
-        if column.validity.isValid(row) then decimalAt(column, row).setScale(scale, mode).unscaledValue
+        if column.validity.isValid(row) then
+          decimalAt(column, row).setScale(scale, mode).unscaledValue
         else null
       }
 
@@ -291,7 +291,8 @@ private[columnar] object Decimal128Expr:
   ): Column =
     val flags = condition match
       case found: BoolColumn => found
-      case other => throw new IllegalArgumentException(s"expected a bool, found ${other.logicalType}")
+      case other =>
+        throw new IllegalArgumentException(s"expected a bool, found ${other.logicalType}")
     val highs = new Array[Long](length)
     val lows = new Array[Long](length)
     val words = Validity.allocate(length)
@@ -317,7 +318,8 @@ private[columnar] object Decimal128Expr:
     while row < length do
       if column.validity.isValid(row) then
         out(row) =
-          if column.isWide then Decimal38.toDouble(column.highs(row), column.lows(row), column.scale)
+          if column.isWide then
+            Decimal38.toDouble(column.highs(row), column.lows(row), column.scale)
           else DecimalRules.toDouble(column.lows(row), column.scale)
       row += 1
     Float64Column.of(out, Validity.pack(length, column.validity.isValid), length)
@@ -347,7 +349,8 @@ private[columnar] object Decimal128Expr:
         else null
       }
     case (decimal: DecimalColumn, _) => cast(doubles(decimal, length), to, length)
-    case (other, _) => throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to $to")
+    case (other, _) =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to $to")
 
   private def texts(decimal: DecimalColumn, length: Int): Column =
     val out = new Array[String](length)
@@ -371,7 +374,8 @@ private[columnar] object Decimal128Expr:
       val text = texts.texts(texts.codes(row))
       try new BigDecimal(text.trim)
       catch
-        case _: NumberFormatException => throw new IllegalArgumentException(s"$text is not a number")
+        case _: NumberFormatException =>
+          throw new IllegalArgumentException(s"$text is not a number")
     case other =>
       throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to a decimal")
 

@@ -80,9 +80,11 @@ class TestWideDecimalOutputs extends AnyFlatSpec with Matchers:
     val _ = Class.forName("org.duckdb.DuckDBDriver")
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
-      val rows = connection.createStatement().executeQuery(
-        s"select g::integer, v::decimal(38,2) from $source order by g",
-      )
+      val rows = connection
+        .createStatement()
+        .executeQuery(
+          s"select g::integer, v::decimal(38,2) from $source order by g",
+        )
       Iterator
         .continually(rows.next())
         .takeWhile(identity)
@@ -115,7 +117,8 @@ class TestWideDecimalOutputs extends AnyFlatSpec with Matchers:
     withFile("sums.parquet") { path =>
       ParquetWriter.write(grouped(), path)
       duck(s"read_parquet('$path')") shouldBe written
-      val refusal = the[IllegalArgumentException] thrownBy ParquetReader.read(path, kinds(38)).collect()
+      val refusal =
+        the[IllegalArgumentException] thrownBy ParquetReader.read(path, kinds(38)).collect()
       refusal.getMessage should include("precision 38")
     }
 

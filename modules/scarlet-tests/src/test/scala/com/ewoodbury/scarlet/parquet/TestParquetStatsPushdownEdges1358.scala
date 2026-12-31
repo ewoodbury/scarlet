@@ -13,17 +13,20 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
-  * Assignment 1358: row-group statistics pushdown at the bounds. One DuckDB-written file with
-  * five row groups of 2048 rows: group 2 is all NULL in `i` and `d`, group 1 carries NaN and
-  * infinities in `d`, `s` bands share the prefixes `'ab'`, `'abc'`, `'abd'`, and the `dec` and
-  * `dt` bounds sit exactly on the filter literals. Every predicate runs through [[Sql.run]] over
-  * [[ParquetReader.source]] and is checked against DuckDB's own `read_parquet` answer on the same
-  * file. DuckDB's COPY has no statistics-disable option ("Unrecognized option statistics"), so
-  * the no-statistics file the assignment asked for is not written; the statistic-present file
-  * covers the pruning edges. Mismatches are recorded as `pending` with DuckDB's answer; main
-  * code is untouched.
-  */
-final class TestParquetStatsPushdownEdges1358 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+ * Assignment 1358: row-group statistics pushdown at the bounds. One DuckDB-written file with five
+ * row groups of 2048 rows: group 2 is all NULL in `i` and `d`, group 1 carries NaN and infinities
+ * in `d`, `s` bands share the prefixes `'ab'`, `'abc'`, `'abd'`, and the `dec` and `dt` bounds sit
+ * exactly on the filter literals. Every predicate runs through [[Sql.run]] over
+ * [[ParquetReader.source]] and is checked against DuckDB's own `read_parquet` answer on the same
+ * file. DuckDB's COPY has no statistics-disable option ("Unrecognized option statistics"), so the
+ * no-statistics file the assignment asked for is not written; the statistic-present file covers
+ * the pruning edges. Mismatches are recorded as `pending` with DuckDB's answer; main code is
+ * untouched.
+ */
+final class TestParquetStatsPushdownEdges1358
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -61,8 +64,7 @@ final class TestParquetStatsPushdownEdges1358 extends AnyFlatSpec with Matchers 
        * CAST('0.001' AS DECIMAL(18, 3)) AS DECIMAL(18, 3)) AS dec,
        |    CAST('2024-01-01' AS DATE) + CAST((i // $groupSize) * 10 + (i % 10) AS INTEGER) AS dt
        |  FROM range($rows) t(i)
-       |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE $groupSize)"""
-      .stripMargin
+       |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE $groupSize)""".stripMargin
 
   private def withFile(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-stats-pushdown-edges")
@@ -77,7 +79,8 @@ final class TestParquetStatsPushdownEdges1358 extends AnyFlatSpec with Matchers 
       Files.deleteIfExists(file)
       Files.deleteIfExists(dir)
 
-  private def source(path: Path): Dataset[Row] = Dataset.fromSource(ParquetReader.source(path, schema))
+  private def source(path: Path): Dataset[Row] =
+    Dataset.fromSource(ParquetReader.source(path, schema))
 
   private def scarletRows(path: Path, sql: String): Vector[Vector[Cell]] =
     Sql.run(sql, Map("t" -> source(path))) match
@@ -90,8 +93,9 @@ final class TestParquetStatsPushdownEdges1358 extends AnyFlatSpec with Matchers 
       case other => fail(s"expected a scalar count, got $other")
 
   private def duckCount(path: Path, predicate: String): Long =
-    withQuery(s"SELECT count(*)::BIGINT FROM read_parquet('${path.toString}') WHERE $predicate")
-      .headOption
+    withQuery(
+      s"SELECT count(*)::BIGINT FROM read_parquet('${path.toString}') WHERE $predicate",
+    ).headOption
       .flatMap(_.headOption.flatten)
       .flatMap(_.toLongOption)
       .getOrElse(fail(s"no DuckDB count for $predicate"))
@@ -203,7 +207,10 @@ final class TestParquetStatsPushdownEdges1358 extends AnyFlatSpec with Matchers 
       agreeCount(path, "dt > date '2024-02-19'") shouldBe 0L
       agreeCount(path, "dt >= date '2024-02-19'") shouldBe 205L
       agreeCount(path, "dt between date '2024-01-10' and date '2024-01-11'") shouldBe 409L
-      agreeCount(path, "dt in (date '2024-01-01', date '2024-01-10', date '2024-01-11')") shouldBe 614L
+      agreeCount(
+        path,
+        "dt in (date '2024-01-01', date '2024-01-10', date '2024-01-11')",
+      ) shouldBe 614L
       agreeCount(path, "dt <> date '2024-01-11'") shouldBe 10035L
       agreeCount(path, "dt < date '2024-01-01'") shouldBe 0L
     }
@@ -230,7 +237,10 @@ final class TestParquetStatsPushdownEdges1358 extends AnyFlatSpec with Matchers 
         Vector(Vector(Cell.Int32(10000), Cell.Utf8("abc")))
       scarletRows(path, "select i, dec from t where dec = 1.000") shouldBe
         Vector(Vector(Cell.Int32(0), Cell.Decimal(18, 3, 1000L)))
-      scarletRows(path, "select i, dt from t where dt = date '2024-01-11' order by i limit 2") shouldBe
+      scarletRows(
+        path,
+        "select i, dt from t where dt = date '2024-01-11' order by i limit 2",
+      ) shouldBe
         Vector(
           Vector(Cell.Int32(10002), Cell.Date(19733)),
           Vector(Cell.Int32(10012), Cell.Date(19733)),
