@@ -55,12 +55,14 @@ select id from t where v / 10 > 2
 
 ## GROUP BY and HAVING
 
-Group by one or more keys, then aggregate and filter on the aggregates:
+Group by one or more keys, then aggregate and filter on the aggregates. A grouped select need
+not list its keys: an aggregate alone answers for each group.
 
 ```sql
 select k, count(*) as n from t group by k order by k
 select k, sum(v) as total from t group by k order by k
 select k, count(*) as n from t group by k having count(*) > 1 order by k
+select sum(v) from t group by k order by 1
 ```
 
 ## Aggregates
@@ -107,11 +109,12 @@ select id, row_number() over (order by v) as r from t
 ## ORDER BY and LIMIT
 
 Order by a column, with `LIMIT` and `OFFSET`. `NULLS LAST` is the default null
-placement for both directions:
+placement for both directions. `NULLS FIRST` puts nulls before present values:
 
 ```sql
 select id from t order by v desc limit 2
 select id from t order by v desc nulls last limit 2
+select id from t order by v nulls first
 select id from t order by id offset 2 limit 2
 ```
 
@@ -147,15 +150,3 @@ select id from t cross join u
 
 Cross joins are refused: `JOIN is not supported`.
 
-```sql
-select id from t order by v nulls first
-```
-
-`NULLS FIRST` is refused: `ORDER BY is not supported`.
-
-```sql
-select sum(v) from t group by k
-```
-
-A grouped select must list its keys first: `a grouped select lists the keys, then
-count, sum, min, max, and count(distinct)`.
