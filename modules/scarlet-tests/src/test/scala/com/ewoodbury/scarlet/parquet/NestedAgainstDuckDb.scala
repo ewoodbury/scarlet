@@ -11,6 +11,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Runs a query on a Parquet file with Scarlet and with DuckDB, and compares the rows. */
@@ -105,22 +106,36 @@ abstract class NestedAgainstDuckDb extends AnyFunSuite with Matchers with Before
       case QueryResult.Rows(found) => found.collect().map(_.cells.map(cell).mkString("|")).toVector
       case QueryResult.Value(value, _) => Vector(value.fold("null")(found => text(found)))
 
-  /** Fails with every query that differs, so that one run shows all of them. */
+  /**
+   * Runs each query with columns, with the row engine and with spilling on. Fails with every query
+   * that differs, so that one run shows all of them.
+   */
   protected def same(path: Path, queries: String*): Unit =
-    val wrong = queries.flatMap { sql =>
-      val expected = duck(sql, path)
-      try
-        val found = run(sql, path)
-        if found == expected then None
-        else
-          val at = found.zipAll(expected, "no row", "no row").indexWhere(_ != _)
-          Some(s"$sql\n  row $at: ${found.lift(at)}\n  not ${expected.lift(at)}")
-      catch
-        case error: Exception =>
-          val from = error.getStackTrace.slice(2, 5).mkString(" < ")
-          Some(s"$sql\n  ${error.getMessage} $from")
+    val before = EngineConfig.get
+    val modes = Vector(
+      "" -> before,
+      "with the row engine: " -> before.copy(columnarExecution = false),
+      "with spilling on: " -> before.copy(spillEnabled = true),
+    )
+    val asked = queries.map(sql => (sql, duck(sql, path)))
+    val wrong = modes.flatMap { (mode, config) =>
+      EngineConfig.set(config)
+      try asked.flatMap((sql, expected) => different(path, sql, expected).map(mode + _))
+      finally EngineConfig.set(before)
     }
     withClue(wrong.mkString(s"$path\n", "\n", "\n"))(wrong shouldBe empty)
+
+  private def different(path: Path, sql: String, expected: Vector[String]): Option[String] =
+    try
+      val found = run(sql, path)
+      if found == expected then None
+      else
+        val at = found.zipAll(expected, "no row", "no row").indexWhere(_ != _)
+        Some(s"$sql\n  row $at: ${found.lift(at)}\n  not ${expected.lift(at)}")
+    catch
+      case error: Exception =>
+        val from = error.getStackTrace.slice(2, 5).mkString(" < ")
+        Some(s"$sql\n  ${error.getMessage} $from")
 
   protected def resource(name: String): Path =
     Path.of(getClass.getResource(s"/parquet/nested/$name").toURI)
