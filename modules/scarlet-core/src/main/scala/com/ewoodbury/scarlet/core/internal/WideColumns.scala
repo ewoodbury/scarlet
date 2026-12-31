@@ -256,18 +256,20 @@ private[scarlet] object Utf8Codes:
    */
   def indexes(entries: Int, rows: Int): Boolean = entries <= math.max(1024L, rows.toLong * 16)
 
+/** `textBytes` is what the strings take that a scan made for this column, and zero for others. */
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[String],
     private[scarlet] val present: Array[Boolean],
     private[scarlet] val fullyPresent: Boolean,
     private[scarlet] val coded: Option[Utf8Codes] = None,
+    private[scarlet] val textBytes: Long = 0L,
 ) extends WideColumn:
   def length: Int = coded.fold(values.length)(_.codes.length)
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded)
+    new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded, textBytes)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[String](count)
@@ -279,7 +281,9 @@ private[scarlet] final class WideUtf8 private[scarlet] (
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
         Some(new Utf8Codes(codes, view.texts, view.hashes))
       case None => None
-    new WideUtf8(field, out, bits, all, kept)
+    val text =
+      if values.length == 0 then 0L else (textBytes.toDouble / values.length * count).toLong
+    new WideUtf8(field, out, bits, all, kept, text)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
     val field: ColumnField,
