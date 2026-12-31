@@ -95,6 +95,11 @@ private[sql] object SqlPred:
       case function: Function if boolFunction(function) =>
         val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case column: Column if boolColumn(column, frame) =>
+        frame.filter(
+          SqlConvert.columnOrdinal(frame, column),
+          ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+        )
       case _: NullValue => dropUnknown(frame)
       case column: Column =>
         val (built, ordinal) = boolExpr(column, frame)
@@ -105,6 +110,10 @@ private[sql] object SqlPred:
         comparison(other) match
           case Some((op, left, right)) => wideOrBool(op, left, right, frame)
           case None => SqlConvert.unsupported(other)
+
+  /** A plain column of kind `Bool`, as in `where flag`. */
+  private def boolColumn(column: Column, frame: SqlConvert.Frame): Boolean =
+    SqlConvert.kindAt(frame, SqlConvert.columnOrdinal(frame, column)) == ColumnKind.Bool
 
   private[sql] def comparison(expr: Expression): Option[(CompareOp, Expression, Expression)] =
     SqlConvert.unwrap(expr) match
@@ -294,6 +303,8 @@ private[sql] object SqlPred:
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
+      case column: Column if boolColumn(column, frame) =>
+        (frame, SqlConvert.columnOrdinal(frame, column))
       case _: NullValue => SqlParams.unknownBool(frame)
       case column: Column =>
         val ordinal = SqlConvert.columnOrdinal(frame, column)
@@ -314,9 +325,9 @@ private[sql] object SqlPred:
           case None => SqlConvert.unsupported(other)
 
   /**
-   * `boolfn = true`, `= false`, `<> true`, or `<> false` is the boolean function itself or its
-   * negation: a Bool-Bool `Compare` has no kernel, so the literal is folded here. A null function
-   * stays null under `Not`, so the filter drops it either way.
+   * `bool = true`, `= false`, `<> true`, or `<> false`, for a boolean function or a plain Bool
+   * column, is the boolean itself or its negation: a Bool-Bool `Compare` has no kernel, so the
+   * literal is folded here. A null stays null under `Not`, so the filter drops it either way.
    */
   private def boolLiteralCompare(
       op: CompareOp,
@@ -324,16 +335,29 @@ private[sql] object SqlPred:
       right: Expression,
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
-    val (value, function) = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
-      case (value: BooleanValue, function: Function) => (value, function)
-      case (function: Function, value: BooleanValue) => (value, function)
-      case _ => return None
-    if op != CompareOp.Eq && op != CompareOp.Ne then None
-    else if !boolFunction(function) then None
-    else
-      val (built, ordinal) = boolExpr(function, frame)
-      if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
-      else Some(built.bind(ColumnExpr.Not(ordinal)))
+    val picked = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
+      case (value: BooleanValue, other) => Some((value, other))
+      case (other, value: BooleanValue) => Some((value, other))
+      case _ => None
+    picked.flatMap { case (value, bool) =>
+      if op != CompareOp.Eq && op != CompareOp.Ne then None
+      else
+        boolOrdinal(bool, frame).flatMap { case (built, ordinal) =>
+          if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
+          else Some(built.bind(ColumnExpr.Not(ordinal)))
+        }
+    }
+
+  /** A boolean function or a plain Bool column, as a boolean ordinal. */
+  private def boolOrdinal(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    SqlConvert.unwrap(expr) match
+      case function: Function if boolFunction(function) => Some(SqlExpr.side(function, frame))
+      case column: Column if boolColumn(column, frame) =>
+        Some((frame, SqlConvert.columnOrdinal(frame, column)))
+      case _ => None
 
   private def boolFunction(function: Function): Boolean =
     SqlTextCall.boolean(function) || SqlUserCall.mentioned(function) ||
