@@ -61,8 +61,6 @@ private[scarlet] final class WideColumns private (
     val names = spec.map(_._2)
     require(names.forall(_.nonEmpty), "column name must not be empty")
     require(names.distinct.size == names.size, "column names must be unique")
-    val ordinals = spec.map(_._1)
-    require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
     new WideColumns(spec.map { (ordinal, name) => at(ordinal).renamed(name) })
 
   private def at(ordinal: Int): WideColumn =

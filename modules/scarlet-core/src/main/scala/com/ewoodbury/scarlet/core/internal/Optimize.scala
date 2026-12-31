@@ -434,7 +434,10 @@ private[scarlet] object Optimize:
    * are kept.
    */
   private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
-    val used = (keys ++ measures.map(_.source)).distinct.sorted
+    val read = (keys ++ measures.map(_.source)).distinct.sorted
+    // A count reads no column, and a project has to have one: the first of the narrowest.
+    val used =
+      if read.isEmpty then WideFields.knownRel(input).flatMap(narrowest).toVector else read
     WideFields.knownRel(input) match
       case Some(fields) if prunableJoin(input) && used.size < fields.size =>
         val chosen = used.flatMap(o => fields.lift(o).map(o -> _.name))
@@ -444,6 +447,16 @@ private[scarlet] object Optimize:
           Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
         else None
       case _ => None
+
+  private def narrowest(fields: Vector[ColumnField]): Option[Int] =
+    fields.zipWithIndex
+      .minByOption { (field, _) =>
+        field.kind match
+          case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Bool => 0
+          case ColumnKind.Int64 => 1
+          case _ => 2
+      }
+      .map(_._2)
 
   private def prunableJoin(rel: Rel): Boolean = rel match
     case join: Rel.Join => join.place == JoinPlace.Wide

@@ -196,7 +196,6 @@ private[scarlet] object WideBatch:
   /** Selects columns in `ordinals` order. Names stay with the caller. */
   def project(batch: ColumnBatch, ordinals: Vector[Int]): ColumnBatch =
     require(ordinals.nonEmpty, "project needs a column")
-    require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
     val columns = ordinals.map(columnAt(batch, _))
     new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
 
