@@ -258,9 +258,13 @@ class TestMemoryPromises extends AnyFlatSpec with Matchers with BeforeAndAfterAl
               finally
                 over.set(true)
                 @tailrec def ended(): Unit =
-                  val _ = Thread.interrupted()
+                  try other.join()
+                  catch case _: InterruptedException => ()
                   if other.isAlive then ended()
                 ended()
+                // The interrupter may interrupt this thread just before it ends. Clear the
+                // interrupt only after the interrupter has finished.
+                val _ = Thread.interrupted()
             withClue(s"$sql interrupted after $step tenths: ") {
               found.foreach(_ shouldBe want(sql))
               nothingHeld()
