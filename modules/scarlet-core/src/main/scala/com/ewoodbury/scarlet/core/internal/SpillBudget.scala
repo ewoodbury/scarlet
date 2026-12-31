@@ -31,8 +31,8 @@ private[scarlet] final class SpillBudget(val maxBytes: Long):
 
 /**
  * A spill cap refusal. It is still an `IllegalStateException` (the pre-existing cap type) and a
- * [[com.ewoodbury.scarlet.core.ScarletResourceException]], so a host can catch the resource category. The message names the
- * setting and the cap.
+ * [[com.ewoodbury.scarlet.core.ScarletResourceException]], so a host can catch the resource
+ * category. The message names the setting and the cap.
  */
 private[scarlet] final class SpillLimitExceededException(
     val limitBytes: Long,
