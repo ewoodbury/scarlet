@@ -49,10 +49,9 @@ final class TestParquetEnum1294 extends AnyFlatSpec with Matchers with BeforeAnd
   }
 
   it should "still refuse an ENUM annotation on a non-BYTE_ARRAY physical type" in {
-    val error = intercept[IllegalArgumentException] {
-      leaf(1, Some(4), None).kind
-    }
-    error.getMessage should include("column 'e'")
+    leaf(1, Some(4), None).kind match
+      case ColumnKind.Unsupported(reason) => reason should include("column 'e'")
+      case other => fail(s"expected an unsupported kind, got $other")
   }
 
   private enum Annotation:

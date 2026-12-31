@@ -28,6 +28,7 @@ private[scarlet] object WideInputCells:
       values
 
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case ColumnKind.Int32 =>
         WideInput.nullableInts(field.name, fill(intCell, 0), present)
       case ColumnKind.Int64 =>

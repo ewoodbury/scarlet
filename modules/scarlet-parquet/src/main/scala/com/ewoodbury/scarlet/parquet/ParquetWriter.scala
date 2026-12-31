@@ -10,7 +10,13 @@ import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, Plan, WideFields}
+import com.ewoodbury.scarlet.core.internal.{
+  Decimal38,
+  DecimalRules,
+  Plan,
+  UnsupportedColumn,
+  WideFields,
+}
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.parquet.internal.*
 
@@ -314,6 +320,7 @@ object ParquetWriter:
     var maxBytes = Option.empty[Array[Byte]]
     var offered = Option.empty[(Array[Byte], Array[Int])]
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case ColumnKind.Int32 | ColumnKind.Date =>
         val expected = if field.kind == ColumnKind.Date then "Date" else "Int32"
         val values = gather(where, expected, groupRows, column, levels) {
@@ -771,6 +778,7 @@ object ParquetWriter:
     if tooWide || entries.isEmpty then None else Some((entries.toArray, indices))
 
   private def physicalOf(kind: ColumnKind): Int = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
     case ColumnKind.Int32 => ParquetFormat.TypeInt32
     case ColumnKind.Int64 => ParquetFormat.TypeInt64
     case ColumnKind.Float64 => ParquetFormat.TypeDouble

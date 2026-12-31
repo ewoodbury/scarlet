@@ -267,8 +267,10 @@ class TestBinaryUuidParquet extends AnyFlatSpec with Matchers with BeforeAndAfte
         None,
         None,
       )
-      val thrown = the[IllegalArgumentException] thrownBy leaf.kind
-      thrown.getMessage should include("FIXED_LEN_BYTE_ARRAY without a decimal annotation")
+      leaf.kind match
+        case ColumnKind.Unsupported(reason) =>
+          reason should include("FIXED_LEN_BYTE_ARRAY without a decimal annotation")
+        case other => fail(s"expected an unsupported kind, got $other")
   }
 
   "the buffer" should "build binary and uuid columns for matching fields" in {
