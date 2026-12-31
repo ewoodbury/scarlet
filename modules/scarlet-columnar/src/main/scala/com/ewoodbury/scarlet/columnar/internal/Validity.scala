@@ -287,7 +287,7 @@ private[scarlet] object Validity:
    * spare bits in the tail word.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] def countSet(words: Array[Long], live: Int): Int =
+  private[scarlet] def countSet(words: Array[Long], live: Int): Int =
     if (live == 0) then 0
     else
       val fullWords = liveWords(live)

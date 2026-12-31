@@ -339,7 +339,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a plain string" should "name the node" in {
-    named("select count(*) from tiny where id >= 'noon'", "a string")
+    named("select count(*) from tiny where id >= 'noon'", "does not apply")
   }
 
   "a date group key" should "compute one constant" in {

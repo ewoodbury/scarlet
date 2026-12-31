@@ -188,6 +188,24 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       parts
     }
 
+  override def executeColumnBatches(plan: Plan[Row]): Option[Vector[ColumnarBatch]] =
+    runPublic(plan) { query =>
+      if !query.conf.columnarExecution then None
+      else
+        TableScanRun.withBound(plan) { bound =>
+          bound match
+            case Plan.RelOp(rel, sources) =>
+              PhysicalPlanner.physical(rel, sources) match
+                case (Some(op), rest) if rest.isEmpty =>
+                  Executor.columnarBatches(op, query).map { batches =>
+                    refuseResult(batches.iterator.map(_.rowCount.toLong).sum, query)
+                    batches
+                  }
+                case _ => None
+            case _ => None
+        }
+    }
+
   override def executeWideInputs(plan: Plan[Row]): Option[Vector[WideInput]] =
     runPublic(plan) { query =>
       if !query.conf.columnarExecution then None

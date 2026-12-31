@@ -167,8 +167,37 @@ artifact. The workflow does nothing until it is on `main`.
 While a benchmark pod exists, the host service `scarlet-bench-cpus` keeps every
 other workload off CPUs 8-15 and 24-31. See `HOST.md`.
 
+## Memory comparison
+
+`memory` is a separate mode. `job.yaml`, `enqueue.sh`, and `full` / `check` /
+`target` stay as they are. The drainer renders `job-memory.yaml` only for a
+queue item whose mode is `memory`. One job is one engine, one container memory
+limit, and a batch of queries. Requests equal limits. The runner reads
+`memory.max` and refuses to measure when it is not that quantity.
+
+DuckDB is the native CLI on a read-only tools mount, not the JDBC driver inside
+the usual profile JVM. Spark is that same mount, not a Scarlet dependency.
+Scarlet is a `java` process on the classpath a 24Gi build job cached. The
+measured pod does not run sbt.
+
+Each query is a new process. Its result is on the results volume before the
+next query starts. A query with a started file and no done file is recorded as
+killed and is not started again in that directory. `memory-close.sh` writes
+that record when the container itself is gone.
+
+```sh
+memory-enqueue.sh <sha> scarlet 2Gi Q6 --xmx-pct 60 --pool-pct 50 --run 1
+memory-enqueue.sh <sha> duckdb 2Gi Q6 --duck-mem-pct 60 --duck-threads 8 --run 1
+memory-enqueue.sh <sha> spark 2Gi Q6 --xmx-pct 60 --spark-partitions 8 --run 1
+memory-enqueue.sh <sha> build 24Gi "" --settings default
+```
+
+`deploy.sh` installs these files with the rest of the harness. Do not edit the
+live copies.
+
 ## Tests
 
 `test-score.sh` covers the scorer and the sampler. `test-run.sh` drives
 `run.sh` with a fake JVM and a local repository. `test-cpus.sh` drives the host
-service with a fake cgroup tree. None of them needs the cluster.
+service with a fake cgroup tree. `test-memory.sh` drives the memory mode with
+fakes. None of them needs the cluster.
