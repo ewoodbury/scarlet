@@ -159,8 +159,8 @@ BYTE_STREAM_SPLIT. A TIMESTAMP(NANOS) or INT96 value must be a whole number of m
 Structs, lists and maps at any depth up to 64 read as `ColumnKind.Struct`, `ColumnKind.List` and
 `ColumnKind.Map`, with the list layouts of old writers. A query can select them, filter other
 columns next to them, sort by other columns, count them, test them for null, and join rows that
-carry them. It cannot yet reach inside them, compare them, group by them, write them, or move them
-to disk, and says so. A file with such a column loses page skipping, not row-group skipping.
+carry them, and SQL reads inside them ([SQL-REFERENCE.md](SQL-REFERENCE.md#structs-lists-and-maps)).
+It cannot yet compare them, group by them, write them, or move them to disk, and says so. A file with such a column loses page skipping, not row-group skipping.
 
 A TIME column, a decimal of more than 18 digits, and a codec not named here cannot be read. The
 file still opens, and a query that uses such a column fails with the reason. A bare `BYTE_ARRAY`
