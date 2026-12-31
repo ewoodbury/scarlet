@@ -1,11 +1,17 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.{CancellationException, TimeoutException}
 
 import scala.collection.mutable
 import scala.concurrent.duration.{FiniteDuration, NANOSECONDS}
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, PairStep}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnMetrics,
+  CountingSink,
+  NarrowPipeline,
+  PairStep,
+}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
@@ -171,6 +177,44 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       refuseResult(rows.size.toLong, query)
       rows
     }
+
+  override def executeEach(plan: Plan[Row])(use: Row => Unit): Unit =
+    runPublic(plan) { query =>
+      val given = new AtomicLong(0L)
+      def some(rows: Iterable[Row]): Unit =
+        CancellationToken.checkCurrent()
+        refuseResult(given.addAndGet(rows.size.toLong), query)
+        rows.foreach(use)
+      TableScanRun.withBound(plan) { bound =>
+        val op = bound match
+          case Plan.RelOp(rel, sources) if query.conf.columnarExecution =>
+            PhysicalPlanner.physical(rel, sources) match
+              case (Some(op), rest) if rest.isEmpty => Some(op)
+              case _ => None
+          case _ => None
+        val done = bound match
+          case Plan.Source(stream: StreamedPartitions, _) =>
+            Some(ExecutorBounded.eachSlice(stream, Vector.empty, query)(eachRows(_, query)(some)))
+          case _ => op.flatMap(Executor.each(_, query)(eachRows(_, query)(some)))
+        if done.isEmpty then
+          executePartitionsBound(bound, query).foreach(part => some(part.data.toVector))
+      }
+    }
+
+  /** Makes the rows of `slice` a few at a time. */
+  private def eachRows(slice: WideColumnExchange.ColumnSlice, query: QueryContext)(
+      use: Vector[Row] => Unit,
+  ): Unit =
+    val length = slice.batch.length
+    Range(0, length, RowsAtOnce).foreach { from =>
+      val until = math.min(length, from + RowsAtOnce)
+      val (fields, batch) =
+        if until - from == length then (slice.fields, slice.batch)
+        else NarrowPipeline.run(slice.fields, slice.batch, Vector.empty, from, until)
+      ResultRows.scoped(query.memory)(rows => use(rows.of(fields, batch)))
+    }
+
+  private val RowsAtOnce = 16384
 
   private def collectBound[A](plan: Plan[A], query: QueryContext): Seq[A] =
     TableScanRun.withBound(plan) { bound =>
