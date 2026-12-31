@@ -68,3 +68,17 @@ final class TestJavaCollectBatchBacked extends AnyFlatSpec:
       .rows()
     assert(empty.length == 0)
   }
+
+  it should "keep the row limit of the query options" in {
+    val table = Table.builder().int32("i", Array(1, 2, 3)).build()
+    val engine = ScarletEngine.create()
+    try
+      val two = QueryOptions.builder().maxResultRows(2L).build()
+      val error = intercept[com.ewoodbury.scarlet.core.RowLimitExceededException](
+        engine.collect(table, two),
+      )
+      assert(error.getMessage.contains("2"))
+      val three = QueryOptions.builder().maxResultRows(3L).build()
+      assert(engine.collect(table, three).length == 3)
+    finally engine.close()
+  }
