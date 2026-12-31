@@ -14,7 +14,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * order over int, decimal, text, and date keys with nulls. DuckDB's default puts nulls last in
  * both directions, and Scarlet's default now agrees; the explicit clauses put nulls first or last
  * in either direction, on a plain column, a select alias, an ordinal, an expression, and inside a
- * window's `ORDER BY`. A kind that cannot sort is refused by name, never silently ignored.
+ * window's `ORDER BY`. A boolean key agrees with DuckDB, including `NULLS FIRST`. A kind that
+ * cannot sort is still refused by name.
  */
 final class TestSqlNullsFirst1217 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -228,6 +229,6 @@ final class TestSqlNullsFirst1217 extends AnyFlatSpec with SqlBatch with SqlQuer
     agree("select k, id from big order by k desc nulls first, id limit 10")
   }
 
-  "an unsortable key" should "be refused by name, null placement included" in {
-    refused("select b, v from flags order by b asc nulls first, v", "Bool", tables)
+  "a boolean key" should "put nulls first, matching DuckDB" in {
+    agree("select b, v from flags order by b asc nulls first, v")
   }
