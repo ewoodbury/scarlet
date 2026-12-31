@@ -58,6 +58,7 @@ object UserFunctionBench:
           case ColumnKind.Time => builder.time(name)
           case ColumnKind.Binary => builder.binary(name)
           case ColumnKind.Uuid => builder.uuid(name)
+          case ColumnKind.Unsupported(reason) => throw new IllegalArgumentException(reason)
       }
       .build()
 
