@@ -498,7 +498,8 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         described(coded) shouldBe described(text)
 
       val all = columns(None)
-      all.map(_.coded.isDefined) shouldBe Vector(true, false, false, false)
+      // Text with no dictionary in the file gets one. Only a column of nulls has none.
+      all.map(_.coded.isDefined) shouldBe Vector(true, false, true, true)
       all.foreach(checked)
       val filtered = columns(Some(TablePredicate.Compare("id", TableCompareOp.Gt, Cell.Int32(9))))
       filtered.headOption.map(column => (column.length, column.coded.isDefined)) shouldBe

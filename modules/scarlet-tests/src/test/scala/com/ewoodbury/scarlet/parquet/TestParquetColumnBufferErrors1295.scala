@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.parquet
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.Texts
 import com.ewoodbury.scarlet.core.{
   ColumnField,
   ColumnKind,
@@ -50,14 +51,18 @@ class TestParquetColumnBufferErrors1295 extends AnyFlatSpec with Matchers:
 
   "addIndexedStrings" should "reject a negative dictionary index as a user failure" in {
     val error =
-      caughtBy(new Utf8Buffer("v").addIndexedStrings(Array("a", "b"), Array(-1), 1, "page 4"))
+      caughtBy(
+        new Utf8Buffer("v").addIndexedStrings(Texts.of(Array("a", "b")), Array(-1), 1, "page 4"),
+      )
     error.getClass shouldBe classOf[ScarletUserFailure]
     error.getMessage shouldBe "page 4: dictionary index -1 is outside the 2-entry dictionary"
   }
 
   it should "reject a dictionary index equal to the dictionary size as a user failure" in {
     val error =
-      caughtBy(new Utf8Buffer("v").addIndexedStrings(Array("a", "b"), Array(2), 1, "page 5"))
+      caughtBy(
+        new Utf8Buffer("v").addIndexedStrings(Texts.of(Array("a", "b")), Array(2), 1, "page 5"),
+      )
     error.getClass shouldBe classOf[ScarletUserFailure]
     error.getMessage shouldBe "page 5: dictionary index 2 is outside the 2-entry dictionary"
   }

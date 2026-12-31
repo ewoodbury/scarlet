@@ -486,8 +486,8 @@ private[scarlet] object WideInput:
     new StringInput(name, values, present, fullyPresent, coded, textBytes)
 
   /**
-   * Text held only as dictionary codes, for a reader that never asks for a row's string. `blank`
-   * stands in for the strings and may be any length.
+   * Text held only as dictionary codes. `blank` stands in for the strings, which are made when a
+   * reader asks for them.
    */
   private[scarlet] def codedText(
       name: String,

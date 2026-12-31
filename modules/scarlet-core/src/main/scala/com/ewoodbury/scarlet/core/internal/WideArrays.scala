@@ -59,8 +59,8 @@ private[scarlet] object WideArrays:
           view.texts.visit(out)
           view.hashes.visit(out)
         }
-        val slots = HeapArrays.bytes(c.values.length, HeapArrays.Reference)
-        out.held(c.values, slots + c.textBytes)
+        val strings = c.held
+        out.held(strings, HeapArrays.bytes(strings.length, HeapArrays.Reference) + c.textBytes)
         c.present
     out.held(present, HeapArrays.bytes(present.length, 1))
 

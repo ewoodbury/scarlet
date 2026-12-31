@@ -59,14 +59,26 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
       reserveBytes(step)
       content += step
 
+  /** Counts bytes that the slots refer to, or gives them back when they are negative. */
+  protected final def reserveContent(bytes: Long): Unit =
+    reserveBytes(bytes)
+    content += bytes
+    used += bytes
+
+  /** Counts bytes that stay when this is dropped. */
+  protected final def reserveKept(bytes: Long): Unit = held.add(bytes)
+
+  /** No row that was selected refers to the content any more. */
+  protected final def dropContent(): Unit =
+    content = 0L
+    used = 0L
+
   /** The bytes of one value slot. */
   private[parquet] def width: Int
 
-  /** What an array slot of this column takes beside [[width]] while it is filled. */
-  protected def codeWidth: Int = 0
+  protected final def presentAt(row: Int): Boolean = !absentRef(0) || presentRef(0)(row)
 
-  private def slots(count: Int): Long =
-    HeapArrays.bytes(count, width) + HeapArrays.bytes(count, codeWidth)
+  private def slots(count: Int): Long = HeapArrays.bytes(count, width)
 
   private def grow(next: Int): Unit =
     val before = capacity
@@ -586,153 +598,177 @@ private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
     WideInput.ownedBools(name, values, present, fullyPresent = true)
 
 /**
- * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
- * dictionary-encoded, so a predicate can test codes, the engine can adopt them without hashing
- * each row, and every row shares its dictionary's String instance. A PLAIN page or a second
- * dictionary falls back to the shared String references, which still allocate nothing per row; a
- * dictionary page decoded once is never decoded again per row.
+ * A UTF-8 column, which holds a code for each row and makes no string. While every row comes from
+ * one dictionary, the codes are those of the file, so a predicate can test codes. A PLAIN page or
+ * a second dictionary moves the text of the rows into a dictionary that is made here, where a text
+ * is kept once. An absent row has code zero.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[parquet] final class Utf8Buffer(
     name: String,
     initial: Int = 16,
 ) extends ValueBuffer(name):
-  private[parquet] def width: Int = HeapArrays.Reference
-  private val valuesRef = new Array[Array[String]](1)
-  valuesRef(0) = new Array[String](math.max(16, initial))
-  private val dictionaryStore = Array[Array[String]](Array.empty[String])
-  private val hashStore = Array(new DictHashes(Array.empty[String]))
-  private val hasDictionary = Array(false)
-  private val codedStore = Array(true)
-  // Slot-aligned with the values while coded, and allocated by the first dictionary, so a PLAIN
-  // chunk pays nothing. An absent slot keeps code zero.
-  private val codeStore = Array(Array.emptyIntArray)
-  // What the strings take that `add` was given. Those of a dictionary are counted with it.
-  private val textBytes = Array(0L)
+  private[parquet] def width: Int = 4
+  private var codes = new Array[Int](math.max(16, initial))
+  // The only dictionary so far. Null before the first one, and once `gather` is made.
+  private var dictionary: Texts = null
+  private var hashes: DictHashes = null
+  private var gather: TextGather = null
+  // The dictionary that `mapped` is for: the code in `gather` of each entry plus one, or zero.
+  private var source: Texts = null
+  private var mapped = Array.emptyIntArray
 
-  override protected def codeWidth: Int = if coded then 4 else 0
+  protected def capacity: Int = codes.length
+  protected def growValues(next: Int): Unit = codes = java.util.Arrays.copyOf(codes, next)
+  protected def writeAbsent(slot: Int): Unit = codes(slot) = 0
 
-  protected def capacity: Int = valuesRef(0).length
-  protected def growValues(next: Int): Unit =
-    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
-    if coded then codeStore(0) = java.util.Arrays.copyOf(codeStore(0), next)
-  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = ""
-
-  def add(value: String): Unit =
-    codedStore(0) = false
-    val bytes = HeapArrays.EmptyString + value.length
-    textBytes(0) += bytes
-    addContent(bytes)
+  private def put(code: Int): Unit =
     val slot = reserve()
-    valuesRef(0)(slot) = value
+    codes(slot) = code
     markPresent(slot)
 
-  /**
-   * Appends `count` dictionary-selected strings, all present, validating each index. One
-   * reservation and one presence fill replace the per-row growth check.
-   */
+  /** Adds the UTF-8 text in `bytes` from `from` until `until`. */
+  def add(bytes: Array[Byte], from: Int, until: Int): Unit =
+    // A damaged page can claim any length.
+    val _ = java.util.Objects.checkFromToIndex(from, until, bytes.length)
+    put(gathering().add(bytes, from, until))
+
+  def add(value: String): Unit = put(gathering().add(value))
+
+  private def gathering(): TextGather =
+    if gather eq null then
+      gather = new TextGather(Utf8Buffer.FirstTexts, reserveContent)
+      if dictionary ne null then
+        mapping(dictionary)
+        dictionary = null
+        // A column that was given out before may have the old array.
+        codes = codes.clone()
+        var row = 0
+        while row < rows do
+          if presentAt(row) then codes(row) = moved(codes(row))
+          row += 1
+    gather
+
+  private def mapping(texts: Texts): Unit =
+    reserveBytes(HeapArrays.bytes(texts.length, 4) - HeapArrays.bytes(mapped.length, 4))
+    source = texts
+    mapped = new Array[Int](texts.length)
+
+  /** The code in `gather` of entry `code` of `source`. */
+  private def moved(code: Int): Int =
+    val known = mapped(code)
+    if known != 0 then known - 1
+    else
+      val found = gather.add(source, code)
+      mapped(code) = found + 1
+      found
+
+  /** Makes `texts` the dictionary of the rows that come next. */
+  private def use(texts: Texts): Unit =
+    if gather eq null then
+      if dictionary eq null then
+        dictionary = texts
+        hashes = new DictHashes(texts)
+      else if dictionary ne texts then { val _ = gathering() }
+    if (gather ne null) && (source ne texts) then mapping(texts)
+
+  /** Appends `count` rows that are present, by their index in `texts`, and checks each index. */
   def addIndexedStrings(
-      dictionary: Array[String],
+      texts: Texts,
       indices: Array[Int],
       count: Int,
       where: String,
   ): Unit =
     if count > 0 then
-      if codedStore(0) then adopt(dictionary)
-      val keepCodes = codedStore(0)
+      use(texts)
       val slot = reserveMany(count)
-      val values = valuesRef(0)
-      val codes = codeStore(0)
-      val size = dictionary.length
-      @tailrec def loop(index: Int): Unit =
-        if index < count then
-          val found = indices(index)
-          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
-            throw ScarletFailure.user(
-              s"$where: dictionary index $found is outside the $size-entry dictionary",
-            )
-          if keepCodes then codes(slot + index) = found
-          values(slot + index) = dictionary(found)
-          loop(index + 1)
-      loop(0)
+      val size = texts.length
+      var index = 0
+      while index < count do
+        val found = indices(index)
+        if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+          throw ScarletFailure.user(
+            s"$where: dictionary index $found is outside the $size-entry dictionary",
+          )
+        codes(slot + index) = if gather eq null then found else moved(found)
+        index += 1
       if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
-  /** Adds one row through the chunk's dictionary; `index` indexes `dictionary`. */
-  def addFromDictionary(dictionary: Array[String], index: Int): Unit =
-    if codedStore(0) then adopt(dictionary)
-    val slot = reserve()
-    valuesRef(0)(slot) = dictionary(index)
-    if codedStore(0) then codeStore(0)(slot) = index
-    markPresent(slot)
-
-  // Keeps the first dictionary; a second one ends coding, since its codes mean other strings.
-  private def adopt(dictionary: Array[String]): Unit =
-    if !hasDictionary(0) then
-      dictionaryStore(0) = dictionary
-      hashStore(0) = new DictHashes(dictionary)
-      // A code for each slot, and the strings of the dictionary, of which this has the only use.
-      reserveBytes(HeapArrays.bytes(capacity, 4))
-      addContent(dictionary.length.toLong * HeapArrays.EmptyString)
-      hasDictionary(0) = true
-      codeStore(0) = new Array[Int](capacity)
-    else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
+  /** Adds one row through the chunk's dictionary; `index` indexes `texts`. */
+  def addFromDictionary(texts: Texts, index: Int): Unit =
+    use(texts)
+    val code = java.util.Objects.checkIndex(index, texts.length)
+    put(if gather eq null then code else moved(code))
 
   /** The codes and dictionary of every row when the whole chunk stayed dictionary-encoded. */
   def codedColumn: Option[CodedUtf8] =
-    if coded then
-      val n = rows
-      val codes =
-        if codeStore(0).length == n then codeStore(0)
-        else java.util.Arrays.copyOf(codeStore(0), n)
-      if !anyAbsent then Some(CodedUtf8(dictionaryStore(0), codes, Array.emptyBooleanArray, true))
-      else Some(CodedUtf8(dictionaryStore(0), codes, presentSnapshot, false))
-    else None
-
-  private def coded: Boolean = codedStore(0) && hasDictionary(0)
+    if dictionary eq null then None
+    else
+      reserveContent(dictionary.unmade(dictionary.length))
+      if !anyAbsent then
+        Some(CodedUtf8(dictionary.all, codeSnapshot, Array.emptyBooleanArray, true))
+      else Some(CodedUtf8(dictionary.all, codeSnapshot, presentSnapshot, false))
 
   private def codeSnapshot: Array[Int] =
-    val n = rows
-    if codeStore(0).length == n then codeStore(0) else java.util.Arrays.copyOf(codeStore(0), n)
+    if codes.length == rows then codes else java.util.Arrays.copyOf(codes, rows)
 
   private def built(
-      values: Array[String],
+      picked: Array[Int],
       present: Array[Boolean],
-      codes: => Array[Int],
+      texts: Texts,
+      hashes: DictHashes,
       dense: Boolean,
   ): WideInput =
-    val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0), hashStore(0))) else None
     val whole = dense || WideInputChecks.allSet(present)
-    val text =
-      if rows == 0 then 0L else (textBytes(0).toDouble / rows * values.length).toLong
-    WideInput.ownedCodedStrings(name, values, present, view, whole, text)
+    val view = new Utf8Codes(picked, texts, hashes)
+    WideInput.codedText(name, view, Array.empty[String], present, whole)
+
+  /** A column in which every row is absent, or that has no rows. */
+  private def blank(present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableStrings(name, Array.fill(present.length)(""), present)
+
+  private def texts: (Texts, DictHashes) =
+    if gather eq null then (dictionary, hashes) else gather.view
+
+  private def empty: Boolean =
+    if gather eq null then dictionary eq null else gather.size == 0
 
   def input: WideInput =
-    val n = rows
-    val values =
-      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
-    built(values, presentForInput(n), codeSnapshot, dense = !anyAbsent)
+    val present = presentForInput(rows)
+    if empty then blank(present)
+    else
+      val (found, hashed) = texts
+      built(codeSnapshot, present, found, hashed, dense = !anyAbsent)
 
   def select(rows: Array[Int], count: Int): WideInput =
-    val source = valuesRef(0)
-    val selectedValues = new Array[String](count)
-    def codes: Array[Int] =
-      val all = codeStore(0)
-      val selected = new Array[Int](count)
-      eachRow(count)(index => selected(index) = all(rows(index)))
-      selected
-    if !anyAbsent then
-      eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      built(selectedValues, allPresent(count), codes, dense = true)
+    val present =
+      if !anyAbsent then allPresent(count)
+      else
+        val flags = new Array[Boolean](count)
+        eachRow(count)(index => flags(index) = presentAt(rows(index)))
+        flags
+    if empty then blank(present)
     else
-      val present = presentArray
-      val selectedPresent = new Array[Boolean](count)
-      eachRow(count) { index =>
-        val row = rows(index)
-        if present(row) then
-          selectedValues(index) = source(row)
-          selectedPresent(index) = true
-        else selectedValues(index) = ""
-      }
-      built(selectedValues, selectedPresent, codes, dense = false)
+      val picked = new Array[Int](count)
+      eachRow(count)(index => picked(index) = codes(rows(index)))
+      val (all, hashed) = texts
+      // Few rows take their texts out of a dictionary made here, so that they do not hold it all.
+      if (gather eq null) || count > all.length / 2 then
+        built(picked, present, all, hashed, dense = !anyAbsent)
+      else
+        val few = new TextGather(math.max(count, 1), reserveKept)
+        eachRow(count) { index =>
+          if present(index) then picked(index) = few.add(all, picked(index))
+        }
+        dropContent()
+        if few.size == 0 then blank(present)
+        else
+          val (kept, keptHashes) = few.view
+          built(picked, present, kept, keptHashes, dense = !anyAbsent)
+
+private[parquet] object Utf8Buffer:
+  /** The room for texts that a column starts with. */
+  private inline val FirstTexts = 256
 
 /** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
 private[parquet] final case class CodedUtf8(
@@ -839,9 +875,10 @@ private[parquet] object ColumnBuffer:
       case ColumnKind.Unsupported(_) | _: ColumnKind.Nested | ColumnKind.Time => 0L
       // Two boxed longs, and a slot for each of them and for the flag.
       case ColumnKind.Uuid => initial * (2L * 24L + 3L * HeapArrays.Reference)
-      case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Float32 => HeapArrays.bytes(initial, 4)
+      case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Float32 | ColumnKind.Utf8 =>
+        HeapArrays.bytes(initial, 4)
       case ColumnKind.Bool => HeapArrays.bytes(initial, 1)
-      case ColumnKind.Utf8 | ColumnKind.Binary => HeapArrays.bytes(initial, HeapArrays.Reference)
+      case ColumnKind.Binary => HeapArrays.bytes(initial, HeapArrays.Reference)
       case _ => HeapArrays.bytes(initial, 8)
     held.add(first)
     empty(field, leaf, initial) match

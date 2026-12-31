@@ -201,7 +201,7 @@ private[parquet] object ParquetGroupDecode:
       case found: WideTime =>
         !found.present(row) || bloom.has(found.values(row))
       case found: WideUtf8 =>
-        !found.present(row) || bloom.mightContain(ScanBloom.hashString(found.values(row)))
+        !found.present(row) || bloom.mightContain(ScanBloom.hashString(found.text(row)))
       case found: WideBinary =>
         if !found.present(row) then true
         else
