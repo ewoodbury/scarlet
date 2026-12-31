@@ -4,10 +4,14 @@ Scarlet is a single-node data processing engine written in Scala 3. It is inspir
 execution model: lazy, immutable datasets, shuffle-based wide transformations, vectorized
 column kernels, and SQL over the same plans.
 
+Documentation is live at [scarletdev.com](https://scarletdev.com): start with the
+[quickstart](https://scarletdev.com/docs/quickstart.html) and the
+[SQL page](https://scarletdev.com/docs/sql.html).
+
 ## Requirements
 
 - JDK 17 or newer. The build is exercised on JDK 17 and JDK 25; CI runs on 17 and 25.
-- Scala 3.10.1 (set in `build.sbt`).
+- Scala 3.9.0 (set in `build.sbt`); 3.10.1 is a forward-compatibility build.
 - sbt 1.10.11 (set in `project/build.properties`).
 
 ## Build and test
@@ -42,7 +46,7 @@ then resolves in a consumer build.
 One relational tree, one planner, one runner:
 
 - `scarlet-core` holds the `Plan` ADT and `Rel`, the one relational tree. Every transformation
-  on a `DistCollection`, wide or typed, and every SQL statement builds a `Plan` tree; nothing
+  on a `Dataset`, wide or typed, and every SQL statement builds a `Plan` tree; nothing
   runs until an action.
 - `Optimize.simplify` is the one rewrite engine. The typed and wide Scala API and the SQL
   frontend (`Sql.run` in `scarlet-sql`) all build trees that go through it.
@@ -62,11 +66,11 @@ The full module map, the accepted plan shapes, and the routing rules are in
 ## Example: the typed Scala API
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 object Purchases:
   def main(args: Array[String]): Unit =
-    val orders = DistCollection(
+    val orders = Dataset.from(
       Seq(
         "ada" -> 40,
         "ada" -> 15,
@@ -74,7 +78,6 @@ object Purchases:
         "grace" -> 80,
         "linus" -> 5,
       ),
-      numPartitions = 2,
     )
 
     val totals = orders
@@ -95,23 +98,22 @@ this example from outside `com.ewoodbury.scarlet`.
 
 ## Example: SQL
 
-The wide-row API and `Sql.run` share the same plans. `Sql.run` converts one SELECT statement
-into wide `DistCollection` builders; a statement outside the supported set throws and names the
+The `Dataset` API and `Sql.run` share the same plans. `Sql.run` converts one SELECT statement
+into `Dataset` builders; a statement outside the supported set throws and names the
 node.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{WideInput, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.Row
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 object Totals:
   def main(args: Array[String]): Unit =
-    val orders: DistCollection[WideRow] = DistCollection.ofColumns(
+    val orders: Dataset[Row] = Dataset.fromColumns(
       Vector(
-        WideInput.ints("customer", Array(1, 1, 2, 2, 3)),
-        WideInput.longs("amount", Array(40L, 15L, 20L, 80L, 5L)),
+        Column.int32("customer", Array(1, 1, 2, 2, 3)),
+        Column.int64("amount", Array(40L, 15L, 20L, 80L, 5L)),
       ),
-      numPartitions = 2,
     )
 
     Sql
@@ -119,21 +121,21 @@ object Totals:
         "select customer, sum(amount) as total from orders group by customer",
         Map("orders" -> orders),
       ) match
-      case SqlResult.Rows(rows) => rows.collect().foreach(row => println(row.cells))
-      case SqlResult.Value(total, _) => println(total)
+      case QueryResult.Rows(rows) => rows.collect().foreach(row => println(row.cells))
+      case QueryResult.Value(total, _) => println(total)
 ```
 
 ## Loading and writing files
 
 The `scarlet-io` module (not part of the umbrella `scarlet` artifact) reads CSV and NDJSON files
-straight into wide `DistCollection[WideRow]` with bounded extra memory: a fixed-size parse buffer
+straight into `Dataset[Row]` with bounded extra memory: a fixed-size parse buffer
 feeds typed column arrays directly, so no per-line strings or row objects are built for the file.
 Writes stream incrementally to a `Path` or an `OutputStream` with correct quoting and escaping,
 and every entry point closes its stream on success, parse failure, and `close`.
 
 ```scala
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
 
 val schema = Vector(
@@ -143,7 +145,7 @@ val schema = Vector(
 
 // Explicit schema, or infer one from the header and a sample (Int32 -> Int64 -> Bool ->
 // Float64 -> Utf8 per column). Empty fields and missing JSON keys are nulls.
-val rows: DistCollection[WideRow] = CsvReader.read("people.csv", schema)
+val rows: Dataset[Row] = CsvReader.read("people.csv", schema)
 val inferred = CsvReader.infer("people.csv")
 val projected = CsvReader.read("people.csv", schema, projection = Some(Vector("name")))
 
@@ -189,7 +191,7 @@ measured.result // the same rows collect() returns
 measured.metrics // wallTime, outputRows, peakAccountedBytes, spill counters, ...
 ```
 
-Source: `DistCollection.explain`/`collectMeasured`/`countMeasured`, `Sql.explain`,
+Source: `Dataset.explain`/`collectMeasured`/`countMeasured`, `Sql.explain`,
 `ExecutionMetrics`, and `TestQueryIntrospection`.
 
 ## Parquet files
@@ -283,7 +285,7 @@ digest included) but is not itself the spill oracle. Source: the `Makefile`.
 `QueryOptions` bounds one query without touching the process conf: a `memoryLimitBytes` working-set
 limit, per-query `spillMaxFiles`/`spillMaxBytes` caps with the same exclusive-upper-bound semantics
 as the process ones, a `timeout`, and a `CancellationToken` another thread can cancel. The entry
-points are `collect(options)` and `count(options)` on `DistCollection`, `Sql.run(statement, tables,
+points are `collect(options)` and `count(options)` on `Dataset`, `Sql.run(statement, tables,
 options)`, and `QueryOptions.using` around any action; every field defaults to today's behavior,
 and pool workers inherit the bound options.
 
@@ -301,12 +303,11 @@ and broadcast state and resets the memory account. Source: `QueryOptions`, `Canc
 
 ## Known limitations for 0.1.0
 
-- **Spill is opt-in.** `spillEnabled` defaults to `false` (`ScarletConf`). Disk spill exists and
+- **Spill is opt-in.** `spillEnabled` defaults to `false` (`EngineConfig`). Disk spill exists and
   is tested (`make test-spill`), but a query does not spill unless it is turned on.
-- **A generic `map` or `filter` on a `WideRow` collection loses the schema.** The column
-  schema is unknown afterwards, so `compute` and `sortColumn` throw at plan-build time. The
-  other wide calls — filter, project, limit, join, group, distinct, set operations, and window
-  — still build and run on the row path and return correct rows.
+- **A generic `map` or `filter` on a `Dataset[Row]` loses the schema.** The column
+  schema is unknown afterwards, so operations that need the column schema cannot be
+  applied to such a result.
 - **Single node, no cost-based optimization.** Scarlet runs one JVM. Join strategy is chosen
   by hint (shuffle-hash, broadcast, or sort-merge); cost-based join reordering and a full
   ClickBench/TPC-H benchmark push are post-0.1.0.

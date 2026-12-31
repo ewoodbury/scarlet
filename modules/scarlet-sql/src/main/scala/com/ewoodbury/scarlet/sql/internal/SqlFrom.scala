@@ -466,10 +466,14 @@ private[sql] object SqlFrom:
       filters: List[Expression],
   ): SqlConvert.Frame =
     filters.foldLeft(frame) { (current, part) =>
+      val before = SqlConvert.fieldsOf(current.rows)
       val next = SqlPred.predicate(part, current)
-      if SqlConvert.fieldsOf(next.rows).size != SqlConvert.fieldsOf(current.rows).size then
-        SqlConvert.unsupported(part)
-      else next
+      val after = SqlConvert.fieldsOf(next.rows)
+      if after.size == before.size then next
+      else if SqlUserCall.contains(part) && after.size > before.size &&
+        after.take(before.size) == before
+      then next.copy(rows = SqlRel.project(next.rows, SqlConvert.identitySpec(before)))
+      else SqlConvert.unsupported(part)
     }
 
   /** 1 when the left key sits on an input that already had a one-sided filter. */

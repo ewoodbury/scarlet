@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import java.time.{LocalDate, LocalDateTime}
-
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -19,15 +17,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * date-minus-date stay refused, and the refusals are pinned below with DuckDB's expected answers
  * recorded in the assignment's `## Results`.
  */
+import DifferentialFixtures.{day, input, micros}
+
 final class TestDatesGroupBy957 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def day(text: String): Int = LocalDate.parse(text).toEpochDay.toInt
-
-  private def micros(text: String): Long =
-    LocalDateTime.parse(text).toInstant(java.time.ZoneOffset.UTC).toEpochMilli * 1000L
-
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
 
   private val events: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(

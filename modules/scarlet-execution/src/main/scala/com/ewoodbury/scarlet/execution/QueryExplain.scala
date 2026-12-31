@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.internal.{JoinKey, Plan, StreamedPartitions}
+import com.ewoodbury.scarlet.core.internal.{JoinKey, Plan, StreamedPartitions, UserFunction}
 
 /**
  * The stable, readable string `explain` returns: the bound plan as execution lowers it, the path
@@ -23,7 +23,11 @@ private[execution] object QueryExplain:
     TableScanRun.withBound(plan) { bound =>
       val decided =
         LoweringTrace.captured(bound)(candidate => PhysicalPlanner.lower(candidate, query))
-      val planPart = ("plan:" +: lines(bound, 0)).mkString("\n") + hints
+      val functions = functionNames(bound)
+      val functionPart =
+        if functions.isEmpty then ""
+        else "\nfunctions:\n" + functions.map(name => s"  $name").mkString("\n")
+      val planPart = ("plan:" +: lines(bound, 0)).mkString("\n") + functionPart + hints
       decided._1 match
         case Some(physical) =>
           planPart + "\npath: columnar\nphysical:\n" + PhysicalOpShape.of(physical)
@@ -88,6 +92,7 @@ private[execution] object QueryExplain:
       // A one-shot cursor: render as a token, never iterate it.
       case _: StreamedPartitions => List(pad + "<StreamedPartitions>")
       case key: JoinKey => (pad + "JoinKey") +: (key.ordinal +: key.more).toList.map(pad + "  " + _)
+      case function: UserFunction => List(pad + function.name)
       case product: Product if product.productArity > 0 =>
         val fields: List[Any] = product.productIterator.toList
         (pad + product.productPrefix) +: fields.flatMap((field: Any) => lines(field, depth + 1))
@@ -101,6 +106,20 @@ private[execution] object QueryExplain:
       case plans: Iterable[?] if plans.nonEmpty && plans.forall(isPlan) =>
         plans.toList.flatMap((field: Any) => lines(field, depth))
       case other => List(pad + opaque(other))
+
+  /** User function names in a plan, in first-seen order, without duplicates. */
+  private def functionNames(plan: Plan[?]): Vector[String] =
+    plansOf(plan)
+      .collect { case op: Plan.RelOp[?] => op.rel }
+      .flatMap(functionsIn)
+      .toVector
+      .distinct
+
+  private def functionsIn(value: Any): Vector[String] = value match
+    case function: UserFunction => Vector(function.name)
+    case product: Product => product.productIterator.toVector.flatMap(functionsIn)
+    case items: Iterable[?] => items.toVector.flatMap(functionsIn)
+    case _ => Vector.empty[String]
 
   /** `null` renders as itself; anything else masks to its simple class name. */
   private def opaque(value: Any): String =

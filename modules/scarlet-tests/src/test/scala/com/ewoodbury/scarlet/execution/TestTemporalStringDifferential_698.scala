@@ -4,8 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * Differential suite for dates, timestamps, times, and string functions against the DuckDB
@@ -15,10 +14,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * DATE while Scarlet reads them as days; only keys and extracted parts are projected, never the
  * date itself, because the two sides represent a bare date differently.
  */
-final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+import DifferentialFixtures.input
 
-  private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
-    WideInput.ofCells(ColumnField(name, kind), cells)
+final class TestTemporalStringDifferential_698 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def ts(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, micros: Int): Long =
     val moment = java.time.LocalDateTime.of(year, month, day, hour, minute, second)

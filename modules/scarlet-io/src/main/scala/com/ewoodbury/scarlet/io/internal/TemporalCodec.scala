@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io.internal
 
-import com.ewoodbury.scarlet.core.internal.DateRule
+import com.ewoodbury.scarlet.core.internal.{DateRule, ScarletFailure}
 
 /**
  * The text forms of DATE, TIMESTAMP, and TIME for the text readers and writers, on the same
@@ -25,7 +25,7 @@ private[io] object TemporalCodec:
   def day(text: String): Int =
     DateRule
       .parseDay(text)
-      .getOrElse(throw new IllegalArgumentException("not a DATE, expected YYYY-MM-DD"))
+      .getOrElse(throw ScarletFailure.user("not a DATE, expected YYYY-MM-DD"))
 
   /**
    * The microseconds of a `YYYY-MM-DDTHH:MM:SS[.ffffff]` text, the fraction optional and one to
@@ -37,7 +37,7 @@ private[io] object TemporalCodec:
     val seconds = DateRule
       .parseEpoch(base)
       .getOrElse(
-        throw new IllegalArgumentException(
+        throw ScarletFailure.user(
           "not a TIMESTAMP, expected YYYY-MM-DDTHH:MM:SS[.ffffff]",
         ),
       )
@@ -48,7 +48,7 @@ private[io] object TemporalCodec:
   def time(text: String): Long =
     DateRule
       .parseTime(text)
-      .getOrElse(throw new IllegalArgumentException("not a TIME, expected HH:MM:SS[.ffffff]"))
+      .getOrElse(throw ScarletFailure.user("not a TIME, expected HH:MM:SS[.ffffff]"))
 
   /**
    * The `HH:MM:SS[.ffffff]` text of a microsecond count: the fraction appears only when it is
@@ -57,7 +57,7 @@ private[io] object TemporalCodec:
   def timeText(micros: Long): String =
     DateRule
       .timeText(micros)
-      .getOrElse(throw new IllegalArgumentException(s"$micros is not a TIME"))
+      .getOrElse(throw ScarletFailure.user(s"$micros is not a TIME"))
 
   /** The `YYYY-MM-DD` text of a day count; a year outside 0001..9999 is a refusal. */
   def dayText(days: Int): String =
@@ -92,12 +92,12 @@ private[io] object TemporalCodec:
 
   private def fractionMicros(digits: String): Long =
     if digits.isEmpty || digits.length > 6 || !digits.forall(char => NumberCodecs.isDigit(char))
-    then throw new IllegalArgumentException("a TIMESTAMP fraction must be 1 to 6 digits")
+    then throw ScarletFailure.user("a TIMESTAMP fraction must be 1 to 6 digits")
     val significant = digits.foldLeft(0L)((acc, digit) => acc * 10L + (digit - '0'))
     significant * fractionPowers(6 - digits.length)
 
   private def requireYear(year: Int): Unit =
     if year < 1 || year > 9999 then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"the year $year is outside the writable range 0001..9999",
       )

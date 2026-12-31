@@ -37,8 +37,8 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
  * sign; the value is evaluated here, with the same rounding and range rules the kernel applies. A
  * non-literal operand runs as [[ColumnExpr.TryCast]], so a bad value in a column becomes null for
- * that row on every path. Numeric pairs `CAST` refuses still run here: float and double to an
- * integer and decimal to an integer or a float round half away from zero.
+ * that row on every path. A column of float, double, or decimal to an integer rounds ties to even;
+ * a numeric literal to an integer rounds half away from zero, as DuckDB does.
  */
 private[sql] object SqlCast:
 
@@ -182,7 +182,7 @@ private[sql] object SqlCast:
         tryTo[Double](body, floatText).map(ColumnLiteral.Float64.apply)
       case ColumnKind.Decimal(precision, scale) =>
         parseDecimal(body, precision, scale).map(v => ColumnLiteral.Decimal(precision, scale, v))
-      case ColumnKind.Date => DateRule.parseDay(body).map(ColumnLiteral.Date.apply)
+      case ColumnKind.Date => DateRule.parseDateText(body).map(ColumnLiteral.Date.apply)
       case ColumnKind.Timestamp =>
         DateRule
           .parseMicros(body)

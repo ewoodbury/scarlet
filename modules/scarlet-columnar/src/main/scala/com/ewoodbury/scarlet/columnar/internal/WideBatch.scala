@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 /**
  * Scan, filter, and project of a wide row.
@@ -190,6 +191,13 @@ private[scarlet] object WideBatch:
     val columns = ordinals.map(columnAt(batch, _))
     new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
 
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Var",
+      "org.wartremover.warts.SeqApply",
+      "org.wartremover.warts.MutableDataStructures",
+    ),
+  )
   def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[Row] =
     require(
       batch.columns.length == fields.size,
@@ -201,9 +209,136 @@ private[scarlet] object WideBatch:
         s"column $ordinal is $logicalType, field ${field.name} is ${field.kind}",
       )
     }
-    Vector.tabulate(batch.length) { row =>
-      Row(fields, Vector.tabulate(fields.size)(ordinal => cellAt(batch, fields, ordinal, row)))
-    }
+    val length = batch.length
+    if length == 0 then Vector.empty
+    else
+      val width = fields.size
+      val cells = new Array[Array[Cell]](length)
+      var row = 0
+      while row < length do
+        cells(row) = new Array[Cell](width)
+        row += 1
+      var col = 0
+      while col < width do
+        fillColumn(batch.columns(col), fields(col).kind, col, cells, length)
+        col += 1
+      val out = Vector.newBuilder[Row]
+      out.sizeHint(length)
+      row = 0
+      while row < length do
+        out += Row(fields, cells(row).toVector)
+        row += 1
+      out.result()
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  private def fillColumn(
+      column: Column,
+      kind: ColumnKind,
+      ordinal: Int,
+      cells: Array[Array[Cell]],
+      length: Int,
+  ): Unit =
+    var row = 0
+    (column, kind) match
+      case (c: Int32Column, ColumnKind.Int32) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Int32(values(row)) else Cell.Null
+          row += 1
+      case (c: Int64Column, ColumnKind.Int64) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Int64(values(row)) else Cell.Null
+          row += 1
+      case (c: Float64Column, ColumnKind.Float64) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Float64(values(row)) else Cell.Null
+          row += 1
+      case (c: Float32Column, ColumnKind.Float32) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Float32(values(row)) else Cell.Null
+          row += 1
+      case (c: BoolColumn, ColumnKind.Bool) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Bool(boolBit(values(row))) else Cell.Null
+          row += 1
+      case (c: DictUtf8Column, ColumnKind.Utf8) =>
+        val texts = c.texts
+        val codes = c.codes
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Utf8(texts(codes(row))) else Cell.Null
+          row += 1
+      case (c: DecimalColumn, ColumnKind.Decimal(precision, scale))
+          if c.precision == precision && c.scale == scale =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Decimal(precision, scale, values(row))
+            else Cell.Null
+          row += 1
+      case (c: DateColumn, ColumnKind.Date) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Date(values(row)) else Cell.Null
+          row += 1
+      case (c: TimestampColumn, ColumnKind.Timestamp) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Timestamp(values(row)) else Cell.Null
+          row += 1
+      case (c: TimeColumn, ColumnKind.Time) =>
+        val values = c.values
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Time(values(row)) else Cell.Null
+          row += 1
+      case (c: BinaryColumn, ColumnKind.Binary) =>
+        val offsets = c.offsets
+        val bytes = c.bytes
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then
+              Cell.Binary(
+                BinaryBytes.ofStored(
+                  java.util.Arrays.copyOfRange(bytes, offsets(row), offsets(row + 1)),
+                ),
+              )
+            else Cell.Null
+          row += 1
+      case (c: UuidColumn, ColumnKind.Uuid) =>
+        val msbs = c.msbs
+        val lssbs = c.lssbs
+        val words = c.validity.words
+        while row < length do
+          cells(row)(ordinal) =
+            if Validity.isSet(words, row) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
+          row += 1
+      case _ =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${column.logicalType}, field is $kind",
+        )
 
   private def encodeColumn(column: WideColumn): Column = column match
     case int32: WideInt32 =>

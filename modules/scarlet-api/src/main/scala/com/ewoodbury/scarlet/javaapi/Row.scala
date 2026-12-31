@@ -78,8 +78,8 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     case Cell.Date(days) =>
       try java.time.LocalDate.ofEpochDay(days.toLong)
       catch
-        case _: java.time.DateTimeException =>
-          throw new IllegalArgumentException(s"column $ordinal does not fit a LocalDate")
+        case caught: java.time.DateTimeException =>
+          throw ScarletFailure.user(s"column $ordinal does not fit a LocalDate", caught)
     case _ => refuse(ordinal, "date")
 
   /**
@@ -109,8 +109,10 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     case Cell.Time(micros) =>
       try java.time.LocalTime.ofNanoOfDay(Math.multiplyExact(micros, 1000L))
       catch
-        case _: java.time.DateTimeException | _: ArithmeticException =>
-          throw new IllegalArgumentException(s"column $ordinal does not fit a LocalTime")
+        case caught: java.time.DateTimeException =>
+          throw ScarletFailure.user(s"column $ordinal does not fit a LocalTime", caught)
+        case caught: ArithmeticException =>
+          throw ScarletFailure.user(s"column $ordinal does not fit a LocalTime", caught)
     case _ => refuse(ordinal, "time")
 
   /** The uuid at `ordinal`, or null when the cell is null. */
@@ -131,17 +133,17 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     backing match
       case Row.FromCore(row) =>
         row.cells.lift(ordinal).getOrElse {
-          throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.length}")
+          throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.length}")
         }
       case Row.FromBatch(batch, index) =>
         if ordinal < 0 || ordinal >= batch.columnCount then
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"column $ordinal outside width ${batch.columnCount}",
           )
         Row.cellAt(batch, ordinal, index)
 
   private def refuse(ordinal: Int, expected: String): Nothing =
-    throw new IllegalArgumentException(s"column $ordinal is not a $expected")
+    throw ScarletFailure.user(s"column $ordinal is not a $expected")
 
   private def dateTime(ordinal: Int, micros: Long): java.time.LocalDateTime =
     val instant = instantOf(ordinal, micros)
@@ -152,8 +154,10 @@ final class Row private[javaapi] (private val backing: Row.Backing):
     val nanos = Math.floorMod(micros, 1000000L) * 1000L
     try java.time.Instant.ofEpochSecond(seconds, nanos)
     catch
-      case _: java.time.DateTimeException | _: ArithmeticException =>
-        throw new IllegalArgumentException(s"column $ordinal does not fit an Instant")
+      case caught: java.time.DateTimeException =>
+        throw ScarletFailure.user(s"column $ordinal does not fit an Instant", caught)
+      case caught: ArithmeticException =>
+        throw ScarletFailure.user(s"column $ordinal does not fit an Instant", caught)
 
 object Row:
 
@@ -173,7 +177,7 @@ object Row:
    */
   private[javaapi] def fromBatch(batch: ColumnarBatch, index: Int): Row =
     if index < 0 || index >= batch.rowCount then
-      throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
+      throw ScarletFailure.user(s"row $index outside length ${batch.rowCount}")
     new Row(FromBatch(batch, index))
 
   /**
@@ -183,7 +187,7 @@ object Row:
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
   private[javaapi] def valuesOf(batch: ColumnarBatch, index: Int): Array[Object] =
     if index < 0 || index >= batch.rowCount then
-      throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
+      throw ScarletFailure.user(s"row $index outside length ${batch.rowCount}")
     val out = new Array[Object](batch.columnCount)
     val fieldArray = batch.fields.toArray
     var ordinal = 0
@@ -224,7 +228,7 @@ object Row:
     else
       batch.fields.lift(ordinal) match
         case None =>
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"column $ordinal outside width ${batch.columnCount}",
           )
         case Some(field) =>

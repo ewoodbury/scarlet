@@ -5,6 +5,7 @@ import scala.annotation.tailrec
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.internal.Check.require
 
 import PlanNarrow.ElementStep
 
@@ -75,7 +76,7 @@ private[scarlet] object PhysicalPlanner:
       sources: Vector[Plan[?]],
       query: QueryContext,
   ): Seq[Partition[Row]] =
-    val (parts, rest) = run(rel, sources, query)
+    val (parts, rest) = PhysicalRun.run(rel, sources, query)
     if rest.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
     parts
 
@@ -85,7 +86,7 @@ private[scarlet] object PhysicalPlanner:
     op match
       case Some(lowered) => Executor.rowCount(lowered, query)
       case None =>
-        val (parts, leftover) = fallback(rel, sources, query)
+        val (parts, leftover) = PhysicalRun.fallback(rel, sources, query)
         if leftover.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
         parts.iterator.foldLeft(0L)((total, part) => total + part.data.iterator.size.toLong)
 
@@ -99,289 +100,10 @@ private[scarlet] object PhysicalPlanner:
   ): (Option[PhysicalOp], Vector[Plan[?]]) =
     JoinGraph.order(rel, sources, physical) match
       case Some((op, rest)) => (Some(op), rest)
-      case None => written(rel, sources)
+      case None => PhysicalRun.written(rel, sources)
 
   /** Lowers `rel` in the order it was written. */
-  private def written(
-      rel: Rel,
-      sources: Vector[Plan[?]],
-  ): (Option[PhysicalOp], Vector[Plan[?]]) = rel match
-    case Rel.Scan(schema, _) =>
-      val source = sources.headOption.getOrElse(
-        throw new IllegalArgumentException("rel scan has no source"),
-      )
-      val known = WideFields.known(source)
-      if schema.fields.nonEmpty && known.exists(found => !Schema.same(found, schema.fields)) then
-        throw new IllegalArgumentException("rel scan schema disagreed")
-      // A wide scan reads a wide source. The type test on a source erases, so the wildcard is not
-      // what keeps an element source out: the classified kind is. A source that reads as anything
-      // but columns is not a wide scan; [[partitions]] sees the [[None]] and runs the node from
-      // rows instead, which is what keeps element data out of a wide decode.
-      val op = source match
-        case scan: Plan.Source[?] if PlanNarrow.classify(scan).contains(PhysicalOp.Kind.Columns) =>
-          Some(PhysicalOp.Scan(PhysicalOp.Kind.Columns, scan.partitions))
-        case _ => None
-      (op, sources.drop(1))
-    case Rel.ElemScan(_) =>
-      val source = sources.headOption.getOrElse(
-        throw new IllegalArgumentException("element rel scan has no source"),
-      )
-      val op = source match
-        case scan: Plan.Source[?] =>
-          PlanNarrow
-            .classify(scan)
-            .filter(kind => kind != PhysicalOp.Kind.Columns)
-            .map(kind => PhysicalOp.Scan(kind, scan.partitions))
-        case _ => None
-      (op, sources.drop(1))
-    case Rel.Filter(input, column, compare) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => filter(op, column, compare)), rest)
-    // An opaque run is one element chain, so it is lowered once, from the scan up: lowering a
-    // node at a time would emit a one-section pipeline, which no element kernel runs.
-    case rel @ (Rel.FilterOpaque(_, _, None) | Rel.Project(_, _, None))
-        if elementRun(rel).isDefined =>
-      val (base, steps) = elementRun(rel).getOrElse(
-        throw new IllegalArgumentException("an element run has no base"),
-      )
-      val (child, rest) = physical(base, sources)
-      (child.flatMap(op => PlanNarrow.elementChain(op, steps)), rest)
-    // A closure filter over anything but an element scan has no element chain to join; the row
-    // path finishes the node.
-    case Rel.FilterOpaque(_, _, _) => (None, sources)
-    case Rel.Project(_, _, Some(_)) => (None, sources)
-    case Rel.Project(input, spec, None) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => project(op, spec)), rest)
-    case Rel.Aggregate(_, _, _, Some(_)) => (None, sources)
-    case Rel.Aggregate(input, keys, measures, None) =>
-      val (child, rest) = physical(input, sources)
-      val below = child.flatMap(op => GroupBelowJoin(op, keys, measures, belowJoin))
-      (below.orElse(child.flatMap(op => group(op, keys, measures))), rest)
-    case Rel.Sort(_, _, Some(_)) => (None, sources)
-    case Rel.Sort(input, keys, None) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => sort(op, keys)), rest)
-    case Rel.Limit(input, count, skip) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => limit(op, count, skip)), rest)
-    case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide =>
-      (None, sources)
-    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, JoinPlace.Wide, _) =>
-      val (leftOp, afterLeft) = physical(left, sources)
-      val (rightOp, afterRight) = physical(right, afterLeft)
-      val joined = (leftOp, rightOp) match
-        case (Some(leftPhysical), Some(rightPhysical))
-            if keysOk(leftPhysical, rightPhysical, leftKey, rightKey) =>
-          Some(
-            ColumnLower.lowerJoin(
-              leftPhysical,
-              rightPhysical,
-              leftKey,
-              rightKey,
-              broadcast,
-              outer,
-            ),
-          )
-        case (Some(leftPhysical), Some(rightPhysical))
-            if emptyScan(leftPhysical) && emptyScan(rightPhysical) =>
-          Some(leftPhysical)
-        case _ => None
-      (joined, afterRight)
-    case _: Rel.Join =>
-      (None, sources)
-    case Rel.Union(left, right) =>
-      val (leftOp, afterLeft) = physical(left, sources)
-      val (rightOp, afterRight) = physical(right, afterLeft)
-      val union = (leftOp, rightOp) match
-        case (Some(leftPhysical), Some(rightPhysical))
-            if sameWideSchema(leftPhysical, rightPhysical) =>
-          Some(PhysicalOp.Union(leftPhysical, rightPhysical))
-        case _ => None
-      (union, afterRight)
-    // A typed distinct stores the kindless node over an element scan; the wide path refuses it,
-    // like the kinded node it replaces. The typed route runs through [[typedColumnar]] before
-    // this point.
-    case Rel.Distinct(Rel.ElemScan(_)) => (None, sources)
-    case Rel.Distinct(input) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => PlanSort(op)), rest)
-    // A typed set op stores the kindless node over two element scans; the wide path refuses it,
-    // like the kinded node it replaces. The typed route runs through the set-op dispatch of
-    // DefaultExecutionService before this point.
-    case Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) => (None, sources)
-    case Rel.Intersect(left, right, all) =>
-      val (leftOp, afterLeft) = physical(left, sources)
-      val (rightOp, afterRight) = physical(right, afterLeft)
-      val both = (leftOp, rightOp) match
-        case (Some(leftPhysical), Some(rightPhysical)) =>
-          PlanSort.intersect(leftPhysical, rightPhysical, all)
-        case _ => None
-      (both, afterRight)
-    case Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) => (None, sources)
-    case Rel.Except(left, right, all) =>
-      val (leftOp, afterLeft) = physical(left, sources)
-      val (rightOp, afterRight) = physical(right, afterLeft)
-      val both = (leftOp, rightOp) match
-        case (Some(leftPhysical), Some(rightPhysical)) =>
-          PlanSort.except(leftPhysical, rightPhysical, all)
-        case _ => None
-      (both, afterRight)
-    case Rel.Window(input, partitions, keys, calls, frame) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => PlanSort(op, partitions, keys, calls, frame)), rest)
-
-  private def run(
-      rel: Rel,
-      sources: Vector[Plan[?]],
-      query: QueryContext,
-  ): (Seq[Partition[Row]], Vector[Plan[?]]) =
-    val (op, rest) = physical(rel, sources)
-    // A window with columnar execution off uses the same rank as a window that does not lower.
-    val lowered =
-      if query.conf.columnarExecution then op
-      else
-        rel match
-          case Rel.Window(_, _, _, _, _) => None
-          case _ => op
-    lowered match
-      case Some(tree) => (Executor.partitions(tree, query), rest)
-      case None => fallback(rel, sources, query)
-
-  private def fallback(
-      rel: Rel,
-      sources: Vector[Plan[?]],
-      query: QueryContext,
-  ): (Seq[Partition[Row]], Vector[Plan[?]]) = rel match
-    case Rel.Scan(_, _) =>
-      val source = sources.headOption.getOrElse(
-        throw new IllegalArgumentException("rel scan has no source"),
-      )
-      (execute(wideSource(source), query), sources.drop(1))
-    case Rel.Filter(input, column, compare) =>
-      val (parts, rest) = run(input, sources, query)
-      val kept = parts.iterator
-        .flatMap(part => WidePack.rowsOf(part.data))
-        .filter(row => row.cells.lift(column).exists(compare.matches))
-        .toVector
-      (Seq(Partition(kept)), rest)
-    case Rel.Project(input, spec, None) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
-      val ordinals = columnsOf(spec)
-      WidePack.checked(ordinals)
-      val (parts, rest) = run(input, sources, query)
-      val projected = parts.map { part =>
-        WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), ordinals)
-      }
-      (projected, rest)
-    // Optimize can move a compute under a join, onto a side that only runs here.
-    case Rel.Project(input, spec, None) =>
-      val (parts, rest) = run(input, sources, query)
-      if emptyParts(parts) then (Seq(Partition(Vector.empty[Row])), rest)
-      else
-        WidePack
-          .fieldsFromParts(parts)
-          .flatMap(fields => project(columnScan(parts, fields), spec)) match
-          case Some(op) => (Executor.partitions(op, query), rest)
-          case None => throw refused(rel)
-    case Rel.Sort(_, _, Some(_)) =>
-      throw refused(rel)
-    case Rel.Sort(input, keys, None) =>
-      val (parts, rest) = run(input, sources, query)
-      val fields = WidePack.fieldsFromParts(parts).getOrElse {
-        throw new IllegalArgumentException("rel sort has no schema")
-      }
-      val sorted = WideOrderSpill
-        .sort(
-          WideColumnSortOp(SortKey.pairs(keys), fields),
-          parts,
-          fields,
-          query.conf,
-          query.metrics,
-          query.queryId,
-        )
-        .getOrElse {
-          Seq(Partition(WideOrderSupport.sortRows(rowsOf(parts), SortKey.pairs(keys), fields)))
-        }
-      (sorted, rest)
-    case Rel.Limit(input, count, skip) =>
-      if count < 0 || skip < 0 then throw new IllegalArgumentException("limit is negative")
-      val (parts, rest) = run(input, sources, query)
-      val rows = rowsOf(parts)
-      val end = math.min(rows.length.toLong, skip.toLong + count.toLong).toInt
-      val kept = rows.slice(skip, end)
-      (Seq(Partition(kept)), rest)
-    case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide =>
-      throw new IllegalArgumentException("typed join is not a wide rel")
-    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, _, _) =>
-      val (leftParts, afterLeft) = run(left, sources, query)
-      val (rightParts, afterRight) = run(right, afterLeft, query)
-      if !outer && (emptyParts(leftParts) || emptyParts(rightParts)) then
-        (Seq(Partition(Vector.empty[Row])), afterRight)
-      else if emptyParts(leftParts) && emptyParts(rightParts) then
-        (Seq(Partition(Vector.empty[Row])), afterRight)
-      else
-        val joined = for {
-          leftFields <- WidePack.fieldsFromParts(leftParts)
-          rightFields <- WidePack.fieldsFromParts(rightParts)
-        } yield {
-          val leftScan = columnScan(leftParts, leftFields)
-          val rightScan = columnScan(rightParts, rightFields)
-          if keysOk(leftScan, rightScan, leftKey, rightKey) then
-            Some(
-              ColumnLower.lowerJoin(
-                leftScan,
-                rightScan,
-                leftKey,
-                rightKey,
-                broadcast,
-                outer,
-              ),
-            )
-          else None
-        }
-        joined.flatten match
-          case Some(op) => (Executor.partitions(op, query), afterRight)
-          case None => throw refused(rel)
-    case Rel.Aggregate(_, _, _, Some(_)) =>
-      throw refused(rel)
-    case Rel.Aggregate(input, keys, measures, None) =>
-      val (parts, rest) = run(input, sources, query)
-      if emptyParts(parts) then (Seq(Partition(Vector.empty[Row])), rest)
-      else
-        WidePack.fieldsFromParts(parts) match
-          case Some(fields) =>
-            ColumnLower.lowerGroup(columnScan(parts, fields), fields, keys, measures) match
-              case Some(grouped) => (Executor.partitions(grouped, query), rest)
-              case None =>
-                WideGroupFold.refuseIllegal(fields, keys, measures)
-                throw refused(rel)
-          case None => throw refused(rel)
-    case Rel.Distinct(Rel.ElemScan(_)) | Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
-        Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) =>
-      throw refused(rel)
-    case Rel.Window(Rel.ElemScan(_), partitions, keys, calls, frame) =>
-      val source = sources.headOption.getOrElse(
-        throw new IllegalArgumentException("window has no source"),
-      )
-      val ranked = WindowRows.rank(
-        execute(wideSource(source), query),
-        partitions,
-        keys,
-        calls,
-        frame,
-      )
-      (ranked, sources.drop(1))
-    case Rel.Window(input, partitions, keys, calls, frame) =>
-      val (parts, rest) = run(input, sources, query)
-      (WindowRows.rank(parts, partitions, keys, calls, frame), rest)
-    // A picked project is a typed keys or values. It is an element path, so the wide fallback
-    // cannot run it. DefaultExecutionService intercepts it before this point.
-    case Rel.Project(_, _, Some(_)) =>
-      throw new IllegalArgumentException("a picked project is an element path, not a wide rel")
-    case _ =>
-      throw refused(rel)
-
-  private def filter(
+  private[execution] def filter(
       child: PhysicalOp,
       column: Int,
       compare: ColumnCompare,
@@ -392,7 +114,10 @@ private[scarlet] object PhysicalPlanner:
       case _ => None
 
   /** A project whose trees apply to the child's columns and whose select is legal. */
-  private def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
+  private[execution] def project(
+      child: PhysicalOp,
+      spec: Vector[(Expr, String)],
+  ): Option[PhysicalOp] =
     WideLowering
       .fieldsOf(child)
       .flatMap(fields => Executor.projectSteps(fields, spec))
@@ -405,7 +130,7 @@ private[scarlet] object PhysicalPlanner:
    * [[scala.None]] means the node belongs to another stage: a wide source has no element chain,
    * and a project that reads a column other than the element itself is a column spec.
    */
-  private def elementRun(rel: Rel): Option[(Rel, List[PlanNarrow.ElementStep])] =
+  private[execution] def elementRun(rel: Rel): Option[(Rel, List[PlanNarrow.ElementStep])] =
     walk(rel, Nil)
 
   /**
@@ -433,10 +158,10 @@ private[scarlet] object PhysicalPlanner:
         Some(PlanNarrow.ElementStep.Project(fn))
       case _ => None
 
-  private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
+  private[execution] def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }
 
-  private object belowJoin extends GroupBelowJoin.Lower:
+  private[execution] object belowJoin extends GroupBelowJoin.Lower:
     def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
       PhysicalPlanner.project(child, spec)
     def group(
@@ -445,7 +170,7 @@ private[scarlet] object PhysicalPlanner:
         measures: Vector[Measure],
     ): Option[PhysicalOp] = PhysicalPlanner.group(child, keys, measures)
 
-  private def group(
+  private[execution] def group(
       child: PhysicalOp,
       keys: Vector[Int],
       measures: Vector[Measure],
@@ -475,17 +200,17 @@ private[scarlet] object PhysicalPlanner:
         }
       case _ => None
 
-  private def sort(child: PhysicalOp, keys: Vector[SortKey]): Option[PhysicalOp] =
+  private[execution] def sort(child: PhysicalOp, keys: Vector[SortKey]): Option[PhysicalOp] =
     WideLowering.fieldsOf(child) match
       case Some(fields) if keys.nonEmpty && keys.forall(key => sortable(fields, key.ordinal)) =>
         Some(PhysicalOp.WideSort(child, keys))
       case _ => None
 
-  private def limit(child: PhysicalOp, count: Int, skip: Int): Option[PhysicalOp] =
+  private[execution] def limit(child: PhysicalOp, count: Int, skip: Int): Option[PhysicalOp] =
     if count < 0 || skip < 0 then None
     else Some(PhysicalOp.WideLimit(child, count, skip))
 
-  private def keysOk(
+  private[execution] def keysOk(
       left: PhysicalOp,
       right: PhysicalOp,
       leftKey: JoinKey,
@@ -511,7 +236,7 @@ private[scarlet] object PhysicalPlanner:
         }
       }
 
-  private def sameWideSchema(left: PhysicalOp, right: PhysicalOp): Boolean =
+  private[execution] def sameWideSchema(left: PhysicalOp, right: PhysicalOp): Boolean =
     (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match
       case (Some(leftFields), Some(rightFields)) => Schema.same(leftFields, rightFields)
       case _ => false
@@ -526,25 +251,28 @@ private[scarlet] object PhysicalPlanner:
         case _ => false
     }
 
-  private def columnScan(parts: Seq[Partition[?]], fields: Vector[ColumnField]): PhysicalOp =
+  private[execution] def columnScan(
+      parts: Seq[Partition[?]],
+      fields: Vector[ColumnField],
+  ): PhysicalOp =
     val rows = rowsOf(parts)
     val table =
       if WidePack.unique(fields) then WidePack.toColumns(rows, fields)
       else WidePack.packed(rows, fields)
     PhysicalOp.Scan(PhysicalOp.Kind.Columns, Seq(Partition(table)))
 
-  private def emptyScan(op: PhysicalOp): Boolean = op match
+  private[execution] def emptyScan(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Scan(_, parts) => emptyParts(parts)
     case _ => false
 
-  private def emptyParts(parts: Seq[Partition[?]]): Boolean = parts match
+  private[execution] def emptyParts(parts: Seq[Partition[?]]): Boolean = parts match
     case _: StreamedPartitions => false
     case _ => parts.forall(part => !part.data.iterator.hasNext)
 
-  private def rowsOf(parts: Seq[Partition[?]]): Vector[Row] =
+  private[execution] def rowsOf(parts: Seq[Partition[?]]): Vector[Row] =
     parts.iterator.flatMap(part => WidePack.rowsOf(part.data)).toVector
 
-  private def refused(rel: Rel): IllegalArgumentException =
+  private[execution] def refused(rel: Rel): IllegalArgumentException =
     new IllegalArgumentException(
       s"${rel.getClass.getSimpleName} could not be lowered onto Executor",
     )
@@ -555,10 +283,10 @@ private[scarlet] object PhysicalPlanner:
    * point.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideSource(source: Plan[?]): Plan[Row] =
+  private[execution] def wideSource(source: Plan[?]): Plan[Row] =
     source.asInstanceOf[Plan[Row]]
 
-  private def execute(plan: Plan[Row], query: QueryContext): Seq[Partition[Row]] =
+  private[execution] def execute(plan: Plan[Row], query: QueryContext): Seq[Partition[Row]] =
     ExecutionService.get match
       case svc: DefaultExecutionService =>
         svc.executePartitions(plan, query)

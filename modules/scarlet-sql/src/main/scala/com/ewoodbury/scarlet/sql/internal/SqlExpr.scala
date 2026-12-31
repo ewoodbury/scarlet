@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import java.util.Locale
+
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
@@ -52,7 +54,11 @@ private[sql] object SqlExpr:
       case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
       case value: SignedExpression => signedSide(value, frame)
       case value: StringValue =>
-        SqlDate.bindLiteral(value, frame).getOrElse(SqlConvert.unsupported(value))
+        SqlDate
+          .bindLiteral(value, frame)
+          .getOrElse(
+            frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue.replace("''", "'")))),
+          )
       case cast: CastExpression => SqlCast.bind(cast, frame)
       case add: Addition =>
         SqlDate.bindLiteral(add, frame).getOrElse(binary(add, frame, ColumnExpr.Add.apply))
@@ -65,7 +71,7 @@ private[sql] object SqlExpr:
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
         binder(function) match
-          case Some(bind) => bind(frame)
+          case Some(bind) => bind(function, frame)
           case None => lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
@@ -87,32 +93,26 @@ private[sql] object SqlExpr:
         SqlPred.condition(expr, frame)
       case other => SqlConvert.unsupported(other)
 
-  private val extractParts: Vector[(Vector[String], Int => ColumnExpr, String)] = Vector(
-    (Vector("year"), ColumnExpr.Year.apply, "year"),
-    (Vector("month"), ColumnExpr.Month.apply, "month"),
-    (Vector("day"), ColumnExpr.Day.apply, "day"),
-    (Vector("hour"), ColumnExpr.Hour.apply, "hour"),
-    (Vector("second"), ColumnExpr.Second.apply, "second"),
-    (Vector("minute"), ColumnExpr.Minute.apply, "minute"),
-    (Vector("dow", "dayofweek"), ColumnExpr.Dow.apply, "dow"),
-    (Vector("doy", "dayofyear"), ColumnExpr.Doy.apply, "doy"),
-    (Vector("quarter"), ColumnExpr.Quarter.apply, "quarter"),
-    (Vector("week"), ColumnExpr.Week.apply, "week"),
-    (Vector("isodow"), ColumnExpr.Isodow.apply, "isodow"),
-    (Vector("isoyear"), ColumnExpr.Isoyear.apply, "isoyear"),
-  )
-
   private[sql] def extractOf(
       extract: ExtractExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val name = extract.getName
-    extractParts
-      .collectFirst {
-        case (names, part, label) if names.exists(SqlString.named(name, _)) => (part, label)
-      } match
-      case Some((part, label)) => datePart(extract, frame, part, label)
-      case None => SqlConvert.unsupported(extract)
+    if name == null then SqlConvert.unsupported(extract)
+    name.toLowerCase(Locale.ROOT) match
+      case "year" => datePart(extract, frame, ColumnExpr.Year.apply, "year")
+      case "month" => datePart(extract, frame, ColumnExpr.Month.apply, "month")
+      case "day" => datePart(extract, frame, ColumnExpr.Day.apply, "day")
+      case "hour" => datePart(extract, frame, ColumnExpr.Hour.apply, "hour")
+      case "second" => datePart(extract, frame, ColumnExpr.Second.apply, "second")
+      case "minute" => datePart(extract, frame, ColumnExpr.Minute.apply, "minute")
+      case "dow" | "dayofweek" => datePart(extract, frame, ColumnExpr.Dow.apply, "dow")
+      case "doy" | "dayofyear" => datePart(extract, frame, ColumnExpr.Doy.apply, "doy")
+      case "quarter" => datePart(extract, frame, ColumnExpr.Quarter.apply, "quarter")
+      case "week" => datePart(extract, frame, ColumnExpr.Week.apply, "week")
+      case "isodow" => datePart(extract, frame, ColumnExpr.Isodow.apply, "isodow")
+      case "isoyear" => datePart(extract, frame, ColumnExpr.Isoyear.apply, "isoyear")
+      case _ => SqlConvert.unsupported(extract)
 
   private def datePart(
       extract: ExtractExpression,
@@ -148,39 +148,43 @@ private[sql] object SqlExpr:
    */
   private[sql] def scalar(function: Function): Boolean = binder(function).isDefined
 
-  /**
-   * Scalar functions in match order. The first binder that claims the name wins. Length is last so
-   * a more specific name is not classified as `length`.
-   */
-  private val functions: Vector[
-    (Function => Boolean, (Function, SqlConvert.Frame) => (SqlConvert.Frame, Int)),
-  ] =
-    Vector(
-      (dateTrunc, truncMinute),
-      (SqlTrunc.mentioned, SqlTrunc.bind),
-      (exactHost, replaceHost),
-      (SqlSubstring.mentioned, SqlSubstring.bind),
-      (SqlCoalesce.mentioned, SqlCoalesce.bind),
-      (SqlString.mentioned, SqlString.bind),
-      (SqlTextCall.mentioned, SqlTextCall.bind),
-      (SqlPosition.mentioned, SqlPosition.bind),
-      (SqlConcatWs.mentioned, SqlConcatWs.bind),
-      (modFunction, modOf),
-      (SqlRound.mentioned, SqlRound.bind),
-      (SqlMath.mentioned, SqlMath.bind),
-      (SqlDateDiff.mentioned, SqlDateDiff.bind),
-      (SqlDate.mentioned, SqlDate.bind),
-      (SqlRegexp.mentioned, SqlRegexp.bind),
-      (iifFunction, iifOf),
-      (length, lengthOf),
-    )
+  private type Bind = (Function, SqlConvert.Frame) => (SqlConvert.Frame, Int)
 
-  private def binder(
-      function: Function,
-  ): Option[SqlConvert.Frame => (SqlConvert.Frame, Int)] =
-    functions.collectFirst {
-      case (claims, bind) if claims(function) => frame => bind(function, frame)
-    }
+  /**
+   * The binder of a scalar function, in match order: the first one that claims the name wins.
+   * Length is last so a more specific name is not classified as `length`.
+   *
+   * This is a chain and not a table, because a table would make a class for every function when
+   * the first query runs. The names of the plain aggregates come first, so that a query without
+   * scalar functions loads none of these objects.
+   */
+  private def binder(function: Function): Option[Bind] =
+    if plainAggregate(function.getName) then None
+    else if SqlUserCall.mentioned(function) then Some(SqlUserCall.bind)
+    else if dateTrunc(function) then Some(truncMinute)
+    else if SqlTrunc.mentioned(function) then Some(SqlTrunc.bind)
+    else if exactHost(function) then Some(replaceHost)
+    else if SqlSubstring.mentioned(function) then Some(SqlSubstring.bind)
+    else if SqlCoalesce.mentioned(function) then Some(SqlCoalesce.bind)
+    else if SqlString.mentioned(function) then Some(SqlString.bind)
+    else if SqlTextCall.mentioned(function) then Some(SqlTextCall.bind)
+    else if SqlPosition.mentioned(function) then Some(SqlPosition.bind)
+    else if SqlConcatWs.mentioned(function) then Some(SqlConcatWs.bind)
+    else if modFunction(function) then Some(modOf)
+    else if SqlRound.mentioned(function) then Some(SqlRound.bind)
+    else if SqlMath.mentioned(function) then Some(SqlMath.bind)
+    else if SqlDateDiff.mentioned(function) then Some(SqlDateDiff.bind)
+    else if SqlDate.mentioned(function) then Some(SqlDate.bind)
+    else if SqlRegexp.mentioned(function) then Some(SqlRegexp.bind)
+    else if iifFunction(function) then Some(iifOf)
+    else if length(function) then Some(lengthOf)
+    else None
+
+  /** Names that no binder in [[binder]] claims. */
+  private def plainAggregate(name: String): Boolean =
+    SqlString.named(name, "count") || SqlString.named(name, "sum") ||
+      SqlString.named(name, "min") || SqlString.named(name, "max") ||
+      SqlString.named(name, "avg")
 
   private[sql] def dateTrunc(function: Function): Boolean =
     SqlString.named(function.getName, "date_trunc")
@@ -254,24 +258,44 @@ private[sql] object SqlExpr:
 
   /**
    * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward
-   * zero. A zero divisor fails in the division. A null input stays null. Any other kind stays
-   * refused.
+   * zero, except for a literal divisor of `1` or `-1`, whose remainder is always 0. A zero divisor
+   * fails in the division. A null input stays null. Any other kind stays refused.
    */
   private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (leftFrame, left) = side(expr.getLeftExpression, frame)
     val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
     if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
     then SqlConvert.unsupported(expr)
-    remainderOf(rightFrame, left, right)
+    remainderOf(rightFrame, left, right, expr.getRightExpression)
 
   private def remainderOf(
       frame: SqlConvert.Frame,
       left: Int,
       right: Int,
+      divisor: Expression,
   ): (SqlConvert.Frame, Int) =
-    val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
-    val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
-    product.bind(ColumnExpr.Sub(left, prod))
+    if unitDivisor(divisor) then
+      // `a % 1` and `a % -1` are always 0, and `a * 0` keeps a null dividend null, where
+      // `a - (a / b) * b` would divide `Int.MinValue` by `-1` and overflow.
+      val zero = SqlConvert.kindAt(frame, left) match
+        case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
+        case _ => ColumnLiteral.Int32(0)
+      val (zeroFrame, zeroReg) = frame.bind(ColumnExpr.Lit(zero))
+      zeroFrame.bind(ColumnExpr.Mul(left, zeroReg))
+    else
+      val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
+      val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
+      product.bind(ColumnExpr.Sub(left, prod))
+
+  /** True when `expr` is a literal `1` or `-1`, signed or not. */
+  private def unitDivisor(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => value.getValue == 1L || value.getValue == -1L
+      case signed: SignedExpression =>
+        SqlConvert.unwrap(signed.getExpression) match
+          case value: LongValue => value.getValue == 1L
+          case _ => false
+      case _ => false
 
   private def modFunction(function: Function): Boolean =
     SqlString.named(function.getName, "mod") && !function.isDistinct && !function.isUnique
@@ -285,7 +309,7 @@ private[sql] object SqlExpr:
         if !whole(SqlConvert.kindAt(rightFrame, left)) ||
           !whole(SqlConvert.kindAt(rightFrame, right))
         then SqlConvert.unsupported(function)
-        remainderOf(rightFrame, left, right)
+        remainderOf(rightFrame, left, right, rightExpr)
       case _ => SqlConvert.unsupported(function)
 
   private def whole(kind: ColumnKind): Boolean = kind match
@@ -342,7 +366,118 @@ private[sql] object SqlExpr:
                 case error: IllegalArgumentException =>
                   throw ScarletFailure.user(error.getMessage, error)
           case _ => SqlDate.literal(value, kind)
+      case _: Addition | _: Subtraction | _: Multiplication =>
+        foldedLiteral(expr, kind).orElse(SqlDate.literal(expr, kind))
       case other => SqlDate.literal(other, kind)
+
+  /** A constant `+`, `-`, or `*` of number literals folded to one literal of `kind`, or `None`. */
+  private[sql] def foldedLiteral(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
+    foldNumber(expr).flatMap(folded => foldedLiteralOf(folded, kind))
+
+  private def foldedLiteralOf(folded: Folded, kind: ColumnKind): Option[ColumnLiteral] =
+    kind match
+      case ColumnKind.Int32 =>
+        folded.whole.flatMap { value =>
+          if value >= Int.MinValue && value <= Int.MaxValue then
+            Some(ColumnLiteral.Int32(value.toInt))
+          else None
+        }
+      case ColumnKind.Int64 => folded.whole.map(ColumnLiteral.Int64.apply)
+      case ColumnKind.Float64 => Some(ColumnLiteral.Float64(folded.toDouble))
+      case ColumnKind.Float32 => Some(ColumnLiteral.Float32(folded.toDouble.toFloat))
+      case ColumnKind.Decimal(precision, scale) => folded.decimal(precision, scale)
+      case _ => None
+
+  private def foldNumber(expr: Expression): Option[Folded] =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => Some(FoldedInt(value.getValue))
+      case value: DoubleValue =>
+        try Some(FoldedDec(new java.math.BigDecimal(value.toString)))
+        catch case _: NumberFormatException => None
+      case signed: SignedExpression =>
+        signed.getExpression match
+          case inner if signed.getSign == '-' => foldNumber(inner).flatMap(_.negate)
+          case inner if signed.getSign == '+' => foldNumber(inner)
+          case _ => None
+      case add: Addition =>
+        foldNumber(add.getLeftExpression).flatMap { left =>
+          foldNumber(add.getRightExpression).flatMap(right => left.plus(right))
+        }
+      case sub: Subtraction =>
+        foldNumber(sub.getLeftExpression).flatMap { left =>
+          foldNumber(sub.getRightExpression).flatMap(right => left.minus(right))
+        }
+      case mul: Multiplication =>
+        foldNumber(mul.getLeftExpression).flatMap { left =>
+          foldNumber(mul.getRightExpression).flatMap(right => left.times(right))
+        }
+      case _ => None
+
+  private sealed trait Folded:
+    def negate: Option[Folded]
+    def plus(other: Folded): Option[Folded]
+    def minus(other: Folded): Option[Folded]
+    def times(other: Folded): Option[Folded]
+    def toDouble: Double
+    def whole: Option[Long]
+    def decimal(precision: Int, scale: Int): Option[ColumnLiteral]
+
+  private case class FoldedInt(value: Long) extends Folded:
+    def negate: Option[Folded] =
+      try Some(FoldedInt(Math.negateExact(value)))
+      catch case _: ArithmeticException => None
+    def plus(other: Folded): Option[Folded] = other match
+      case FoldedInt(found) =>
+        try Some(FoldedInt(Math.addExact(value, found)))
+        catch case _: ArithmeticException => None
+      case FoldedDec(found) => Some(FoldedDec(java.math.BigDecimal.valueOf(value).add(found)))
+    def minus(other: Folded): Option[Folded] = other match
+      case FoldedInt(found) =>
+        try Some(FoldedInt(Math.subtractExact(value, found)))
+        catch case _: ArithmeticException => None
+      case FoldedDec(found) => Some(FoldedDec(java.math.BigDecimal.valueOf(value).subtract(found)))
+    def times(other: Folded): Option[Folded] = other match
+      case FoldedInt(found) =>
+        try Some(FoldedInt(Math.multiplyExact(value, found)))
+        catch case _: ArithmeticException => None
+      case FoldedDec(found) => Some(FoldedDec(java.math.BigDecimal.valueOf(value).multiply(found)))
+    def toDouble: Double = value.toDouble
+    def whole: Option[Long] = Some(value)
+    def decimal(precision: Int, scale: Int): Option[ColumnLiteral] =
+      try
+        val unscaled =
+          java.math.BigDecimal
+            .valueOf(value)
+            .setScale(scale, java.math.RoundingMode.UNNECESSARY)
+            .unscaledValue
+            .longValueExact
+        if DecimalRules.fits(unscaled, precision) then
+          Some(ColumnLiteral.Decimal(precision, scale, unscaled))
+        else None
+      catch case _: ArithmeticException => None
+
+  private case class FoldedDec(value: java.math.BigDecimal) extends Folded:
+    def negate: Option[Folded] = Some(FoldedDec(value.negate))
+    def plus(other: Folded): Option[Folded] = Some(FoldedDec(value.add(other.asDec)))
+    def minus(other: Folded): Option[Folded] = Some(FoldedDec(value.subtract(other.asDec)))
+    def times(other: Folded): Option[Folded] = Some(FoldedDec(value.multiply(other.asDec)))
+    def toDouble: Double = value.doubleValue
+    def whole: Option[Long] =
+      try Some(value.setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact)
+      catch case _: ArithmeticException => None
+    def decimal(precision: Int, scale: Int): Option[ColumnLiteral] =
+      try
+        val unscaled =
+          value.setScale(scale, java.math.RoundingMode.UNNECESSARY).unscaledValue.longValueExact
+        if DecimalRules.fits(unscaled, precision) then
+          Some(ColumnLiteral.Decimal(precision, scale, unscaled))
+        else None
+      catch case _: ArithmeticException => None
+
+  private implicit class FoldedOps(folded: Folded):
+    def asDec: java.math.BigDecimal = folded match
+      case FoldedInt(value) => java.math.BigDecimal.valueOf(value)
+      case FoldedDec(value) => value
 
   private[sql] def literalFor(value: Long, kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Int32 =>

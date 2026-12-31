@@ -4,6 +4,8 @@ import java.util.Arrays
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.core.internal.Check.require
+
 /**
  * Presence bits for a column. Bit 0 of word 0 is row 0. A set bit means the value is present; a
  * clear bit means null. The payload array is not consulted for a null row.
@@ -285,7 +287,7 @@ private[scarlet] object Validity:
    * spare bits in the tail word.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] def countSet(words: Array[Long], live: Int): Int =
+  private[scarlet] def countSet(words: Array[Long], live: Int): Int =
     if (live == 0) then 0
     else
       val fullWords = liveWords(live)

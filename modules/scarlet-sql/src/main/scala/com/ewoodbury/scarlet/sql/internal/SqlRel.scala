@@ -45,7 +45,7 @@ private[sql] object SqlRel:
   def compute(rows: Dataset[Row], expr: ColumnExpr, name: String): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)
     val fields = WideFields.known(plan).getOrElse {
-      throw new IllegalArgumentException("a computed column needs known input columns")
+      throw ScarletFailure.user("a computed column needs known input columns")
     }
     val kind = ColumnExpr.checked(expr, fields, name)
     val kept = fields.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
@@ -57,10 +57,10 @@ private[sql] object SqlRel:
   def group(rows: Dataset[Row], keys: Vector[Int], measures: Vector[Measure]): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)
     if keys.distinct.size != keys.size then
-      throw new IllegalArgumentException("group keys must be different columns")
+      throw ScarletFailure.user("group keys must be different columns")
     WideFields.known(plan).foreach { fields =>
       if GroupShape.output(fields, keys, measures).isEmpty then
-        throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
+        throw ScarletFailure.user(s"columns $keys of ${fields.map(_.kind)} do not group")
     }
     wrap(plan)(rel => Rel.Aggregate(rel, keys, measures))
 
@@ -78,7 +78,7 @@ private[sql] object SqlRel:
   ): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)
     val fields = WideFields.known(plan).getOrElse {
-      throw new IllegalArgumentException("sort needs a wide schema")
+      throw ScarletFailure.user("sort needs a wide schema")
     }
     acceptSort(fields, ordinal)
     second.foreach(next => acceptSort(fields, next))
@@ -89,19 +89,19 @@ private[sql] object SqlRel:
 
   private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
     val field = fields.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
+      throw ScarletFailure.user(s"column $ordinal outside width ${fields.size}")
     }
     field.kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
           ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         ()
       case other =>
-        throw new IllegalArgumentException(s"sort column ${field.name} is $other")
+        throw ScarletFailure.user(s"sort column ${field.name} is $other")
 
   def limit(rows: Dataset[Row], count: Int): Dataset[Row] =
     limit(rows, count, 0)
 
   def limit(rows: Dataset[Row], count: Int, skip: Int): Dataset[Row] =
-    require(count >= 0, "limit must not be negative")
-    require(skip >= 0, "offset must not be negative")
+    if count < 0 then throw ScarletFailure.user("requirement failed: limit must not be negative")
+    if skip < 0 then throw ScarletFailure.user("requirement failed: offset must not be negative")
     wrap(DatasetPlans.plan(rows))(rel => Rel.Limit(rel, count, skip))

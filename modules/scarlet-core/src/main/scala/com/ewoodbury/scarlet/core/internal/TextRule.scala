@@ -56,12 +56,14 @@ private[scarlet] object TextRule:
   def length(text: String): Int = text.length
 
   def slice(text: String, start: Int, units: Int): String =
-    val count = text.length
+    val count = text.codePointCount(0, text.length)
     val begin = start - 1
     if begin >= count || units <= 0 then ""
     else
       val end = math.min(count.toLong, begin.toLong + units.toLong).toInt
-      text.substring(begin, end)
+      val from = text.offsetByCodePoints(0, math.max(begin, 0))
+      val until = text.offsetByCodePoints(0, end)
+      text.substring(from, until)
 
   def upper(text: String): String = mapCodes(text, toUpper)
 
