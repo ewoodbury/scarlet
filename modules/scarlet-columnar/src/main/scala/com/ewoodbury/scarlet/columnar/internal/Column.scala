@@ -2,15 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{
-  DateRule,
-  Decimal38,
-  DecimalRules,
-  DictHashes,
-  Texts,
-  Utf8Codes,
-}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is
