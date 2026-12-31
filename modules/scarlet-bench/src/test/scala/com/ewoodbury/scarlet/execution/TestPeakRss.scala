@@ -53,8 +53,10 @@ class TestPeakRss extends AnyFlatSpec with Matchers:
     PeakRss.parseFreshReported(
       "SUITE tpch\nSCARLET_PEAK_KB=4096\nSCARLET_HEAP_KB=2048\n",
     ) shouldBe Some((4096L, 2048L))
-    PeakRss.parseFreshReported("SCARLET_PEAK_KB=\nSCARLET_HEAP_KB=2048\n") shouldBe None
-    PeakRss.parseFreshReported("no lines") shouldBe None
+    PeakRss.parseFreshReported("SCARLET_PEAK_KB=\nSCARLET_HEAP_KB=2048\n") shouldBe (
+      None: Option[(Long, Long)]
+    )
+    PeakRss.parseFreshReported("no lines") shouldBe (None: Option[(Long, Long)])
   }
 
   "freshPeakWanted" should "require PROFILE_FRESH_PEAK=1 and a data suite" in {
@@ -76,7 +78,7 @@ class TestPeakRss extends AnyFlatSpec with Matchers:
       jfrDir = "",
       dir = Paths.get("."),
     )
-    PeakRss.scarletFreshPeak("tpch", "Q1", settings) shouldBe None
+    PeakRss.scarletFreshPeak("tpch", "Q1", settings) shouldBe (None: Option[(Long, Long)])
   }
 
   "duckPeakText" should "stay empty unless PROFILE_DUCK_PEAK is 1" in {
