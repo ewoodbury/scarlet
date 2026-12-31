@@ -88,6 +88,8 @@ private[parquet] object ParquetFormat:
   final val LogicalDate: Int = 6
   final val LogicalTime: Int = 7
   final val LogicalTimestamp: Int = 8
+  // The member of the format's TimeUnit union.
+  final val TimeUnitMicros: Int = 2
   final val LogicalInteger: Int = 10
   final val LogicalUuid: Int = 14
 

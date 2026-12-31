@@ -227,7 +227,7 @@ The schema comes from the collection's first row, so an empty collection is refu
 agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`,
 `:134`). Decimals ride INT32 up to precision 9 INT64 up to precision 18, and 16 bytes
 above it. The reader refuses a decimal above precision 18, so cast a sum to `decimal(18, s)` to
-read it back. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS.
+read it back. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS, without a time zone.
 Binary columns write bare `BYTE_ARRAY` values and UUID columns write
 `FIXED_LEN_BYTE_ARRAY(16)` values annotated with the logical UUID type; `Time` columns are refused
 by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`).
