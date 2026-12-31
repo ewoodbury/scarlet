@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
+import net.sf.jsqlparser.schema.Column
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -95,6 +96,9 @@ private[sql] object SqlPred:
         val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case _: NullValue => dropUnknown(frame)
+      case column: Column =>
+        val (built, ordinal) = boolExpr(column, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
       case other =>
@@ -291,6 +295,14 @@ private[sql] object SqlPred:
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
       case _: NullValue => SqlParams.unknownBool(frame)
+      case column: Column =>
+        val ordinal = SqlConvert.columnOrdinal(frame, column)
+        SqlConvert.kindAt(frame, ordinal) match
+          case ColumnKind.Bool => (frame, ordinal)
+          case kind =>
+            throw ScarletFailure.user(
+              s"column $column is ${kind.label}, and a condition needs a Bool",
+            )
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other =>

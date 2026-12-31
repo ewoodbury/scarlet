@@ -144,6 +144,7 @@ private[sql] object SqlExpr:
     else dateKind(kind, name == "hour" || name == "second")
 
   private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
+    case ColumnKind.Unsupported(_) => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
     case ColumnKind.Time => clock
     case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |

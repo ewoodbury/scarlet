@@ -3,7 +3,13 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.{DictHashes, ScarletFailure, Utf8Codes, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  DictHashes,
+  ScarletFailure,
+  UnsupportedColumn,
+  Utf8Codes,
+  WideInput,
+}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -760,6 +766,7 @@ private[parquet] object ColumnBuffer:
   ): ColumnBuffer =
     val initial = math.max(16, expectedRows)
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case ColumnKind.Int32 => Int32Buffer(field.name, initial)
       case ColumnKind.Int64 => Int64Buffer(field.name, initial)
       case ColumnKind.Float64 => Float64Buffer(field.name, initial)
