@@ -124,7 +124,7 @@ final class TestSumOverflowRefusal923 extends AnyFlatSpec with Matchers with Sql
     )
   }
 
-  it should "answer a negative total passing the Long range, ungrouped" in {
+  it should "refuse a negative total passing the Long range, ungrouped" in {
     refuseAllPaths(
       "select sum(n) from t",
       longUngrouped,
