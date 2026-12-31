@@ -35,6 +35,19 @@ private[sql] object SqlNestedReads:
     }
     Within(visitor.columns, visitor.subqueries)
 
+  /**
+   * Whether `expr` can have neither an access nor a subquery. Every statement is asked, and most
+   * have only expressions such as `name` and `count(*)`, for which a visitor costs more.
+   */
+  def simple(expr: Expression): Boolean = expr match
+    case column: Column => column.getTable == null && column.getArrayConstructor == null
+    case _: AllTableColumns => false
+    case _: AllColumns | _: LongValue | _: StringValue => true
+    case call: Function =>
+      call.getNamedParameters == null && call.getKeep == null && call.getOrderByElements == null &&
+      Option(call.getParameters).forall(_.asScala.forall(simple))
+    case _ => false
+
   private final class Visitor extends ExpressionVisitorAdapter[Unit]:
     var columns: Vector[Column] = Vector.empty
     var subqueries: Vector[Subquery] = Vector.empty
