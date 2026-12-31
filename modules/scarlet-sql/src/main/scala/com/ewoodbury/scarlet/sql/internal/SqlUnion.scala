@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql.internal
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.LongValue
+import net.sf.jsqlparser.expression.{LongValue, NullValue}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
@@ -43,7 +43,7 @@ private[sql] object SqlUnion:
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SetOperation])
     if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
     if !ops.forall(setOp) then SqlConvert.unsupported(set)
-    val rows = selects.map(select => arm(select, bound, set, explainOnly))
+    val rows = selects.map(select => Arm(arm(select, bound, set, explainOnly), untyped(select)))
     // INTERSECT binds tighter than UNION and EXCEPT: fold each run of consecutive intersects
     // into one term first, then fold the terms with UNION/EXCEPT left to right.
     val combined = rows match
@@ -67,7 +67,20 @@ private[sql] object SqlUnion:
               combine(left, right, op, set)
             }
       case _ => SqlConvert.unsupported(set)
-    QueryResult.Rows(limit(set, order(set, combined)))
+    QueryResult.Rows(limit(set, order(set, combined.rows)))
+
+  /** The rows of a side, and which of its columns are a bare `NULL`, which takes any kind. */
+  private final case class Arm(rows: Dataset[Row], untyped: Set[Int])
+
+  private def untyped(select: Select): Set[Int] = select match
+    case plain: PlainSelect =>
+      val items =
+        SqlConvert.itemsOf(plain).map(item => SqlConvert.unwrap(SqlConvert.expressionOf(item)))
+      // The place of an item after a star is not known here, and its NULL stays an int.
+      if items.exists(_.isInstanceOf[AllColumns]) then Set.empty
+      else items.zipWithIndex.collect { case (_: NullValue, at) => at }.toSet
+    case body: ParenthesedSelect => untyped(body.getSelect)
+    case _ => Set.empty
 
   private def setOp(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
     op match
@@ -77,19 +90,39 @@ private[sql] object SqlUnion:
       case _ => false
 
   private def combine(
-      left: Dataset[Row],
-      right: Dataset[Row],
+      left: Arm,
+      right: Arm,
       op: net.sf.jsqlparser.statement.select.SetOperation,
       node: SetOperationList,
-  ): Dataset[Row] =
-    val (alignedLeft, alignedRight) = align(left, right)
-    op match
+  ): Arm =
+    val (alignedLeft, alignedRight) =
+      align(typed(left, right, right.untyped), typed(right, left, left.untyped))
+    val rows = op match
       case union: SqlUnionOp if union.isAll && !union.isDistinct =>
         alignedLeft.union(alignedRight)
       case _: SqlUnionOp => alignedLeft.union(alignedRight).distinct()
       case intersect: IntersectOp => alignedLeft.intersect(alignedRight, all = intersect.isAll)
       case except: ExceptOp => alignedLeft.except(alignedRight, all = except.isAll)
       case _ => SqlConvert.unsupported(node)
+    Arm(rows, left.untyped.intersect(right.untyped))
+
+  /** `arm` with each bare NULL in the kind that `other` has there, unless that is one too. */
+  private def typed(arm: Arm, other: Arm, alsoUntyped: Set[Int]): Dataset[Row] =
+    val fields = SqlConvert.fieldsOf(arm.rows)
+    val kinds = SqlConvert.fieldsOf(other.rows).map(_.kind)
+    val places = arm.untyped.diff(alsoUntyped)
+    if places.isEmpty then arm.rows
+    else
+      val (frame, ordinals) =
+        fields.indices.foldLeft((SqlConvert.frameOf(arm.rows), Vector.empty[Int])) {
+          case ((current, done), at) =>
+            kinds.lift(at).filter(_ => places.contains(at)) match
+              case Some(kind) =>
+                val (next, ordinal) = SqlGroupingSets.nullColumn(current, kind)
+                (next, done :+ ordinal)
+              case None => (current, done :+ at)
+        }
+      frame.rows.projectColumns(ordinals.zip(fields.map(_.name)))
 
   private def arm(
       select: Select,
