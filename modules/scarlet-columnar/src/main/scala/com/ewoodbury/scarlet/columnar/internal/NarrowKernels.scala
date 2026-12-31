@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules, FloatOrder}
 
 /**
  * Chunk working state, output accumulators, and chunked kernels split out of [[NarrowPipeline]] to
@@ -456,10 +456,12 @@ private[columnar] object NarrowKernels:
       case (L, CompareOp.Ge | CompareOp.Le) => longTest(x, y, d, _ >= _)
       case (L, CompareOp.Eq) => longTest(x, y, d, _ == _)
       case (L, _) => longTest(x, y, d, _ != _)
-      case (_, CompareOp.Gt | CompareOp.Lt) => doubleTest(x, y, d, _ > _)
-      case (_, CompareOp.Ge | CompareOp.Le) => doubleTest(x, y, d, _ >= _)
-      case (_, CompareOp.Eq) => doubleTest(x, y, d, _ == _)
-      case _ => doubleTest(x, y, d, _ != _)
+      case (_, CompareOp.Gt | CompareOp.Lt) =>
+        doubleTest(x, y, d, (l, r) => FloatOrder.above(l, r))
+      case (_, CompareOp.Ge | CompareOp.Le) =>
+        doubleTest(x, y, d, (l, r) => FloatOrder.atLeast(l, r))
+      case (_, CompareOp.Eq) => doubleTest(x, y, d, (l, r) => FloatOrder.same(l, r))
+      case _ => doubleTest(x, y, d, (l, r) => !FloatOrder.same(l, r))
 
   /** Copies `a` into `d` at kind `to`, with Java's conversions. `d` shares `a`'s presence. */
   private[columnar] def cast(a: Int, from: Int, d: Int, to: Int, scale: Int): Kernel =
@@ -677,21 +679,8 @@ private[columnar] object NarrowKernels:
     if pa == null then rows(s, r => z(r) = if x(xo + r) == 1 then 1.toByte else 0.toByte)
     else rows(s, r => z(r) = if pa(r) && x(xo + r) == 1 then 1.toByte else 0.toByte)
 
-  private def float32Pass(op: CompareOp, constant: Float, value: Float): Boolean =
-    if java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant) then false
-    else
-      op match
-        case CompareOp.Gt => value > constant
-        case CompareOp.Ge => value >= constant
-        case CompareOp.Lt => value < constant
-        case CompareOp.Le => value <= constant
-        case CompareOp.Eq => value == constant
-        case CompareOp.Ne => value != constant
-        case CompareOp.Like | CompareOp.Unlike =>
-          throw new IllegalArgumentException("a pattern is not ordered")
-
   private def float32ListPass(values: Vector[Float], value: Float): Boolean =
-    !java.lang.Float.isNaN(value) && values.contains(value)
+    values.exists(one => FloatOrder.same(value.toDouble, one.toDouble))
 
   private def decimalListPass(
       value: Long,
@@ -715,7 +704,7 @@ private[columnar] object NarrowKernels:
   /** Keeps selected present rows of Float32 register `a` passing `op` against `constant`. */
   private[columnar] def filterFloat32(a: Int, op: CompareOp, constant: Float): Kernel = s =>
     val (x, xo) = (s.floats(a), s.off(a))
-    narrowRows(s, a, r => float32Pass(op, constant, x(xo + r)))
+    narrowRows(s, a, r => FloatOrder.passes(op, x(xo + r).toDouble, constant.toDouble))
 
   /** Keeps selected present rows of Float32 register `a` whose value is in `values`. */
   private[columnar] def filterFloat32List(a: Int, values: Vector[Float]): Kernel = s =>

@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.ColumnKind
  * side's own. A null key drops on both paths. The products are long and wrap like the long sum
  * they replace, so the result is exact. No expression runs on a row it did not run on before,
  * because only columns are grouped. A distinct measure, a sum of a non-integer column, a float min
- * or max (a NaN result depends on the order rows arrive), or any key other than the join key keeps
- * the plan, as does a result whose fields differ.
+ * or max (which zero it returns depends on the order rows arrive), or any key other than the join
+ * key keeps the plan, as does a result whose fields differ.
  */
 private[core] object JoinedGroup:
 

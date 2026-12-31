@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey as OrderBy, TextRule}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, FloatOrder, SortKey as OrderBy, TextRule}
 
 /**
  * Global sort and limit of wide batches. Sort orders int, long, double, decimal, string, binary,
@@ -724,7 +724,7 @@ private[scarlet] object WideOrder:
       placed(
         present(left),
         present(right),
-        java.lang.Double.compare(values(left), values(right)),
+        FloatOrder.compare(values(left), values(right)),
         descending,
         nullsFirst,
       )
@@ -831,7 +831,7 @@ private[scarlet] object WideOrder:
           val cmp = placed(
             present(left),
             present(right),
-            java.lang.Double.compare(keys(left), keys(right)),
+            FloatOrder.compare(keys(left), keys(right)),
             descending,
             nullsFirst,
           )

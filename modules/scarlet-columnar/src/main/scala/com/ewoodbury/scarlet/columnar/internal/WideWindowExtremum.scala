@@ -95,8 +95,8 @@ private[scarlet] object WideWindowExtremum:
   ) extends PrimitiveWriter[Double](length, minimum, build):
     protected var best: Double = 0.0
     override protected def better(value: Double, current: Double): Boolean =
-      if minimum then java.lang.Double.compare(value, current) < 0
-      else java.lang.Double.compare(value, current) > 0
+      if minimum then FloatOrder.compare(value, current) < 0
+      else FloatOrder.compare(value, current) > 0
     def add(row: Int): Unit =
       if validity.isValid(row) then consider(values(row))
 
@@ -109,8 +109,8 @@ private[scarlet] object WideWindowExtremum:
   ) extends PrimitiveWriter[Float](length, minimum, build):
     protected var best: Float = 0.0f
     override protected def better(value: Float, current: Float): Boolean =
-      if minimum then java.lang.Float.compare(value, current) < 0
-      else java.lang.Float.compare(value, current) > 0
+      if minimum then FloatOrder.compare(value.toDouble, current.toDouble) < 0
+      else FloatOrder.compare(value.toDouble, current.toDouble) > 0
     def add(row: Int): Unit =
       if validity.isValid(row) then consider(values(row))
 

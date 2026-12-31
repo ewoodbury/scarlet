@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Decimal38, TextRule}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, FloatOrder, TextRule}
 
 /**
  * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
@@ -599,8 +599,8 @@ private[columnar] final class Measures(
       if (wantMax) then doubleMax(slot) = value
       if (sumWanted) then doubleSums(slot) = value
     else
-      if (wantMin && value < doubleMin(slot)) then doubleMin(slot) = value
-      if (wantMax && value > doubleMax(slot)) then doubleMax(slot) = value
+      if (wantMin && FloatOrder.above(doubleMin(slot), value)) then doubleMin(slot) = value
+      if (wantMax && FloatOrder.above(value, doubleMax(slot))) then doubleMax(slot) = value
       if (sumWanted) then doubleSums(slot) += value
 
   def noteFloat(slot: Int, value: Float): Unit =
@@ -610,8 +610,10 @@ private[columnar] final class Measures(
       if (wantMax) then floatMax(slot) = value
       if (sumWanted) then doubleSums(slot) = value.toDouble
     else
-      if (wantMin && value < floatMin(slot)) then floatMin(slot) = value
-      if (wantMax && value > floatMax(slot)) then floatMax(slot) = value
+      if (wantMin && FloatOrder.above(floatMin(slot).toDouble, value.toDouble)) then
+        floatMin(slot) = value
+      if (wantMax && FloatOrder.above(value.toDouble, floatMax(slot).toDouble)) then
+        floatMax(slot) = value
       if (sumWanted) then doubleSums(slot) += value.toDouble
 
   /**
