@@ -47,6 +47,7 @@ final class TestParquetNestedWrite extends NestedAgainstDuckDb:
   }
 
   test("large columns with several pages, row groups and codecs") {
+    // More than 20,000 rows make a second page. One CI step has a heap of 128 MB for them.
     val source = dir.resolve("large.parquet")
     execute(s"""copy (
       select i::int as id,
@@ -62,9 +63,9 @@ final class TestParquetNestedWrite extends NestedAgainstDuckDb:
         case when i % 7 = 0 then null else map_from_entries(list_transform(range(i % 5),
           lambda v: {'k': 'k' || v, 'v': {'t': make_timestamp(v * i * 1000000),
             'f': v / 3::double, 'e': date '2020-01-01' + v::int}})) end as m
-      from range(50000) r(i)
+      from range(22000) r(i)
     ) to '$source' (format parquet)""")
-    again(source, "one-group.parquet", 60000)
+    again(source, "one-group.parquet", 30000)
     again(source, "groups.parquet", 7001, ParquetCompression.Zstd)
     again(source, "small-groups.parquet", 999, ParquetCompression.Snappy)
   }

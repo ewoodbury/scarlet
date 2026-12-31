@@ -44,7 +44,7 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
  * FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first eight big-endian
  * bytes are the msb and the last eight the lsb). A struct, list or map is written as the
- * specification describes, see [[LeafWrite]]. Time columns are refused by name in this stage.
+ * specification describes. Time columns are refused by name in this stage.
  */
 object ParquetWriter:
 
