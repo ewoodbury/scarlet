@@ -221,12 +221,43 @@ private[columnar] object NarrowKernels:
       case (I | L, D) => java.lang.Double.doubleToRawLongBits(bits.toDouble)
       case (D, I) => double.toInt.toLong
       case (D, _) => double.toLong
+      case (L, I) if bits < Int.MinValue || bits > Int.MaxValue => refuseCastOverflow()
       case (_, I) => bits.toInt.toLong
       case _ => bits
 
   private[columnar] def refuseZero(): Nothing = throw new IllegalArgumentException(
     "divide by zero",
   )
+
+  private def refuseOverflow(): Nothing = throw new IllegalArgumentException("integer overflow")
+
+  private def refuseCastOverflow(): Nothing =
+    throw new IllegalArgumentException("CAST to INT overflows")
+
+  /** `Math.*Exact` reports overflow with an `ArithmeticException`; remap it to one message. */
+  private inline def checkedIntAdd(x: Int, y: Int): Int =
+    try Math.addExact(x, y)
+    catch case _: ArithmeticException => refuseOverflow()
+
+  private inline def checkedIntSub(x: Int, y: Int): Int =
+    try Math.subtractExact(x, y)
+    catch case _: ArithmeticException => refuseOverflow()
+
+  private inline def checkedIntMul(x: Int, y: Int): Int =
+    try Math.multiplyExact(x, y)
+    catch case _: ArithmeticException => refuseOverflow()
+
+  private inline def checkedLongAdd(x: Long, y: Long): Long =
+    try Math.addExact(x, y)
+    catch case _: ArithmeticException => refuseOverflow()
+
+  private inline def checkedLongSub(x: Long, y: Long): Long =
+    try Math.subtractExact(x, y)
+    catch case _: ArithmeticException => refuseOverflow()
+
+  private inline def checkedLongMul(x: Long, y: Long): Long =
+    try Math.multiplyExact(x, y)
+    catch case _: ArithmeticException => refuseOverflow()
 
   // Loop shapes. Until a chunk's first filter drops a row the selection is every row, and a loop
   // walks the rows directly. A null-free pair skips the presence arrays. Otherwise a row is
@@ -328,11 +359,32 @@ private[columnar] object NarrowKernels:
 
   private[columnar] def arithmetic(kind: Int, op: Int, a: Int, b: Int, d: Int): Kernel =
     (kind, op) match
-      case (I, 0) => ints(a, b, d, _ + _)
-      case (I, 1) => ints(a, b, d, _ - _)
-      case (I, 2) => ints(a, b, d, _ * _)
-      case (I, _) => ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x / y)
-      case (L, _) => longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x / y)
+      case (I, 0) => ints(a, b, d, checkedIntAdd)
+      case (I, 1) => ints(a, b, d, checkedIntSub)
+      case (I, 2) => ints(a, b, d, checkedIntMul)
+      case (I, _) =>
+        ints(
+          a,
+          b,
+          d,
+          (x, y) =>
+            if y == 0 then refuseZero()
+            else if x == Int.MinValue && y == -1 then refuseOverflow()
+            else x / y,
+        )
+      case (L, 0) => longs(a, b, d, checkedLongAdd)
+      case (L, 1) => longs(a, b, d, checkedLongSub)
+      case (L, 2) => longs(a, b, d, checkedLongMul)
+      case (L, _) =>
+        longs(
+          a,
+          b,
+          d,
+          (x, y) =>
+            if y == 0L then refuseZero()
+            else if x == Long.MinValue && y == -1L then refuseOverflow()
+            else x / y,
+        )
       case (_, 0) => doubles(a, b, d, _ + _)
       case (_, 1) => doubles(a, b, d, _ - _)
       case (_, 2) => doubles(a, b, d, _ * _)
@@ -411,7 +463,16 @@ private[columnar] object NarrowKernels:
     (from, to) match
       case (I, L) => s => each1(s, a, r => s.longs(d)(r) = s.ints(a)(s.off(a) + r).toLong)
       case (I, _) => s => each1(s, a, r => s.doubles(d)(r) = s.ints(a)(s.off(a) + r).toDouble)
-      case (L, I) => s => each1(s, a, r => s.ints(d)(r) = s.longs(a)(s.off(a) + r).toInt)
+      case (L, I) =>
+        s =>
+          each1(
+            s,
+            a,
+            r =>
+              val value = s.longs(a)(s.off(a) + r)
+              if value < Int.MinValue || value > Int.MaxValue then refuseCastOverflow()
+              s.ints(d)(r) = value.toInt,
+          )
       case (L, _) => s => each1(s, a, r => s.doubles(d)(r) = s.longs(a)(s.off(a) + r).toDouble)
       case (D, I) => s => each1(s, a, r => s.ints(d)(r) = s.doubles(a)(s.off(a) + r).toInt)
       case (D, _) => s => each1(s, a, r => s.longs(d)(r) = s.doubles(a)(s.off(a) + r).toLong)
@@ -536,13 +597,13 @@ private[columnar] object NarrowKernels:
       y.bind(s)
 
   private[columnar] final class AddFn(x: Fn, y: Fn) extends BinFn(x, y):
-    def at(r: Int): Long = x.at(r) + y.at(r)
+    def at(r: Int): Long = checkedLongAdd(x.at(r), y.at(r))
 
   private[columnar] final class SubFn(x: Fn, y: Fn) extends BinFn(x, y):
-    def at(r: Int): Long = x.at(r) - y.at(r)
+    def at(r: Int): Long = checkedLongSub(x.at(r), y.at(r))
 
   private[columnar] final class MulFn(x: Fn, y: Fn) extends BinFn(x, y):
-    def at(r: Int): Long = x.at(r) * y.at(r)
+    def at(r: Int): Long = checkedLongMul(x.at(r), y.at(r))
 
   /**
    * `x / divisor` for a fixed `divisor` with magnitude at least 2, by multiply and shift, for a
@@ -558,6 +619,7 @@ private[columnar] object NarrowKernels:
     def bind(s: State): Unit = x.bind(s)
     def at(r: Int): Long =
       val v = x.at(r)
+      if v == Long.MinValue && divisor == -1L then refuseOverflow()
       val a = math.abs(v)
       // The unsigned high word from the signed one (Java 17 has no unsignedMultiplyHigh).
       val high = Math.multiplyHigh(a, multiplier) + (if a < 0 then multiplier else 0L) +

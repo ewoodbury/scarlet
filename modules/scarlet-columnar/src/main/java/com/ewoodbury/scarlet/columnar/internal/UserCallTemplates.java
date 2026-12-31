@@ -11,10 +11,18 @@ public final class UserCallTemplates {
     public static final class Config {
         public final MethodHandle handle;
         public final boolean acceptNulls;
+        public final int resultPrecision;
+        public final int resultScale;
 
         public Config(MethodHandle handle, boolean acceptNulls) {
+            this(handle, acceptNulls, 0, 0);
+        }
+
+        public Config(MethodHandle handle, boolean acceptNulls, int resultPrecision, int resultScale) {
             this.handle = handle;
             this.acceptNulls = acceptNulls;
+            this.resultPrecision = resultPrecision;
+            this.resultScale = resultScale;
         }
     }
 

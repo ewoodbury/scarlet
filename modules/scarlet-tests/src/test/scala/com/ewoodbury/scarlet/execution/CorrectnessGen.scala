@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, Window
+    case Project, Filter, Group, Window, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -61,6 +61,9 @@ object CorrectnessGen:
       sql: String,
       columns: Vector[ColumnData],
       settings: Settings,
+      parquet: Boolean = false,
+      rowGroupSize: Int = 8192,
+      dictionary: Boolean = true,
   ):
     def table: Dataset[Row] =
       Dataset.fromColumns(columns.map(scarletColumn))
@@ -73,18 +76,33 @@ object CorrectnessGen:
     val rows = pickRows(rng)
     val _ = pickColumns(rng)
     val _ = rng.nextInt(6)
-    Preview(rows, shapeName(pickShape(rng)))
+    Preview(rows, shapeName(pickShape(rng, seed)))
 
   def generate(seed: Long): Generated =
     val rng = new Random(seed)
     val rows = pickRows(rng)
     val meta = pickColumns(rng)
     val nullMode = rng.nextInt(6)
-    val shape = pickShape(rng)
+    val shape = pickShape(rng, seed)
     val settings = pickSettings(rng)
     val columns = meta.map(column => fill(column, rows, nullMode, settings.batch))
     val sql = statement(rng, shape, columns)
-    Generated(seed, rows, shape, sql, columns.toVector, settings)
+    // Drawn last so each seed keeps its previous columns and statement. One case in four reads a
+    // Parquet file written by DuckDB instead of an in-memory table.
+    val parquet = rng.nextInt(4) == 0
+    val rowGroupSize = Array(1000, 8192, 100000)(rng.nextInt(3))
+    val dictionary = rng.nextBoolean()
+    Generated(
+      seed,
+      rows,
+      shape,
+      sql,
+      columns.toVector,
+      settings,
+      parquet,
+      rowGroupSize,
+      dictionary,
+    )
 
   /**
    * Eight seeds of at most 1,024 rows, then four project seeds in (131072, 262145]. The search
@@ -116,6 +134,7 @@ object CorrectnessGen:
     case Shape.Filter => "filter"
     case Shape.Group => "group"
     case Shape.Window => "window"
+    case Shape.Order => "order"
 
   private val edges: Array[Int] =
     Array(1024, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 262144)
@@ -143,11 +162,15 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  // The extra draw is only on the old group branch, so project and filter seeds stay the same.
-  private def pickShape(rng: Random): Shape = rng.nextInt(5) match
-    case 0 | 1 => Shape.Project
-    case 2 | 3 => Shape.Filter
-    case _ => if rng.nextBoolean() then Shape.Group else Shape.Window
+  // Buckets 4 and 5 are shared with Window: a seed-derived side draw splits them
+  // without consuming the main draw, so existing seeds keep their previous shape.
+  private def pickShape(rng: Random, seed: Long): Shape =
+    val windowSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
+    rng.nextInt(6) match
+      case 0 | 1 => Shape.Project
+      case 2 | 3 => Shape.Filter
+      case 4 => if windowSide then Shape.Window else Shape.Group
+      case _ => if windowSide then Shape.Window else Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
@@ -223,6 +246,8 @@ object CorrectnessGen:
         groupSql(rng, columns)
       case Shape.Window =>
         CorrectnessWindows.sql(rng, columns)
+      case Shape.Order =>
+        CorrectnessOrder.statement(rng, columns)
 
   private def selectList(rng: Random, columns: Array[ColumnData]): String =
     val qualified = rng.nextBoolean()

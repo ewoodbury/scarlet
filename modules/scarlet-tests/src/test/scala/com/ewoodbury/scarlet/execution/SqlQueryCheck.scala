@@ -55,6 +55,25 @@ trait SqlQueryCheck extends Matchers:
       columnar shouldBe onRows
     (columnar, shape)
 
+  /**
+   * Like [[agreePaths]] for results holding NaN or infinity: compares rows through [[sameRows]]
+   * (which treats NaN equal to NaN and keeps infinity exact) instead of Scala equality, which
+   * treats NaN as unequal to itself.
+   */
+  final def agreeSpecialPaths(
+      sql: String,
+      expected: List[Vector[Cell]],
+      input: Map[String, Dataset[Row]],
+  ): String =
+    val (columnar, shape) = rows(sql, input, optimize = true)
+    val (plain, _) = rows(sql, input, optimize = false)
+    sameRows(columnar, plain) shouldBe true
+    val (onRows, _) = rows(sql, input, optimize = true, columnar = false)
+    sameRows(columnar, onRows) shouldBe true
+    sameRows(columnar, expected) shouldBe true
+    sameRows(columnar, DuckConformance.query(sql, input)) shouldBe true
+    shape
+
   /** [[samePaths]] plus the DuckDB oracle; dates names the int columns DuckDB reads as dates. */
   final def duckPaths(
       sql: String,
@@ -118,10 +137,17 @@ trait SqlQueryCheck extends Matchers:
     case (Cell.Int32(a), Cell.Int32(b)) => a == b
     case (Cell.Int64(a), Cell.Int64(b)) => a == b
     case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
+    case (Cell.Float64(a), Cell.Float64(b)) if specialFloat(a) || specialFloat(b) =>
+      java.lang.Double.compare(a, b) == 0
+    case (Cell.Float32(a), Cell.Float32(b))
+        if specialFloat(a.toDouble) || specialFloat(b.toDouble) =>
+      java.lang.Double.compare(a.toDouble, b.toDouble) == 0
     case _ =>
       (numeric(left), numeric(right)) match
         case (Some(a), Some(b)) => a.compareTo(b) == 0
         case _ => left == right
+
+  private def specialFloat(value: Double): Boolean = value.isNaN || value.isInfinite
 
   private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
     case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))

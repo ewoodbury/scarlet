@@ -28,6 +28,20 @@ scarlet-bench-queue.service $UNIT/scarlet-bench-queue.service
 apply-host.sh /home/ethanw/scarlet-bench/apply-host.sh
 scarlet-bench-cpus.nix /home/ethanw/scarlet-bench/scarlet-bench-cpus.nix
 scarlet-bench-cpus.sh /home/ethanw/scarlet-bench/scarlet-bench-cpus.sh
+job-memory.yaml $STATE/share/scarlet-bench/job-memory.yaml
+memory-run.sh $STATE/share/scarlet-bench/memory-run.sh
+memory-bytes.sh $STATE/share/scarlet-bench/memory-bytes.sh
+memory-classify.sh $STATE/share/scarlet-bench/memory-classify.sh
+memory-sample.sh $STATE/share/scarlet-bench/memory-sample.sh
+memory-compare.py $STATE/share/scarlet-bench/memory-compare.py
+memory-render.sh $STATE/share/scarlet-bench/memory-render.sh
+memory-close.sh $STATE/share/scarlet-bench/memory-close.sh
+memory-enqueue.sh $BIN/memory-enqueue.sh
+memory-close.sh $BIN/memory-close.sh
+memory-warm-cache.sh $BIN/memory-warm-cache.sh
+memory-data.sh $BIN/memory-data.sh
+memory-fetch-tools.sh $BIN/memory-fetch-tools.sh
+SparkQuery.java $STATE/share/scarlet-bench/SparkQuery.java
 "
 
 if [ "${1:-}" = --check ]; then
@@ -43,10 +57,11 @@ fi
 sh ./test-score.sh > /dev/null
 sh ./test-run.sh > /dev/null
 sh ./test-cpus.sh > /dev/null
+sh ./test-memory.sh > /dev/null
 echo "$MAP" | while read -r from to; do
   [ -n "$from" ] || continue
   mode=755
-  case $from in *.yaml|*.txt|*.awk|*.service|*.nix) mode=644 ;; esac
+  case $from in *.yaml|*.txt|*.awk|*.service|*.nix|*.java) mode=644 ;; esac
   ssh -o BatchMode=yes "$HOST" "mkdir -p '$(dirname "$to")' && cat > '$to.new' && chmod $mode '$to.new' && mv '$to.new' '$to'" < "$from" || exit 1
 done
 if [ "${1:-}" != --files ]; then
