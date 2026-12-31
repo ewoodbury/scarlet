@@ -177,6 +177,16 @@ private[scarlet] object WideExpr:
         rounding(at(batch, input), length, floor = false)
       case ColumnExpr.Sign(input) =>
         signOf(at(batch, input), length)
+      case ColumnExpr.Field(input, place) =>
+        NestedAccess.field(at(batch, input), place, length)
+      case ColumnExpr.Element(input, index) =>
+        NestedAccess.element(at(batch, input), at(batch, index), length)
+      case ColumnExpr.Lookup(input, key) =>
+        NestedAccess.lookup(at(batch, input), at(batch, key), length)
+      case ColumnExpr.Size(input) =>
+        NestedAccess.size(at(batch, input), length)
+      case ColumnExpr.HasElement(input, value) =>
+        NestedAccess.hasElement(at(batch, input), at(batch, value), length)
       case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) |
           ColumnExpr.Half(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
@@ -928,7 +938,7 @@ private[scarlet] object WideExpr:
         throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
       )
 
-  private def kindOf(column: Column): ColumnKind = column.logicalType match
+  private[internal] def kindOf(column: Column): ColumnKind = column.logicalType match
     case LogicalType.Int32 => ColumnKind.Int32
     case LogicalType.Int64 => ColumnKind.Int64
     case LogicalType.Float64 => ColumnKind.Float64

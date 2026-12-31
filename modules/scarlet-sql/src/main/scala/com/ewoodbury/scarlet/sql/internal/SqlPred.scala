@@ -337,7 +337,7 @@ private[sql] object SqlPred:
 
   private def boolFunction(function: Function): Boolean =
     SqlTextCall.boolean(function) || SqlUserCall.mentioned(function) ||
-      SqlRegexp.matches(function)
+      SqlNested.boolean(function) || SqlRegexp.matches(function)
 
   /** `x is not null` and `x notnull` set different fields. */
   private[sql] def notNull(isNull: IsNullExpression): Boolean =

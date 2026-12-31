@@ -142,6 +142,7 @@ private[sql] object SqlFrom:
     else
       rightItem match
         case lateral: LateralSubSelect if SqlLateral.seesOuter(chain.frame, lateral) => true
+        case table: TableFunction => SqlUnnest.reads(chain.scoped, table)
         case _ =>
           val (rightName, right, _) = opened(rightItem, tables)
           rest.exists(part => linksTables(part, chain, rightName, SqlConvert.fieldsOf(right)))
@@ -153,6 +154,8 @@ private[sql] object SqlFrom:
       rest: List[Expression],
       later: List[Join],
   ): (Chain, List[Expression]) =
+    if SqlUnnest.called(join) then
+      return (unnested(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
     if join.isCross || join.isSemi || join.isNatural || join.isApply then
       SqlConvert.unsupported(join)
     // A right or full join keeps rows that a filter below it would seem to have no match for.
@@ -163,6 +166,10 @@ private[sql] object SqlFrom:
       if join.isSimple && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
     else link(chain, join, tables, rest, open && !outer(join))
+
+  private def unnested(chain: Chain, join: Join, reading: List[Expression]): Chain =
+    val (frame, name, ordinals) = SqlUnnest.join(chain.scoped, join, reading)
+    Chain(frame, chain.sides :+ Side(name, ordinals, aliased = true), chain.reads)
 
   private def turned(join: Join): Boolean = join.isRight || join.isFull
 
@@ -283,7 +290,9 @@ private[sql] object SqlFrom:
     val outer = this.outer(join)
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, join)
     // An inner join gives one key for both, unless they are of two kinds.
-    val copied = turned(join) || (outer || leftKind != rightKind) &&
+    val computed = leftFields.lift(leftKey).exists(SqlNestedFrom.hidden) ||
+      SqlNestedFrom.hidden(rightField)
+    val copied = turned(join) || computed || (outer || leftKind != rightKind) &&
       chain.reads.rightKey(rightName, rightField.name, join)
     val joined =
       if !outer && copied then SqlOuterJoin.inner(leftFrame.rows, rightRows, leftKey, rightKey)
@@ -358,7 +367,7 @@ private[sql] object SqlFrom:
     rest.partition(part => pushSide(part, chain, rightName, rightFields).isDefined)
 
   /** A table name, a table alias, a parenthesized select under its alias, or a VALUES list. */
-  private def opened(
+  private[sql] def opened(
       item: FromItem,
       tables: Map[String, Dataset[Row]],
   ): (String, Dataset[Row], Boolean) = item match

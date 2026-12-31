@@ -70,3 +70,9 @@ private[scarlet] enum Rel:
       calls: Vector[WindowCall],
       frame: WindowFrame,
   )
+
+  /**
+   * One row for each element of the list in `column`: the input columns `keep`, then the element.
+   * A row without elements is dropped, or with `outer` stays as one row with a null element.
+   */
+  case Unnest(input: Rel, column: Int, keep: Vector[Int], outer: Boolean)

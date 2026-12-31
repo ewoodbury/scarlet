@@ -79,6 +79,8 @@ private[sql] object SqlExpr:
         binder(function) match
           case Some(bind) => bind(function, frame)
           case None => lengthOf(function, frame)
+      case array: ArrayExpression => SqlNested.bindArray(array, frame)
+      case get: RowGetExpression => SqlNested.bindField(get, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       // Only the select list and ORDER BY run after the rows that a window reads are known.
       case analytic: AnalyticExpression if frame.windowed => SqlWindow.bind(analytic, frame)
@@ -186,6 +188,7 @@ private[sql] object SqlExpr:
     else if SqlDate.mentioned(function) then Some(SqlDate.bind)
     else if SqlRegexp.mentioned(function) then Some(SqlRegexp.bind)
     else if iifFunction(function) then Some(iifOf)
+    else if SqlNested.mentioned(function) then Some(SqlNested.bind)
     else if length(function) then Some(lengthOf)
     else None
 
@@ -263,7 +266,7 @@ private[sql] object SqlExpr:
       case List(only) => only
       case _ => SqlConvert.unsupported(function)
     val (placed, ordinal) = side(arg, frame)
-    placed.bind(ColumnExpr.Len(ordinal))
+    SqlNested.listLength(placed, ordinal).getOrElse(placed.bind(ColumnExpr.Len(ordinal)))
 
   /**
    * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward

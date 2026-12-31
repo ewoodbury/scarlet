@@ -221,11 +221,17 @@ object ParquetReaderInternal:
    * exact footer aggregate without opening a column batch. `footer` reads only the file metadata.
    * Scans still go through [[openBatches]].
    */
-  final class ParquetTable private[parquet] (files: ParquetFiles)
-      extends BloomTableSource
+  final class ParquetTable private (
+      files: ParquetFiles,
+      seen: AtomicReference[Option[(Long, ParquetScan)]],
+  ) extends BloomTableSource
       with ColumnCompareSource
       with ChunkedTableSource
-      with ExactPredicateSource:
+      with ExactPredicateSource
+      with PartialColumnSource:
+
+    private[parquet] def this(files: ParquetFiles) =
+      this(files, new AtomicReference(Option.empty[(Long, ParquetScan)]))
 
     /** One file with the schema that the caller wrote down. */
     def this(path: Path, fields: Vector[ColumnField]) =
@@ -236,13 +242,13 @@ object ParquetReaderInternal:
 
     def schema: Vector[ColumnField] = files.fields
 
-    // The footer that a query read last, with the id of the query.
-    private val seen = new AtomicReference(Option.empty[(Long, ParquetScan)])
+    def reading(parts: Map[String, ColumnPart]): ParquetTable =
+      new ParquetTable(files.reading(parts), seen)
 
     /**
      * Footer metadata, validated against [[schema]]. No data page is decoded. A query reads it
      * once and answers all it asks from that. The next query looks whether the file changed, and
-     * reads it again if so.
+     * reads it again if so. `seen` has the footer that a query read last, with the query's id.
      */
     def footer: ParquetMeta.FileMeta = footers.meta
 

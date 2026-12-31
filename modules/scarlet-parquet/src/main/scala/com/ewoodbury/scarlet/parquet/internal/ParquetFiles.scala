@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.nowarn
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ColumnPart, ScarletFailure}
 import com.ewoodbury.scarlet.core.{
   ColumnField,
   ScarletCancellationException,
@@ -26,7 +26,21 @@ private[parquet] final class ParquetFiles(
     val paths: Vector[Path],
     val fields: Vector[ColumnField],
     byName: Boolean,
+    parts: Map[String, ColumnPart] = Map.empty,
+    kept: ParquetFiles.Kept = new AtomicReference(None),
 ):
+
+  /** The same files for a query that reads only `parts` of some columns. */
+  def reading(parts: Map[String, ColumnPart]): ParquetFiles =
+    new ParquetFiles(paths, fields, byName, parts, kept)
+
+  /** Reads the parts that the query needs from `file`. */
+  private[internal] def reader(
+      index: Int,
+      file: RandomAccessFile,
+      found: ParquetMeta.FileMeta,
+      onDecode: (Int, Int) => Unit,
+  ): ParquetFileReader = new ParquetFileReader(paths(index), file, found, onDecode, parts)
 
   /** The footer of file `index`, with its columns in the order of [[fields]]. */
   def meta(index: Int, file: RandomAccessFile): ParquetMeta.FileMeta =
@@ -39,9 +53,6 @@ private[parquet] final class ParquetFiles(
   def first: Path = paths(0)
 
   def open(index: Int): RandomAccessFile = new RandomAccessFile(paths(index).toFile, "r")
-
-  /** The footer of a table of one file, with the state of the file that it was read from. */
-  private val kept = new AtomicReference(Option.empty[(FileState, ParquetMeta.FileMeta)])
 
   /** The kept footer and its state, when the file is still in that state. */
   private def unchanged(): Option[(FileState, ParquetMeta.FileMeta)] =
@@ -130,6 +141,9 @@ private[parquet] final class ParquetFiles(
     )
 
 private[parquet] object ParquetFiles:
+
+  /** The footer of a table of one file, with the state of the file that it was read from. */
+  type Kept = AtomicReference[Option[(FileState, ParquetMeta.FileMeta)]]
 
   /** One file whose schema the caller wrote down. */
   def declared(path: Path, fields: Vector[ColumnField]): ParquetFiles =
@@ -253,7 +267,7 @@ private[parquet] final class ParquetScan(
     if found.rowGroups.size != starts(index + 1) - starts(index) then
       file.close()
       throw ScarletFailure.user(s"${files.paths(index)} changed while it was read")
-    new ParquetFileReader(files.paths(index), file, found, onDecode)
+    files.reader(index, file, found, onDecode)
 
   def close(): Unit = spare.getAndSet(None).foreach(_.close())
 
