@@ -150,7 +150,11 @@ final class TestIntegerOverflow_724 extends AnyFlatSpec with SqlBatch with SqlQu
   }
 
   it should "not raise for an overflowing row filtered out" in {
-    val _ = samePaths("SELECT id, i + 1 FROM big WHERE id < 131072 ORDER BY id", bigIntOverflow, rowPath = false)
+    val _ = samePaths(
+      "SELECT id, i + 1 FROM big WHERE id < 131072 ORDER BY id",
+      bigIntOverflow,
+      rowPath = false,
+    )
   }
 
   it should "be refused by Scarlet and error in DuckDB" in {

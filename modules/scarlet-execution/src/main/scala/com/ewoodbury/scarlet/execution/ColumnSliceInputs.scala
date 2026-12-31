@@ -103,6 +103,9 @@ private[execution] object ColumnSliceInputs:
           },
           presence,
         )
+      case ColumnKind.Decimal(precision, scale)
+          if batches.exists(_.columns.lift(ordinal).exists(Decimal128.isWide)) =>
+        wideDecimals(batches, ordinal, field.name, precision, scale, presence)
       case ColumnKind.Decimal(precision, scale) =>
         raw[Long](
           batches,
@@ -374,6 +377,34 @@ private[execution] object ColumnSliceInputs:
         at + column.length
       }
       WideInput.ownedNullableBinaries(name, out, present, dense)
+    }
+
+  /** Both halves of each value, when a batch has a value of more than 18 digits. */
+  private def wideDecimals(
+      batches: Seq[ColumnBatch],
+      ordinal: Int,
+      name: String,
+      precision: Int,
+      scale: Int,
+      cache: PresenceCache,
+  ): Option[WideInput] =
+    all(
+      batches.map(batch =>
+        batch.columns.lift(ordinal) match
+          case Some(column: DecimalColumn) if column.scale == scale => Some(column)
+          case _ => None,
+      ),
+    ).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
+      val highs = new Array[Long](found.iterator.map(_.length).sum)
+      val lows = new Array[Long](highs.length)
+      val _ = found.foldLeft(0) { (at, column) =>
+        System.arraycopy(Decimal128.highsOf(column), 0, highs, at, column.length)
+        System.arraycopy(column.lows, 0, lows, at, column.length)
+        at + column.length
+      }
+      WideInput.ownedWideDecimals(name, precision, scale, highs, lows, present)
     }
 
   private def uuids(

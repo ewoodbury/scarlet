@@ -8,20 +8,22 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 import DifferentialFixtures.input
 
 /**
-  * Assignment 1352: numeric rounding against the DuckDB oracle through [[SqlQueryCheck.duckPaths]]
-  * (optimize on and off, the row path, and DuckDB). ROUND(x) and ROUND(x, d) for d in -1, 0, 1, 2,
-  * FLOOR, CEIL, TRUNC, and `%` over INT, BIGINT, DOUBLE and DECIMAL(10, 2), each in a projection,
-  * a WHERE, a GROUP BY key and an ORDER BY key, with negatives, .5 values, zero, NULL, and
-  * extremes. Mismatches are recorded as `pending` with DuckDB's answer in a comment; main code is
-  * untouched.
-  */
-final class TestDifferentialNumericRounding1352 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+ * Assignment 1352: numeric rounding against the DuckDB oracle through [[SqlQueryCheck.duckPaths]]
+ * (optimize on and off, the row path, and DuckDB). ROUND(x) and ROUND(x, d) for d in -1, 0, 1, 2,
+ * FLOOR, CEIL, TRUNC, and `%` over INT, BIGINT, DOUBLE and DECIMAL(10, 2), each in a projection, a
+ * WHERE, a GROUP BY key and an ORDER BY key, with negatives, .5 values, zero, NULL, and extremes.
+ * Mismatches are recorded as `pending` with DuckDB's answer in a comment; main code is untouched.
+ */
+final class TestDifferentialNumericRounding1352
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private val tables: Map[String, Dataset[Row]] =
     Map(
       "t" -> com.ewoodbury.scarlet.api.internal.DatasetPlans.ofColumns(
         Vector(
-          input("rn", ColumnKind.Int32, Vector((0 until 7).map(i => Cell.Int32(i))* )),
+          input("rn", ColumnKind.Int32, Vector((0 until 7).map(i => Cell.Int32(i))*)),
           input(
             "i",
             ColumnKind.Int32,
@@ -84,7 +86,9 @@ final class TestDifferentialNumericRounding1352 extends AnyFlatSpec with SqlBatc
     val _ = rows
 
   "round" should "agree on double in a projection" in {
-    agree("select rn, round(f), round(f, 0), round(f, 1), round(f, 2), round(f, -1) from t order by rn")
+    agree(
+      "select rn, round(f), round(f, 0), round(f, 1), round(f, 2), round(f, -1) from t order by rn",
+    )
   }
 
   it should "agree on decimal in a projection" in {

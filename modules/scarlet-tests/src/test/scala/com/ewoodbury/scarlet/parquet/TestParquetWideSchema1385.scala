@@ -13,15 +13,14 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
-  * Assignment 1385: wide Parquet schemas, column projection and column order. One DuckDB-written
-  * file with 150 columns of mixed types (two all-NULL, names differing only by suffix),
-  * written in reverse column order, over 6144 rows in three row groups. Scarlet reads the file
-  * with the schema in natural order and must pick the right column chunks by name: single
-  * columns from the start, middle and end, a scattered set of ten, `SELECT *`, and filtered
-  * projections. Every column is compared against the generating formula; counts are checked
-  * against DuckDB reading the same file. Mismatches are recorded as `pending`; main code is
-  * untouched.
-  */
+ * Assignment 1385: wide Parquet schemas, column projection and column order. One DuckDB-written
+ * file with 150 columns of mixed types (two all-NULL, names differing only by suffix), written in
+ * reverse column order, over 6144 rows in three row groups. Scarlet reads the file with the schema
+ * in natural order and must pick the right column chunks by name: single columns from the start,
+ * middle and end, a scattered set of ten, `SELECT *`, and filtered projections. Every column is
+ * compared against the generating formula; counts are checked against DuckDB reading the same
+ * file. Mismatches are recorded as `pending`; main code is untouched.
+ */
 final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
@@ -39,13 +38,33 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
       val name = java.lang.String.format("c%03d", k)
       k % 5 match
         case 0 =>
-          Spec(name, ColumnKind.Int32, s"CAST((i * 7 + $k) % 1000 AS INT)", i => Cell.Int32((i * 7 + k) % 1000))
+          Spec(
+            name,
+            ColumnKind.Int32,
+            s"CAST((i * 7 + $k) % 1000 AS INT)",
+            i => Cell.Int32((i * 7 + k) % 1000),
+          )
         case 1 =>
-          Spec(name, ColumnKind.Int64, s"CAST(i * 1000003 + $k AS BIGINT)", i => Cell.Int64(i * 1000003L + k))
+          Spec(
+            name,
+            ColumnKind.Int64,
+            s"CAST(i * 1000003 + $k AS BIGINT)",
+            i => Cell.Int64(i * 1000003L + k),
+          )
         case 2 =>
-          Spec(name, ColumnKind.Float64, "CAST((i % 100) * 1.5 AS DOUBLE)", i => Cell.Float64((i % 100) * 1.5))
+          Spec(
+            name,
+            ColumnKind.Float64,
+            "CAST((i % 100) * 1.5 AS DOUBLE)",
+            i => Cell.Float64((i % 100) * 1.5),
+          )
         case 3 =>
-          Spec(name, ColumnKind.Utf8, s"'v' || (i % 50) || '-$k'", i => Cell.Utf8(s"v${i % 50}-$k"))
+          Spec(
+            name,
+            ColumnKind.Utf8,
+            s"'v' || (i % 50) || '-$k'",
+            i => Cell.Utf8(s"v${i % 50}-$k"),
+          )
         case _ =>
           Spec(
             name,
@@ -66,16 +85,17 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
   // The file is written in reverse order and ParquetReader validates the schema positionally,
   // so the schema handed to it must be in file order. Query order is free.
   private val fileSpecs: Vector[Spec] = specs.reverse
-  private val schema: Vector[ColumnField] = fileSpecs.map(spec => ColumnField(spec.name, spec.kind))
+  private val schema: Vector[ColumnField] =
+    fileSpecs.map(spec => ColumnField(spec.name, spec.kind))
 
   private def writeSql(path: Path): String =
-    val columns = specs.reverse.map(spec => s"${spec.expr} AS ${spec.name}").mkString(",\n       |    ")
+    val columns =
+      specs.reverse.map(spec => s"${spec.expr} AS ${spec.name}").mkString(",\n       |    ")
     s"""COPY (
        |  SELECT
        |    $columns
        |  FROM range($rows) t(i)
-       |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE $groupSize)"""
-      .stripMargin
+       |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE $groupSize)""".stripMargin
 
   private def withFile(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-wide-schema")
@@ -98,13 +118,17 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
       case other => fail(s"expected rows, got $other")
 
   private def scarletCount(path: Path, predicate: String): Long =
-    Sql.run(s"select count(*) from t where $predicate", Map("t" -> Dataset.fromSource(source(path)))) match
+    Sql.run(
+      s"select count(*) from t where $predicate",
+      Map("t" -> Dataset.fromSource(source(path))),
+    ) match
       case QueryResult.Value(Some(value: Number), _) => value.longValue()
       case other => fail(s"expected a scalar count, got $other")
 
   private def duckCount(path: Path, predicate: String): Long =
-    withQuery(s"SELECT count(*)::BIGINT FROM read_parquet('${path.toString}') WHERE $predicate")
-      .headOption
+    withQuery(
+      s"SELECT count(*)::BIGINT FROM read_parquet('${path.toString}') WHERE $predicate",
+    ).headOption
       .flatMap(_.headOption.flatten)
       .flatMap(_.toLongOption)
       .getOrElse(fail(s"no DuckDB count for $predicate"))
@@ -114,7 +138,8 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
     scarletCount(path, predicate) shouldBe expected
     expected
 
-  private def specOf(name: String): Spec = specs.find(_.name == name).getOrElse(fail(s"no spec $name"))
+  private def specOf(name: String): Spec =
+    specs.find(_.name == name).getOrElse(fail(s"no spec $name"))
 
   private def columnValues(path: Path, name: String): Vector[Cell] =
     scarletRows(path, s"select a, $name from t order by a").map { row =>
@@ -137,7 +162,10 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
     pending
     withFile { path =>
       val natural = specs.map(spec => ColumnField(spec.name, spec.kind))
-      Sql.run("select a from t", Map("t" -> Dataset.fromSource(ParquetReader.source(path, natural))))
+      Sql.run(
+        "select a from t",
+        Map("t" -> Dataset.fromSource(ParquetReader.source(path, natural))),
+      )
     }
   }
 
@@ -161,7 +189,9 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
     // of `a` / `A` to `a_2`, so a case-only pair cannot even be written by DuckDB. Scarlet's
     // positional schema validation would reject the file under either spelling anyway.
     pending
-    withFile { path => columnValues(path, "A") shouldBe (0 until rows).map(i => Cell.Int32(-i)).toVector }
+    withFile { path =>
+      columnValues(path, "A") shouldBe (0 until rows).map(i => Cell.Int32(-i)).toVector
+    }
   }
 
   "all-null columns" should "read as NULL everywhere" in {
@@ -173,7 +203,8 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
 
   "a scattered set of ten" should "agree in the requested order" in {
     withFile { path =>
-      val names = List("c000", "c007", "c019", "c033", "c055", "c071", "c099", "c111", "c129", "c144")
+      val names =
+        List("c000", "c007", "c019", "c033", "c055", "c071", "c099", "c111", "c129", "c144")
       val got = scarletRows(path, s"select a, ${names.mkString(", ")} from t order by a limit 5")
       val expected = (0 until 5).map { i =>
         Vector(Cell.Int32(i)) ++ names.map(name => specOf(name).cell(i))

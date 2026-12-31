@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * One hash of every group key of a row, by content, so equal keys agree across batches and
@@ -39,8 +38,8 @@ private[scarlet] object KeyHash:
         val words = c.validity.words
         row =>
           finish(
-            if Validity.isSet(words, row) then DecimalRules.hash(c.values(row), c.scale)
-            else NullPart,
+            if !Validity.isSet(words, row) then NullPart
+            else Decimal128.hash(c, row),
           )
       case _ => of(batch, Vector(key))
 
@@ -65,7 +64,9 @@ private[scarlet] object KeyHash:
       case c: Int64Column => row => java.lang.Long.hashCode(c.values(row))
       case c: TimestampColumn => row => java.lang.Long.hashCode(c.values(row))
       case c: TimeColumn => row => java.lang.Long.hashCode(c.values(row))
-      case c: DecimalColumn => row => java.lang.Long.hashCode(c.values(row))
+      case c: DecimalColumn =>
+        // The two halves of a value of one long hash as the long does, so batches of both agree.
+        row => java.lang.Long.hashCode(c.lows(row)) ^ Decimal128.highHash(c, row)
       case c: DictUtf8Column =>
         val hashes = c.hashesFor(c.length)
         row => DictUtf8Column.hashAt(hashes, c.texts, c.codes(row))

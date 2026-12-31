@@ -249,7 +249,8 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   and stays zero when the group saw only nulls; `count(*)` counts rows
   (`SqlGroup.scala:16-17`, `SqlConvert.scala:212`). `avg` divides the sum by the non-null count;
   an average of no present value is null (`SqlGroup.scala:17-19`). A decimal sum keeps the source
-  scale, is null when no value was present, and refuses a 19th digit; a decimal min or max keeps
+  scale, has 38 digits, is null when no value was present, and refuses a 39th digit; a decimal min
+  or max keeps
   the source precision and scale (`SqlGroup.scala:18-20`). A group has one distinct count
   (`SqlGroup.scala:45-46`). Date and Timestamp keys and sources leave the classic bundle: the
   kernels group, order, and count days and microseconds but do not sum them (`SqlGroup.scala:20-22`,
@@ -401,7 +402,8 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   `character varying`) runs for int, long, bool, string, date, and timestamp: digits,
   `true`/`false`, identity, the I/O text forms, and null stays null (`SqlCast.scala:21-23`,
   `:41-43`, `:55`, `:75-79`, `:93`). A decimal target must name precision and scale, at most 18
-  digits (`SqlCast.scala:25`, `:62-63`, `:66-72`). Refused: float or decimal to an integer (the
+  digits (`SqlCast.scala:25`, `:62-63`, `:66-72`). A decimal of more than 18 digits, as a sum is,
+  casts to a shorter decimal; a value that does not fit fails. Refused: float or decimal to an integer (the
   kernel drops the fraction toward zero, DuckDB rounds), float or decimal to varchar, a sized
   varchar, a boolean target, a `FORMAT` clause, and any conversion the kernel does not run —
   each names the node (`SqlCast.scala:15-16`, `:23-25`, `:36`, `:39`, `:46`, `:64`, `:72`).

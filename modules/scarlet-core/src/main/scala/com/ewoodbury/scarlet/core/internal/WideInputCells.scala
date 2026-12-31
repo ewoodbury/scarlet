@@ -41,7 +41,30 @@ private[scarlet] object WideInputCells:
       case ColumnKind.Utf8 =>
         WideInput.nullableStrings(field.name, fill(textCell, ""), present)
       case ColumnKind.Decimal(precision, scale) =>
-        WideInput.nullableDecimals(field.name, precision, scale, fill(decimalCell, 0L), present)
+        val wide = precision > DecimalRules.MaxPrecision || cells.exists {
+          case _: Cell.WideDecimal => true
+          case _ => false
+        }
+        if !wide then
+          WideInput.nullableDecimals(field.name, precision, scale, fill(decimalCell, 0L), present)
+        else
+          val highs = new Array[Long](cells.length)
+          val lows = new Array[Long](cells.length)
+          cells.iterator.zipWithIndex.foreach { (cell, row) =>
+            cell match
+              case Cell.Decimal(_, _, value) =>
+                present(row) = true
+                highs(row) = value >> 63
+                lows(row) = value
+              case Cell.WideDecimal(_, _, value) =>
+                val checked = Decimal38.checked(value, precision)
+                present(row) = true
+                highs(row) = Decimal38.highOf(checked)
+                lows(row) = checked.longValue
+              case Cell.Null => ()
+              case other => refuse(field, other)
+          }
+          WideInput.ownedWideDecimals(field.name, precision, scale, highs, lows, present)
       case ColumnKind.Date =>
         WideInput.nullableDates(field.name, fill(dateCell, 0), present)
       case ColumnKind.Timestamp =>
@@ -104,6 +127,20 @@ private[scarlet] object WideInputCells:
                 column(source.values, present)(values =>
                   WideInput.nullableLongs(field.name, values, present),
                 )
+          case source: WideInt128 =>
+            field.kind match
+              case ColumnKind.Decimal(precision, scale) =>
+                Some(
+                  WideInput.ownedWideDecimals(
+                    field.name,
+                    precision,
+                    scale,
+                    source.highs.clone(),
+                    source.lows.clone(),
+                    source.present.clone(),
+                  ),
+                )
+              case _ => None
           case source: WideFloat64 =>
             val present = source.present
             column(source.values, present)(values =>

@@ -7,7 +7,7 @@ import org.duckdb.{DuckDBAppender, DuckDBConnection}
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, WideFields}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, WideFields}
 
 /**
  * Loads wide tables into an in-memory DuckDB and runs the same SQL. Integer columns named in
@@ -51,10 +51,10 @@ private[execution] object DuckConformance:
 
   /**
    * The tables the SQL names. Suites share one table map across queries, and some maps hold a
-   * table of more than 131,072 rows that most of the queries never read. Loading every table
-   * into DuckDB for each query made those suites spend minutes in row-by-row inserts. A name
-   * that appears only as a column or inside a string literal is loaded too, which costs time
-   * but cannot change the answer. If no table name appears, every table is loaded as before.
+   * table of more than 131,072 rows that most of the queries never read. Loading every table into
+   * DuckDB for each query made those suites spend minutes in row-by-row inserts. A name that
+   * appears only as a column or inside a string literal is loaded too, which costs time but cannot
+   * change the answer. If no table name appears, every table is loaded as before.
    */
   private def referenced(
       sql: String,
@@ -121,6 +121,8 @@ private[execution] object DuckConformance:
       case Cell.Utf8(value) => appender.append(value)
       case Cell.Decimal(_, scale, unscaled) =>
         appender.append(java.math.BigDecimal.valueOf(unscaled, scale))
+      case Cell.WideDecimal(_, scale, unscaled) =>
+        appender.append(new java.math.BigDecimal(unscaled, scale))
       case Cell.Date(days) =>
         appender.append(java.time.LocalDate.ofEpochDay(days.toLong))
       case Cell.Timestamp(micros) => appender.append(localTimestamp(micros))
@@ -220,19 +222,13 @@ private[execution] object DuckConformance:
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
     val stripped = value.stripTrailingZeros()
-    // A trailing zero leaves a negative scale (70.00 becomes 7E+1); keep the value and scale 0.
-    val (scale, unscaledValue) =
-      if stripped.scale() < 0 then
-        val factor = java.math.BigInteger.TEN.pow(-stripped.scale())
-        (0, stripped.unscaledValue().multiply(factor))
-      else (stripped.scale(), stripped.unscaledValue())
-    val unscaled =
-      try unscaledValue.longValueExact()
-      catch
-        case _: ArithmeticException =>
-          throw new IllegalArgumentException(s"duckdb decimal $value needs more than 18 digits")
-    val precision = math.max(scale + 1, unscaled.abs.toString.length)
-    Cell.Decimal(math.min(DecimalRules.MaxPrecision, precision), scale, unscaled)
+    val scaled = if stripped.scale < 0 then stripped.setScale(0) else stripped
+    val scale = scaled.scale()
+    val digits = math.max(scale + 1, scaled.precision)
+    val limit =
+      if digits > DecimalRules.MaxPrecision then Decimal38.MaxPrecision
+      else DecimalRules.MaxPrecision
+    Decimal38.cell(math.min(limit, digits), scale, scaled.unscaledValue)
 
   private def quote(name: String): String =
     "\"" + name.replace("\"", "\"\"") + "\""

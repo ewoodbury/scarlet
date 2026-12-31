@@ -91,7 +91,7 @@ private[scarlet] object WindowFn:
   private def summed(kind: ColumnKind): ColumnKind = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => ColumnKind.Int64
     case ColumnKind.Float64 | ColumnKind.Float32 => ColumnKind.Float64
-    case ColumnKind.Decimal(_, scale) => ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
+    case ColumnKind.Decimal(_, scale) => ColumnKind.Decimal(Decimal38.MaxPrecision, scale)
     case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   /** `min` and `max` preserve the value kind, except for kinds with no order. */

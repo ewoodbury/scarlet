@@ -9,12 +9,12 @@ import com.ewoodbury.scarlet.core.internal.{UuidRule, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, Row, ScarletUnsupportedFailure}
 
 /**
-  * Assignment 1326: unsupported kinds for window `sum`, `min`/`max`, and `avg` raise
-  * `ScarletUnsupportedFailure` with the messages unchanged. Every case goes through `Sql.run`
-  * and asserts the exact class with `getClass`, not just the `IllegalArgumentException`
-  * superclass. The `kindAt` ordinal throw (line 88) is an internal invariant: SQL and the
-  * Dataset window API bind ordinals from resolved columns, so it is left unchanged.
-  */
+ * Assignment 1326: unsupported kinds for window `sum`, `min`/`max`, and `avg` raise
+ * `ScarletUnsupportedFailure` with the messages unchanged. Every case goes through `Sql.run` and
+ * asserts the exact class with `getClass`, not just the `IllegalArgumentException` superclass. The
+ * `kindAt` ordinal throw (line 88) is an internal invariant: SQL and the Dataset window API bind
+ * ordinals from resolved columns, so it is left unchanged.
+ */
 class TestWindowFunctionErrors1326 extends AnyFlatSpec with Matchers:
 
   private val uuid1 = UuidRule.parse("00000000-0000-0000-0000-000000000001")
@@ -24,7 +24,11 @@ class TestWindowFunctionErrors1326 extends AnyFlatSpec with Matchers:
       WideInput.strings("name", Array("ada", "bob", "cy")),
       WideInput.binaries(
         "b",
-        Array(BinaryBytes(Array[Byte](1)), BinaryBytes(Array[Byte](2)), BinaryBytes(Array[Byte](3))),
+        Array(
+          BinaryBytes(Array[Byte](1)),
+          BinaryBytes(Array[Byte](2)),
+          BinaryBytes(Array[Byte](3)),
+        ),
       ),
       WideInput.uuids(
         "u",

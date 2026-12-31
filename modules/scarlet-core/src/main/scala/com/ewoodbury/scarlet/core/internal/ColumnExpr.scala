@@ -522,6 +522,11 @@ private[scarlet] object ColumnExpr:
       DecimalRules.check(precision, scale)
       Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(ColumnKind.Int64)
+    // A shorter decimal keeps its own kind: only a sum and a column beside one are resized.
+    case (ColumnKind.Decimal(from, _), ColumnKind.Decimal(precision, scale))
+        if DecimalRules.cap(from, precision) > DecimalRules.MaxPrecision =>
+      DecimalRules.check(precision, scale)
+      Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => Some(ColumnKind.Float64)
     case (ColumnKind.Decimal(_, _), ColumnKind.Utf8) => Some(ColumnKind.Utf8)
     case (
@@ -740,7 +745,8 @@ private[scarlet] object ColumnExpr:
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
         ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) |
+        ColumnLiteral.WideDecimal(_, _, _) =>
       false
 
   /** One kind from the two arms. A missing arm is null of the other arm's kind. */

@@ -13,16 +13,19 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
- * NDJSON key variation: rows omit keys, add keys absent from the schema, vary key order,
- * and change a field's type between rows. Extra keys are skipped and missing keys read as
- * null, matching DuckDB's `read_json` with an explicit column list, as does an integer in a
- * DOUBLE column. Where a value's JSON type conflicts with the column kind, Scarlet refuses
- * by name instead of coercing the way DuckDB does (truncating `2.5` to `2`, parsing `"3"`,
- * stringifying `42`, or reading `true` as `1`); those DuckDB answers are recorded in the
- * test names. Missing keys, explicit nulls, reordered keys and duplicate keys are already
- * covered by `TestNdjsonKeysUnicode984`.
+ * NDJSON key variation: rows omit keys, add keys absent from the schema, vary key order, and
+ * change a field's type between rows. Extra keys are skipped and missing keys read as null,
+ * matching DuckDB's `read_json` with an explicit column list, as does an integer in a DOUBLE
+ * column. Where a value's JSON type conflicts with the column kind, Scarlet refuses by name
+ * instead of coercing the way DuckDB does (truncating `2.5` to `2`, parsing `"3"`, stringifying
+ * `42`, or reading `true` as `1`); those DuckDB answers are recorded in the test names. Missing
+ * keys, explicit nulls, reordered keys and duplicate keys are already covered by
+ * `TestNdjsonKeysUnicode984`.
  */
-final class TestNdjsonReaderKeyVariation1181 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+final class TestNdjsonReaderKeyVariation1181
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -45,7 +48,10 @@ final class TestNdjsonReaderKeyVariation1181 extends AnyFlatSpec with Matchers w
       projection,
     )
 
-  private def cells(text: String, projection: Option[Vector[String]] = None): Vector[Vector[Cell]] =
+  private def cells(
+      text: String,
+      projection: Option[Vector[String]] = None,
+  ): Vector[Vector[Cell]] =
     IoTestSupport.cellsOf(read(text, projection))
 
   private def refused(text: String, message: String): Unit =

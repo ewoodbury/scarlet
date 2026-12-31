@@ -9,14 +9,14 @@ import com.ewoodbury.scarlet.core.*
 import DifferentialFixtures.input
 
 /**
-  * Assignment 1383: text ordering against the DuckDB oracle through [[SqlQueryCheck.duckPaths]]
-  * (optimize on and off, the row path, and DuckDB). VARCHAR values with mixed case, leading and
-  * trailing spaces, the empty string, NULL, accented letters, CJK, an emoji (a supplementary
-  * character, where UTF-16 and UTF-8 order differ), and common prefixes. ORDER BY ASC/DESC with
-  * a unique tiebreaker, MIN/MAX grouped and ungrouped, `<`, `>=`, `BETWEEN` on text literals,
-  * and text keys of DISTINCT. Mismatches are recorded as `pending` with DuckDB's answer in a
-  * comment; main code is untouched.
-  */
+ * Assignment 1383: text ordering against the DuckDB oracle through [[SqlQueryCheck.duckPaths]]
+ * (optimize on and off, the row path, and DuckDB). VARCHAR values with mixed case, leading and
+ * trailing spaces, the empty string, NULL, accented letters, CJK, an emoji (a supplementary
+ * character, where UTF-16 and UTF-8 order differ), and common prefixes. ORDER BY ASC/DESC with a
+ * unique tiebreaker, MIN/MAX grouped and ungrouped, `<`, `>=`, `BETWEEN` on text literals, and
+ * text keys of DISTINCT. Mismatches are recorded as `pending` with DuckDB's answer in a comment;
+ * main code is untouched.
+ */
 final class TestDifferentialTextOrdering1383 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private val values: Vector[Cell] = Vector(

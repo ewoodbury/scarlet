@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.*
  * [[GroupList]] shapes use a small plain-row fold with the same first-seen, null-key, and measure
  * rules. This does not call [[GroupList.fold]].
  *
- * A null key forms its own group. A null measure increments count and is skipped by sum, min, and max. A
- * key whose measures are all null still emits a row. A string measure emits count, min, and max,
- * and has no sum. `textMin` appends the min of one other string. String order is
+ * A null key forms its own group. A null measure increments count and is skipped by sum, min, and
+ * max. A key whose measures are all null still emits a row. A string measure emits count, min, and
+ * max, and has no sum. `textMin` appends the min of one other string. String order is
  * [[TextRule.compare]]. `sum2` appends the sum of one other int or long. `distinct` appends the
  * size of that key's set after those values. Int sums widen to long. Long sums wrap. The plan is
  * not `GroupByKey`, and this fold does not build a list of values.
@@ -230,25 +230,12 @@ private[execution] object WideGroupRows:
                 throw new IllegalArgumentException(s"measure $other does not aggregate"))
           })
         case ColumnKind.Decimal(_, scale) =>
-          val total = cells.foldLeft(0L) { (acc, cell) =>
-            val value = cell match
-              case Cell.Decimal(_, _, stored) => stored
-              case other =>
-                throw new IllegalArgumentException(s"measure $other does not aggregate")
-            val sum =
-              try Math.addExact(acc, value)
-              catch
-                case _: ArithmeticException =>
-                  throw new IllegalArgumentException(
-                    s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-                  )
-            if !DecimalRules.fits(sum, DecimalRules.MaxPrecision) then
-              throw new IllegalArgumentException(
-                s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-              )
-            sum
+          val total = cells.foldLeft(java.math.BigInteger.ZERO) { (acc, cell) =>
+            Decimal38.decimalOf(cell) match
+              case Some(stored) => acc.add(stored.unscaledValue)
+              case None => throw new IllegalArgumentException(s"measure $cell does not aggregate")
           }
-          Cell.Decimal(DecimalRules.MaxPrecision, scale, total)
+          Decimal38.cell(Decimal38.MaxPrecision, scale, total)
         case other => throw new IllegalArgumentException(s"sum of $other is not supported")
 
   private def listExtreme(cells: Vector[Cell], kind: ColumnKind, least: Boolean): Cell =
@@ -370,6 +357,8 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException("distinct of Bool is not supported")
           case Cell.Decimal(_, scale, value) =>
             val _ = values.add(DecimalRules.keyCell(value, scale))
+          case Cell.WideDecimal(_, _, _) =>
+            throw new IllegalArgumentException("distinct of a wide decimal is not supported")
       }
 
     def distinctCount: Option[Long] = distinctValues.map(seen => seen.size.toLong)
@@ -450,11 +439,11 @@ private[execution] object WideGroupRows:
       val keyCell = cellAt(row, key)
       {
         val acc = groups.getOrElseUpdate(keyCell, new Acc(distinct.isDefined))
-          acc.count += 1L
-          addMeasure(acc, cellAt(row, measure))
-          noteSecond(acc, row, second)
-          noteSum(acc, row, sum2)
-          distinct.foreach(ordinal => acc.noteDistinct(cellAt(row, ordinal)))
+        acc.count += 1L
+        addMeasure(acc, cellAt(row, measure))
+        noteSecond(acc, row, second)
+        noteSum(acc, row, sum2)
+        distinct.foreach(ordinal => acc.noteDistinct(cellAt(row, ordinal)))
       }
     }
     groups.iterator.map { (keyCell, acc) =>

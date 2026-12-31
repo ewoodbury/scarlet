@@ -11,10 +11,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * Assignment 1214: docs/SUPPORTED-SQL.md is checked against the code by running
- * every ```sql example in the page. Blocks before the "## Refused" heading must
- * return the same rows as DuckDB (`duckPaths`); blocks after it must be refused
- * with an `IllegalArgumentException`. The page must contain examples.
+ * Assignment 1214: docs/SUPPORTED-SQL.md is checked against the code by running every ```sql
+ * example in the page. Blocks before the "## Refused" heading must return the same rows as DuckDB
+ * (`duckPaths`); blocks after it must be refused with an `IllegalArgumentException`. The page must
+ * contain examples.
  */
 final class TestSupportedSql1214 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -41,12 +41,15 @@ final class TestSupportedSql1214 extends AnyFlatSpec with SqlBatch with SqlQuery
   private def page: String =
     val candidates = Vector(
       Paths.get("docs/SUPPORTED-SQL.md"),
-      Paths.get(System.getProperty("user.dir"), "..", "..", "docs", "SUPPORTED-SQL.md")
+      Paths
+        .get(System.getProperty("user.dir"), "..", "..", "docs", "SUPPORTED-SQL.md")
         .normalize(),
     )
-    candidates.find(path => Files.isRegularFile(path)).getOrElse(
-      throw new IllegalStateException("docs/SUPPORTED-SQL.md not found"),
-    ) match
+    candidates
+      .find(path => Files.isRegularFile(path))
+      .getOrElse(
+        throw new IllegalStateException("docs/SUPPORTED-SQL.md not found"),
+      ) match
       case path => Files.readString(path)
 
   /** (supported, refused) example queries, split at the "## Refused" heading. */
