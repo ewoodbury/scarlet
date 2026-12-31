@@ -46,10 +46,9 @@ each of the eight tables before building and fails, naming the missing path,
 when one is absent. It never falls back to the SF1 data and never generates
 SF10 data.
 
-At SF10, Q1's decimal sums pass 18 digits, so Scarlet refuses it. The
-scorer reports that one refusal as `refused`, with the reason, and leaves it
-out of the timing aggregates; it does not fail the run. Any other failure,
-including an unexpected Q1 failure or a wrong Q1 result, still fails.
+Q1's decimal sums pass 18 digits at SF10 and are supported since #2055, so
+SF10 Q1 is scored and timed like every other query. A refusal or failure on
+any query fails the run; there is no expected-refusal exemption.
 
 ## How a query is called
 

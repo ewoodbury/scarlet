@@ -185,15 +185,15 @@ go_click10m() {
 }
 
 go_sf10 sf10quiet full "$OLD" "$ENGINE" 0 <<'P'
-ok refused
-ok refused
-ok refused
-ok refused
+ok match
+ok match
+ok match
+ok match
 P
 passes 4
 [ "$(grep -c '^sf=10$' "$T/ran")" -eq 4 ] || no "tpch-sf10 did not run at SF10"
-grep -q '^refused	TPC-H	Q1' "$O/decision.txt" || no "SF10 Q1 was not reported as refused"
-echo "tpch-sf10 runs at SF10 and reports the Q1 refusal without failing"
+grep -q '^noise	TPC-H	Q1' "$O/decision.txt" || no "SF10 Q1 was not timable"
+echo "tpch-sf10 runs at SF10 and scores Q1 without failing"
 
 go_sf10 sf10missing full "$OLD" "$ENGINE" 1 </dev/null
 grep -q 'tpch-sf10 data missing' "$T/log" || no "missing SF10 data was not named"

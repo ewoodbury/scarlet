@@ -214,9 +214,7 @@ object DuckDbProfile:
     val failures = gateSuiteFailures.get.toList ++ gateRows.get.toList.collect {
       case (suite, name, status)
           if !acceptedStatuses.contains(status) &&
-            !(knownMismatches.contains((suite, name)) && status.startsWith("mismatch")) &&
-            !(settings.part == "tpch-sf10" && suite == "TPC-H" && name == "Q1" &&
-              status.startsWith("refused decimal value does not fit precision 18")) =>
+            !(knownMismatches.contains((suite, name)) && status.startsWith("mismatch")) =>
         s"$suite $name: $status"
     }
     val missing =
@@ -497,21 +495,6 @@ object DuckDbProfile:
     case "MobilePhoneModel" => "CASE WHEN row_nr % 2 = 0 THEN '' ELSE 'phone' || (row_nr % 5) END"
     case _ => "'x'"
 
-  /** The one SF10 refusal that is expected: Q1's decimal sums pass 18 digits. */
-  private def expectedRefusal(
-      settings: Settings,
-      name: String,
-      scarlet: Try[Vector[Vector[String]]],
-      duck: Try[Vector[Vector[String]]],
-  ): Option[String] =
-    if settings.part == "tpch-sf10" && name == "Q1" && duck.isSuccess then
-      scarlet match
-        case scala.util.Failure(error)
-            if Option(error.getMessage).contains("decimal value does not fit precision 18") =>
-          Some("refused decimal value does not fit precision 18")
-        case _ => None
-    else None
-
   private def runQueries(
       connection: Connection,
       queries: Vector[NamedSql],
@@ -583,8 +566,7 @@ object DuckDbProfile:
               println(show(line))
               line
         case _ =>
-          val status = expectedRefusal(settings, query.name, scarlet, duck)
-            .getOrElse("unsupported " + clip(failureText(scarlet) + " | " + failureText(duck)))
+          val status = "unsupported " + clip(failureText(scarlet) + " | " + failureText(duck))
           val line = Timed(query.name, "", "", "", hypothesis(query.sql), status)
           println(show(line))
           line
