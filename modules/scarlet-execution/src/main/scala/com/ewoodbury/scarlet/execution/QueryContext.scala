@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong, AtomicReference}
 
 import com.ewoodbury.scarlet.columnar.internal.{
   ColumnMetrics,
@@ -150,6 +150,13 @@ private[scarlet] final class QueryContext private (
   )
 
   /**
+   * Test seam (package-private): when set, the next [[release]] throws this instance after
+   * releasing the stores, so a test can make cleanup fail with the very throwable the body threw.
+   * Cleared when consumed, so a repeated [[release]] behaves normally.
+   */
+  private[execution] val releaseFailure = new AtomicReference[Option[Throwable]](None)
+
+  /**
    * Metrics for this query. An explicit [[QueryContext.of]] context holds its own
    * [[com.ewoodbury.scarlet.columnar.internal.CountingSink]], isolated from every other job. A
    * [[QueryContext.compatibility]] context reads the process-wide installed sink live: a later
@@ -196,17 +203,28 @@ private[scarlet] final class QueryContext private (
    * later errors are added as suppressed. Safe to call more than once. Does not shut down the
    * runtime pools.
    */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+  @scala.annotation.nowarn("id=E235") // Contract: memory.reset() must run even on Error/OOM.
   def release(): Unit =
-    QueryContext.firstFailure(
-      () => shuffle.releaseJob(jobId.toLong),
-      () => broadcast.releaseJob(jobId.toLong),
-      () => SpillStore.releaseJob(jobId.toLong),
-    ) match
-      case Some(failure) =>
-        memory.reset()
-        throw failure
-      case None =>
-        memory.reset()
+    val id = jobId.toLong
+    val injected = releaseFailure.getAndSet(None)
+    var first: Throwable = null
+    try
+      injected.foreach { thrown => first = thrown }
+      try shuffle.releaseJob(id)
+      catch case thrown: Throwable => if first eq null then first = thrown
+      try broadcast.releaseJob(id)
+      catch
+        case thrown: Throwable =>
+          if first eq null then first = thrown
+          else if thrown ne first then first.addSuppressed(thrown)
+      try SpillStore.releaseJob(id)
+      catch
+        case thrown: Throwable =>
+          if first eq null then first = thrown
+          else if thrown ne first then first.addSuppressed(thrown)
+    finally memory.reset()
+    if first ne null then throw first
 
   /**
    * Starts the timeout watchdog for this context's options when they set a timeout; the returned
@@ -352,7 +370,9 @@ private[scarlet] object QueryContext:
                   catch
                     case failed: Throwable =>
                       try query.release()
-                      catch case released: Throwable => failed.addSuppressed(released)
+                      catch
+                        case released: Throwable =>
+                          if released ne failed then failed.addSuppressed(released)
                       throw failed
                 query.release()
                 query.fireElapsed(began)
@@ -426,7 +446,7 @@ private[scarlet] object QueryContext:
         case thrown: Exception =>
           seen match
             case Some(first) =>
-              first.addSuppressed(thrown)
+              if thrown ne first then first.addSuppressed(thrown)
               seen
             case None => Some(thrown)
     }

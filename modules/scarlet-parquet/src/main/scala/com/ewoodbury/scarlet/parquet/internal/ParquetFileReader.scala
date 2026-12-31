@@ -261,25 +261,9 @@ private[parquet] final class ParquetFileReader(
               ),
             )
           }
-        case ParquetFormat.DataPage =>
-          readDataPage(
-            where,
-            leaf,
-            buffer,
-            readPage(chunk.codec, pageStart, header, where),
-            header,
-            dictionary,
-          )
-          remaining -= header.numValues
-        case ParquetFormat.DataPageV2 =>
-          readDataPage(
-            where,
-            leaf,
-            buffer,
-            ParquetV2Pages.read(where, leaf, chunk.codec, pageStart, header, readBytes),
-            header,
-            dictionary,
-          )
+        case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
+          val page = plainPage(chunk.codec, pageStart, header, leaf, where)
+          readDataPage(where, leaf, buffer, page, header, dictionary)
           remaining -= header.numValues
         case ParquetFormat.IndexPage =>
           throw new IllegalArgumentException(
@@ -334,10 +318,7 @@ private[parquet] final class ParquetFileReader(
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
         val pageStart = location.offset + header.headerBytes
-        val page =
-          if header.pageType == ParquetFormat.DataPageV2 then
-            ParquetV2Pages.read(where, leaf, chunk.codec, pageStart, header, readBytes)
-          else readPage(chunk.codec, pageStart, header, where)
+        val page = plainPage(chunk.codec, pageStart, header, leaf, where)
         readDataPage(where, leaf, buffer, page, header, dictionary)
         expected += header.numValues
     }
@@ -461,6 +442,20 @@ private[parquet] final class ParquetFileReader(
       where: String,
   ): Unit = readBytes(pageStart, into, 0, size, where)
 
+  /** One data page as version 1 lays it out, with [[ParquetPageForms.encoding]] for its values. */
+  private[parquet] def plainPage(
+      codec: Int,
+      pageStart: Long,
+      header: ParquetMeta.PageHeaderInfo,
+      leaf: LeafSchema,
+      where: String,
+  ): Array[Byte] =
+    val page =
+      if header.pageType == ParquetFormat.DataPageV2 then
+        ParquetV2Pages.read(where, leaf, codec, pageStart, header, readBytes)
+      else readPage(codec, pageStart, header, where)
+    ParquetPageForms.plain(where, leaf, header, page)
+
   /** One page's bytes after decompression, in an array of exactly their length. */
   private def readPage(
       codec: Int,
@@ -566,7 +561,7 @@ private[parquet] final class ParquetFileReader(
           case ParquetFormat.DictionaryPage =>
             dictionaryStart = pageStart
             dictionaryHeader = Some(header)
-          case ParquetFormat.DataPage =>
+          case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
             if header.encoding != ParquetFormat.RleDictionary &&
               header.encoding != ParquetFormat.PlainDictionary
             then dictionaryOnly = false
@@ -592,9 +587,10 @@ private[parquet] final class ParquetFileReader(
   private[parquet] def readDictionary(
       where: String,
       leaf: LeafSchema,
-      page: Array[Byte],
+      stored: Array[Byte],
       entries: Int,
   ): Dictionary =
+    val page = ParquetPageForms.dictionary(where, leaf, stored, entries)
     val cursor = Cursor(page, 0)
     def decimalFits(values: Array[Long]): Boolean = leaf.kind match
       case ColumnKind.Decimal(precision, _) => WideInput.decimalsFitDense(values, precision)
@@ -695,10 +691,7 @@ private[parquet] final class ParquetFileReader(
           val from = next
           while next < count && rows(next) < end do next += 1
           if next > from then
-            val page =
-              if header.pageType == ParquetFormat.DataPageV2 then
-                ParquetV2Pages.read(where, leaf, chunk.codec, start, header, readBytes)
-              else readPage(chunk.codec, start, header, where)
+            val page = plainPage(chunk.codec, start, header, leaf, where)
             pickPage(where, leaf, buffer, page, header, dictionary, rows, from, next, base)
           base = end
         case other =>
@@ -764,7 +757,7 @@ private[parquet] final class ParquetFileReader(
         slots(live) = slots(at)
         live += 1
       at += 1
-    header.encoding match
+    ParquetPageForms.encoding(header) match
       case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
         val dict = dictionary.getOrElse(
           throw new IllegalArgumentException(
@@ -820,8 +813,6 @@ private[parquet] final class ParquetFileReader(
               at += 1
             out
         decodePlain(where, leaf, buffer, compact, 0, levels, full, live)
-      case ParquetFormat.DeltaBinaryPacked =>
-        ParquetDeltaBinary.writePicked(where, leaf, buffer, page, valueStart, values, slots, live)
       case other =>
         throw new IllegalArgumentException(s"$where: value encoding $other is not supported")
 
@@ -862,7 +853,7 @@ private[parquet] final class ParquetFileReader(
       else nonNull = count
       val allPresent = nonNull == count
       val valueStart = if leaf.optional then 4 + defLength else 0
-      header.encoding match
+      ParquetPageForms.encoding(header) match
         case ParquetFormat.Plain =>
           leaf.physical match
             case ParquetFormat.TypeBoolean =>
@@ -898,22 +889,8 @@ private[parquet] final class ParquetFileReader(
             )
           val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
           writeDictionary(where, leaf, buffer, dict, indices, levels, allPresent, nonNull)
-        case ParquetFormat.DeltaBinaryPacked =>
-          ParquetDeltaBinary.writeDelta(
-            where,
-            leaf,
-            buffer,
-            page,
-            valueStart,
-            levels,
-            allPresent,
-            nonNull,
-          )
         case other =>
-          throw new IllegalArgumentException(
-            s"$where: value encoding $other is not supported; this reader reads PLAIN, " +
-              "RLE_DICTIONARY and DELTA_BINARY_PACKED pages",
-          )
+          throw new IllegalArgumentException(s"$where: value encoding $other is not supported")
 
   /** Writes dictionary indices into the matching typed buffer, validating each index. */
   private inline def emitDictionary(

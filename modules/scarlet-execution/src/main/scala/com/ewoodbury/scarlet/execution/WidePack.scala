@@ -1,13 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  DecimalRules,
-  Partition,
-  ScarletFailure,
-  WideColumns,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Packs wide rows into [[WideColumns]] for a stage task, then restores the caller's names.
@@ -142,6 +136,7 @@ private[execution] object WidePack:
   ): WideInput =
     val count = rows.size
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case ColumnKind.Int32 =>
         val values = Array.ofDim[Int](count)
         val present = Array.ofDim[Boolean](count)

@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import java.util.Locale
-
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
@@ -53,17 +51,20 @@ private[sql] object SqlGroupScope:
   private def same(left: Expression, right: Expression, input: Frame): Boolean =
     left.toString == right.toString || SqlConvert.sameExpression(left, right, input)
 
-  private val aggregates = Set("count", "sum", "min", "max", "avg")
+  private val aggregates = Vector("count", "sum", "min", "max", "avg")
 
   /** Those that no select can hold yet are collected too, so that the refusal names them. */
-  private val collected = aggregates ++ Set("grouping", "string_agg", "listagg")
+  private val collected = aggregates ++ Vector("grouping", "string_agg", "listagg")
 
   private[sql] def aggregate(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case function: Function => named(function, aggregates)
     case _ => false
 
-  private def named(function: Function, names: Set[String]): Boolean =
-    Option(function.getName).exists(name => names(name.toLowerCase(Locale.ROOT)))
+  private def named(function: Function, names: Vector[String]): Boolean =
+    named(function.getName, names)
+
+  private def named(name: String, names: Vector[String]): Boolean =
+    names.exists(_.equalsIgnoreCase(name))
 
   /** Collects the aggregates of an expression, without those inside another or a subquery. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -89,7 +90,7 @@ private[sql] object SqlGroupScope:
   /** `sum(x) FILTER (WHERE p)`, an aggregate and not a window. */
   private def filtered(analytic: AnalyticExpression): Boolean =
     analytic.getType == AnalyticType.FILTER_ONLY && analytic.getFilterExpression != null &&
-      aggregates(String.valueOf(analytic.getName).toLowerCase(Locale.ROOT))
+      named(analytic.getName, aggregates)
 
   /** A filtered aggregate as the same aggregate of a `CASE` without an `ELSE`. */
   private def grouped(call: Expression): Expression = call match
@@ -116,10 +117,13 @@ private[sql] object SqlGroupScope:
 
   /** Whether an ungrouped select computes over an aggregate, which makes it one group. */
   def oneGroup(plain: PlainSelect): Boolean =
-    val items = SqlConvert.itemsOf(plain).map(SqlConvert.expressionOf)
-    (plain.getHaving != null && (items.exists(holds) || holds(plain.getHaving))) ||
-    items.exists(item => !strictItem(item) && holds(item)) ||
-    (items.exists(strictItem) && items.sizeIs > 1 && !items.forall(aggregate))
+    SqlConvert.itemsOf(plain).map(SqlConvert.expressionOf) match
+      // One bare aggregate, which is common and computes nothing over it.
+      case item :: Nil if plain.getHaving == null && aggregate(item) => false
+      case items =>
+        (plain.getHaving != null && (items.exists(holds) || holds(plain.getHaving))) ||
+        items.exists(item => !strictItem(item) && holds(item)) ||
+        (items.exists(strictItem) && items.sizeIs > 1 && !items.forall(aggregate))
 
   private def strictItem(expr: Expression): Boolean =
     aggregate(expr) || SqlFormula.matches(expr) || sumRatio(expr)
@@ -131,7 +135,7 @@ private[sql] object SqlGroupScope:
     case _ => false
 
   private def plainSum(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
-    case function: Function => named(function, Set("sum")) && !function.isDistinct
+    case function: Function => named(function, Vector("sum")) && !function.isDistinct
     case _ => false
 
   /**
@@ -219,7 +223,7 @@ private[sql] object SqlGroupScope:
       orderKeys(plain).exists(looseOrder(_, items)))
 
   private def grouping(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
-    case function: Function => named(function, Set("grouping"))
+    case function: Function => named(function, Vector("grouping"))
     case _ => false
 
   /** Whether `HAVING` does more than compare one aggregate or key with a constant. */
