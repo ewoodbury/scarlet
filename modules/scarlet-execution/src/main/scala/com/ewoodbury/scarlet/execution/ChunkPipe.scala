@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, HeldBytes, JoinProbe, NarrowPipeline}
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.{CancellationToken, ColumnField}
 
 /**
  * What a scan worker does to each batch before it groups the rows: narrow steps, and probes of
@@ -63,32 +63,76 @@ private[execution] object ChunkPipe:
       val out = join.run(batch)
       fresh = join.copied(batch, out)
       out
+    def parts(batch: ColumnBatch): Vector[(Int, Int)] = join.parts(batch)
+
+    /** The rows for a batch that is a copy already. */
+    def runCopy(batch: ColumnBatch): ColumnBatch =
+      val out = join.run(batch)
+      fresh = true
+      out
+
     def reuse(): Unit = ()
     def copied: Boolean = fresh
 
+  /** Copies of the rows that `join`, the part at `at`, has not joined yet. */
+  private final case class Waiting(at: Int, join: Joined, batches: Vector[ColumnBatch])
+
   final class Runner private[ChunkPipe] (parts: Vector[Part]):
 
-    // How many parts made the last result. The others may still have one that is kept.
+    // The parts that made the last result. The others may still have one that is kept.
+    private var from = 0
     private var ran = 0
+    // The joins that have more to give for the batch, the last one first.
+    private var waiting = List.empty[Waiting]
 
-    /** The rows that are left of `batch`. An empty result may have any columns. */
+    /**
+     * The rows that are left of `batch`, or the first of them when there is [[more]]. An empty
+     * result may have any columns.
+     */
     def run(batch: ColumnBatch): ColumnBatch =
-      ran = 0
-      parts.foldLeft(batch) { (now, part) =>
+      waiting = Nil
+      from = 0
+      through(batch, 0)
+
+    /** Whether a join has more rows for the last batch, which are to be read with [[next]]. */
+    def more: Boolean = waiting.nonEmpty
+
+    /** More rows of the last batch. The caller is done with the result before, or has kept it. */
+    def next(): ColumnBatch = waiting match
+      case Waiting(at, join, now +: later) :: rest =>
+        CancellationToken.checkCurrent()
+        waiting = if later.isEmpty then rest else Waiting(at, join, later) :: rest
+        from = at
+        through(join.runCopy(now), at + 1)
+      case _ => throw new IllegalStateException("the pipe has no more rows")
+
+    private def through(batch: ColumnBatch, start: Int): ColumnBatch =
+      ran = start
+      parts.drop(start).foldLeft(batch) { (now, part) =>
         if now.length == 0 then now
         else
+          val at = ran
           ran += 1
-          part.run(now)
+          part match
+            case join: Joined =>
+              val cuts = join.parts(now)
+              if cuts.sizeIs < 2 then join.run(now)
+              else
+                // The arrays of `now` may be written again before the later rows are joined.
+                val copies = cuts.map(ColumnBatches.copyRange(now, _, _))
+                waiting = Waiting(at, join, copies.drop(1)) :: waiting
+                join.runCopy(copies.headOption.getOrElse(now))
+            case other => other.run(now)
       }
 
     /** The caller has read the last result, and keeps none of it. */
-    def reuse(): Unit = parts.take(ran).foreach(_.reuse())
+    def reuse(): Unit = parts.slice(from, ran).foreach(_.reuse())
 
     /**
      * The caller keeps the last result. True when it has no array of the batch that went in, so
      * the source may still write there.
      */
     def keep(): Boolean =
-      val last = parts.take(ran).lastIndexWhere(_.copied)
-      parts.take(last).foreach(_.reuse())
+      val last = parts.slice(from, ran).lastIndexWhere(_.copied)
+      parts.slice(from, from + last).foreach(_.reuse())
       last >= 0
