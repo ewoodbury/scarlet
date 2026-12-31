@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, HeapArrays, MemoryScope}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, HeapArrays, MemoryScope, Reservation}
 import com.ewoodbury.scarlet.execution.MemoryAccount
 
 /**
@@ -60,6 +60,23 @@ final class TestUntrackedAllocations1446 extends AnyFlatSpec with Matchers:
     val _ = refuse(concatCharge - 1L)(ColumnBatches.concat(Vector(left, right)))
   }
 
+  it should "count the elements of its own rows for a list that shares a larger array" in {
+    val count = 100000
+    val numbers = Int64Column.of(Array.tabulate(count)(_.toLong), Validity.allValid(count), count)
+    def part(from: Int): ColumnBatch =
+      val offsets = Array.tabulate(rows + 1)(row => from + row * 2)
+      val kind: ColumnKind.List = new ColumnKind.List(ColumnKind.Int64)
+      val column =
+        NestedColumn.repeated(kind, offsets, Vector(numbers), Validity.allValid(rows), rows)
+      new ColumnBatch(Vector(column.logicalType), Vector(column), rows)
+    val (total, elements) = (rows * 2, rows * 4)
+    val charge = HeapArrays.bytes(total + 1, 4) + HeapArrays.bytes((total + 63) >>> 6, 8) +
+      HeapArrays.bytes(elements, 8) + HeapArrays.bytes((elements + 63) >>> 6, 8)
+    val merged = run(charge)(ColumnBatches.concat(Vector(part(0), part(50000))))
+    merged.length shouldBe total
+    val _ = refuse(charge - 1L)(ColumnBatches.concat(Vector(part(0), part(50000))))
+  }
+
   it should "pass one batch through when nothing is allocated" in {
     val one = longs(0)
     run(1L)(ColumnBatches.concat(Vector(one))) should be theSameInstanceAs one
@@ -68,6 +85,29 @@ final class TestUntrackedAllocations1446 extends AnyFlatSpec with Matchers:
   it should "stay uncounted outside a query" in {
     val merged = ColumnBatches.concat(Vector(longs(0), longs(rows)))
     merged.length shouldBe rows * 2
+  }
+
+  "the build side of a join" should "be counted at most twice while its columns are copied" in {
+    val (width, payload) = (1 << 14, rows << 14)
+    val fields = Vector(ColumnField("k", ColumnKind.Int64), ColumnField("b", ColumnKind.Binary))
+    val right = Vector(longs(0), longs(rows)).map { keys =>
+      val bytes = BinaryColumn.of(
+        Array.tabulate(rows + 1)(_ * width),
+        new Array[Byte](payload),
+        Validity.allValid(rows),
+        rows,
+      )
+      val columns = keys.columns :+ bytes
+      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+    }
+    // The parts and one copy, with room for the index of 64 keys. A third copy does not fit.
+    run(payload * 2L * 2L + 65536L) {
+      val held = new Reservation(MemoryScope.current)
+      try
+        val _ =
+          JoinProbe.of(right, fields, fields, 0, 0, Vector.empty, Vector(0), Vector(1), held)
+      finally held.close()
+    }
   }
 
   "dictionary slots" should "grow within the growth and release it" in {

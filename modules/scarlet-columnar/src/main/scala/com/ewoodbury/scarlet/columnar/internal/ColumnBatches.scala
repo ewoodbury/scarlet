@@ -316,50 +316,62 @@ private[scarlet] object ColumnBatches:
   /** Bytes of the arrays [[append]] allocates for `parts`, not counting a dictionary remap. */
   private def concatBytes(head: ColumnBatch, parts: Vector[ColumnBatch], total: Int): Long =
     head.columns.indices.iterator.map { ordinal =>
-      columnBytes(head, parts, ordinal, total)
+      columnBytes(parts.map(part => (ColumnKernel.columnAt(part, ordinal), 0, part.length)), total)
     }.sum
 
-  private def columnBytes(
-      head: ColumnBatch,
-      parts: Vector[ColumnBatch],
-      ordinal: Int,
+  /**
+   * Each part is a column, its first row and its count of rows. They are `total` rows together.
+   */
+  private def columnBytes(parts: Vector[(Column, Int, Int)], total: Int): Long =
+    def values(width: Int): Long = HeapArrays.bytes(total, width)
+    val absent = parts.exists {
+      case (column: Int32Column, _, _) => column.absence.isDefined
+      case (column: Int64Column, _, _) => column.absence.isDefined
+      case _ => false
+    }
+    val validity = HeapArrays.bytes((total + 63) >>> 6, 8)
+    val data = parts.headOption.fold(0L)(_._1 match
+      case _: Int32Column => values(4) + (if absent then validity else 0L)
+      case _: Int64Column => values(8) + (if absent then validity else 0L)
+      case _: Float64Column | _: TimestampColumn | _: TimeColumn => values(8)
+      case _: Float32Column | _: DateColumn | _: DictUtf8Column => values(4)
+      case _: BoolColumn => values(1)
+      case _: DecimalColumn =>
+        if parts.exists(part => Decimal128.isWide(part._1)) then values(8) * 2L else values(8)
+      case _: BinaryColumn =>
+        val payload = parts.iterator.map {
+          case (binary: BinaryColumn, start, rows) =>
+            binary.offsets(start + rows) - binary.offsets(start)
+          case _ => 0
+        }.sum
+        HeapArrays.bytes(total + 1, 4) + HeapArrays.bytes(payload, 1)
+      case _: UuidColumn => values(8) * 2L
+      case nested: NestedColumn => nestedBytes(nested, parts, total))
+    data + validity
+
+  /**
+   * A list or map counts the elements of its own rows. A part may share a larger array of them.
+   */
+  private def nestedBytes(
+      first: NestedColumn,
+      parts: Vector[(Column, Int, Int)],
       total: Int,
   ): Long =
-    val validity = validityBytes(total)
-    ColumnKernel.columnAt(head, ordinal) match
-      case _: Int32Column =>
-        HeapArrays.bytes(total, 4) + validity + (if absent(parts, ordinal) then validity else 0L)
-      case _: Int64Column =>
-        HeapArrays.bytes(total, 8) + validity + (if absent(parts, ordinal) then validity else 0L)
-      case _: Float64Column => HeapArrays.bytes(total, 8) + validity
-      case _: Float32Column => HeapArrays.bytes(total, 4) + validity
-      case _: BoolColumn => HeapArrays.bytes(total, 1) + validity
-      case _: DictUtf8Column => HeapArrays.bytes(total, 4) + validity
-      case _: DecimalColumn =>
-        val wide = parts.exists(part => Decimal128.isWide(ColumnKernel.columnAt(part, ordinal)))
-        HeapArrays.bytes(total, 8) + validity + (if wide then HeapArrays.bytes(total, 8) else 0L)
-      case _: DateColumn => HeapArrays.bytes(total, 4) + validity
-      case _: TimestampColumn => HeapArrays.bytes(total, 8) + validity
-      case _: TimeColumn => HeapArrays.bytes(total, 8) + validity
-      case _: BinaryColumn =>
-        val payload = parts.iterator.map { part =>
-          ColumnKernel.columnAt(part, ordinal) match
-            case binary: BinaryColumn => binary.offsets(binary.length)
-            case _ => 0
-        }.sum
-        HeapArrays.bytes(total + 1, 4) + HeapArrays.bytes(payload, 1) + validity
-      case _: UuidColumn => HeapArrays.bytes(total, 8) * 2L + validity
-
-  private def validityBytes(rows: Int): Long =
-    HeapArrays.bytes((rows + 63) >>> 6, 8)
-
-  private def absent(parts: Vector[ColumnBatch], ordinal: Int): Boolean =
-    parts.exists { part =>
-      ColumnKernel.columnAt(part, ordinal) match
-        case column: Int32Column => column.absence.isDefined
-        case column: Int64Column => column.absence.isDefined
-        case _ => false
+    val struct = first.offsets.isEmpty
+    val ranges = parts.collect { case (column: NestedColumn, start, rows) =>
+      if struct then (column, start, rows)
+      else
+        val from = column.offsets(start)
+        (column, from, column.offsets(start + rows) - from)
     }
+    val elements = ranges.iterator.map(_._3).sum
+    val children = first.children.indices.iterator.map { place =>
+      val inside = ranges.flatMap((column, start, rows) =>
+        column.children.lift(place).map(child => (child, start, rows)),
+      )
+      columnBytes(inside, elements)
+    }.sum
+    children + (if struct then 0L else HeapArrays.bytes(total + 1, 4))
 
   /** A zero-row batch of the given logical types and fresh empty columns. */
   private def emptyBatch(types: Vector[LogicalType], columns: Vector[Column]): ColumnBatch =
