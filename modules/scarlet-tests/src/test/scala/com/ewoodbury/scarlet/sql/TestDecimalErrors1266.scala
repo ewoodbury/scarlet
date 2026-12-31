@@ -53,9 +53,9 @@ class TestDecimalErrors1266 extends AnyFlatSpec with Matchers:
     e.getMessage shouldBe "decimal precision exceeds 18"
   }
 
-  "SQL multiplying two decimal(18,10) columns" should "still refuse with the same message" in {
+  "SQL multiplying two decimal(18,10) columns" should "refuse and name the two kinds" in {
     val e = refused("select a * b from t")
-    e.getMessage shouldBe "Mul(0,1) does not apply to [Decimal(18,10),Decimal(18,10),Utf8]"
+    e.getMessage shouldBe "Mul does not apply to Decimal(18,10) and Decimal(18,10)"
   }
 
   "casting a too-large text value to decimal(18,2)" should "raise a typed user failure" in {
