@@ -43,7 +43,7 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       conf.spillDirectory shouldBe ""
       val defaultOptions = EngineOptions()
       defaultOptions.threads shouldBe 4
-      defaultOptions.spill shouldBe None
+      defaultOptions.spill shouldBe Option.empty[SpillOptions]
     finally engine.close()
   }
 
@@ -124,7 +124,7 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       finally extra.close()
       release.countDown()
       threads.foreach(_.join(30000L))
-      failure.get() shouldBe None
+      failure.get() shouldBe Option.empty[Throwable]
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
       entries(dir) shouldBe 0L
     finally

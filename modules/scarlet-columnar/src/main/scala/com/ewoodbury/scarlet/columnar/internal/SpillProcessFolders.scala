@@ -6,6 +6,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
@@ -67,6 +68,8 @@ private[columnar] object SpillProcessFolders:
   private def isProcessFolder(name: String): Boolean =
     name.startsWith("proc-") || name.startsWith(".creating-")
 
+  // Clean up the temporary/destination folders even on Error before rethrowing.
+  @nowarn("id=E235")
   private def create(root: Path): Entry =
     val id = UUID.randomUUID.toString
     val temporary = root.resolve(s".creating-$id")

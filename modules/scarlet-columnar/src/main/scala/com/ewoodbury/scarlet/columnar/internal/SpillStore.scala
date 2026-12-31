@@ -87,7 +87,7 @@ private[scarlet] final class SpillStore private (
       SpillStore.naming(directory)(sweep(SpillStore.processAlive))
       SpillJobs.register(this)
     catch
-      case thrown: Throwable =>
+      case NonFatal(thrown) =>
         SpillProcessFolders.release(process)
         throw thrown
   }
@@ -293,6 +293,8 @@ private[scarlet] final class SpillStore private (
   private val unpublished = new java.util.concurrent.atomic.AtomicLong(0L)
 
   /** Counts bytes that an open writer wrote, and refuses them past the cap. */
+  // Refund the bytes even on Error before rethrowing, so the cap stays exact.
+  @nowarn("id=E235")
   private[columnar] def wrote(bytes: Long): Unit = synchronized {
     if bytes > 0L then
       val records = published.get
