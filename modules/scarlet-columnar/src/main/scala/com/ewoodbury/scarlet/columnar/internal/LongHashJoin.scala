@@ -72,6 +72,9 @@ private[scarlet] object LongHashJoin:
 
   /** A build table hashed once and probed from many probe batches, as a broadcast join does. */
   final class BuildOnce private[scarlet] (private val table: BuildTable):
+    /** Whether no two build rows have one key. */
+    def unique: Boolean = table.unique
+
     def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
       if (probeKeys.length == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else table.writeIndices(probeKeys)
@@ -106,6 +109,7 @@ private[scarlet] object LongHashJoin:
     private val keyWords: Array[Long] = buildKeys.validity.words
     private val buildAllPresent: Boolean = Validity.livePresent(keyWords, rows)
     private var uniqueKeys: Boolean = true
+    def unique: Boolean = uniqueKeys
     private var intKeys: Boolean = false
     private var keyMin: Int = 0
     // A dense int range is addressed by `key - keyMin`, and a wider one by the rank of the key

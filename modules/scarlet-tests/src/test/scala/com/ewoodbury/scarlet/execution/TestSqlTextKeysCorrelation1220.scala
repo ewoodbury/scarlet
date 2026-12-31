@@ -8,12 +8,8 @@ import com.ewoodbury.scarlet.core.Row
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1220: correlated subqueries on a text column. `EXISTS`/`NOT EXISTS` refuse in
- * `SqlFrom.requireJoinKey` (`a join key must be ... found Utf8 and Utf8`); scalar subqueries
- * refuse in `SqlCorrelate.sameKind` (`correlation needs the same int, long, or decimal`). Both
- * refusals are by name, and relaxing either binder check alone does not fix them: the wide join
- * execution has no text-key dispatch (`WideLowering.joinKey` excludes `Utf8`), so a correlated
- * text join fails lowering. The expected DuckDB rows are recorded in the assignment Results.
+ * Assignment 1220: correlated subqueries on a text column agree with DuckDB: `EXISTS`,
+ * `NOT EXISTS`, and scalar subqueries, with null and unmatched keys and over 131,072 rows.
  */
 final class TestSqlTextKeysCorrelation1220 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -64,50 +60,39 @@ final class TestSqlTextKeysCorrelation1220 extends AnyFlatSpec with SqlQueryChec
   private val input: Map[String, Dataset[Row]] =
     Map("t" -> t, "u" -> u, "big" -> big, "ubig" -> ubig)
 
-  private val joinKey = "a join key must be an int, a long, a decimal, a date, a timestamp, " +
-    "a time, a binary, or a uuid, found Utf8 and Utf8"
-  private val correlation = "correlation needs the same int, long, or decimal"
-
-  "EXISTS and NOT EXISTS on a text key" should "refuse by name" in {
-    refused(
+  "EXISTS and NOT EXISTS on a text key" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select name, v from t where exists (select 1 from u where u.name = t.name) order by v",
-      joinKey,
       input,
     )
-    refused(
+    val _ = duckPaths(
       "select name, v from t where not exists (select 1 from u where u.name = t.name) order by v",
-      joinKey,
       input,
     )
-    refused(
+    val _ = duckPaths(
       "select name, v from t where exists (select 1 from u where u.name = t.name and u.w > 1) order by v",
-      joinKey,
       input,
     )
   }
 
-  it should "refuse by name over 131,072 rows" in {
-    refused(
-      "select name, v from big where exists (select 1 from ubig where ubig.name = big.name) order by v limit 5",
-      joinKey,
+  it should "agree over 131,072 rows" in {
+    val _ = duckPaths(
+      "select name, v from big where exists (select 1 from ubig where ubig.name = big.name) order by v, name limit 5",
       input,
     )
   }
 
-  "scalar subqueries on a text key" should "refuse by name" in {
-    refused(
+  "scalar subqueries on a text key" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select name, (select max(w) from u where u.name = t.name) as m from t order by v",
-      correlation,
       input,
     )
-    refused(
+    val _ = duckPaths(
       "select name, (select count(*) from u where u.name = t.name) as n from t order by v",
-      correlation,
       input,
     )
-    refused(
-      "select name, (select max(w) from ubig where ubig.name = big.name) as m from big order by v limit 5",
-      correlation,
+    val _ = duckPaths(
+      "select name, (select max(w) from ubig where ubig.name = big.name) as m from big order by v, name limit 5",
       input,
     )
   }

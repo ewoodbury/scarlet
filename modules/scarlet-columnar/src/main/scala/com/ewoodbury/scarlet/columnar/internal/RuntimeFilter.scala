@@ -237,12 +237,19 @@ private[scarlet] object RuntimeFilter:
       if Validity.isSet(words, row) then builder.addLong(values(row))
       absorbLongs(values, words, length, builder, row + 1)
 
-  @tailrec
-  private def absorbUtf8(column: DictUtf8Column, builder: Builder, row: Int = 0): Unit =
-    if row < column.length then
-      if Validity.isSet(column.validity.words, row) then
-        builder.addText(column.texts(column.codes(row)))
-      absorbUtf8(column, builder, row + 1)
+  /** Each entry that a row uses counts once, so a repeated text makes one string. */
+  private def absorbUtf8(source: DictUtf8Column, builder: Builder): Unit =
+    val column = source.fitted(source.length)
+    val seen = new Array[Boolean](column.texts.length)
+    @tailrec def loop(row: Int): Unit =
+      if row < column.length && builder.open then
+        if Validity.isSet(column.validity.words, row) then
+          val code = column.codes(row)
+          if !seen(code) then
+            seen(code) = true
+            builder.addText(column.texts(code))
+        loop(row + 1)
+    loop(0)
 
   @tailrec
   private def absorbBinary(column: BinaryColumn, builder: Builder, row: Int = 0): Unit =
@@ -271,6 +278,9 @@ private[scarlet] object RuntimeFilter:
     private val distinctUsed = new Array[Boolean](distinctSlots)
     private val distinctCount = Array(0)
     private val overflow = Array(false)
+
+    /** False once there are too many keys for a filter. */
+    def open: Boolean = !overflow(0)
 
     def usable: Boolean = present(0) > 0 && !overflow(0)
 
@@ -389,7 +399,10 @@ private[scarlet] object RuntimeFilter:
           collectLongs(typed.values, typed.validity.words, typed.length, rows, 0, 0)
         case (ColumnKind.Time, typed: TimeColumn) =>
           collectLongs(typed.values, typed.validity.words, typed.length, rows, 0, 0)
-        case (ColumnKind.Utf8, typed: DictUtf8Column) => collectUtf8(typed, rows)
+        // Text that hardly repeats would need a string for each row. The join looks at its bytes.
+        case (ColumnKind.Utf8, typed: DictUtf8Column)
+            if typed.texts.length <= math.max(typed.length / 2, FewTexts) =>
+          collectUtf8(typed, rows)
         case (ColumnKind.Binary, typed: BinaryColumn) => collectBinary(typed, rows, 0, 0)
         case (ColumnKind.Uuid, typed: UuidColumn) => collectUuid(typed, rows, 0, 0)
         case _ => copyAll(rows, 0, column.length)
@@ -480,8 +493,10 @@ private[scarlet] object RuntimeFilter:
       if Validity.livePresent(words, length) then dense(rowStart, writtenStart, 0)
       else loop(rowStart, writtenStart, 0)
 
-    private def collectUtf8(source: DictUtf8Column, rows: Array[Int]): Int =
-      val column = source.fitted(source.length)
+    /** Making this many strings costs nothing beside a batch. */
+    private inline val FewTexts = 256
+
+    private def collectUtf8(column: DictUtf8Column, rows: Array[Int]): Int =
       val dictionary = column.dictionary
       val keep = Array.tabulate(dictionary.length)(index => keepText(dictionary(index)))
       val codes = column.codes

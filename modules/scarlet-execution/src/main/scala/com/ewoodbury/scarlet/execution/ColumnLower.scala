@@ -90,7 +90,14 @@ private[scarlet] object ColumnLower:
       case (true, false) => WideJoinKind.HashLeft
       case (false, true) => WideJoinKind.BroadcastInner
       case (false, false) => WideJoinKind.HashInner
-    PhysicalOp.WideJoin(left, right, leftKey.ordinal, rightKey.ordinal, kind)
+    PhysicalOp.WideJoin(
+      left,
+      right,
+      leftKey.ordinal,
+      rightKey.ordinal,
+      kind,
+      leftKey.more.zip(rightKey.more),
+    )
 
   private def sameKeyKind(
       leftFields: Vector[ColumnField],

@@ -102,10 +102,11 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | Alias column list (`AS o(a, b)`) | refused | `SqlConvert.scala:693-697` |
 | Inner equi-join (`JOIN ... ON a = b`) | supported | `SqlFrom.scala:148-159`, `:211-254` |
 | `LEFT [OUTER]` equi-join | supported; unmatched left rows survive | `SqlFrom.scala:230-234` |
-| `RIGHT`/`FULL`/`CROSS`/`SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala:133-135` |
-| Comma join (`FROM a, b` with one where equality) | supported; the equality is consumed, not re-applied | `SqlFrom.scala:161-209`, `:42-45` |
-| `ON` with two or more equalities | refused (exactly one equation per join) | `SqlFrom.scala:269-282` |
-| Join key of any kind but int, long, decimal, date, or timestamp | refused | `SqlFrom.scala:226-229`, `:418-422` |
+| `RIGHT [OUTER]`/`FULL [OUTER]` equi-join | supported; unmatched rows of that side, or of both, survive | `SqlOuterJoin.scala` |
+| `CROSS`/`SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala` |
+| Comma join (`FROM a, b` with where equalities) | supported; the equalities are consumed, not re-applied | `SqlFrom.scala:161-209`, `:42-45` |
+| `ON` with two or more equalities | supported; the columns are one key together | `JoinKey.scala` |
+| Join key of any kind but int, long, decimal, date, timestamp, time, text, binary, or uuid | refused | `SqlFrom.scala:226-229`, `:418-422` |
 | `WHERE` comparisons, `AND`, `OR`, `NOT` | supported | `SqlPred.scala:21-30`, `:56-81` |
 | `LIKE`/`NOT LIKE`, `ILIKE` | supported (`%` and `_`); `ESCAPE` and binary `LIKE` refused | `SqlPred.scala:70-72`, `:83-113` |
 | `IN` literal list | supported | `SqlIn.scala:79-104`, `:178-200` |
@@ -187,12 +188,13 @@ surviving left key (`SqlFrom.scala:16-31`, `:235-244`, `:861-877`). A left outer
 keeps both keys apart: the right key is null on an unmatched row, and the join carries a second
 copy of it when the statement names it or selects `*` (`SqlReads.scala`).
 
-- One `ON` equality is the join key; the other `ON` conjuncts must name one side and filter that
-  side before the join (`SqlFrom.scala:268-282`, `:284-312`). A conjunct naming neither side is
+- The `ON` equalities between the two sides are the join key. Another conjunct that names one side
+  filters that side before the join, and one that names both filters the rows of an inner join; an
+  outer join refuses it with `JOIN is not supported`. A conjunct naming neither side is
   `Join is not supported` (`SqlFrom.scala:304-305`); a left-side conjunct on an outer join is
   `a left join filter must name the right side` (`SqlFrom.scala:300-301`).
-- Both keys must be an int, a long, a decimal, a date, or a timestamp: `a join key must be an int,
-  a long, a decimal, a date, or a timestamp` (`SqlFrom.scala:226-229`, `:418-422`).
+- Both keys must be an int, a long, a decimal, a date, a timestamp, a time, a
+  text, a binary, or a uuid: `a join key must be an int, ...` (`SqlFrom.scala:226-229`, `:418-422`).
 - A comma join consumes one where-clause equality and does not apply it again; a comma table with
   no equality waits, and a later comma table that does connect joins first (`SqlFrom.scala:27`,
   `:161-209`). An `OR` whose every arm holds the same comma equality joins on it
@@ -298,7 +300,7 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   `UNPIVOT`, and a `LATERAL` values list name the node (`SqlDerived.scala:24`, `:40`).
 - **LATERAL.** An uncorrelated body is the same derived table; one equality to the outer row joins
   that key and keeps every matching inner row; a non-equality stays refused —
-  `correlation needs the same int, long, or decimal` (`SqlLateral.scala:9-14`, `:29-44`).
+  `correlation needs the same int, long, decimal, or text` (`SqlLateral.scala:9-14`, `:29-44`).
 
 ## Subqueries
 
@@ -311,8 +313,8 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
 - **Correlated scalar.** One equality to an outer column: the inner rows are grouped by that key
   and joined back; a scalar with no inner row is null, and two or more inner rows for one outer key
   fail the query with `a correlated scalar returned more than one row`; the select must be one
-  column (`SqlCorrelate.scala:10-16`, `:134-166`, `:177-196`). Keys must be the same int, long, or
-  decimal of the same precision and scale (`SqlCorrelate.scala:221-229`, `:243-244`).
+  column (`SqlCorrelate.scala:10-16`, `:134-166`, `:177-196`). Keys must be the same int, long,
+  text, or decimal of the same precision and scale (`SqlCorrelate.scala:221-229`, `:243-244`).
 - **Correlated aggregates.** A correlated `sum`, `min`, `max`, or `average` beside a comparison is
   the grouped inner side joined back: one or two outer equality keys, local filters first, the
   inner `FROM` may join, a decimal sum uses that scale, a numeric coefficient widens the result to
@@ -540,7 +542,7 @@ The named refusals the converter raises deliberately:
 | `column <name> is not in the table` | an unknown column | `SqlConvert.scala:648`, `:657`; `SqlFrom.scala:411` |
 | `the table has no wide schema` | a table whose plan carries no wide schema | `SqlConvert.scala:672` |
 | `explain does not compute a scalar` | a `Value` reaches the explain binding | `SqlConvert.scala:104` |
-| `a join key must be an int, a long, a decimal, a date, or a timestamp` | a join, `IN`, or `EXISTS` key of another kind | `SqlFrom.scala:227-229`, `:463-465`; `SqlSubquery.scala:174-176` |
+| `a join key must be an int, a long, a decimal, a date, a timestamp, ...` | a join, `IN`, or `EXISTS` key of another kind | `SqlFrom.scala:227-229`, `:463-465`; `SqlSubquery.scala:174-176` |
 | `table <name> is already joined` | the same table joined twice | `SqlFrom.scala:156`, `:173`, `:195` |
 | `Join is not supported` | an `ON` conjunct naming neither side | `SqlFrom.scala:305` |
 | `a left join filter must name the right side` | a left-side `ON` conjunct on an outer join | `SqlFrom.scala:301` |
@@ -571,7 +573,7 @@ The named refusals the converter raises deliberately:
 | `a correlated subquery is not supported` | a correlation that cannot be linked, or a correlated body in a scalar position | `SqlFrom.scala:756` (raised at `:787`, `:790`, `:796`); `MinMatch.scala:239`; `SqlScalar.scala:61`, `:80` |
 | `a scalar subquery must be one column` | a correlated scalar selecting several columns | `SqlCorrelate.scala:180` |
 | `a correlated scalar returned more than one row` | two or more inner rows for one outer key | `SqlCorrelate.scala:196` |
-| `correlation needs the same int, long, or decimal` | correlation keys of another kind or scale | `SqlCorrelate.scala:244`; `SqlLateral.scala:36` |
+| `correlation needs the same int, long, decimal, or text` | correlation keys of another kind or scale | `SqlCorrelate.scala:244`; `SqlLateral.scala:36` |
 | `in needs one key` | an `IN` subquery key that is not one | `SqlSubquery.scala:28`, raised at `:160`, `:163`, `:206`, `:234-235`, `:253`, `:292`, `:412-413` |
 | `exists needs one outer column` | an `EXISTS` without exactly one link | `SqlFrom.scala:456`, `:460`; `SqlExists.scala:48`, `:52` |
 | `exists does not aggregate` | an aggregate inside `EXISTS` | `SqlFrom.scala:454` |

@@ -10,13 +10,13 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 /**
  * Assignment 1094: joins whose `ON` clause combines an equality key with a cross-column
  * inequality, `BETWEEN`, `<>` or `OR` condition, in inner and left joins, with NULLs and
- * duplicates. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and
- * off, the row path, and the DuckDB oracle.
+ * duplicates. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off,
+ * the row path, and the DuckDB oracle.
  *
- * Only residuals on the left side against a constant agree; every residual naming both sides
- * is pinned as a refusal (`JOIN is not supported`), and a left-only constant residual on a
- * left join is pinned as a refusal (`a left join filter must name the right side`). DuckDB
- * expected rows for the refused shapes are recorded in the assignment's `## Results`.
+ * An inner join takes any residual beside its key. A residual naming both sides of a left join is
+ * pinned as a refusal (`JOIN is not supported`), and a left-only constant residual on a left join
+ * is pinned as a refusal (`a left join filter must name the right side`). DuckDB expected rows for
+ * the refused shapes are recorded in the assignment's `## Results`.
  */
 final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -62,7 +62,11 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
     ),
     "b" -> DatasetPlans.ofColumns(
       Vector(
-        input("k", ColumnKind.Int32, Vector(1, 1, 2, 3, 4, 5, 6, 6, 8, 9, 10).map(Cell.Int32.apply)),
+        input(
+          "k",
+          ColumnKind.Int32,
+          Vector(1, 1, 2, 3, 4, 5, 6, 6, 8, 9, 10).map(Cell.Int32.apply),
+        ),
         input(
           "p",
           ColumnKind.Int32,
@@ -119,34 +123,52 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
   }
 
   "an inner join with a left-only BETWEEN residual" should "agree" in {
-    agree("select a.k, a.v, b.p from a join b on a.k = b.k and a.v between 15 and 35 order by a.k, a.v, b.p")
+    agree(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v between 15 and 35 order by a.k, a.v, b.p",
+    )
   }
 
-  "an inner join with a cross-column inequality" should "be refused by name" in {
+  "an inner join with a cross-column inequality" should "agree" in {
     // DuckDB returns (1,10,15), (1,10,25), (3,30,35), (9,90,95).
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k and a.v < b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k and a.v <= b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k and a.v >= b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k and a.v <> b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-  }
-
-  "an inner join with a cross-column BETWEEN" should "be refused by name" in {
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k and a.v between 15 and b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k and a.v between a.v and b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-  }
-
-  "an inner join with a second equality key and an inequality" should "be refused by name" in {
-    refused(
-      "select a.k, a.v, b.p from a join b on a.k = b.k and a.r = b.r and a.v < b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v < b.p order by a.k, a.v, b.p",
+      tables,
+    )
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v <= b.p order by a.k, a.v, b.p",
+      tables,
+    )
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v >= b.p order by a.k, a.v, b.p",
+      tables,
+    )
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v <> b.p order by a.k, a.v, b.p",
       tables,
     )
   }
 
-  "an inner join with an OR of cross-column inequalities" should "be refused by name" in {
-    refused(
+  "an inner join with a cross-column BETWEEN" should "agree" in {
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v between 15 and b.p order by a.k, a.v, b.p",
+      tables,
+    )
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.v between a.v and b.p order by a.k, a.v, b.p",
+      tables,
+    )
+  }
+
+  "an inner join with a second equality key and an inequality" should "agree" in {
+    val _ = duckPaths(
+      "select a.k, a.v, b.p from a join b on a.k = b.k and a.r = b.r and a.v < b.p order by a.k, a.v, b.p",
+      tables,
+    )
+  }
+
+  "an inner join with an OR of cross-column inequalities" should "agree when the key is outside the OR" in {
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and (a.v < b.p or a.v > b.p) order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
     refused(
@@ -158,15 +180,31 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
 
   "an inner join with OR between the key and an equality" should "be refused by name" in {
     // DuckDB returns 12 rows, including the (6, 60, NULL) pair matched on the key alone.
-    refused("select a.k, a.v, b.p from a join b on a.k = b.k or a.v = b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
+    refused(
+      "select a.k, a.v, b.p from a join b on a.k = b.k or a.v = b.p order by a.k, a.v, b.p",
+      "JOIN is not supported",
+      tables,
+    )
   }
 
   "a left join with a cross-column inequality" should "be refused by name" in {
     // DuckDB returns (1,10,15), (1,10,25), (2,20,NULL), (3,30,35), (4,40,NULL),
     // (5,NULL,NULL), (6,60,NULL), (7,70,NULL), (8,20,NULL), (9,90,95).
-    refused("select a.k, a.v, b.p from a left join b on a.k = b.k and a.v < b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-    refused("select a.k, a.v, b.p from a left join b on a.k = b.k and a.v <> b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
-    refused("select a.k, a.v, b.p from a left join b on a.k = b.k or a.v = b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
+    refused(
+      "select a.k, a.v, b.p from a left join b on a.k = b.k and a.v < b.p order by a.k, a.v, b.p",
+      "JOIN is not supported",
+      tables,
+    )
+    refused(
+      "select a.k, a.v, b.p from a left join b on a.k = b.k and a.v <> b.p order by a.k, a.v, b.p",
+      "JOIN is not supported",
+      tables,
+    )
+    refused(
+      "select a.k, a.v, b.p from a left join b on a.k = b.k or a.v = b.p order by a.k, a.v, b.p",
+      "JOIN is not supported",
+      tables,
+    )
   }
 
   "a left join with a left-only constant residual" should "be refused by name" in {
@@ -181,13 +219,16 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
 
   "a join with no equality key" should "be refused by name" in {
     // DuckDB returns 29 rows: every a row against every b row with a.v < b.p.
-    refused("select a.k, a.v, b.p from a join b on a.v < b.p order by a.k, a.v, b.p", "JOIN is not supported", tables)
+    refused(
+      "select a.k, a.v, b.p from a join b on a.v < b.p order by a.k, a.v, b.p",
+      "JOIN is not supported",
+      tables,
+    )
   }
 
-  "a join against an empty right side with a cross-column inequality" should "be refused by name" in {
-    refused(
-      "select a.k, a.v, b.p from a join emptyb on a.k = emptyb.k and a.v < emptyb.p order by a.k",
-      "JOIN is not supported",
+  "a join against an empty right side with a cross-column inequality" should "agree, and refuse it in a left join" in {
+    val _ = duckPaths(
+      "select a.k, a.v, emptyb.p from a join emptyb on a.k = emptyb.k and a.v < emptyb.p order by a.k",
       tables,
     )
     refused(

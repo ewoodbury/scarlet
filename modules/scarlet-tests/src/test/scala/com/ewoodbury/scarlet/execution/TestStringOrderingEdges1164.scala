@@ -162,18 +162,16 @@ final class TestStringOrderingEdges1164 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "an inner join on the string key" should "stay refused: DuckDB returns (1,1),(2,2),(8,3),(11,1)" in {
-    refused(
-      "select t.id, u.id from t join u on t.s = u.s order by t.id",
-      "a join key must be an int",
+  "an inner join on the string key" should "match equal strings" in {
+    val _ = duckPaths(
+      "select t.id, u.id from t join u on t.s = u.s order by t.id, u.id",
       input,
     )
   }
 
-  "a left join on the string key" should "stay refused: DuckDB keeps all 14 rows, matched or not" in {
-    refused(
-      "select t.id, u.id from t left join u on t.s = u.s order by t.id",
-      "a join key must be an int",
+  "a left join on the string key" should "keep every row" in {
+    val _ = duckPaths(
+      "select t.id, u.id from t left join u on t.s = u.s order by t.id, u.id",
       input,
     )
   }

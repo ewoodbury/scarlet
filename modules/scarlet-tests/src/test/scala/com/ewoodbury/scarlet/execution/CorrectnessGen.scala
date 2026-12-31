@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, SetOps, Join, Window, Order
+    case Project, Filter, Group, Subqueries, SetOps, Join, Window, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -147,6 +147,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.Subqueries => "subqueries"
     case Shape.SetOps => "setops"
     case Shape.Join => "join"
     case Shape.Window => "window"
@@ -178,15 +179,16 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
+  // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
+  // them between Join, SetOps, Subqueries, Window and the previous Group/Order occupants,
+  // without consuming the main draw, so existing seeds keep their previous shape. Each draw
+  // uses a different shift, so Window only splits the seeds that remain Order in bucket 5;
+  // bucket 4 keeps main's Join/Group decision.
   private def pickShape(rng: Random, seed: Long): Shape =
-    // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
-    // them between Join, SetOps, Window and the previous Group/Order occupants, without
-    // consuming the main draw, so existing seeds keep their previous shape. The window draw
-    // uses a different shift from the join and set-ops draws, so it only splits the seeds that
-    // remain Order in bucket 5; bucket 4 keeps main's Group decision.
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
     val setOpsSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
-    val windowSide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
+    val subquerySide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
+    val windowSide = ((seed * 1099511628211L) >>> 13) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
@@ -194,6 +196,7 @@ object CorrectnessGen:
       case _ =>
         if joinSide then Shape.Join
         else if setOpsSide then Shape.SetOps
+        else if subquerySide then Shape.Subqueries
         else if windowSide then Shape.Window
         else Shape.Order
 
@@ -269,6 +272,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.Subqueries =>
+        CorrectnessSubqueries.statement(rng, columns)
       case Shape.SetOps =>
         CorrectnessSetOps.statement(rng, columns)
       case Shape.Join =>

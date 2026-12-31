@@ -601,12 +601,20 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     outerShape shouldBe shape
   }
 
-  "a right join" should "name the node" in {
-    named("select count(*) from tiny right join tiny on id = id", "JOIN")
+  "a right join" should "match DuckDB" in {
+    val tables = Map("tiny" -> tiny())
+    val sql = "select count(*) from tiny a right join tiny b on a.id = b.id"
+    val (result, _) = value(sql, tables)
+    result shouldBe 4L
+    DuckConformance.query(sql, tables) shouldBe List(Vector(Cell.Int64(4L)))
   }
 
-  "a full join" should "name the node" in {
-    named("select count(*) from tiny full join tiny on id = id", "JOIN")
+  "a full join" should "match DuckDB" in {
+    val tables = Map("tiny" -> tiny())
+    val sql = "select count(*) from tiny a full join tiny b on a.id = b.id"
+    val (result, _) = value(sql, tables)
+    result shouldBe 4L
+    DuckConformance.query(sql, tables) shouldBe List(Vector(Cell.Int64(4L)))
   }
 
   "an exists" should "keep an order that has a late line" in {
