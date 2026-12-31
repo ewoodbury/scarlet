@@ -179,15 +179,16 @@ object CorrectnessGen:
 
   private def pickShape(rng: Random, seed: Long): Shape =
     // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
-    // them between Join and Group, and Subqueries and Order, without consuming the main draw,
-    // so existing seeds keep their previous shape.
+    // them between Join and Group, and Join, Subqueries and Order, without consuming the main
+    // draw, so existing seeds keep their previous shape. The subquery draw uses a different
+    // shift than the join draw, so it only splits the Order half of bucket 5.
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
-    val subquerySide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
+    val subquerySide = ((seed * 6364136223846793005L) >>> 16) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
       case 4 => if joinSide then Shape.Join else Shape.Group
-      case _ => if subquerySide then Shape.Subqueries else Shape.Order
+      case _ => if joinSide then Shape.Join else if subquerySide then Shape.Subqueries else Shape.Order
 
   private def pickSettings(rng: Random): Settings =
     val threads = Array(1, 2, 4, 8)(rng.nextInt(4))
