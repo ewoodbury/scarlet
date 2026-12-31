@@ -41,9 +41,10 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * column names and kinds from. Decimals ride INT32 up to precision 9 and INT64 above it, the
  * unscaled long the wide representation stores; precision above 18 is refused for the same reason.
  * Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated
- * TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
- * FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first eight big-endian
- * bytes are the msb and the last eight the lsb). Time columns are refused by name in this stage.
+ * TIMESTAMP_MICROS and "not adjusted to UTC". Binary columns write bare BYTE_ARRAY values and UUID
+ * columns write FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first
+ * eight big-endian bytes are the msb and the last eight the lsb). Time columns are refused by name
+ * in this stage.
  */
 object ParquetWriter:
 
@@ -519,6 +520,11 @@ object ParquetWriter:
             element.intField(6, ParquetFormat.ConvertedDate.toLong)
           case ColumnKind.Timestamp =>
             element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
+            // Without this, readers take the value for an instant in UTC. It has no zone.
+            element.unionField(10, ParquetFormat.LogicalTimestamp) { timestamp =>
+              timestamp.boolField(1, value = false)
+              timestamp.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
+            }
           case ColumnKind.Uuid =>
             // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
             // bytes are the most-significant long, the last eight the least-significant, both
@@ -576,9 +582,9 @@ object ParquetWriter:
       }
     }
     meta.textField(6, "scarlet-parquet")
-    val orderCount = schema.length + 1
-    meta.listHeader(7, orderCount, Thrift.StructType)
-    (0 until orderCount).foreach { _ =>
+    // One for each column and none for the root, or PyArrow refuses the file.
+    meta.listHeader(7, schema.length, Thrift.StructType)
+    schema.foreach { _ =>
       meta.listStruct { order =>
         order.structField(1)(_ => ())
       }
