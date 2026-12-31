@@ -427,7 +427,7 @@ private[sql] object SqlIn:
         val exact = java.math.BigDecimal.valueOf(value, from).stripTrailingZeros
         val fits = exact.scale <= scale && exact.precision - exact.scale <= precision - scale
         Option.when(fits)(
-          ColumnLiteral.Decimal(precision, scale, exact.setScale(scale).unscaledValue.longValue),
+          Decimal38.literal(precision, scale, exact.setScale(scale).unscaledValue),
         )
       case _ => Some(literal)
 

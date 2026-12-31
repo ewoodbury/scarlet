@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ExecutionService, WideInput}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ExecutionService, WideInput}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
@@ -277,10 +277,19 @@ private[sql] object SqlShared:
     def build(field: ColumnField): WideInput =
       WideInput.nullableUuids(field.name, msbs, lssbs, present)
 
+  /** A decimal of more than 18 digits, as a sum is. */
+  private final class DecimalAcc(length: Int) extends ColumnAcc:
+    private val cells: Array[Cell] = Array.fill(length)(Cell.Null)
+    def add(cell: Cell, row: Int): Unit = cells(row) = cell
+    def build(field: ColumnField): WideInput = WideInput.ofCells(field, cells.toVector)
+
   private object ColumnAcc:
     def of(field: ColumnField, length: Int): ColumnAcc =
-      if field.kind == ColumnKind.Uuid then new UuidAcc(field, length)
-      else primitive(field, length)
+      field.kind match
+        case ColumnKind.Uuid => new UuidAcc(field, length)
+        case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+          new DecimalAcc(length)
+        case _ => primitive(field, length)
 
     private def primitive(field: ColumnField, length: Int): ColumnAcc =
       field.kind match

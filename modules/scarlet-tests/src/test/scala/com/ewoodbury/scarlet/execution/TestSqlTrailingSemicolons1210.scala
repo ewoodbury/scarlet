@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 /**
  * Assignment 1210: repeated trailing semicolons after one statement, as DuckDB accepts them.
  * `SqlParse.parse` now inspects the tokens the parser left unread and accepts only semicolons
- * (with whitespace between) before the end of input; a second statement or any other trailing
- * text keeps the `more than one statement is not supported` refusal. Semicolons inside string
- * literals and quoted identifiers are data and are untouched.
+ * (with whitespace between) before the end of input; a second statement or any other trailing text
+ * keeps the `more than one statement is not supported` refusal. Semicolons inside string literals
+ * and quoted identifiers are data and are untouched.
  */
 final class TestSqlTrailingSemicolons1210 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -34,7 +34,8 @@ final class TestSqlTrailingSemicolons1210 extends AnyFlatSpec with SqlBatch with
     ),
   )
 
-  private def ids(values: Int*): List[Vector[Cell]] = values.toList.map(id => Vector(Cell.Int32(id)))
+  private def ids(values: Int*): List[Vector[Cell]] =
+    values.toList.map(id => Vector(Cell.Int32(id)))
 
   "a double semicolon" should "match DuckDB" in {
     agreePaths("select id from t;;", ids(1, 2, 3, 4, 5, 6), tables)

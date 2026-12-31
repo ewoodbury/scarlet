@@ -6,10 +6,13 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind}
 /**
  * Exact arithmetic on a decimal stored as a scaled long.
  *
- * Precision is 1 through 18. Scale is 0 through that precision. The long is the unscaled value,
- * multiplied by `10^scale`. The stored value is not a double. A result whose type or value needs a
- * 19th digit refuses. Multiply uses a 128-bit product and stores at most 18 digits. Divide stores
- * 18 digits, keeps a scale from 4 through 8, and rounds half away from zero.
+ * Precision is 1 through 18 for an input and 1 through 38 for a result. Scale is 0 through that
+ * precision. The long is the unscaled value, multiplied by `10^scale`. The stored value is not a
+ * double. A long here never has more than 18 digits, whatever its declared precision;
+ * [[Decimal38]] has the longer values. Arithmetic between two kinds of at most 18 digits stays
+ * there: a result whose type or value needs a 19th digit refuses. When one side has more, the
+ * result has up to 38. Multiply uses a 128-bit product. Divide keeps a scale from 4 through 8 and
+ * rounds half away from zero.
  */
 private[scarlet] object DecimalRules:
 
@@ -20,9 +23,15 @@ private[scarlet] object DecimalRules:
    */
   val Int32Precision: Int = 10
 
+  /** Checks the kind of an input column or a cast: at most 18 digits. */
+  def checkInput(precision: Int, scale: Int): Unit =
+    require(precision <= MaxPrecision, s"decimal precision $precision")
+    check(precision, scale)
+
+  /** Checks a kind. Only a result has more than 18 digits. */
   def check(precision: Int, scale: Int): Unit =
     require(
-      precision >= 1 && precision <= MaxPrecision,
+      precision >= 1 && precision <= Decimal38.MaxPrecision,
       s"decimal precision $precision",
     )
     require(
@@ -30,21 +39,29 @@ private[scarlet] object DecimalRules:
       s"decimal scale $scale outside precision $precision",
     )
 
+  /** The most digits of a result of these two precisions: 18, or 38 when a side has more. */
+  def cap(leftPrecision: Int, rightPrecision: Int): Int =
+    if (leftPrecision > MaxPrecision || rightPrecision > MaxPrecision) then Decimal38.MaxPrecision
+    else MaxPrecision
+
   /** `10^scale` for a scale this set accepts. */
   def pow10(scale: Int): Long =
     require(scale >= 0 && scale <= MaxPrecision, s"decimal power $scale")
     powers(scale)
 
-  /** True when `unscaled` has at most `precision` digits. Zero fits every precision. */
+  /**
+   * True when `unscaled` has at most `precision` digits. Zero fits every precision. A long never
+   * has more than 18 digits, so a larger precision asks for 18.
+   */
   def fits(unscaled: Long, precision: Int): Boolean =
-    require(precision >= 1 && precision <= MaxPrecision, s"decimal precision $precision")
-    val limit = powers(precision)
+    require(precision >= 1 && precision <= Decimal38.MaxPrecision, s"decimal precision $precision")
+    val limit = powers(math.min(precision, MaxPrecision))
     if (unscaled >= 0L) then unscaled < limit else unscaled > -limit
 
   /**
    * Result kind of an add or a subtract. Scale is the larger scale. Precision is the larger
    * integer width, plus that scale, plus one digit for the carry. [[None]] when that precision is
-   * past 18.
+   * past the [[cap]].
    */
   def addKind(
       leftPrecision: Int,
@@ -55,7 +72,7 @@ private[scarlet] object DecimalRules:
     checked(leftPrecision, leftScale, rightPrecision, rightScale) {
       val scale = math.max(leftScale, rightScale)
       val precision = math.max(leftPrecision - leftScale, rightPrecision - rightScale) + scale + 1
-      kindOf(precision, scale)
+      if (precision > cap(leftPrecision, rightPrecision)) then None else kindOf(precision, scale)
     }
 
   /**
@@ -72,13 +89,13 @@ private[scarlet] object DecimalRules:
   ): Option[ColumnKind] =
     addKind(leftPrecision, leftScale, rightPrecision, rightScale).orElse(
       checked(leftPrecision, leftScale, rightPrecision, rightScale) {
-        kindOf(MaxPrecision, math.max(leftScale, rightScale))
+        kindOf(cap(leftPrecision, rightPrecision), math.max(leftScale, rightScale))
       },
     )
 
   /**
    * Result kind of a multiply. Scale is the sum of the scales. Precision is the sum of the
-   * precisions, capped at 18. [[None]] when that scale is past 18.
+   * precisions, up to the [[cap]]. [[None]] when that scale is past it.
    */
   def mulKind(
       leftPrecision: Int,
@@ -88,13 +105,14 @@ private[scarlet] object DecimalRules:
   ): Option[ColumnKind] =
     checked(leftPrecision, leftScale, rightPrecision, rightScale) {
       val scale = leftScale + rightScale
-      if (scale > MaxPrecision) then None
-      else kindOf(math.min(MaxPrecision, leftPrecision + rightPrecision), scale)
+      val most = cap(leftPrecision, rightPrecision)
+      if (scale > most) then None
+      else kindOf(math.min(most, leftPrecision + rightPrecision), scale)
     }
 
   /**
-   * Result kind of a divide. Precision is 18. Scale is the dividend's scale, raised to 4 and
-   * capped at 8.
+   * Result kind of a divide. Precision is the [[cap]]. Scale is the dividend's scale, raised to 4
+   * and capped at 8.
    */
   def divKind(
       leftPrecision: Int,
@@ -103,7 +121,7 @@ private[scarlet] object DecimalRules:
       rightScale: Int,
   ): Option[ColumnKind] =
     checked(leftPrecision, leftScale, rightPrecision, rightScale) {
-      kindOf(MaxPrecision, math.min(8, math.max(leftScale, 4)))
+      kindOf(cap(leftPrecision, rightPrecision), math.min(8, math.max(leftScale, 4)))
     }
 
   def add(
@@ -268,7 +286,8 @@ private[scarlet] object DecimalRules:
     kind
 
   private def kindOf(precision: Int, scale: Int): Option[ColumnKind] =
-    if (precision < 1 || precision > MaxPrecision || scale < 0 || scale > precision) then None
+    if (precision < 1 || precision > Decimal38.MaxPrecision || scale < 0 || scale > precision) then
+      None
     else Some(ColumnKind.Decimal(precision, scale))
 
   private def apply(

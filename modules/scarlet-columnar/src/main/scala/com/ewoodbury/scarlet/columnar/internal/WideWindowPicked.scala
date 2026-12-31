@@ -126,6 +126,8 @@ private[scarlet] object WideWindowPicked:
           row += 1
         // Null slots are absent, as in BatchCodec.
         DictUtf8Column.fromIterable(values)
+      case decimals: DecimalColumn if Decimal128Expr.long(decimals) =>
+        Decimal128.shift(decimals, picked, default, length)
       case decimals: DecimalColumn =>
         val fallback = decimalDefault(default, decimals.precision, decimals.scale)
         val values = new Array[Long](length)

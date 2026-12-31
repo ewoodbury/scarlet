@@ -138,7 +138,7 @@ private[io] object NumberCodecs:
       precision: Int,
       scale: Int,
   ): Long =
-    DecimalRules.check(precision, scale)
+    DecimalRules.checkInput(precision, scale)
     var index = from
     var negative = false
     if index < until && at(index) == '-' then

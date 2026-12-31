@@ -1,7 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Partition, ScarletFailure, WideColumns, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  Partition,
+  ScarletFailure,
+  WideColumns,
+  WideInput,
+}
 
 /**
  * Packs wide rows into [[WideColumns]] for a stage task, then restores the caller's names.
@@ -220,6 +226,8 @@ private[execution] object WidePack:
           row += 1
         }
         WideInput.nullableStrings(field.name, values, present)
+      case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+        WideInput.ofCells(field, Vector.tabulate(count)(row => cellAt(rows(row), ordinal)))
       case ColumnKind.Decimal(precision, scale) =>
         val values = Array.ofDim[Long](count)
         val present = Array.ofDim[Boolean](count)

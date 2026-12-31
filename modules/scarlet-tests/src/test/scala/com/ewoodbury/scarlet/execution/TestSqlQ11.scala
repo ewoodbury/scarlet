@@ -17,8 +17,8 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with TpchQuerySuite:
   "query 11" should "keep the German parts above the fraction" in {
     val (columnar, plain, shape) = both(sql, tables)
     val expected = List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 100000L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 2, 50000L)),
+      Vector(Cell.Int32(1), Cell.Decimal(38, 2, 100000L)),
+      Vector(Cell.Int32(2), Cell.Decimal(38, 2, 50000L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
@@ -70,8 +70,8 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     )
     val (columnar, plain, shape) = both(query, big)
     val expected = List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 6_000_000_000_000L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 2, 5_000_000_000_000L)),
+      Vector(Cell.Int32(1), Cell.Decimal(38, 2, 6_000_000_000_000L)),
+      Vector(Cell.Int32(2), Cell.Decimal(38, 2, 5_000_000_000_000L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected

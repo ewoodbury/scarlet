@@ -4,7 +4,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.Check.require
-import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnExpr, ColumnLiteral, CompareOp}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnCompare,
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DecimalRules,
+}
 
 /**
  * Runs a partition's narrow steps: filter, project, and compute.
@@ -21,8 +27,8 @@ import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnExpr, ColumnLit
  * only true, and a null slot of an output column stores 0. Survivors are copied out once, at the
  * end of the run. Decimal add, subtract, and multiply are exact, by [[NarrowDecimal]]. Consecutive
  * int, long, and double user calls run in one loop, including a numeric cast between two of them.
- * A text, decimal divide, float, cast, case, or list step otherwise runs alone through
- * [[WideExpr]] or [[WideBatch]], and the next run starts after it.
+ * A text, decimal divide, float, cast, case, or list step, or one on a decimal kind of more than
+ * 18 digits, runs alone through [[WideExpr]] or [[WideBatch]], and the next run starts after it.
  */
 @SuppressWarnings(
   Array(
@@ -328,7 +334,8 @@ private[scarlet] object NarrowPipeline:
     case ColumnKind.Float64 => D
     case ColumnKind.Bool => B
     case ColumnKind.Float32 => F
-    case ColumnKind.Decimal(_, _) => M
+    case ColumnKind.Decimal(precision, _) =>
+      if precision > DecimalRules.MaxPrecision then W else M
     case ColumnKind.Utf8 => U
     case ColumnKind.Date => A
     case ColumnKind.Timestamp => S
@@ -383,7 +390,8 @@ private[scarlet] object NarrowPipeline:
     case ColumnLiteral.Int64(value) => Some((L, value))
     case ColumnLiteral.Float64(value) => Some((D, java.lang.Double.doubleToRawLongBits(value)))
     case ColumnLiteral.Bool(value) => Some((B, if value then 1L else 0L))
-    case ColumnLiteral.Decimal(_, _, value) => Some((M, value))
+    case ColumnLiteral.Decimal(precision, _, value) if precision <= DecimalRules.MaxPrecision =>
+      Some((M, value))
     case _ => None
 
   /**

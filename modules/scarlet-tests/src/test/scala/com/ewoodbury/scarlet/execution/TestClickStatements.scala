@@ -301,6 +301,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
     case Cell.Utf8(value) => value
     case Cell.Float32(value) => value.toString
     case Cell.Decimal(_, _, value) => value.toString
+    case Cell.WideDecimal(_, _, value) => value.toString
     case Cell.Null => "null"
     case Cell.Date(_) => throw new IllegalArgumentException("Date is not supported")
     case Cell.Timestamp(_) => throw new IllegalArgumentException("Timestamp is not supported")

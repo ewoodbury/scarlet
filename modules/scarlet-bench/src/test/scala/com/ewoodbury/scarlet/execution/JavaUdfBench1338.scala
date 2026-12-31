@@ -3,7 +3,12 @@ package com.ewoodbury.scarlet.execution
 import java.lang.invoke.MethodHandles
 import java.sql.DriverManager
 
-import org.duckdb.{DuckDBDataChunkReader, DuckDBFunctions, DuckDBScalarFunction, DuckDBWritableVector}
+import org.duckdb.{
+  DuckDBDataChunkReader,
+  DuckDBFunctions,
+  DuckDBScalarFunction,
+  DuckDBWritableVector,
+}
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.Cell
@@ -23,13 +28,13 @@ import com.ewoodbury.scarlet.sql.*
  *
  * `rows` is a comma list (default `1000000,10000000`), `warmup` defaults to 2 and `rounds` to 5.
  * Reported times are the median of the timed rounds after warm-up. DuckDB inputs come from
- * `range(n)` in both the built-in and Java-UDF queries, so no file load is measured. Spark 4.0
- * is not installed on this host; `modules/scarlet-bench/spark-udf-1338.sh` is the standalone
- * harness for it.
+ * `range(n)` in both the built-in and Java-UDF queries, so no file load is measured. Spark 4.0 is
+ * not installed on this host; `modules/scarlet-bench/spark-udf-1338.sh` is the standalone harness
+ * for it.
  *
  * The bench lives in Test scope next to the other bench code: `scarlet-bench`'s Compile
- * configuration has no Scarlet dependencies, and adding them would need a `build.sbt` edit
- * that overlaps the open ScalaCheck assignment.
+ * configuration has no Scarlet dependencies, and adding them would need a `build.sbt` edit that
+ * overlaps the open ScalaCheck assignment.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.NonUnitStatements"))
 object JavaUdfBench1338:
@@ -115,7 +120,11 @@ object JavaUdfBench1338:
       try
         measureDataset(
           "table_withColumn_risk",
-          collector.collect(TableFunctions.withColumn(table, "score", function("risk"), "amount", "discount")).length,
+          collector
+            .collect(
+              TableFunctions.withColumn(table, "score", function("risk"), "amount", "discount"),
+            )
+            .length,
         )
         measureDataset(
           "table_filter_positive",
@@ -137,17 +146,22 @@ object JavaUdfBench1338:
             .withName(name)
             .withParameters(classOf[java.lang.Double], classOf[java.lang.Double])
             .withReturnType(classOf[java.lang.Double])
-            .withVectorizedFunction(new DuckDBScalarFunction:
-              override def apply(reader: DuckDBDataChunkReader, output: DuckDBWritableVector): Unit =
-                val count = reader.rowCount().toInt
-                val amounts = reader.vector(0)
-                val discounts = reader.vector(1)
-                var row = 0
-                while row < count do
-                  val at = row.toLong
-                  if amounts.isNull(at) || discounts.isNull(at) then output.setNull(at)
-                  else output.setDouble(at, compute(amounts.getDouble(at), discounts.getDouble(at)))
-                  row += 1
+            .withVectorizedFunction(
+              new DuckDBScalarFunction:
+                override def apply(
+                    reader: DuckDBDataChunkReader,
+                    output: DuckDBWritableVector,
+                ): Unit =
+                  val count = reader.rowCount().toInt
+                  val amounts = reader.vector(0)
+                  val discounts = reader.vector(1)
+                  var row = 0
+                  while row < count do
+                    val at = row.toLong
+                    if amounts.isNull(at) || discounts.isNull(at) then output.setNull(at)
+                    else
+                      output.setDouble(at, compute(amounts.getDouble(at), discounts.getDouble(at)))
+                    row += 1,
             )
             .register(connection)
         scalar("risk_java", (amount, discount) => risk(amount, discount))
@@ -163,7 +177,9 @@ object JavaUdfBench1338:
               finally result.close()
             finally statement.close()
           }
-          println(s"UDF1338 duckdb rows=$size $label ms=${f(med)} rowsPerSec=${f(size * 1000.0 / med)} sum=$sum")
+          println(
+            s"UDF1338 duckdb rows=$size $label ms=${f(med)} rowsPerSec=${f(size * 1000.0 / med)} sum=$sum",
+          )
           (med, sum)
         val builtin = measure(
           "builtin_risk",
@@ -190,7 +206,9 @@ object JavaUdfBench1338:
       finally connection.close()
     catch
       case failed: Exception =>
-        println(s"UDF1338 duckdb unsupported ${failed.getClass.getSimpleName}: ${Option(failed.getMessage).getOrElse("")}")
+        println(
+          s"UDF1338 duckdb unsupported ${failed.getClass.getSimpleName}: ${Option(failed.getMessage).getOrElse("")}",
+        )
 
   def verifyCorrectnessForTest(): Unit = verifyCorrectness()
 
@@ -213,7 +231,10 @@ object JavaUdfBench1338:
     val engine = Engine.create(functions)
     try
       val rows = engine
-        .sql("select amount, discount, risk(amount, discount), riskCountry(amount, country) from t order by amount", tables)
+        .sql(
+          "select amount, discount, risk(amount, discount), riskCountry(amount, country) from t order by amount",
+          tables,
+        )
         .rows()
       require(rows.length == 200, s"expected 200 rows, got ${rows.length}")
       rows.foreach { row =>
@@ -264,7 +285,11 @@ object JavaUdfBench1338:
     (amounts, discounts, countries)
 
   private def function(name: String): SqlFunction =
-    SqlFunction.of(MethodHandles.lookup(), Class.forName("com.ewoodbury.scarlet.execution.JavaUdfBench1338"), name)
+    SqlFunction.of(
+      MethodHandles.lookup(),
+      Class.forName("com.ewoodbury.scarlet.execution.JavaUdfBench1338"),
+      name,
+    )
 
   private def countRows(result: com.ewoodbury.scarlet.javaapi.sql.QueryResult): Int =
     val cursor = result.openCursor()
@@ -276,17 +301,20 @@ object JavaUdfBench1338:
 
   private def median[T](warmup: Int, rounds: Int)(action: => T): Double =
     (0 until warmup).foreach(_ => action)
-    val samples = Vector.fill(rounds) {
-      val started = System.nanoTime()
-      val _ = action
-      (System.nanoTime() - started).toDouble / 1e6
-    }.sorted
+    val samples = Vector
+      .fill(rounds) {
+        val started = System.nanoTime()
+        val _ = action
+        (System.nanoTime() - started).toDouble / 1e6
+      }
+      .sorted
     samples.lift(samples.length / 2).getOrElse(0.0)
 
   private def asDouble(value: Any): Double =
     value match
       case boxed: java.lang.Double => boxed.doubleValue()
-      case other => throw new AssertionError(s"expected Double cell, got ${other.getClass.getSimpleName}")
+      case other =>
+        throw new AssertionError(s"expected Double cell, got ${other.getClass.getSimpleName}")
 
   private def close(left: Double, right: Double): Boolean =
     left == right || math.abs(left - right) <= 1e-9 * math.max(1.0, math.abs(right))

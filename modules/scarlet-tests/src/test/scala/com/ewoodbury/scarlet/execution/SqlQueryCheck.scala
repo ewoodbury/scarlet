@@ -155,6 +155,7 @@ trait SqlQueryCheck extends Matchers:
     case Cell.Float64(value) => Some(java.math.BigDecimal.valueOf(value))
     case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
     case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
+    case Cell.WideDecimal(_, scale, unscaled) => Some(new java.math.BigDecimal(unscaled, scale))
     case _ => None
 
 /**

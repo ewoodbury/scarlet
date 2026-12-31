@@ -724,6 +724,8 @@ object CorrectnessSearch:
     case CompareCell.Scarlet(Cell.Int32(_)) => "int32"
     case CompareCell.Scarlet(Cell.Int64(_)) => "int64"
     case CompareCell.Scarlet(Cell.Decimal(precision, scale, _)) => s"decimal($precision,$scale)"
+    case CompareCell.Scarlet(Cell.WideDecimal(precision, scale, _)) =>
+      s"decimal($precision,$scale)"
     case CompareCell.Scarlet(Cell.Float64(_)) => "float64"
     case CompareCell.Scarlet(Cell.Float32(_)) => "float32"
     case CompareCell.Scarlet(Cell.Bool(_)) => "bool"
@@ -781,6 +783,8 @@ object CorrectnessSearch:
     case CompareCell.Scarlet(Cell.Int32(value)) => s"$value"
     case CompareCell.Scarlet(Cell.Int64(value)) => s"$value"
     case CompareCell.Scarlet(Cell.Decimal(precision, scale, unscaled)) =>
+      s"d$precision,$scale,$unscaled"
+    case CompareCell.Scarlet(Cell.WideDecimal(precision, scale, unscaled)) =>
       s"d$precision,$scale,$unscaled"
     case CompareCell.Scarlet(Cell.Bool(value)) => s"$value"
     case CompareCell.Scarlet(Cell.Float64(value)) => s"$value"

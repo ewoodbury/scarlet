@@ -290,6 +290,25 @@ public final class FacadeV2Test {
         }
     }
 
+    /** A decimal sum past 18 digits reads exactly from a row, a cursor, and a boxed row. */
+    public static void longDecimalSums() {
+        BigDecimal most = new BigDecimal("9999999999999999.99");
+        BigDecimal total = most.multiply(new BigDecimal(3));
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("t", Table.builder().decimal("d", 18, 2, new BigDecimal[] {most, most, most}).build());
+        String sql = "select sum(d) as v from t";
+        Row row = Sql.run(sql, tables).rows()[0];
+        checkEquals(total, row.decimal(0), "row decimal");
+        checkEquals(total.unscaledValue(), row.values()[0], "boxed unscaled value");
+        try (Cursor cursor = Sql.run(sql, tables).openCursor()) {
+            check(cursor.hasNext(), "one batch");
+            ColumnView sum = cursor.next().column("v");
+            checkEquals(total, sum.decimals()[0], "view decimals");
+            refusedArgument(() -> sum.decimalUnscaled(), "more than 18 digits");
+        }
+        refusedArgument(() -> Columns.builder().decimal("d", 19, 2), "decimal precision 19");
+    }
+
     /**
      * Java array builders and columnar views stay unboxed: dates, times, decimals, bytes, and
      * UUIDs round-trip, copies stay private, and a kind or scale mismatch is a user failure.
@@ -382,6 +401,16 @@ public final class FacadeV2Test {
             thrown = String.valueOf(error.getMessage()).contains(expected);
         }
         check(thrown, "kind mismatch mentions " + expected);
+    }
+
+    private static void refusedArgument(Runnable action, String expected) {
+        boolean thrown = false;
+        try {
+            action.run();
+        } catch (IllegalArgumentException error) {
+            thrown = String.valueOf(error.getMessage()).contains(expected);
+        }
+        check(thrown, "refusal mentions " + expected);
     }
 
     private static void refusedBuilder(Runnable action, String expected) {

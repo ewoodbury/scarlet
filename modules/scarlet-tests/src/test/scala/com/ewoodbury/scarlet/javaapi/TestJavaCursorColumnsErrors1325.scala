@@ -10,11 +10,11 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ScarletUserFailure}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
-  * Assignment 1325: user-facing checks in the Java cursor and column-schema builders raise
-  * `ScarletUserFailure` with the messages unchanged (including the `requirement failed: ` prefix
-  * the former `require` calls produced). Every case goes through a public entry point and asserts
-  * the exact class with `getClass`, not just the `IllegalArgumentException` superclass.
-  */
+ * Assignment 1325: user-facing checks in the Java cursor and column-schema builders raise
+ * `ScarletUserFailure` with the messages unchanged (including the `requirement failed: ` prefix
+ * the former `require` calls produced). Every case goes through a public entry point and asserts
+ * the exact class with `getClass`, not just the `IllegalArgumentException` superclass.
+ */
 class TestJavaCursorColumnsErrors1325 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =

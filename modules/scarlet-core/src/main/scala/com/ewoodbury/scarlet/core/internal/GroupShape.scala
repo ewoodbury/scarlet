@@ -171,7 +171,7 @@ private[scarlet] object GroupShape:
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
     case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
     case ColumnKind.Decimal(_, scale) =>
-      Some(ColumnKind.Decimal(DecimalRules.MaxPrecision, scale))
+      Some(ColumnKind.Decimal(Decimal38.MaxPrecision, scale))
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
         ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       None

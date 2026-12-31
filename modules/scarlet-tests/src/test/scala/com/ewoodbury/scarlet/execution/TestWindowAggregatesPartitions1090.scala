@@ -8,15 +8,17 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
- * Assignment 1090: `SUM`, `COUNT`, `AVG`, `MIN` and `MAX` over `PARTITION BY` with no
- * `ORDER BY`, with `ORDER BY` and the default frame, and with explicit `RANGE` and `ROWS`
- * frames, over ties in the order key, NULL partitions, NULL values and single-row
- * partitions. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and
- * off, the row path, and the DuckDB oracle. One shape is pinned as a refusal: a `GROUPS`
- * frame does not parse. DuckDB expected rows for it are recorded in the assignment's
- * `## Results`.
+ * Assignment 1090: `SUM`, `COUNT`, `AVG`, `MIN` and `MAX` over `PARTITION BY` with no `ORDER BY`,
+ * with `ORDER BY` and the default frame, and with explicit `RANGE` and `ROWS` frames, over ties in
+ * the order key, NULL partitions, NULL values and single-row partitions. Every agreeing query runs
+ * through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and the DuckDB oracle.
+ * One shape is pinned as a refusal: a `GROUPS` frame does not parse. DuckDB expected rows for it
+ * are recorded in the assignment's `## Results`.
  */
-final class TestWindowAggregatesPartitions1090 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+final class TestWindowAggregatesPartitions1090
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
     WideInput.ofCells(ColumnField(name, kind), cells)
@@ -24,7 +26,11 @@ final class TestWindowAggregatesPartitions1090 extends AnyFlatSpec with SqlBatch
   private val tables: Map[String, Dataset[Row]] = Map(
     "t" -> DatasetPlans.ofColumns(
       Vector(
-        input("k", ColumnKind.Int32, Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11).map(Cell.Int32.apply)),
+        input(
+          "k",
+          ColumnKind.Int32,
+          Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11).map(Cell.Int32.apply),
+        ),
         input(
           "g",
           ColumnKind.Int32,
@@ -42,7 +48,11 @@ final class TestWindowAggregatesPartitions1090 extends AnyFlatSpec with SqlBatch
             Cell.Int32(4),
           ),
         ),
-        input("ord", ColumnKind.Int32, Vector(1, 2, 2, 1, 3, 5, 2, 2, 3, 3, 1).map(Cell.Int32.apply)),
+        input(
+          "ord",
+          ColumnKind.Int32,
+          Vector(1, 2, 2, 1, 3, 5, 2, 2, 3, 3, 1).map(Cell.Int32.apply),
+        ),
         input(
           "v",
           ColumnKind.Int32,
@@ -93,7 +103,9 @@ final class TestWindowAggregatesPartitions1090 extends AnyFlatSpec with SqlBatch
   }
 
   "MIN and MAX over a partition" should "fold each partition" in {
-    agree("select k, min(v) over (partition by g) as lo, max(v) over (partition by g) as hi from t order by k")
+    agree(
+      "select k, min(v) over (partition by g) as lo, max(v) over (partition by g) as hi from t order by k",
+    )
   }
 
   "SUM over a partition ordered by ord" should "use the default frame, peers together" in {
@@ -163,7 +175,9 @@ final class TestWindowAggregatesPartitions1090 extends AnyFlatSpec with SqlBatch
   }
 
   "windowed aggregates with a filter" should "window the surviving rows" in {
-    agree("select k, sum(v) over (partition by g order by ord) as s from t where g = 1 order by k, ord")
+    agree(
+      "select k, sum(v) over (partition by g order by ord) as s from t where g = 1 order by k, ord",
+    )
   }
 
   "a GROUPS frame" should "be refused by name" in {

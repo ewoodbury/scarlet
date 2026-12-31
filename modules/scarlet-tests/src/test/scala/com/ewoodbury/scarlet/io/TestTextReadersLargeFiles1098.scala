@@ -14,11 +14,11 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Assignment 1098: CSV and NDJSON files larger than one read chunk — 200,000 rows read
- * 1,000 rows at a time, with quoted fields containing commas, doubled quotes and embedded
- * newlines, NULLs in `v` and `f`, an empty string every 997 rows, and a file of about
- * 16 MiB, so records cross the readers' 64 KiB parse buffers many times. Every agreeing
- * query is checked against DuckDB's own answer on the same file.
+ * Assignment 1098: CSV and NDJSON files larger than one read chunk — 200,000 rows read 1,000 rows
+ * at a time, with quoted fields containing commas, doubled quotes and embedded newlines, NULLs in
+ * `v` and `f`, an empty string every 997 rows, and a file of about 16 MiB, so records cross the
+ * readers' 64 KiB parse buffers many times. Every agreeing query is checked against DuckDB's own
+ * answer on the same file.
  */
 final class TestTextReadersLargeFiles1098 extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
 
@@ -42,7 +42,8 @@ final class TestTextReadersLargeFiles1098 extends AnyFlatSpec with Matchers with
     val nd = dir.resolve("data.ndjson")
     Files.write(
       csv,
-      ("id,v,txt,f\n" + (0 until Rows).map(csvLine).mkString("\n") + "\n").getBytes(StandardCharsets.UTF_8),
+      ("id,v,txt,f\n" + (0 until Rows).map(csvLine).mkString("\n") + "\n")
+        .getBytes(StandardCharsets.UTF_8),
     )
     Files.writeString(nd, (0 until Rows).map(ndLine).mkString("\n") + "\n", StandardCharsets.UTF_8)
     (csv, nd, dir)

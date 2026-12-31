@@ -18,7 +18,7 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with TpchQuerySuite:
   "query 22" should "count the country above the average" in {
     val (columnar, plain, shape) = both(sql, tables)
     val expected = List(
-      Vector(Cell.Utf8("13"), Cell.Int64(1L), Cell.Decimal(18, 2, 10000L)),
+      Vector(Cell.Utf8("13"), Cell.Int64(1L), Cell.Decimal(38, 2, 10000L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected

@@ -235,13 +235,13 @@ final class TestDecimalIntegerMix1189 extends AnyFlatSpec with SqlBatch with Sql
   }
 
   "decimal aggregates" should "match DuckDB" in {
-    agree("select sum(dec) from t", List(Vector(Cell.Decimal(18, 2, 1116L))))
+    agree("select sum(dec) from t", List(Vector(Cell.Decimal(38, 2, 1116L))))
     agree(
       "select g, sum(dec) as tot from t group by g order by g",
       List(
-        Vector(Cell.Utf8("a"), Cell.Decimal(18, 2, 373L)),
-        Vector(Cell.Utf8("b"), Cell.Decimal(18, 2, 643L)),
-        Vector(Cell.Utf8("c"), Cell.Decimal(18, 2, 100L)),
+        Vector(Cell.Utf8("a"), Cell.Decimal(38, 2, 373L)),
+        Vector(Cell.Utf8("b"), Cell.Decimal(38, 2, 643L)),
+        Vector(Cell.Utf8("c"), Cell.Decimal(38, 2, 100L)),
       ),
     )
     agree("select avg(dec) from t", List(Vector(Cell.Float64(1.5942857142857143))))
