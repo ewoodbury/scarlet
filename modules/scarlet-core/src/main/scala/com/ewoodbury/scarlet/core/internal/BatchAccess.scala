@@ -32,6 +32,13 @@ import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
       case found: ColumnarBatch => found
       case _ => throw new IllegalStateException("ColumnarBatch constructor returned another type")
 
+  /**
+   * A batch of `inputs` in ordinal order. Repeated names are kept. [[ofInputs]] still requires
+   * unique names, because it builds a [[WideColumns]].
+   */
+  def positional(inputs: Vector[WideInput]): ColumnarBatch =
+    create(inputs.map(_.toColumn))
+
   def ofInputs(inputs: Vector[WideInput]): ColumnarBatch =
     fromColumns(WideColumns(inputs))
 

@@ -231,10 +231,9 @@ final class TestFiltersAcrossJoinSides1123 extends AnyFlatSpec with SqlQueryChec
     )
   }
 
-  it should "refuse an inner join on the middle table's key" in {
-    refusedAtCollect(
+  it should "join on the middle table's key" in {
+    val _ = duckPaths(
       "select l.id, v, w, x from l left join r on l.k = r.k join m on r.k = m.k where l.v < r.w order by l.id, w",
-      "column names must be unique",
       input,
     )
   }

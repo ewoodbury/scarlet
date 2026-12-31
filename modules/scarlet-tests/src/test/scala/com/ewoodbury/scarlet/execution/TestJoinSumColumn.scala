@@ -62,7 +62,7 @@ class TestJoinSumColumn
         root match
           case PhysicalOp.WideProject(join, _, _) =>
             join match
-              case PhysicalOp.WideJoin(left, right, _, _, _) =>
+              case PhysicalOp.WideJoin(left, right, _, _, _, _) =>
                 left match
                   case PhysicalOp.WideGroupList(_, keys, measures) =>
                     keys shouldBe Vector(0)
@@ -89,7 +89,7 @@ class TestJoinSumColumn
         root match
           case PhysicalOp.WideProject(join, _, _) =>
             join match
-              case PhysicalOp.WideJoin(left, right, _, _, _) =>
+              case PhysicalOp.WideJoin(left, right, _, _, _, _) =>
                 left match
                   case PhysicalOp.WideGroupList(_, keys, measures) =>
                     keys shouldBe Vector(0)

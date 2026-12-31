@@ -269,10 +269,9 @@ final class TestDistinctComputedExpressions1159
 
   "distinct over a join" should "match DuckDB" in {
     agree("select distinct t.n + 1 as v from t join other on t.n = other.ok order by v", one(21))
-    refusedAtCollect(
+    agree(
       "select distinct upper(t.s) from t join other on t.s = other.os",
-      "join key",
-      tables,
+      List(Vector(Cell.Utf8("AB"))),
     )
   }
 

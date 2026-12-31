@@ -234,7 +234,7 @@ private[sql] object MinMatch:
         )
     val width = SqlConvert.schema(held).size
     val first = outerKeys.lift(0).getOrElse(refuse())
-    val joinedRows = held.rows.joinColumns(mins, first, 0)
+    val joinedRows = SqlRel.join(held.rows, mins, first, 0)
     val keyed = secondKey(held, joinedRows, outerKeys, width)
     val valueAt = width + outerKeys.size - 1
     val compared = keyed.compute(ColumnExpr.Compare(op, outerValue, valueAt), "m")
@@ -271,7 +271,7 @@ private[sql] object MinMatch:
     pairs.lift(0) match
       case Some((outerKey, innerKey)) if restrictible(frame, filtered, pairs) =>
         val keyRows = frame.rows.projectColumns(Vector((outerKey, "k"))).distinct()
-        filtered.copy(rows = filtered.rows.joinColumns(keyRows, innerKey, 0))
+        filtered.copy(rows = SqlRel.join(filtered.rows, keyRows, innerKey, 0))
       case _ => filtered
 
   private def intLong(kind: ColumnKind): Boolean = kind match
@@ -329,9 +329,16 @@ private[sql] object MinMatch:
 
   private def lower(name: String): String = name.toLowerCase(Locale.ENGLISH)
 
+  /** One table. Two tables may have the same column names, so the source tells them apart. */
+  private final class Table(val source: AnyRef, val names: Vector[String]):
+    override def equals(other: Any): Boolean = other match
+      case table: Table => table.source eq source
+      case _ => false
+    override def hashCode: Int = System.identityHashCode(source)
+
   /** Scans, filters, and inner-join key names of a scan/filter/join/project tree. */
   private final case class Pop(
-      scans: Vector[Vector[String]],
+      scans: Vector[Table],
       filters: Vector[(String, ColumnCompare)],
       joins: Vector[(String, String)],
   )
@@ -345,27 +352,17 @@ private[sql] object MinMatch:
       case (Some(outerScans), Some(innerScans)) => contained(innerScans, outerScans)
       case _ => true
 
-  private def tableScans(rows: Dataset[Row]): Option[Vector[Vector[String]]] =
-    DatasetPlans.plan(rows) match
-      case Plan.RelOp(rel, _) => Some(collectScans(rel))
-      case Plan.TableScan(source) => namedScan(source.schema).map(_._2.scans)
-      case _ => None
+  /** Two scans of one table source are the same table. */
+  private def identity(plan: Plan[?]): AnyRef = plan match
+    case Plan.TableScan(source) => source
+    case other => other
 
-  private def collectScans(rel: Rel): Vector[Vector[String]] = rel match
-    case Rel.Scan(schema, _) => namedScan(schema.fields).map(_._2.scans).getOrElse(Vector.empty)
-    case Rel.Filter(input, _, _) => collectScans(input)
-    case Rel.FilterOpaque(input, _, _) => collectScans(input)
-    case Rel.Project(input, _, _) => collectScans(input)
-    case Rel.Join(left, right, _, _, _, _, _, _) => collectScans(left) ++ collectScans(right)
-    case Rel.Aggregate(input, _, _, _) => collectScans(input)
-    case Rel.Sort(input, _, _) => collectScans(input)
-    case Rel.Limit(input, _, _) => collectScans(input)
-    case Rel.Distinct(input) => collectScans(input)
-    case Rel.Union(left, right) => collectScans(left) ++ collectScans(right)
-    case Rel.Intersect(left, right, _) => collectScans(left) ++ collectScans(right)
-    case Rel.Except(left, right, _) => collectScans(left) ++ collectScans(right)
-    case Rel.Window(input, _, _, _, _) => collectScans(input)
-    case Rel.ElemScan(_) => Vector.empty[Vector[String]]
+  private def tableScans(rows: Dataset[Row]): Option[Vector[Table]] =
+    DatasetPlans.plan(rows) match
+      case Plan.RelOp(_, sources) =>
+        Some(sources.map(source => Table(identity(source), Vector.empty)))
+      case scan: Plan.TableScan => Some(Vector(Table(identity(scan), Vector.empty)))
+      case _ => None
 
   private def covers(
       frame: SqlConvert.Frame,
@@ -385,13 +382,13 @@ private[sql] object MinMatch:
       keys: Vector[(String, String)],
       aggregate: String,
   ): Boolean =
-    val names = outer.scans.flatten
+    val names = outer.scans.flatMap(_.names)
     if names.size != names.distinct.size || outerNames.size != outerNames.distinct.size then false
     else if !contained(inner.scans, outer.scans) || !contained(inner.filters, outer.filters) ||
       !contained(inner.joins, outer.joins)
     then false
     else
-      val innerCols = inner.scans.flatten.toSet
+      val innerCols = inner.scans.flatMap(_.names).toSet
       val extraFilter = dropped(outer.filters, inner.filters).exists { (name, _) =>
         innerCols.contains(name)
       }
@@ -420,17 +417,26 @@ private[sql] object MinMatch:
 
   private def planned(rows: Dataset[Row]): Option[(Vector[String], Pop)] =
     DatasetPlans.plan(rows) match
-      case Plan.RelOp(rel, _) => population(rel)
-      case Plan.TableScan(source) => namedScan(source.schema)
+      case Plan.RelOp(rel, sources) =>
+        // The scans of a tree read its sources from left to right.
+        population(rel).filter(_._2.scans.size == sources.size).map { (names, pop) =>
+          val scans =
+            pop.scans.zip(sources).map((table, source) => Table(identity(source), table.names))
+          (names, pop.copy(scans = scans))
+        }
+      case scan: Plan.TableScan => namedScan(scan.source.schema, identity(scan))
       case _ => None
 
-  private def namedScan(fields: Vector[ColumnField]): Option[(Vector[String], Pop)] =
+  private def namedScan(
+      fields: Vector[ColumnField],
+      source: AnyRef,
+  ): Option[(Vector[String], Pop)] =
     val names = fields.map(field => lower(field.name))
     if names.isEmpty || names.distinct.size != names.size then None
-    else Some((names, Pop(Vector(names), Vector.empty, Vector.empty)))
+    else Some((names, Pop(Vector(Table(source, names)), Vector.empty, Vector.empty)))
 
   private def population(rel: Rel): Option[(Vector[String], Pop)] = rel match
-    case Rel.Scan(schema, _) => namedScan(schema.fields)
+    case scan: Rel.Scan => namedScan(scan.schema.fields, scan)
     case Rel.Filter(input, column, compare) =>
       population(input).flatMap { (names, pop) =>
         names.lift(column).map { name =>

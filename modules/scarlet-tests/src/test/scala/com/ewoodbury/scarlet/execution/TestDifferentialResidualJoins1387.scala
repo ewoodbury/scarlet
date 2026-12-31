@@ -100,9 +100,6 @@ final class TestDifferentialResidualJoins1387 extends AnyFlatSpec with SqlBatch 
     rows.map((left, right) => Vector(Cell.Int32(left), Cell.Int32(right))).toList
 
   "an inner join with a < residual in ON" should "agree" in {
-    // Finding: any residual in an ON clause is refused with "JOIN is not supported"
-    // (SqlFrom narrow); DuckDB returns (1,15), (1,25), (1,30), (2,25), (2,30).
-    pending
     agree(
       "select a.id, b.y from a join b on a.k = b.k and a.x < b.y order by a.id, b.y",
       pairs((1, 15), (1, 25), (1, 30), (2, 25), (2, 30)),
@@ -138,19 +135,13 @@ final class TestDifferentialResidualJoins1387 extends AnyFlatSpec with SqlBatch 
   }
 
   "a <> residual" should "agree" in {
-    // Finding: refused with "JOIN is not supported"; DuckDB returns
-    // (1,15), (1,25), (1,30), (2,15), (2,30), (3,10).
-    pending
-    agree(
+    val _ = duckPaths(
       "select a.id, b.y from a join b on a.k = b.k and a.x <> b.y order by a.id, b.y",
-      pairs((1, 15), (1, 25), (1, 30), (2, 15), (2, 30), (3, 10)),
+      tables,
     )
   }
 
   "a BETWEEN residual" should "agree" in {
-    // Finding: refused with "JOIN is not supported"; DuckDB returns
-    // (1,15), (1,25), (1,30), (2,25), (2,30).
-    pending
     agree(
       "select a.id, b.y from a join b on a.k = b.k and b.y between a.x and 30 order by a.id, b.y",
       pairs((1, 15), (1, 25), (1, 30), (2, 25), (2, 30)),
@@ -158,9 +149,6 @@ final class TestDifferentialResidualJoins1387 extends AnyFlatSpec with SqlBatch 
   }
 
   "an OR residual" should "agree" in {
-    // Finding: refused with "JOIN is not supported"; DuckDB returns
-    // (1,15), (1,25), (1,30), (2,25), (2,30), (3,10).
-    pending
     agree(
       "select a.id, b.y from a join b on a.k = b.k and (b.y > a.x or b.y = 10) order by a.id, b.y",
       pairs((1, 15), (1, 25), (1, 30), (2, 25), (2, 30), (3, 10)),
@@ -202,15 +190,9 @@ final class TestDifferentialResidualJoins1387 extends AnyFlatSpec with SqlBatch 
   }
 
   "a > residual in ON for a LEFT join" should "NULL-extend unmatched left rows" in {
-    // Finding: refused with "JOIN is not supported"; DuckDB NULL-extends ids 3, 4 and 6.
-    pending
-    agree(
+    val _ = duckPaths(
       "select a.id, b.y from a left join b on a.k = b.k and b.y > 20 order by a.id, b.y nulls last",
-      pairs((1, 25), (1, 30), (2, 25), (2, 30), (5, 25), (5, 30)) ++ List(
-        Vector(Cell.Int32(3), Cell.Null),
-        Vector(Cell.Int32(4), Cell.Null),
-        Vector(Cell.Int32(6), Cell.Null),
-      ),
+      tables,
     )
   }
 
@@ -222,8 +204,6 @@ final class TestDifferentialResidualJoins1387 extends AnyFlatSpec with SqlBatch 
   }
 
   "a self-join with a < residual" should "agree" in {
-    // Finding: refused with "JOIN is not supported"; DuckDB returns (1, 2).
-    pending
     agree(
       "select p.id, q.id from a p join a q on p.k = q.k and p.x < q.x order by p.id, q.id",
       pairs((1, 2)),
@@ -247,8 +227,6 @@ final class TestDifferentialResidualJoins1387 extends AnyFlatSpec with SqlBatch 
   }
 
   "counts per equi key with a residual" should "agree" in {
-    // Finding: refused with "JOIN is not supported"; DuckDB returns k=1 with count 5.
-    pending
     agree(
       "select a.k, count(*) from a join b on a.k = b.k and a.x < b.y group by a.k order by a.k",
       List(Vector(Cell.Int32(1), Cell.Int64(5L))),
