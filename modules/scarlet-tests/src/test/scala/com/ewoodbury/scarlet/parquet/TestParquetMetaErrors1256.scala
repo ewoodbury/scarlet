@@ -94,6 +94,19 @@ class TestParquetMetaErrors1256 extends AnyFlatSpec with Matchers with BeforeAnd
     }
   }
 
+  "a length past the end of a page header" should "fail before anything of that size is made" in {
+    // 1,500,000,000 as a varint, after field 15 as a binary, a list of booleans, and a map.
+    val length = Array[Byte](0x80.toByte, 0xde.toByte, 0xa0.toByte, 0xcb.toByte, 0x05)
+    Seq(Array[Byte](0xf8.toByte), Array[Byte](0xf9.toByte, 0xf1.toByte), Array[Byte](0xfb.toByte))
+      .foreach { field =>
+        val header = field ++ length ++ new Array[Byte](32)
+        val failure = intercept[IllegalArgumentException](
+          ParquetMeta.parsePageHeader(ThriftReader(header)),
+        )
+        failure.getMessage should include("of 1500000000 is past the end")
+      }
+  }
+
   "a v2 data page header without data_page_header_v2" should "raise ScarletUserFailure" in {
     // Compact protocol: field 1 (type I32) page_type = 3 (DataPageV2, zigzag 6), field 2
     // uncompressed_page_size = 0, field 3 compressed_page_size = 0, then STOP.
