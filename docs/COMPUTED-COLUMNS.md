@@ -63,7 +63,8 @@ and is `None` when the scale is past 18 (`:59-73`). Divide stores precision 18. 
 dividend's scale, raised to 4 and capped at 8 (`:75-87`). The quotient rounds half away from zero
 (`:125-141`). A present zero divisor throws `IllegalArgumentException("divide by zero")` at
 execution (`DecimalRules.scala:135`, `WideExpr.scala:196-200`). A null divisor stays null and is
-not that throw. A decimal result that needs a 19th digit throws `decimal value does not fit
+not that throw. A float quotient follows IEEE 754: a zero divisor gives an infinity or `NaN`. SQL
+`/` casts whole numbers and decimals to `Float64` first, so only `//` divides them as they are. A decimal result that needs a 19th digit throws `decimal value does not fit
 precision 18` from `DecimalRules.divide` (`DecimalRules.scala:143-146`, `:259-260`).
 
 ## Literals, compares, and boolean logic

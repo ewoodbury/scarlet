@@ -388,7 +388,7 @@ private[columnar] object NarrowKernels:
       case (_, 0) => doubles(a, b, d, _ + _)
       case (_, 1) => doubles(a, b, d, _ - _)
       case (_, 2) => doubles(a, b, d, _ * _)
-      case _ => doubles(a, b, d, (x, y) => if y == 0.0 then refuseZero() else x / y)
+      case _ => doubles(a, b, d, (x, y) => x / y)
 
   /**
    * `x / divisor` for a fixed int `divisor` with magnitude at least 2, by multiply and shift. With

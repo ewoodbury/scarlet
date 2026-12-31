@@ -47,7 +47,7 @@ object EngineParityBench:
   private val batchSize = 8192
   private val topLimit = 100
   private val bucket = 100
-  private val filterSql = "k - k / 3 * 3 <> 0 and v >= 0"
+  private val filterSql = "k - k // 3 * 3 <> 0 and v >= 0"
 
   private final case class Arm(name: String, run: () => Long, plan: Plan[?])
 
@@ -278,8 +278,8 @@ object EngineParityBench:
           val modded = CrossEngineShapes.keyMod(filtered)
           Arm("typed", () => CrossEngineShapes.pairChecksum(modded.collect()), modded.plan)
         }, {
-          val sql = s"select k - k / $bucket * $bucket, count(*) from t where $filterSql " +
-            s"group by k - k / $bucket * $bucket"
+          val sql = s"select k - k // $bucket * $bucket, count(*) from t where $filterSql " +
+            s"group by k - k // $bucket * $bucket"
           foldArm(sql, tables(sql))
         },
       ),
@@ -289,14 +289,14 @@ object EngineParityBench:
           Arm("typed", () => CrossEngineShapes.sumChecksum(aggregated.collect()), aggregated.plan)
         }, {
           val sql =
-            "select t.k, sum(t.v) from t join s on t.k = s.k where t.k - t.k / 3 * 3 <> 0 " +
-              "and t.v >= 0 and s.k - s.k / 3 * 3 <> 0 and s.w < 50 group by t.k"
+            "select t.k, sum(t.v) from t join s on t.k = s.k where t.k - t.k // 3 * 3 <> 0 " +
+              "and t.v >= 0 and s.k - s.k // 3 * 3 <> 0 and s.w < 50 group by t.k"
           foldArm(sql, tables(sql))
         },
       ),
     )
 
-  private val joinFilter = "k - t.k / 3 * 3 <> 0 and t.v >= 0"
+  private val joinFilter = "k - t.k // 3 * 3 <> 0 and t.v >= 0"
 
   private def filterInts(data: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     data.filterKeys((key: Int) => key % 3 != 0).filterValues((value: Int) => value >= 0)
@@ -327,7 +327,8 @@ object EngineParityBench:
       () =>
         Sql.run(sql, tables) match
           case QueryResult.Value(Some(result), _) => result
-          case QueryResult.Value(None, _) => throw new IllegalStateException(s"expected a value: $sql")
+          case QueryResult.Value(None, _) =>
+            throw new IllegalStateException(s"expected a value: $sql")
           case QueryResult.Rows(_) => throw new IllegalStateException(s"expected a value: $sql"),
       plan,
     )

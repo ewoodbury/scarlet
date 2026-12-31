@@ -200,22 +200,9 @@ final class TestDecimalIntegerMix1189 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "decimal division" should "divide as a decimal, not a double" in {
-    /* DuckDB returns Float64 (0.615, -2.28, 0.5, 0.0, 1.25, 4.995, 0.5); Scarlet divides as
-     * Decimal(18, 4). */
-    val (rows, _) = samePaths("select k, dec / 2 from t order by k", tables)
-    rows shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 4, 6150L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 4, -22800L)),
-      Vector(Cell.Int32(3), Cell.Null),
-      Vector(Cell.Int32(4), Cell.Decimal(18, 4, 5000L)),
-      Vector(Cell.Int32(5), Cell.Decimal(18, 4, 0L)),
-      Vector(Cell.Int32(6), Cell.Decimal(18, 4, 12500L)),
-      Vector(Cell.Int32(7), Cell.Decimal(18, 4, 49950L)),
-      Vector(Cell.Int32(8), Cell.Decimal(18, 4, 5000L)),
-    )
-    // DuckDB returns Float64 (0.123, -0.228, 0.05, -0.0, 0.0999, 0.05) and Infinity for n = 0.
-    refusedAtCollect("select k, dec / n from t order by k", "divide by zero", tables)
+  "decimal division" should "be a float, like DuckDB" in {
+    duckPaths("select k, dec / 2 as r from t order by k", tables)
+    duckPaths("select k, dec / n as r from t order by k", tables)
   }
 
   "decimal comparisons" should "match DuckDB" in {

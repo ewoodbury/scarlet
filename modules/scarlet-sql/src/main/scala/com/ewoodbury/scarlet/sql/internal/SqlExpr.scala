@@ -70,8 +70,8 @@ private[sql] object SqlExpr:
       case sub: Subtraction =>
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
-      case div: Division if frame.groups.isDefined => divideGroups(div, frame)
       case div: Division => divide(div, frame)
+      case div: IntegerDivision => divideWhole(div, frame)
       case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
@@ -324,20 +324,36 @@ private[sql] object SqlExpr:
     case ColumnKind.Int32 | ColumnKind.Int64 => true
     case _ => false
 
-  /** Whole numbers over a group, as in `sum(x) / count(*)`, divide as floats. */
-  private def divideGroups(expr: Division, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val (leftFrame, left) = side(expr.getLeftExpression, frame)
-    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
-    if whole(SqlConvert.kindAt(rightFrame, left)) && whole(SqlConvert.kindAt(rightFrame, right))
-    then
-      val (first, floatLeft) = rightFrame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
-      val (second, floatRight) = first.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
-      quotient(second, floatLeft, floatRight, expr.getRightExpression)
-    else quotient(rightFrame, left, right, expr.getRightExpression)
-
+  /**
+   * `/` is a float for whole numbers and decimals, as in DuckDB. With a `Float32` on either side
+   * the kinds decide.
+   */
   private def divide(expr: Division, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (leftFrame, left) = side(expr.getLeftExpression, frame)
     val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    val single =
+      List(left, right).exists(at => SqlConvert.kindAt(rightFrame, at) == ColumnKind.Float32)
+    if single then quotient(rightFrame, left, right, expr.getRightExpression)
+    else
+      val (first, floatLeft) = asFloat(rightFrame, left)
+      val (second, floatRight) = asFloat(first, right)
+      quotient(second, floatLeft, floatRight, expr.getRightExpression)
+
+  private def asFloat(frame: SqlConvert.Frame, at: Int): (SqlConvert.Frame, Int) =
+    SqlConvert.kindAt(frame, at) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) =>
+        frame.bind(ColumnExpr.Cast(at, ColumnKind.Float64))
+      case _ => (frame, at)
+
+  /** `//` drops the fraction, and a zero divisor fails. Only whole numbers have it. */
+  private def divideWhole(
+      expr: IntegerDivision,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
+    then throw ScarletFailure.unsupported("the // operator divides whole numbers only")
     quotient(rightFrame, left, right, expr.getRightExpression)
 
   /**

@@ -4,6 +4,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
   Division,
+  IntegerDivision,
   Multiplication,
   Subtraction,
 }
@@ -91,7 +92,8 @@ private[sql] object SqlFormula:
 
   /** Only `+`, `-`, `*`, and `/` compare structurally; other binary operators do not. */
   private def arithmetic(expr: BinaryExpression): Boolean = expr match
-    case _: Addition | _: Subtraction | _: Multiplication | _: Division => true
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: IntegerDivision =>
+      true
     case _ => false
 
   private def fraction(expr: Expression): Boolean = SqlConvert.unwrap(expr) match

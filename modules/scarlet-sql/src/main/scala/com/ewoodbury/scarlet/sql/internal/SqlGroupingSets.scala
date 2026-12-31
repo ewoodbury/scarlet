@@ -4,7 +4,7 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
-  Division,
+  IntegerDivision,
   Multiplication,
   Subtraction,
 }
@@ -336,7 +336,7 @@ private[sql] object SqlGroupingSets:
           case add: Addition => Some(("add", add.getLeftExpression, add.getRightExpression))
           case sub: Subtraction => Some(("sub", sub.getLeftExpression, sub.getRightExpression))
           case mul: Multiplication => Some(("mul", mul.getLeftExpression, mul.getRightExpression))
-          case div: Division => Some(("div", div.getLeftExpression, div.getRightExpression))
+          case div: IntegerDivision => Some(("div", div.getLeftExpression, div.getRightExpression))
           case _ => None
         shape.flatMap { case (op, left, right) =>
           val found =

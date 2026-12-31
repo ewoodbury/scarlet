@@ -383,7 +383,7 @@ private[scarlet] object WideExpr:
         out(row) =
           if (add) then lv(row) + rv(row)
           else if (sub) then lv(row) - rv(row)
-          else if (div) then divFloat(lv(row), rv(row))
+          else if (div) then lv(row) / rv(row)
           else lv(row) * rv(row)
       row += 1
     }
@@ -424,9 +424,6 @@ private[scarlet] object WideExpr:
         out(row) = fn(castDouble(left, row), castDouble(right, row))
       row += 1
     Float64Column.of(out, Validity.packed(present), length)
-
-  private def divFloat(left: Float, right: Float): Float =
-    if (right == 0.0f) then throw new IllegalArgumentException("divide by zero") else left / right
 
   // The constant binary fill walks the rows by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

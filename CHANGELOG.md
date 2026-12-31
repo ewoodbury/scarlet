@@ -52,6 +52,9 @@ historical internal PR log is kept separately in
 
 ### Changed
 
+- SQL `/` is a double for whole numbers and decimals, as in DuckDB: `7 / 2` is
+  `3.5` and no longer `3`. `//` divides whole numbers and drops the fraction. A
+  float divided by zero is an infinity or `NaN` and no longer an error.
 - `reduceByKey(_ + _)` infers the key and value types from the collection
   before the combine function runs, so `map` and `filter` resolve from any
   package.

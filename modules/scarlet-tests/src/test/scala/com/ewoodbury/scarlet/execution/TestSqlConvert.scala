@@ -501,7 +501,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "divide" should "divide toward zero" in {
-    val (result, _) = value("select sum(id / 2) from tiny", Map("tiny" -> tiny()))
+    val (result, _) = value("select sum(id // 2) from tiny", Map("tiny" -> tiny()))
     result shouldBe 4L
   }
 

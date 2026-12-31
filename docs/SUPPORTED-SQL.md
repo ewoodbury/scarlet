@@ -42,7 +42,13 @@ select id from t where v is null
 select id from t where v is not null
 select id from t where not (v < 30)
 select id from t where v / 10 > 2
+select id, v // 10 as tens from t
 ```
+
+`/` is always a double, as in DuckDB and Spark: `7 / 2` is `3.5`, for whole numbers and for
+decimals. Postgres, Trino and DataFusion give `3` for whole numbers. Use `//` for that; it drops
+the fraction, takes whole numbers only, and can be a group key. Dividing by zero gives an infinity
+or `NaN` with `/` and fails with `//` and `%`. To keep a decimal, cast the quotient.
 
 ## GROUP BY and HAVING
 

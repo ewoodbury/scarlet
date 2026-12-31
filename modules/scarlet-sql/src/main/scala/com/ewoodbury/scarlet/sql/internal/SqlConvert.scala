@@ -8,6 +8,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
   Division,
+  IntegerDivision,
   Multiplication,
   Subtraction,
 }
@@ -624,7 +625,11 @@ private[sql] object SqlConvert:
     case add: Addition => binaryKey(add, frame, ColumnExpr.Add.apply)
     case sub: Subtraction => binaryKey(sub, frame, ColumnExpr.Sub.apply)
     case mul: Multiplication => binaryKey(mul, frame, ColumnExpr.Mul.apply)
-    case div: Division => binaryKey(div, frame, ColumnExpr.Div.apply)
+    case div: IntegerDivision => binaryKey(div, frame, ColumnExpr.Div.apply)
+    case _: Division =>
+      throw ScarletFailure.unsupported(
+        "a group key with / is a float, which is not supported. Use // to divide whole numbers",
+      )
     case other => unsupported(other)
 
   private def binaryKey(
@@ -764,7 +769,8 @@ private[sql] object SqlConvert:
 
   /** Only `+`, `-`, `*`, and `/` compare structurally; other binary operators do not. */
   private def arithmetic(expr: BinaryExpression): Boolean = expr match
-    case _: Addition | _: Subtraction | _: Multiplication | _: Division => true
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: IntegerDivision =>
+      true
     case _ => false
 
   private def sameBinary(left: BinaryExpression, right: BinaryExpression, frame: Frame): Boolean =

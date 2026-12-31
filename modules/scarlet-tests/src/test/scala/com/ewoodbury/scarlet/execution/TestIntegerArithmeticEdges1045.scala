@@ -294,9 +294,9 @@ final class TestIntegerArithmeticEdges1045 extends AnyFlatSpec with SqlBatch wit
     refusedAtCollect("select k, x % y from a order by k", "divide by zero", tables)
   }
 
-  "division by a zero literal" should "be refused by name at collect" in {
-    // DuckDB returns Float64 Infinity / -Infinity / NaN instead of an error.
-    refusedAtCollect("select k, x / 0 from a order by k", "divide by zero", tables)
+  "division by a zero literal" should "be infinite, and fail for //" in {
+    duckPaths("select k, x / 0 as r from a where x <> 0 order by k", tables)
+    refusedAtCollect("select k, x // 0 from a order by k", "divide by zero", tables)
   }
 
   "cast of a double to INTEGER" should "be refused by name" in {
