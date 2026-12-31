@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, R
 import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
- * The Parquet writer: it streams the rows in partition order and writes a file with every column
+ * The Parquet writer: it collects the rows in partition order and writes a file with every column
  * OPTIONAL, definition levels RLE-encoded, optional page compression ([[ParquetCompression]]; the
  * default is uncompressed), and per-column statistics (null count everywhere, min/max for the
  * ordered integer-like and text kinds; float and boolean columns carry no bound, since PLAIN
@@ -123,25 +123,24 @@ object ParquetWriter:
     val rowGroups = ArrayBuffer.empty[ParquetMeta.RowGroupMeta]
     val groupRows = ArrayBuffer.empty[Row]
     var total = 0L
-    DatasetPlans.foreachRowBatch(collection) { rows =>
-      while rows.hasNext do
-        val row = rows.next()
-        if total == 0 then schema = row.fields
-        require(
-          row.fields == schema,
-          "the collection's rows disagree on their schema",
-        )
-        require(
-          row.cells.length == schema.length,
-          s"a row has ${row.cells.length} cells, the schema has ${schema.length}",
-        )
-        row.cells.zip(schema).foreach { (cell, field) =>
-          LeafWrite.check(field.name, field.kind, cell)(checkCell)
-        }
-        val _ = groupRows.addOne(row)
-        total += 1
-        if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
-    }
+    val rows = collection.collect().iterator
+    while rows.hasNext do
+      val row = rows.next()
+      if total == 0 then schema = row.fields
+      require(
+        row.fields == schema,
+        "the collection's rows disagree on their schema",
+      )
+      require(
+        row.cells.length == schema.length,
+        s"a row has ${row.cells.length} cells, the schema has ${schema.length}",
+      )
+      row.cells.zip(schema).foreach { (cell, field) =>
+        LeafWrite.check(field.name, field.kind, cell)(checkCell)
+      }
+      val _ = groupRows.addOne(row)
+      total += 1
+      if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
     val effectiveSchema =
       if total > 0 then schema
       else

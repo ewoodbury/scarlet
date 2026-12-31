@@ -445,24 +445,3 @@ private[execution] object ExecutorBounded:
     val (fields, batch) = table
     if fields.isEmpty || batch.length == 0 then Vector.empty
     else WideBatch.decode(batch, fields)
-
-  /**
-   * Runs narrow pieces over a streamed scan one batch at a time, handing each batch's rows to
-   * `emit` while it is held. No whole-result vector is built.
-   */
-  private[execution] def streamChain(
-      stream: StreamedPartitions,
-      pieces: Vector[Executor.Piece],
-      query: QueryContext,
-      emit: Iterator[Row] => Unit,
-  ): Unit =
-    val batches = stream.iterator
-    try
-      while batches.hasNext do
-        CancellationToken.checkCurrent()
-        val slice = applyNarrowPieces(sliceOf(batches.next()), pieces)
-        if slice.batch.length > 0 then
-          ResultRows.scoped(query.memory) { rows =>
-            emit(rows.of(slice.fields, slice.batch).iterator)
-          }
-    finally stream.close()
