@@ -93,7 +93,7 @@ private[sql] object SqlUserCall:
     val expected = user.arguments
       .lift(index)
       .getOrElse(
-        throw ScarletFailure.user(s"function ${user.name} has no argument $index"),
+        throw ScarletFailure.user(s"function ${user.name} has no argument ${index + 1}"),
       )
     user.argumentTarget(index, actual) match
       case Some(target) =>
@@ -101,7 +101,7 @@ private[sql] object SqlUserCall:
         else frame.bind(ColumnExpr.Cast(ordinal, target))
       case None =>
         throw ScarletFailure.unsupported(
-          s"function ${user.name} argument ${index + 1} is $actual; expected ${expected.javaClass.getSimpleName}",
+          s"function ${user.name} argument ${index + 1} is $actual; expected ${expected.label}",
         )
 
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))

@@ -86,8 +86,8 @@ private[execution] object DuckConformance:
     try statement.execute(ddl)
     finally statement.close()
     if collected.nonEmpty then
-      // A prepared-statement batch of 140,000 rows took about 55s. The appender loads that
-      // table in about a tenth of a second, which is what kept this oracle inside the gates job.
+      // A prepared-statement batch of 200,000 rows took about 19s. The appender loads that
+      // table in about a tenth of a second, which is what keeps this oracle inside the gates job.
       val appender = connection
         .unwrap(classOf[DuckDBConnection])
         .createAppender(DuckDBConnection.DEFAULT_SCHEMA, name)

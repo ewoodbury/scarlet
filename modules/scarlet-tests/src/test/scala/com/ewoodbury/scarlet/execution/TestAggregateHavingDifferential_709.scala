@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row, ScarletUserFailure}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -112,30 +112,6 @@ final class TestAggregateHavingDifferential_709
           input("f", ColumnKind.Float64, Vector.empty),
           input("s", ColumnKind.Utf8, Vector.empty),
           input("d", ColumnKind.Int32, Vector.empty),
-        ),
-        2,
-      ),
-    )
-
-  private val big: Map[String, Dataset[Row]] =
-    Map(
-      "big" -> DatasetPlans.ofColumns(
-        Vector(
-          input(
-            "k",
-            ColumnKind.Int32,
-            Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2), Cell.Int32(2)),
-          ),
-          input(
-            "j",
-            ColumnKind.Int64,
-            Vector(
-              Cell.Int64(Long.MaxValue),
-              Cell.Int64(1L),
-              Cell.Int64(Long.MinValue),
-              Cell.Int64(-1L),
-            ),
-          ),
         ),
         2,
       ),
@@ -297,9 +273,70 @@ final class TestAggregateHavingDifferential_709
     )
   }
 
-  "grouped SUM near the Long limits" should "agree with DuckDB" in { // Finding: SUM(j) throws IllegalArgumentException "sum overflows 64-bit integer" on Long.MaxValue + 1 and Long.MinValue - 1; the DuckDB oracle path does not complete either, so no row comparison is pinned here.
-    pending
-    agree("SELECT k, SUM(j) AS sj FROM big GROUP BY k ORDER BY k", big)
+  "grouped SUM near the Long limits" should "refuse overflow with a typed error on every path" in {
+    def overflow(input: Map[String, Dataset[Row]]): Unit =
+      val sql = "SELECT k, SUM(j) AS sj FROM t GROUP BY k ORDER BY k"
+      List(true, false).foreach { optimize =>
+        List(true, false).foreach { columnar =>
+          val saved = EngineConfig.get
+          EngineConfig.set(
+            EngineConfig.get.copy(optimize = optimize, columnarExecution = columnar),
+          )
+          try
+            val thrown = the[ScarletUserFailure] thrownBy {
+              Sql.run(sql, input) match
+                case QueryResult.Rows(result) =>
+                  val _ = result.collect()
+                case QueryResult.Value(Some(_), _) => fail("expected rows")
+                case QueryResult.Value(None, _) => fail("expected rows")
+            }
+            thrown.getClass shouldBe classOf[ScarletUserFailure]
+            thrown.getMessage shouldBe "sum overflows 64-bit integer"
+          finally EngineConfig.set(saved)
+        }
+      }
+    overflow(
+      Map(
+        "t" -> DatasetPlans.ofColumns(
+          Vector(
+            input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(1))),
+            input("j", ColumnKind.Int64, Vector(Cell.Int64(Long.MaxValue), Cell.Int64(1L))),
+          ),
+          1,
+        ),
+      ),
+    )
+    overflow(
+      Map(
+        "t" -> DatasetPlans.ofColumns(
+          Vector(
+            input("k", ColumnKind.Int32, Vector(Cell.Int32(2), Cell.Int32(2))),
+            input("j", ColumnKind.Int64, Vector(Cell.Int64(Long.MinValue), Cell.Int64(-1L))),
+          ),
+          1,
+        ),
+      ),
+    )
+    agree(
+      "SELECT k, SUM(j) AS sj FROM t GROUP BY k ORDER BY k",
+      Map(
+        "t" -> DatasetPlans.ofColumns(
+          Vector(
+            input(
+              "k",
+              ColumnKind.Int32,
+              Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(2), Cell.Int32(2)),
+            ),
+            input(
+              "j",
+              ColumnKind.Int64,
+              Vector(Cell.Int64(100L), Cell.Int64(200L), Cell.Int64(-5L), Cell.Int64(5L)),
+            ),
+          ),
+          1,
+        ),
+      ),
+    )
   }
 
   "ORDER BY on an aggregate with LIMIT" should "agree with DuckDB" in {
