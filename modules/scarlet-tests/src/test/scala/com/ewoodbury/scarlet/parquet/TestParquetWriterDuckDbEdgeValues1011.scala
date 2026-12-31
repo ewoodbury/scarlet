@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
  * lengths around multiples of 8, integer extremes, empty and supplementary-Unicode strings,
  * empty and non-empty binary values, signed zero, infinities and NaN in FLOAT and DOUBLE (raw
  * bits, so `-0.0` and the NaN payload survive), negative decimals, dictionary and plain
- * encodings, and the compression options. A zero-row collection is refused by name: the schema
- * comes from the first row, so there is nothing to keep.
+ * encodings, and the compression options. A zero-row collection with a schema on its plan
+ * writes a valid empty file; one with no known schema is refused by name.
  */
 final class TestParquetWriterDuckDbEdgeValues1011
     extends AnyFlatSpec
@@ -378,15 +378,11 @@ final class TestParquetWriterDuckDbEdgeValues1011
     ) do agree(columns, schema, expected, expectedDuck, compression)
   }
 
-  "zero rows" should "be refused by name" in {
-    val dir = Files.createTempDirectory("scarlet-parquet-1011-empty")
-    val path = dir.resolve("empty.parquet")
-    try
-      val thrown = intercept[IllegalArgumentException] {
-        ParquetWriter.write(Dataset.fromColumns(Vector(Column.int32("k", Array.empty))), path)
-      }
-      thrown.getMessage should include("cannot write an empty collection")
-    finally
-      Files.deleteIfExists(path)
-      Files.deleteIfExists(dir)
+  "zero rows" should "write a valid empty file with a known schema" in {
+    agree(
+      Vector(Column.int32("k", Array.empty)),
+      Vector(ColumnField("k", ColumnKind.Int32)),
+      List.empty,
+      List.empty,
+    )
   }

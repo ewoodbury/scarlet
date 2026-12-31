@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.util.zip.{CRC32, DataFormatException, Inflater}
 
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+
 /**
  * One GZIP page payload, decompressed with the JDK's `java.util.zip` and no new dependency. The
  * Parquet contract is a single gzip member for the whole payload: a 10-byte header, a raw DEFLATE
@@ -40,23 +42,23 @@ private[parquet] object GzipPage:
           try inflater.inflate(out, at + written, uncompressedSize - written)
           catch
             case error: DataFormatException =>
-              throw new IllegalArgumentException(
+              throw ScarletFailure.user(
                 s"$where: compressed page payload is corrupt: ${error.getMessage}",
                 error,
               )
         if step == 0 && !inflater.finished() then
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"$where: compressed page payload is corrupt: it ends early",
           )
         written += step
       totalIn = inflater.getTotalIn
     finally inflater.end()
     if written != uncompressedSize then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: compressed page decoded to $written bytes, header expects $uncompressedSize",
       )
     if totalIn != (size - body - TrailerBytes).toLong then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"$where: compressed page payload is corrupt: bytes follow the deflate stream",
       )
     checkTrailer(input, size - TrailerBytes, out, at, written, where)
@@ -111,4 +113,4 @@ private[parquet] object GzipPage:
     value
 
   private def corrupt(where: String, why: String): Nothing =
-    throw new IllegalArgumentException(s"$where: compressed page payload is corrupt: $why")
+    throw ScarletFailure.user(s"$where: compressed page payload is corrupt: $why")

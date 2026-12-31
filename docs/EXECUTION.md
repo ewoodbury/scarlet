@@ -130,8 +130,7 @@ that operator: a row filter, limit, or sort stays on rows, a compute, join, or g
 column scan from the child partitions and lowers through `ColumnLower` to `Executor.partitions`
 (the same kernels as the hit path), and a shape it still cannot accept is refused. There is no
 second wide plan node. When spill is on and a group bucket or a sort estimate is over budget,
-`ColumnSpill` decodes that input to numbered rows, calls `WideGroupSpill.fold` or
-`WideOrderSpill.sort`, and encodes the result back to a column batch. A plan that still cannot
+`GroupSpill`, `RowGroupSpill` or `SortSpill` takes the column batches through files. A plan that still cannot
 lower is refused: `StageBuilder` no longer compiles wide operators onto the stage DAG. A join
 whose output names are not unique still returns rows with the original schema after `Executor`
 decodes the batches. The `Wide*Rows` helpers live under test sources only; they are test-only
@@ -164,11 +163,6 @@ bounds the fold working set. A `Float64` sum folded under spill may differ from
 a single in-memory pass in the last bits of the mantissa, because partial sums
 are combined. Stores are job-tagged and released by P1.4 cleanup. A type the
 kernels do not accept is refused up front; it does not crash inside `WideGroup`.
-
-`WideGroupSpill` and `WideOrderSpill` still operate on numbered rows; `ColumnSpill`
-decodes a column batch, calls those helpers, and encodes the result back. The
-in-memory fold and sort helpers live in `WideGroupFold` and `WideOrderSupport` so
-spill does not depend on a stage DAG.
 
 ## StageBuilder
 
