@@ -8,10 +8,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
- * Assignment 1066: three-valued AND, OR, NOT with NULLs. Three-valued logic over comparisons and
- * bare boolean columns in predicates agree with DuckDB (assignment 1431). `IS [NOT] TRUE/FALSE`,
- * boolean CASE tests and boolean sums are still refused by name, with DuckDB's expected rows
- * recorded in the assignment Results.
+ * Assignment 1066: three-valued AND, OR, NOT with NULLs. Three-valued logic over comparisons, bare
+ * boolean columns in predicates, and boolean CASE conditions agree with DuckDB.
+ * `IS [NOT] TRUE/FALSE` and boolean aggregates stay refused by name.
  */
 final class TestThreeValuedLogic1066 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -84,29 +83,17 @@ final class TestThreeValuedLogic1066 extends AnyFlatSpec with SqlQueryCheck:
     agreePaths("select id from t where a is not null order by id", ids(1, 2, 3, 4, 8), input)
   }
 
-  it should "agree for bare boolean columns in predicates" in {
-    // Bare boolean columns are predicates now (assignment 1431); a NULL operand stays
-    // unknown, so rows 5, 6 and 7 drop out of every form below.
-    agreePaths("select id from t where a and b order by id", ids(1), input)
-    agreePaths("select id from t where a or b order by id", ids(1, 2, 3, 5), input)
-    agreePaths("select id from t where not a order by id", ids(2, 4, 8), input)
-    agreePaths("select id from t where not (a and b) order by id", ids(2, 3, 4, 8), input)
-    agreePaths(
-      "select id from t where (a and b) or (not a and not b) order by id",
-      ids(1, 4),
-      input,
-    )
+  it should "agree with DuckDB on bare boolean columns in predicates" in {
+    // A NULL operand stays unknown.
+    duckPaths("select id from t where a and b order by id", input)
+    duckPaths("select id from t where a or b order by id", input)
+    duckPaths("select id from t where not a order by id", input)
+    duckPaths("select id from t where not (a and b) order by id", input)
+    duckPaths("select id from t where (a and b) or (not a and not b) order by id", input)
     agreeScalar("select count(*) from t where a", List(Cell.Int64(2)))
-    // A single count of a Bool column agrees (see 1085); beside another count it is
-    // still refused by name in SqlGroup.
-    refused(
-      "select count(a), count(b), count(*) from t",
-      "count of Bool is not supported",
-      input,
-    )
   }
 
-  it should "refuse IS TRUE/FALSE and boolean sums" in {
+  it should "refuse the forms of a boolean column that SQL does not have yet" in {
     refused(
       "select id from t where a is true order by id",
       "that SQL syntax is not supported",
@@ -132,36 +119,25 @@ final class TestThreeValuedLogic1066 extends AnyFlatSpec with SqlQueryCheck:
       "that SQL syntax is not supported",
       input,
     )
-    // CASE tests on bare boolean columns take the arm when the test is true; a NULL
-    // test falls through to the next arm.
-    agreePaths(
+  }
+
+  it should "agree with DuckDB on boolean columns as CASE conditions" in {
+    duckPaths(
       "select id, case when a then 1 when b then 2 else 3 end from t order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int32(1)),
-        Vector(Cell.Int32(2), Cell.Int32(2)),
-        Vector(Cell.Int32(3), Cell.Int32(1)),
-        Vector(Cell.Int32(4), Cell.Int32(3)),
-        Vector(Cell.Int32(5), Cell.Int32(2)),
-        Vector(Cell.Int32(6), Cell.Int32(3)),
-        Vector(Cell.Int32(7), Cell.Int32(3)),
-        Vector(Cell.Int32(8), Cell.Int32(3)),
-      ),
       input,
     )
-    agreePaths(
+    duckPaths(
       "select id, case when a and b then 'both' when a then 'a' else 'other' end from t order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Utf8("both")),
-        Vector(Cell.Int32(2), Cell.Utf8("other")),
-        Vector(Cell.Int32(3), Cell.Utf8("a")),
-        Vector(Cell.Int32(4), Cell.Utf8("other")),
-        Vector(Cell.Int32(5), Cell.Utf8("other")),
-        Vector(Cell.Int32(6), Cell.Utf8("other")),
-        Vector(Cell.Int32(7), Cell.Utf8("other")),
-        Vector(Cell.Int32(8), Cell.Utf8("other")),
-      ),
       input,
     )
+  }
+
+  it should "count the rows where a boolean column is true" in {
+    duckPaths("select id, count(*) as n from t where a group by id order by id", input)
+  }
+
+  it should "refuse boolean aggregates" in {
+    refused("select count(a), count(b), count(*) from t", "count of Bool is not supported", input)
     refused("select sum(a) from t", "sum of Bool is not supported", input)
     refused("select sum(a and b) from t", "sum of Bool is not supported", input)
   }

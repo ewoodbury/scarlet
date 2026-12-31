@@ -329,6 +329,7 @@ private[scarlet] object NarrowPipeline:
     }
 
   private[internal] def code(kind: ColumnKind): Int = kind match
+    case ColumnKind.Unsupported(_) => Other
     case ColumnKind.Int32 => I
     case ColumnKind.Int64 => L
     case ColumnKind.Float64 => D

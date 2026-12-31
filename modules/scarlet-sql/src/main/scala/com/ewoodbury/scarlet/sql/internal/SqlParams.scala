@@ -199,6 +199,7 @@ private[sql] object SqlParams:
     decided.bind(ColumnExpr.Case(yes, Some(sampleAt), None))
 
   def sampleLiteral(kind: ColumnKind): ColumnLiteral = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
     case ColumnKind.Int32 => ColumnLiteral.Int32(0)
     case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
     case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)

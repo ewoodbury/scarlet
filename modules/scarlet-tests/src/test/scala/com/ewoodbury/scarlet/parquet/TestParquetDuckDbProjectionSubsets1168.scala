@@ -178,7 +178,7 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
     )
   }
 
-  "a filter on an unselected boolean" should "agree: DuckDB returns ids 0, 2, 4, 6, 8" in {
+  "a filter on an unselected boolean" should "match DuckDB" in {
     withDuckDb(path => agree(path, "select id, s from t where flag order by id limit 5"))
   }
 

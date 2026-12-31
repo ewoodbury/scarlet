@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, SchemaProjection}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, UnsupportedColumn}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 import com.ewoodbury.scarlet.javaapi.TableSource
 
@@ -166,6 +166,7 @@ private[javaapi] object TableSources:
     if value == null then Cell.Null
     else
       field.kind match
+        case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
         case ColumnKind.Int32 =>
           boxed(field, value, classOf[Integer])(number => Cell.Int32(number.intValue()))
         case ColumnKind.Int64 =>

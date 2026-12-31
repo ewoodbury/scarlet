@@ -186,6 +186,7 @@ object ParquetReaderInternal:
           s"column $index is '${leaf.name}' in the file, the schema expects '${field.name}'",
         )
       val fileKind = leaf.kind
+      refuseUnsupported(fileKind)
       if fileKind != field.kind then
         throw new IllegalArgumentException(
           s"column '${field.name}' is ${fileKind.label} in the file, the schema expects " +
@@ -198,7 +199,7 @@ object ParquetReaderInternal:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
   ): Vector[Int] =
-    projection match
+    val found = projection match
       case None => schema.indices.toVector
       case Some(names) =>
         names.foreach { name =>
@@ -208,6 +209,12 @@ object ParquetReaderInternal:
         if names.distinct.length != names.length then
           throw new IllegalArgumentException(s"projection names repeat: ${names.mkString(", ")}")
         names.map(name => schema.indexWhere(_.name == name))
+    found.foreach(index => schema.lift(index).foreach(field => refuseUnsupported(field.kind)))
+    found
+
+  private def refuseUnsupported(kind: ColumnKind): Unit = kind match
+    case ColumnKind.Unsupported(reason) => throw ScarletFailure.unsupported(reason)
+    case _ => ()
 
   /**
    * One table over some files: a [[com.ewoodbury.scarlet.core.TableSource]] that can answer an
@@ -234,8 +241,8 @@ object ParquetReaderInternal:
 
     /**
      * Footer metadata, validated against [[schema]]. No data page is decoded. A query reads it
-     * once and answers all it asks from that. The next query reads the file again, which may have
-     * been replaced.
+     * once and answers all it asks from that. The next query looks whether the file changed, and
+     * reads it again if so.
      */
     def footer: ParquetMeta.FileMeta = footers.meta
 
@@ -246,19 +253,14 @@ object ParquetReaderInternal:
 
     private def footers: ParquetScan =
       JobScope.current match
-        case None => readFooters()
+        case None => files.footers()
         case Some(job) =>
           seen.get() match
             case Some((reader, found)) if reader == job => found
             case _ =>
-              val found = readFooters()
+              val found = files.footers()
               seen.set(Some((job, found)))
               found
-
-    private def readFooters(): ParquetScan =
-      val found = files.survey()
-      found.close()
-      found
 
     def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
       openCursor(files, projection, limit, None)

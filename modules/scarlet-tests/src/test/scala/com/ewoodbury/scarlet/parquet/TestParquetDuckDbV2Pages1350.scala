@@ -61,17 +61,7 @@ final class TestParquetDuckDbV2Pages1350 extends AnyFlatSpec with Matchers with 
       | CAST(NULL AS VARCHAR) AS ghost
       | FROM range(6000) t(i)""".stripMargin
 
-  // MISMATCH (pending, recorded in Results): requesting PARQUET_VERSION V2 makes DuckDB write
-  // INT32/INT64 columns with DELTA_BINARY_PACKED, and Scarlet's decoder fails on every codec
-  // (verified snappy, zstd, uncompressed at ROW_GROUP_SIZE 100, 1000 and 2000) with
-  /* `IllegalArgumentException: row group 0, column 'id': DELTA_BINARY_PACKED data is truncated in
-   * a */
-  // bit-width byte`. Minimal repro: COPY (SELECT CAST(i AS INT) AS id FROM range(100) t(i)) TO
-  // 'data.parquet' (FORMAT PARQUET, PARQUET_VERSION V2, COMPRESSION 'uncompressed', ROW_GROUP_SIZE
-  // 100); DuckDB reads it back as 0..99. Without PARQUET_VERSION V2 DuckDB writes PLAIN and the
-  // same file reads fine. This is a ParquetDeltaBinary bug for a Tier A fix; no main code changed.
   "V2-requested files under each codec" should "agree with DuckDB on every row, filtered and projected" in {
-    pending
     for codec <- List("snappy", "zstd", "uncompressed") do
       withDuckDb { path =>
         duckExecute(
@@ -101,15 +91,7 @@ final class TestParquetDuckDbV2Pages1350 extends AnyFlatSpec with Matchers with 
       }
   }
 
-  // MISMATCH (pending, recorded in Results): DuckDB writes column 'k' with
-  // DELTA_BINARY_PACKED over 4000 monotonic values and Scarlet's decoder fails with
-  // `IllegalArgumentException: row group 0, column 'k': DELTA_BINARY_PACKED data is truncated in a
-  // bit-width byte`. DuckDB reads the same file fine (count 12000, k=11999 -> value-11999).
-  // Repro: COPY (SELECT CAST(i AS INT) AS k, 'value-' || i AS name FROM range(12000) t(i)) TO
-  /* 'data.parquet' (FORMAT PARQUET, PARQUET_VERSION V2, COMPRESSION 'snappy', ROW_GROUP_SIZE
-   * 4000). */
   "high-cardinality strings under V2" should "agree with DuckDB over more than 10k distinct values" in {
-    pending
     withDuckDb { path =>
       duckExecute(
         s"""COPY (
@@ -146,6 +128,7 @@ final class TestParquetDuckDbV2Pages1350 extends AnyFlatSpec with Matchers with 
       case value: java.lang.Long => Cell.Int64(value.longValue())
       case value: java.lang.Double => Cell.Float64(value.doubleValue())
       case value: java.lang.Boolean => Cell.Bool(value.booleanValue())
+      case value: java.math.BigInteger => Cell.Int64(value.longValueExact())
       case value: String => Cell.Utf8(value)
       case value: BigDecimal => Cell.Decimal(18, 3, value.setScale(3).unscaledValue().longValue())
       case value: LocalDate => Cell.Date(value.toEpochDay.toInt)

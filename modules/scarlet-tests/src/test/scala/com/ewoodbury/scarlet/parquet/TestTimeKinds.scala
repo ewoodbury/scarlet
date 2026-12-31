@@ -465,9 +465,11 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       None,
     )
     for leaf <- Vector(millis, micros, logical) do
-      val refused = the[IllegalArgumentException] thrownBy leaf.kind
-      refused.getMessage should include("TIME")
-      refused.getMessage should include("'t'")
+      leaf.kind match
+        case ColumnKind.Unsupported(reason) =>
+          reason should include("TIME")
+          reason should include("'t'")
+        case other => fail(s"expected an unsupported kind, got $other")
     val buffer = the[IllegalArgumentException] thrownBy {
       val _ = ColumnBuffer.of(ColumnField("t", ColumnKind.Time), millis)
     }

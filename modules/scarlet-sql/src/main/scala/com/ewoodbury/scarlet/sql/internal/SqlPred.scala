@@ -101,6 +101,9 @@ private[sql] object SqlPred:
           ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
         )
       case _: NullValue => dropUnknown(frame)
+      case column: Column =>
+        val (built, ordinal) = boolExpr(column, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
       case other =>
@@ -303,6 +306,14 @@ private[sql] object SqlPred:
       case column: Column if boolColumn(column, frame) =>
         (frame, SqlConvert.columnOrdinal(frame, column))
       case _: NullValue => SqlParams.unknownBool(frame)
+      case column: Column =>
+        val ordinal = SqlConvert.columnOrdinal(frame, column)
+        SqlConvert.kindAt(frame, ordinal) match
+          case ColumnKind.Bool => (frame, ordinal)
+          case kind =>
+            throw ScarletFailure.user(
+              s"column $column is ${kind.label}, and a condition needs a Bool",
+            )
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other =>
