@@ -250,11 +250,6 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
        |CAST(moment AS TIME) AS clock, day, moment, CAST(id AS UINTEGER) AS plain, flag,
        |CAST(moment AS TIMESTAMP_NS) AS exact FROM (${part(from, to)})""".stripMargin
 
-  private val unreadable = Vector(
-    "part" -> "part.y.z",
-    "items" -> "items.element",
-    "clock" -> "TIME",
-  )
 
   test("a file with columns that cannot be read answers the queries that do not use them") {
     val one = write("mixed/a.parquet", mixed(1, 5000))
@@ -266,7 +261,7 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
       }
   }
 
-  test("the schema says which columns cannot be read and why") {
+  test("the schema keeps the types of nested TIME columns") {
     val path = write("why.parquet", mixed(1, 10))
     val schema = ParquetReader.schema(path)
     schema.map(_.name) shouldBe
@@ -288,28 +283,24 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
     val reasons = schema.collect { case ColumnField(name, ColumnKind.Unsupported(why)) =>
       name -> why
     }
-    reasons.map(_._1) shouldBe unreadable.map(_._1)
-    reasons.zip(unreadable).foreach { case ((_, why), (_, word)) => why should include(word) }
+    reasons shouldBe empty
+    schema.find(_.name == "clock").map(_.kind) shouldBe Some(ColumnKind.Time)
+    schema.find(_.name == "items").map(_.kind) shouldBe
+      Some(ColumnKind.List(ColumnKind.Time))
   }
 
-  test("a query that uses a column that cannot be read fails with the reason") {
+  test("queries over nested TIME columns agree with DuckDB") {
     val path = write("use.parquet", mixed(1, 10))
     val source = ParquetReader.source(path)
-    unreadable.foreach { (name, word) =>
-      Vector(
-        s"select $name from t",
-        s"select id from t where $name is not null",
-        s"select count($name) from t",
-        s"select max($name) from t",
-        s"select $name, count(*) from t group by $name",
-        s"select id from t order by $name",
-        s"select a.id from t a join t b on a.$name = b.$name",
-      ).foreach(sql => withClue(s"$sql: ")(refused(name, word)(run(sql, source))))
+    Vector(
+      "select count(clock), count(part.y.z), count(items) from t",
+      "select id from t where clock >= time '12:00:00' order by id",
+      "select id from t where part.y.z >= time '12:00:00' order by id",
+      "select id from t where items[1] >= time '12:00:00' order by id",
+    ).foreach { sql =>
+      withClue(s"$sql: ")(run(sql, source) shouldBe duck(sql, Vector(path)))
     }
-    refused("part.y.z", "TIME")(run("select * from t", source))
-    refused("part.y.z", "TIME")(run("select * from t union all select * from t", source))
-    refused("part.y.z", "TIME")(Dataset.fromSource(source).collect())
-    refused("part.y.z", "TIME")(
+    refused("part")(
       ParquetReader.read(
         path,
         ParquetReader.schema(path).map { field =>
