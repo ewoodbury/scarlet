@@ -10,10 +10,10 @@ import com.ewoodbury.scarlet.core.QueryOptions
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
- * Assignment 1213: docs/MEMORY-AND-SPILL.md checked against the code. The spill
- * defaults and setting names are read from `EngineConfig`, the memory-limit
- * parsing and default from `MemoryPool`, and the spill store's default directory
- * from `SpillStore`. No memory or spill code is edited here.
+ * Assignment 1213: docs/MEMORY-AND-SPILL.md checked against the code. The spill defaults and
+ * setting names are read from `EngineConfig`, the memory-limit parsing and default from
+ * `MemoryPool`, and the spill store's default directory from `SpillStore`. No memory or spill code
+ * is edited here.
  */
 final class TestMemorySpillDocs1213 extends AnyFlatSpec with Matchers:
 

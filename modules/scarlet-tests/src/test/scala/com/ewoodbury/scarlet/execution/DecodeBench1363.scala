@@ -6,7 +6,9 @@ import com.ewoodbury.scarlet.columnar.internal.WideBatch
 import com.ewoodbury.scarlet.core.BinaryBytes
 import com.ewoodbury.scarlet.core.internal.*
 
-/** Local microbenchmark for assignment 1363: ResultRows.of, WideBatch.decode and WideColumns.rows. */
+/**
+ * Local microbenchmark for assignment 1363: ResultRows.of, WideBatch.decode and WideColumns.rows.
+ */
 @SuppressWarnings(
   Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
 )
@@ -31,8 +33,13 @@ object DecodeBench1363:
         WideInput.dates("day", Array.tabulate(rows)(i => i % 900)),
         WideInput.timestamps("ts", Array.tabulate(rows)(i => i.toLong * 1000L)),
         WideInput.times("tm", Array.tabulate(rows)(i => (i % 86400).toLong * 1000L)),
-        WideInput.nullableBinaries("bin", Array.tabulate(rows)(i => BinaryBytes.ofStored(Array(i.toByte))), present),
-        WideInput.uuids("u", Array.tabulate(rows)(i => i.toLong), Array.tabulate(rows)(i => -i.toLong)),
+        WideInput.nullableBinaries(
+          "bin",
+          Array.tabulate(rows)(i => BinaryBytes.ofStored(Array(i.toByte))),
+          present,
+        ),
+        WideInput
+          .uuids("u", Array.tabulate(rows)(i => i.toLong), Array.tabulate(rows)(i => -i.toLong)),
         WideInput.nullableInts("allnull", new Array[Int](rows), new Array[Boolean](rows)),
         WideInput.ints("dense", Array.tabulate(rows)(i => i * 2)),
       ),

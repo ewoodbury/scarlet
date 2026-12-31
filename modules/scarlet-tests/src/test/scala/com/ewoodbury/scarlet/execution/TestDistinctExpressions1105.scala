@@ -37,12 +37,19 @@ final class TestDistinctExpressions1105 extends AnyFlatSpec with SqlBatch with S
 
   private val tables: Map[String, Dataset[Row]] = Map("t" -> t)
 
-  private def ints(values: Int*): List[Vector[Cell]] = values.toList.map(value => Vector(Cell.Int32(value)))
+  private def ints(values: Int*): List[Vector[Cell]] =
+    values.toList.map(value => Vector(Cell.Int32(value)))
 
   "a distinct over an arithmetic expression" should "dedupe and keep the null" in {
     agreePaths(
       "select distinct k + 1 from t order by 1 asc nulls last",
-      List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)), Vector(Cell.Int32(4)), Vector(Cell.Int32(5)), Vector(Cell.Null)),
+      List(
+        Vector(Cell.Int32(2)),
+        Vector(Cell.Int32(3)),
+        Vector(Cell.Int32(4)),
+        Vector(Cell.Int32(5)),
+        Vector(Cell.Null),
+      ),
       tables,
     )
   }
@@ -175,7 +182,13 @@ final class TestDistinctExpressions1105 extends AnyFlatSpec with SqlBatch with S
   "a distinct over a derived table" should "dedupe the computed key" in {
     agreePaths(
       "select distinct k + 1 as n from (select k, v, name from t) as d order by 1 asc nulls last",
-      List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)), Vector(Cell.Int32(4)), Vector(Cell.Int32(5)), Vector(Cell.Null)),
+      List(
+        Vector(Cell.Int32(2)),
+        Vector(Cell.Int32(3)),
+        Vector(Cell.Int32(4)),
+        Vector(Cell.Int32(5)),
+        Vector(Cell.Null),
+      ),
       tables,
     )
   }

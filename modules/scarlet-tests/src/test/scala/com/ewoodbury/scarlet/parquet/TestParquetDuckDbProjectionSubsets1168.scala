@@ -12,11 +12,11 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1168: DuckDB writes a 20-column Parquet file over `range(17000)` with
- * `ROW_GROUP_SIZE 2048` (nine row groups: 8 of 2048 and one of 616) and mixed types.
- * About twelve `Sql.run` queries over `ParquetReader.source` select different column
- * subsets and orders, filter on columns not selected, and aggregate; each is compared
- * cell for cell against DuckDB reading the same file with `read_parquet`. Query outputs
- * stick to int/long/double/varchar so the DuckDB JDBC values map onto `Cell` exactly.
+ * `ROW_GROUP_SIZE 2048` (nine row groups: 8 of 2048 and one of 616) and mixed types. About twelve
+ * `Sql.run` queries over `ParquetReader.source` select different column subsets and orders, filter
+ * on columns not selected, and aggregate; each is compared cell for cell against DuckDB reading
+ * the same file with `read_parquet`. Query outputs stick to int/long/double/varchar so the DuckDB
+ * JDBC values map onto `Cell` exactly.
  */
 final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matchers:
 
@@ -106,7 +106,8 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
     val connection = DriverManager.getConnection("jdbc:duckdb:")
     try
       val statement = connection.createStatement()
-      val rs = statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
+      val rs =
+        statement.executeQuery(sql.replace("from t", s"from read_parquet('${path.toString}')"))
       val rows =
         try
           val cols = rs.getMetaData.getColumnCount
@@ -163,18 +164,27 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
   }
 
   "a group count with min and max" should "match DuckDB" in {
-    withDuckDb(path => agree(path, "select k, count(*), min(id), max(id) from t group by k order by k"))
+    withDuckDb(path =>
+      agree(path, "select k, count(*), min(id), max(id) from t group by k order by k"),
+    )
   }
 
   "a filter on an unselected date" should "match DuckDB" in {
     withDuckDb(path =>
-      agree(path, "select id, k from t where d >= date '2024-01-11' and d < date '2024-01-21' order by id"),
+      agree(
+        path,
+        "select id, k from t where d >= date '2024-01-11' and d < date '2024-01-21' order by id",
+      ),
     )
   }
 
   "a filter on an unselected boolean" should "stay refused: DuckDB returns ids 0, 2, 4, 6, 8" in {
     withDuckDb(path =>
-      refused(path, "select id, s from t where flag order by id limit 5", "a column is not supported"),
+      refused(
+        path,
+        "select id, s from t where flag order by id limit 5",
+        "a column is not supported",
+      ),
     )
   }
 
@@ -183,7 +193,9 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
   }
 
   "a reordered projection" should "match DuckDB" in {
-    withDuckDb(path => agree(path, "select w, s, id from t where id between 100 and 103 order by id"))
+    withDuckDb(path =>
+      agree(path, "select w, s, id from t where id between 100 and 103 order by id"),
+    )
   }
 
   "a count per flag over an unselected decimal filter" should "stay refused: DuckDB returns (false, 5100), (true, 4930)" in {
@@ -209,7 +221,9 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
   }
 
   "a nullable string projection" should "match DuckDB" in {
-    withDuckDb(path => agree(path, "select id, r from t where r is not null and id < 15 order by id"))
+    withDuckDb(path =>
+      agree(path, "select id, r from t where r is not null and id < 15 order by id"),
+    )
   }
 
   "a filter on an unselected timestamp" should "match DuckDB" in {

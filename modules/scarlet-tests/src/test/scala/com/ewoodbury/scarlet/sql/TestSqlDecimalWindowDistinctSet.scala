@@ -34,7 +34,7 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
   ):
     def src(unscaled: Long): Cell = Cell.Decimal(precision, scale, unscaled)
 
-    def sumCell(unscaled: Long): Cell = Cell.Decimal(18, scale, unscaled)
+    def sumCell(unscaled: Long): Cell = Cell.Decimal(38, scale, unscaled)
 
     def tables: Map[String, Dataset[Row]] =
       Map("d" -> table, "more" -> moreTable)

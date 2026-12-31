@@ -26,7 +26,18 @@ final class TestStringResultBoxing_714 extends AnyFlatSpec with SqlBatch with Sq
     Map(
       "words" -> DatasetPlans.ofColumns(
         Vector(
-          input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5), Cell.Int32(6))),
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(4),
+              Cell.Int32(5),
+              Cell.Int32(6),
+            ),
+          ),
           input(
             "w",
             ColumnKind.Utf8,
@@ -51,7 +62,18 @@ final class TestStringResultBoxing_714 extends AnyFlatSpec with SqlBatch with Sq
               Cell.Utf8("six"),
             ),
           ),
-          input("flag", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(0), Cell.Int32(1), Cell.Int32(0), Cell.Int32(1), Cell.Int32(0))),
+          input(
+            "flag",
+            ColumnKind.Int32,
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(0),
+              Cell.Int32(1),
+              Cell.Int32(0),
+              Cell.Int32(1),
+              Cell.Int32(0),
+            ),
+          ),
         ),
         2,
       ),
@@ -59,7 +81,11 @@ final class TestStringResultBoxing_714 extends AnyFlatSpec with SqlBatch with Sq
         Vector(
           input("k", ColumnKind.Int32, Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3))),
           input("i", ColumnKind.Int32, Vector(Cell.Int32(10), Cell.Null, Cell.Int32(-4))),
-          input("l", ColumnKind.Int64, Vector(Cell.Int64(9000000000L), Cell.Null, Cell.Int64(-7L))),
+          input(
+            "l",
+            ColumnKind.Int64,
+            Vector(Cell.Int64(9000000000L), Cell.Null, Cell.Int64(-7L)),
+          ),
           input("b", ColumnKind.Bool, Vector(Cell.Bool(true), Cell.Bool(false), Cell.Null)),
           input(
             "amt",

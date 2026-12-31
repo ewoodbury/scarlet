@@ -94,9 +94,14 @@ private[scarlet] object HashScatter:
       dest: Array[Int],
       counts: Array[Int],
   ): Vector[Column] =
-    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
-      DecimalColumn.trusted(c.precision, c.scale, _, _, _),
-    )
+    if c.isWide then
+      scatterIndexed(dest, counts)((indices, count) =>
+        DecimalColumn.gather(c, indices, count, count),
+      )
+    else
+      scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
+        DecimalColumn.trusted(c.precision, c.scale, _, _, _),
+      )
 
   /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */
   inline def scatterValues[A: ClassTag](

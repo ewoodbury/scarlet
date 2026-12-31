@@ -54,6 +54,11 @@ historical internal PR log is kept separately in
 - Umbrella artifact `"com.ewoodbury" %% "scarlet"` bringing in the API, SQL,
   and execution modules; JDK 17 bytecode.
 
+- **Breaking change:** a sum of a `decimal(p, s)` column is a `decimal(38, s)`, as in DuckDB, and
+  no longer refuses a 19th digit. A value of more than 18 digits is the new `Cell.WideDecimal`
+  with a `BigInteger`. `ColumnarBatch.decimals` and Java's `ColumnView.decimals` read any decimal
+  column as `BigDecimal`. Input columns keep the limit of 18 digits.
+
 ### Changed
 
 - `reduceByKey(_ + _)` infers the key and value types from the collection

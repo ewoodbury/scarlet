@@ -10,7 +10,7 @@ import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.{Plan, WideFields}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, Plan, WideFields}
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.parquet.internal.*
 
@@ -384,6 +384,17 @@ object ParquetWriter:
         val bounds = bytesBounds(values.map(uuidBytes))
         minBytes = bounds._1
         maxBytes = bounds._2
+      case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+        // The signed 128-bit value, most-significant byte first, without bounds.
+        val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
+          case Cell.Decimal(found, _, value) if found == precision => (value >> 63, value)
+          case Cell.WideDecimal(found, _, value) if found == precision =>
+            (Decimal38.highOf(value), value.longValue)
+        }
+        values.foreach { (high, low) =>
+          PlainCodecs.fixed(valueOut, high, 8)
+          PlainCodecs.fixed(valueOut, low, 8)
+        }
       case ColumnKind.Decimal(precision, _) =>
         val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
           case Cell.Decimal(found, _, value) if found == precision => value
@@ -488,6 +499,7 @@ object ParquetWriter:
             element.intField(6, ParquetFormat.ConvertedUtf8.toLong)
             element.unionField(10, ParquetFormat.LogicalString)(_ => ())
           case ColumnKind.Decimal(precision, scale) =>
+            if precision > DecimalRules.MaxPrecision then element.intField(2, 16)
             element.intField(6, ParquetFormat.ConvertedDecimal.toLong)
             element.intField(7, scale.toLong)
             element.intField(8, precision.toLong)
@@ -782,6 +794,12 @@ object ParquetWriter:
       case (ColumnKind.Bool, Cell.Bool(_) | Cell.Null) => ()
       case (ColumnKind.Utf8, Cell.Utf8(_) | Cell.Null) => ()
       case (ColumnKind.Decimal(precision, scale), Cell.Decimal(found, foundScale, _)) =>
+        require(
+          found == precision && foundScale == scale,
+          s"${field.name} stores Decimal($found, $foundScale), the schema expects " +
+            s"Decimal($precision, $scale)",
+        )
+      case (ColumnKind.Decimal(precision, scale), Cell.WideDecimal(found, foundScale, _)) =>
         require(
           found == precision && foundScale == scale,
           s"${field.name} stores Decimal($found, $foundScale), the schema expects " +

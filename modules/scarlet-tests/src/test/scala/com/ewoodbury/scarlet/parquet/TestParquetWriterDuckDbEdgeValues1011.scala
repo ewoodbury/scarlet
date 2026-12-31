@@ -14,11 +14,11 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 /**
  * Parquet writer edge values against the DuckDB oracle: `ParquetWriter` writes a flat dataset,
  * then both Scarlet and DuckDB read the same file back. Pins all-null and mixed-null booleans at
- * lengths around multiples of 8, integer extremes, empty and supplementary-Unicode strings,
- * empty and non-empty binary values, signed zero, infinities and NaN in FLOAT and DOUBLE (raw
- * bits, so `-0.0` and the NaN payload survive), negative decimals, dictionary and plain
- * encodings, and the compression options. A zero-row collection with a schema on its plan
- * writes a valid empty file; one with no known schema is refused by name.
+ * lengths around multiples of 8, integer extremes, empty and supplementary-Unicode strings, empty
+ * and non-empty binary values, signed zero, infinities and NaN in FLOAT and DOUBLE (raw bits, so
+ * `-0.0` and the NaN payload survive), negative decimals, dictionary and plain encodings, and the
+ * compression options. A zero-row collection with a schema on its plan writes a valid empty file;
+ * one with no known schema is refused by name.
  */
 final class TestParquetWriterDuckDbEdgeValues1011
     extends AnyFlatSpec
@@ -50,8 +50,10 @@ final class TestParquetWriterDuckDbEdgeValues1011
                 if rs.wasNull() then "Null"
                 else
                   value match
-                    case v: java.lang.Double => s"Float64(${java.lang.Double.doubleToRawLongBits(v.doubleValue())})"
-                    case v: java.lang.Float => s"Float32(${java.lang.Float.floatToRawIntBits(v.floatValue())})"
+                    case v: java.lang.Double =>
+                      s"Float64(${java.lang.Double.doubleToRawLongBits(v.doubleValue())})"
+                    case v: java.lang.Float =>
+                      s"Float32(${java.lang.Float.floatToRawIntBits(v.floatValue())})"
                     case v: java.lang.Integer => s"Int32(${v.intValue()})"
                     case v: java.lang.Long => s"Int64(${v.longValue()})"
                     case v: java.lang.Boolean => s"Bool(${v.booleanValue()})"
@@ -218,7 +220,12 @@ final class TestParquetWriterDuckDbEdgeValues1011
         key(4),
         Column.nullableBinary(
           "b",
-          Array(BinaryBytes.empty, BinaryBytes(Array(1, 2, 127, -1)), BinaryBytes.empty, BinaryBytes(Array(0))),
+          Array(
+            BinaryBytes.empty,
+            BinaryBytes(Array(1, 2, 127, -1)),
+            BinaryBytes.empty,
+            BinaryBytes(Array(0)),
+          ),
           Array(true, true, false, true),
         ),
       ),
@@ -248,7 +255,8 @@ final class TestParquetWriterDuckDbEdgeValues1011
       case other => throw new IllegalArgumentException(s"not a float test cell: $other")
 
   "DOUBLE specials" should "keep signed zero, infinities and NaN bits" in {
-    val values = Array(-0.0, 0.0, Double.PositiveInfinity, Double.NegativeInfinity, Double.NaN, 1.5)
+    val values =
+      Array(-0.0, 0.0, Double.PositiveInfinity, Double.NegativeInfinity, Double.NaN, 1.5)
     val (scarlet, duck) = roundTrip(
       Vector(key(6), Column.float64("f", values)),
       Vector(ColumnField("k", ColumnKind.Int32), ColumnField("f", ColumnKind.Float64)),
@@ -263,7 +271,8 @@ final class TestParquetWriterDuckDbEdgeValues1011
   }
 
   "FLOAT specials" should "keep signed zero, infinities and NaN bits" in {
-    val values = Array(-0.0f, 0.0f, Float.PositiveInfinity, Float.NegativeInfinity, Float.NaN, 1.5f)
+    val values =
+      Array(-0.0f, 0.0f, Float.PositiveInfinity, Float.NegativeInfinity, Float.NaN, 1.5f)
     val (scarlet, duck) = roundTrip(
       Vector(key(6), Column.float32("f", values)),
       Vector(ColumnField("k", ColumnKind.Int32), ColumnField("f", ColumnKind.Float32)),
@@ -298,7 +307,10 @@ final class TestParquetWriterDuckDbEdgeValues1011
 
   "DECIMAL(18,0) extremes" should "keep eighteen-digit values" in {
     agree(
-      Vector(key(3), Column.decimal("d", 18, 0, Array(-999999999999999999L, 0L, 999999999999999999L))),
+      Vector(
+        key(3),
+        Column.decimal("d", 18, 0, Array(-999999999999999999L, 0L, 999999999999999999L)),
+      ),
       Vector(ColumnField("k", ColumnKind.Int32), ColumnField("d", ColumnKind.Decimal(18, 0))),
       List(
         Vector(Cell.Int32(0), Cell.Decimal(18, 0, -999999999999999999L)),
@@ -344,13 +356,17 @@ final class TestParquetWriterDuckDbEdgeValues1011
         ),
       ),
       Vector(ColumnField("k", ColumnKind.Int32), ColumnField("v", ColumnKind.Int64)),
-      Array.tabulate(17)(i =>
-        if i % 4 == 0 then Vector(Cell.Int32(i), Cell.Null)
-        else Vector(Cell.Int32(i), Cell.Int64(i.toLong * 3L - 20L)),
-      ).toList,
-      Array.tabulate(17)(i =>
-        if i % 4 == 0 then s"Int32($i)|Null" else s"Int32($i)|Int64(${i.toLong * 3L - 20L})",
-      ).toList,
+      Array
+        .tabulate(17)(i =>
+          if i % 4 == 0 then Vector(Cell.Int32(i), Cell.Null)
+          else Vector(Cell.Int32(i), Cell.Int64(i.toLong * 3L - 20L)),
+        )
+        .toList,
+      Array
+        .tabulate(17)(i =>
+          if i % 4 == 0 then s"Int32($i)|Null" else s"Int32($i)|Int64(${i.toLong * 3L - 20L})",
+        )
+        .toList,
     )
   }
 
@@ -372,10 +388,11 @@ final class TestParquetWriterDuckDbEdgeValues1011
       "Int32(4)|Int64(1000000)",
     )
     for compression <- Vector(
-      ParquetCompression.Uncompressed,
-      ParquetCompression.Snappy,
-      ParquetCompression.Zstd,
-    ) do agree(columns, schema, expected, expectedDuck, compression)
+        ParquetCompression.Uncompressed,
+        ParquetCompression.Snappy,
+        ParquetCompression.Zstd,
+      )
+    do agree(columns, schema, expected, expectedDuck, compression)
   }
 
   "zero rows" should "write a valid empty file with a known schema" in {

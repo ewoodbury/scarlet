@@ -268,6 +268,15 @@ private[sql] object SqlCase:
       ordinals: Seq[Int],
       decimal: ColumnKind.Decimal,
   ): (SqlConvert.Frame, Map[Int, Int]) =
+    SqlDecimal.common(ordinals.map(SqlConvert.kindAt(frame, _))) match
+      case Some(target) => SqlDecimal.cast(frame, ordinals, target)
+      case None => castIntToShort(frame, ordinals, decimal)
+
+  private def castIntToShort(
+      frame: SqlConvert.Frame,
+      ordinals: Seq[Int],
+      decimal: ColumnKind.Decimal,
+  ): (SqlConvert.Frame, Map[Int, Int]) =
     val hasInt32 =
       ordinals.exists(ordinal => SqlConvert.kindAt(frame, ordinal) == ColumnKind.Int32)
     val hasInt64 =

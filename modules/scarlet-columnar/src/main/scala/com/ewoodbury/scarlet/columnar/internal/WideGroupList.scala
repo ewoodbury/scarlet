@@ -32,6 +32,18 @@ private[scarlet] object WideGroupList:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): (Vector[ColumnField], ColumnBatch) =
+    DecimalKeys.of(batches, fields, keys ++ DecimalKeys.counted(measures)) match
+      case Some(swap) =>
+        val (at, list) = (keys.map(swap.at), swap.measures(measures))
+        swap.restored(keys, grouped(swap.batches, swap.fields, at, list))
+      case None => grouped(batches, fields, keys, measures)
+
+  private def grouped(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): (Vector[ColumnField], ColumnBatch) =
     val out = GroupShape.output(fields, keys, measures).getOrElse {
       throw new IllegalArgumentException(
         s"columns $keys of ${fields.map(_.kind)} do not group",

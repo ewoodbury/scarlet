@@ -3,13 +3,13 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, TextRule}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, TextRule}
 
 /**
  * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
  * The other families stay empty, so a grow copies only the arrays that family notes.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[columnar] final class Measures(
     kind: ColumnKind,
     countPresent: Boolean = false,
@@ -20,7 +20,8 @@ private[columnar] final class Measures(
 
   /**
    * Date reuses the int accumulators. Timestamp, Time, and a decimal reuse the long accumulators.
-   * Timestamp and Time are not summed. A decimal sum refuses a 19th digit.
+   * Timestamp and Time are not summed. The digits of a decimal sum past the 18th are in `carry`,
+   * and the extremes of a column with longer values are in `wideMin` and `wideMax`.
    */
   private val familyKind = kind match
     case ColumnKind.Int32 | ColumnKind.Date => Family.Ints
@@ -44,6 +45,9 @@ private[columnar] final class Measures(
   private val keepText = familyKind == Family.Strings
   private val longSum = keepInt || keepLong
   private val doubleSum = keepDouble || keepFloat
+  private val carry = new DecimalCarry
+  private var wideMin = Option.empty[DecimalExtremes]
+  private var wideMax = Option.empty[DecimalExtremes]
   private var cap = 16
   private var counts = new Array[Long](cap)
   private var seen = new Array[Boolean](cap)
@@ -66,14 +70,15 @@ private[columnar] final class Measures(
 
   /** What one more group adds to the arrays: the count, the mark, and the values kept. */
   def groupBytes: Long =
-    9L + (if keepPresent then 8L else 0L) + (if sumWanted then 8L else 0L) + 16L
+    9L + (if keepPresent then 8L else 0L) + (if sumWanted then 8L else 0L) + 16L +
+      carry.groupBytes + wideMin.fold(0L)(_.groupBytes) + wideMax.fold(0L)(_.groupBytes)
 
   /** Drops the count of present values, which no output column reads. */
   def skipPresent(): Unit =
     keepPresent = false
     presents = Array.emptyLongArray
 
-  /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
+  /** A min, max, or present of a decimal must not add, or a sum past 38 digits would refuse it. */
   def skipSum(): Unit =
     sumWanted = false
     longSums = Array.emptyLongArray
@@ -178,7 +183,8 @@ private[columnar] final class Measures(
     else
       val added = WideGroup.columnAt(batch, ordinal) match
         case column if !Validity.livePresent(column.validity, rows) => false
-        case column: DecimalColumn if decimal =>
+        case column: DecimalColumn if decimal && !column.isWide =>
+          makeRoom(column.magnitude, rows)
           addLongs(column.values, column.magnitude, found, rows, tally, DecimalGroup.MaxSum)
         case column: Int64Column if keepLong && !decimal =>
           val magnitude = DecimalGroup.magnitude(column.values, rows)
@@ -224,6 +230,20 @@ private[columnar] final class Measures(
   private def takeEach(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
     settle()
     take(batch, ordinal)(found(_))
+
+  /**
+   * Moves the decimal sums to `carry` when the next `rows` values of `magnitude` might pass one
+   * long, unless even sums that start from zero might, or there are far more groups than rows.
+   */
+  private def makeRoom(magnitude: Long, rows: Int): Unit =
+    val limit = DecimalGroup.MaxSum
+    if DecimalGroup.reach(held, magnitude, rows, limit) < 0L &&
+      DecimalGroup.reach(0L, magnitude, rows, limit) >= 0L
+    then
+      sumBound = DecimalGroup.magnitude(longSums, cap)
+      if DecimalGroup.reach(sumBound, magnitude, rows, limit) < 0L && cap / 16 <= rows then
+        carry.flush(longSums, cap)
+        sumBound = 0L
 
   private def held: Long =
     if sumBound >= 0L then sumBound else DecimalGroup.magnitude(longSums, cap)
@@ -279,6 +299,20 @@ private[columnar] final class Measures(
         if (slot >= 0) then counts(slot) += 1L
         row += 1
       }
+    else if (decimal && wideRows(batch, ordinal)) then
+      // Finding a slot can grow the key table and move the slots, so a first pass finds them all.
+      var row = 0
+      while (row < batch.length) {
+        val _ = slotAt(row)
+        row += 1
+      }
+      val slots = new Array[Int](batch.length)
+      row = 0
+      while (row < slots.length) {
+        slots(row) = slotAt(row)
+        row += 1
+      }
+      noteWide(batch, ordinal, slots)
     else if (decimal) then
       DecimalGroup.rows(
         batch,
@@ -289,12 +323,45 @@ private[columnar] final class Measures(
         longMax,
         longSums,
         presents,
+        carry,
         keepPresent,
         sumWanted,
         wantMin,
         wantMax,
       )(slotAt)
     else rows(batch, ordinal)(slotAt)
+
+  /** True when a value has more than 18 digits, or an earlier batch had one and extremes count. */
+  private def wideRows(batch: ColumnBatch, ordinal: Int): Boolean =
+    wideMin.isDefined || wideMax.isDefined || Decimal128.isWide(WideGroup.columnAt(batch, ordinal))
+
+  private def noteWide(batch: ColumnBatch, ordinal: Int, slots: Array[Int]): Unit =
+    val column = WideGroup.columnAt(batch, ordinal) match
+      case found: DecimalColumn => found
+      case other => throw new IllegalStateException(s"column $ordinal is ${other.logicalType}")
+    if wantMin && wideMin.isEmpty then wideMin = Some(new DecimalExtremes(longMin))
+    if wantMax && wideMax.isEmpty then wideMax = Some(new DecimalExtremes(longMax))
+    val least = wideMin.orNull
+    val most = wideMax.orNull
+    val words = column.validity.words
+    val lows = column.lows
+    var row = 0
+    while row < slots.length do
+      val slot = slots(row)
+      if slot >= 0 then
+        counts(slot) += 1L
+        if Validity.isSet(words, row) then
+          val high = column.highAt(row)
+          val low = lows(row)
+          val first = !seen(slot)
+          seen(slot) = true
+          if sumWanted then carry.add(slot, cap, high, low)
+          if (least ne null) && (first || least.compare(slot, high, low) < 0) then
+            least.put(slot, high, low)
+          if (most ne null) && (first || most.compare(slot, high, low) > 0) then
+            most.put(slot, high, low)
+          if keepPresent then presents(slot) += 1L
+      row += 1
 
   /**
    * Counts each row of `batch` whose `slotAt(row)` is a slot and notes its measure from column
@@ -362,7 +429,8 @@ private[columnar] final class Measures(
       case doubles: Float64Column if doubleSum =>
         doubleSums(0) = ZeroSums.doubles(doubles.values, words, length, whole, doubleSums(0))
         Some(-1L)
-      case decimals: DecimalColumn if decimal && whole =>
+      case decimals: DecimalColumn if decimal && whole && !decimals.isWide =>
+        makeRoom(decimals.magnitude, length)
         val next = DecimalGroup.reach(held, decimals.magnitude, length, DecimalGroup.MaxSum)
         Option.when(next >= 0L) {
           longSums(0) += ZeroSums.plain(decimals.values, length)
@@ -556,6 +624,9 @@ private[columnar] final class Measures(
       seen = copyResize(seen, next)
       presents = copyResize(presents, next)
       longSums = copyResize(longSums, next)
+      carry.resizeTo(next)
+      wideMin.foreach(_.resizeTo(next))
+      wideMax.foreach(_.resizeTo(next))
       doubleSums = copyResize(doubleSums, next)
       intMin = copyResize(intMin, next)
       intMax = copyResize(intMax, next)
@@ -584,6 +655,9 @@ private[columnar] final class Measures(
     seen = remap(seen, mapping, oldCap, next)
     presents = remap(presents, mapping, oldCap, next)
     longSums = remap(longSums, mapping, oldCap, next)
+    carry.reindex(mapping, oldCap, next)
+    wideMin.foreach(_.reindex(mapping, oldCap, next))
+    wideMax.foreach(_.reindex(mapping, oldCap, next))
     doubleSums = remap(doubleSums, mapping, oldCap, next)
     intMin = remap(intMin, mapping, oldCap, next)
     intMax = remap(intMax, mapping, oldCap, next)
@@ -659,9 +733,10 @@ private[columnar] final class Measures(
     )
 
   private def sumColumnPrefix(rows: Int, validity: Validity): Column =
-    if (decimal) then
+    if (carry.used) then carry.column(decimalScale, longSums, row => row, validity, rows)
+    else if (decimal) then
       DecimalColumn.of(
-        DecimalRules.MaxPrecision,
+        Decimal38.MaxPrecision,
         decimalScale,
         java.util.Arrays.copyOf(longSums, rows),
         validity,
@@ -675,7 +750,15 @@ private[columnar] final class Measures(
           Float64Column.of(java.util.Arrays.copyOf(doubleSums, rows), validity, rows)
         case Family.Strings => densePrefix(rows, validity, minimum = true)
 
+  private def wideExtreme(minimum: Boolean): Option[DecimalExtremes] =
+    if minimum then wideMin else wideMax
+
   private def densePrefix(rows: Int, validity: Validity, minimum: Boolean): Column =
+    wideExtreme(minimum).fold(narrowPrefix(rows, validity, minimum))(
+      _.column(decimalPrecision, decimalScale, row => row, validity, rows),
+    )
+
+  private def narrowPrefix(rows: Int, validity: Validity, minimum: Boolean): Column =
     familyKind match
       case Family.Ints =>
         val values = java.util.Arrays.copyOf(if (minimum) then intMin else intMax, rows)
@@ -711,9 +794,10 @@ private[columnar] final class Measures(
 
   private def sumColumn(slots: Array[Int], validity: Validity): Column =
     val rows = slots.length
-    if (decimal) then
+    if (carry.used) then carry.column(decimalScale, longSums, slots(_), validity, rows)
+    else if (decimal) then
       val values = Picked.of(slots, longSums)
-      DecimalColumn.of(DecimalRules.MaxPrecision, decimalScale, values, validity, rows)
+      DecimalColumn.of(Decimal38.MaxPrecision, decimalScale, values, validity, rows)
     else
       familyKind match
         case Family.Ints | Family.Longs =>
@@ -725,6 +809,11 @@ private[columnar] final class Measures(
         case Family.Strings => dense(slots, validity, minimum = true)
 
   private def dense(slots: Array[Int], validity: Validity, minimum: Boolean): Column =
+    wideExtreme(minimum).fold(narrowDense(slots, validity, minimum))(
+      _.column(decimalPrecision, decimalScale, slots(_), validity, slots.length),
+    )
+
+  private def narrowDense(slots: Array[Int], validity: Validity, minimum: Boolean): Column =
     val rows = slots.length
     familyKind match
       case Family.Ints =>

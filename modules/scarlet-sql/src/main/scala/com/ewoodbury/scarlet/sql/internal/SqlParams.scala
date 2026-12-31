@@ -284,14 +284,9 @@ private[sql] object SqlParams:
       catch
         case _: ArithmeticException =>
           throw ScarletFailure.user(s"parameter is not a decimal($precision, $scale)")
-    val unscaled =
-      try scaled.unscaledValue().longValueExact()
-      catch
-        case _: ArithmeticException =>
-          throw ScarletFailure.user(s"parameter is not a decimal($precision, $scale)")
-    if !DecimalRules.fits(unscaled, precision) then
+    if !Decimal38.fits(scaled.unscaledValue, precision) then
       throw ScarletFailure.user(s"decimal value does not fit precision $precision")
-    ColumnLiteral.Decimal(precision, scale, unscaled)
+    Decimal38.literal(precision, scale, scaled.unscaledValue)
 
   /** A plain decimal token for a fractional parameter, with its sign. */
   private def fractionalLiteral(value: Double): ColumnLiteral =

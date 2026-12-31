@@ -82,7 +82,7 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
         |  and p_name like '%green%') as profit
         |group by nation, o_year order by nation, o_year desc""".stripMargin,
       tables,
-    ) shouldBe List(Vector(Cell.Utf8("BRAZIL"), Cell.Int32(1995), Cell.Decimal(18, 4, 185000L)))
+    ) shouldBe List(Vector(Cell.Utf8("BRAZIL"), Cell.Int32(1995), Cell.Decimal(38, 4, 185000L)))
   }
 
   "query 11 with decimals" should "keep parts above a fraction of the German total" in {
@@ -123,7 +123,7 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
         |order by value desc""".stripMargin,
       tables,
     ) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 49999950L)),
-      Vector(Cell.Int32(2), Cell.Decimal(18, 2, 25000000L)),
+      Vector(Cell.Int32(1), Cell.Decimal(38, 2, 49999950L)),
+      Vector(Cell.Int32(2), Cell.Decimal(38, 2, 25000000L)),
     )
   }

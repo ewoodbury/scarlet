@@ -55,6 +55,7 @@ private[scarlet] object RecordValues:
 
   def readDecimal(field: String, cell: Cell): java.math.BigDecimal = cell match
     case Cell.Decimal(_, scale, value) => java.math.BigDecimal.valueOf(value, scale)
+    case Cell.WideDecimal(_, scale, value) => new java.math.BigDecimal(value, scale)
     case _ => user(field, "is not a decimal")
 
   def dateDays(field: String, value: java.time.LocalDate): Int =

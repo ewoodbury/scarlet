@@ -43,7 +43,10 @@ private[scarlet] object OpenGroup:
       picks: Vector[(Int, Int)],
   )
 
-  /** A new empty table, when there is no key or a key of text, and no distinct count. */
+  /**
+   * A new empty table, when there is no key or a key of text and none of a decimal of more than 18
+   * digits, and no distinct count.
+   */
   def of(
       fields: Vector[ColumnField],
       keys: Vector[Int],
@@ -53,11 +56,13 @@ private[scarlet] object OpenGroup:
       case Measure.Distinct(_) => false
       case _ => true
     }
+    // A later batch may bring a key of more than 18 digits, which this table does not take.
+    def long = keys.exists(at => fields.lift(at).exists(field => Decimal128Expr.long(field.kind)))
     def text = keys.exists(at => fields.lift(at).exists(_.kind == ColumnKind.Utf8))
     if !counted then None
     else if keys.isEmpty then
       WideUngrouped.open(fields, measures).map(new OpenGroup(keys, _, None))
-    else if !text then None
+    else if !text || long then None
     else
       WideGroup.open(fields, keys, measures).map { plan =>
         val kinds = keys.map(WideGroup.fieldKind(fields, _))
