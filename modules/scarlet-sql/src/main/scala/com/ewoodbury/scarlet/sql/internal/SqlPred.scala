@@ -349,9 +349,53 @@ private[sql] object SqlPred:
   ): (SqlConvert.Frame, Int) =
     if SqlParams.isNull(left) || SqlParams.isNull(right) then SqlParams.unknownBool(frame)
     else
-      val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
-      val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
-      rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
+      computedTextComparison(op, left, right, frame) match
+        case Some(result) => result
+        case None =>
+          val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
+          val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
+          rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
+
+  /**
+   * A string literal beside a computed expression binds as text when the computed side is text.
+   * Binding the computed side first keeps a date-shaped literal from taking the date literal path.
+   * A computed side of any other kind keeps the original frame untouched, so the plain path
+   * rebuilds it.
+   */
+  private def computedTextComparison(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    val sides = (SqlConvert.unwrap(left), SqlConvert.unwrap(right))
+    val picked =
+      sides match
+        case (value: StringValue, other) if computedSide(other, frame) =>
+          Some((value, other, true))
+        case (other, value: StringValue) if computedSide(other, frame) =>
+          Some((value, other, false))
+        case _ => None
+    picked.flatMap { case (value, computed, literalIsLeft) =>
+      val (computedFrame, computedOrdinal) = SqlExpr.side(computed, frame)
+      if SqlConvert.kindAt(computedFrame, computedOrdinal) != ColumnKind.Utf8 then None
+      else
+        val text = value.getValue
+        if text == null then SqlConvert.unsupported(value)
+        val (literalFrame, literalOrdinal) =
+          computedFrame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
+        val (first, second) =
+          if literalIsLeft then (literalOrdinal, computedOrdinal)
+          else (computedOrdinal, literalOrdinal)
+        Some(literalFrame.bind(ColumnExpr.Compare(op, first, second)))
+    }
+
+  /** A peer that is neither a plain column, a string literal, nor a parameter. */
+  private def computedSide(peer: Expression, frame: SqlConvert.Frame): Boolean =
+    SqlConvert.plainColumn(peer, frame).isEmpty &&
+      (SqlConvert.unwrap(peer) match
+        case _: StringValue | _: JdbcParameter => false
+        case _ => true)
 
   /**
    * A string beside a string column stays text, including a date-shaped literal. A canonical uuid
