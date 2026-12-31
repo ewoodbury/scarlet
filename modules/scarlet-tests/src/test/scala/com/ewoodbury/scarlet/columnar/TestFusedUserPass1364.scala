@@ -232,3 +232,21 @@ final class TestFusedUserPass1364 extends AnyFunSuite with Matchers:
     single.length shouldBe 1
     FusedUserCalls.groupsForTest shouldBe 0
   }
+
+  test("a nested chain matches the unfolded values on first and cached runs") {
+    val fields = Vector(ColumnField("n", ColumnKind.Float64))
+    val chain = Vector(
+      Step.Compute(ColumnExpr.UserCall(user("o1"), Vector(0), None), "a"),
+      Step.Compute(ColumnExpr.UserCall(user("o2"), Vector(1), None), "b"),
+      Step.Compute(ColumnExpr.UserCall(user("o3"), Vector(2), None), "c"),
+    )
+    // o3(o2(o1(x))) is x + 1 + 2 + 3. The second run reuses the cached descriptor
+    // and hidden-class pass, so both runs must give the same cells.
+    val first = cells(fields, Vector(f64(Array(10.0, 20.0))), chain)
+    val second = cells(fields, Vector(f64(Array(10.0, 20.0))), chain)
+    first shouldBe second
+    first shouldBe Vector(
+      Vector(Cell.Float64(11.0), Cell.Float64(13.0), Cell.Float64(16.0)),
+      Vector(Cell.Float64(21.0), Cell.Float64(23.0), Cell.Float64(26.0)),
+    )
+  }
