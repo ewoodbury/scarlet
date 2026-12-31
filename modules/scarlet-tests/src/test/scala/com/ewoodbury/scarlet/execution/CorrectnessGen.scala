@@ -31,7 +31,7 @@ object CorrectnessGen:
     case Int32, Int64
 
   enum Shape:
-    case Project, Filter, Group, Join, Window, Order
+    case Project, Filter, Group, SetOps, Join, Window, Order
 
   final case class ColMeta(index: Int, name: String, kind: GenKind, pattern: Int)
 
@@ -147,6 +147,7 @@ object CorrectnessGen:
     case Shape.Project => "project"
     case Shape.Filter => "filter"
     case Shape.Group => "group"
+    case Shape.SetOps => "setops"
     case Shape.Join => "join"
     case Shape.Window => "window"
     case Shape.Order => "order"
@@ -177,22 +178,22 @@ object CorrectnessGen:
       ColMeta(index, names(order(index)), kind, rng.nextInt(8))
     }
 
-  // Buckets 4 and 5 are shared by the Join and Window shapes. Main's joinSide draw decides
-  // Join versus the previous Group/Order occupant and is kept unchanged, so every seed
-  // main assigns to Join stays a Join. Window takes a separate share of the non-Join side
-  // only, via its own seed-derived draw that does not consume the main draw.
   private def pickShape(rng: Random, seed: Long): Shape =
+    // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
+    // them between Join, SetOps, Window and the previous Group/Order occupants, without
+    // consuming the main draw, so existing seeds keep their previous shape. The window draw
+    // uses a different shift from the join and set-ops draws, so it only splits the seeds that
+    // remain Order in bucket 5; bucket 4 keeps main's Group decision.
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
-    val windowSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
+    val setOpsSide = ((seed * 6364136223846793005L) >>> 21) % 2 == 0
+    val windowSide = ((seed * 6364136223846793005L) >>> 56) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
-      case 4 =>
-        if joinSide then Shape.Join
-        else if windowSide then Shape.Window
-        else Shape.Group
+      case 4 => if joinSide then Shape.Join else Shape.Group
       case _ =>
         if joinSide then Shape.Join
+        else if setOpsSide then Shape.SetOps
         else if windowSide then Shape.Window
         else Shape.Order
 
@@ -268,6 +269,8 @@ object CorrectnessGen:
         s"select ${selectList(rng, columns)} from ${q("t")} where ${predicate(rng, columns)}"
       case Shape.Group =>
         groupSql(rng, columns)
+      case Shape.SetOps =>
+        CorrectnessSetOps.statement(rng, columns)
       case Shape.Join =>
         throw new IllegalStateException("join shapes build their own statement")
       case Shape.Window =>
