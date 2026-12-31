@@ -15,6 +15,16 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 private[sql] object SqlOuterJoin:
 
+  /** An inner join that keeps the right key too. */
+  def inner(
+      leftRows: Dataset[Row],
+      rightRows: Dataset[Row],
+      leftKey: Int,
+      rightKey: Int,
+  ): Dataset[Row] =
+    val dropped = SqlConvert.fieldsOf(rightRows).size
+    SqlRel.join(leftRows, withKeyCopy(rightRows, rightKey), leftKey, dropped)
+
   def left(
       left: Dataset[Row],
       right: Dataset[Row],

@@ -247,6 +247,9 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
       same(s"select a.k, b.n from L a $join R b on a.k = b.n", small.filter(_._2 <= 1025))
       same(s"select a.id, b.n from L a $join R b on a.id = b.n", small)
     }
+    same("select * from L a join R b on a.k = b.n", small.filter(_._2 <= 1025))
+    same("select b.n * 2 as x, b.u from L a join R b on a.id = b.n where b.n > 3", small)
+    same("select b.n, count(*) as c from L a join R b on a.id = b.n group by b.n", small)
     same("select id from L where k in (select id from R)")
     same("select id from L where k in (select n from R)", small)
   }

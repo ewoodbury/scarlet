@@ -276,10 +276,12 @@ private[sql] object SqlFrom:
     requireJoinKey(leftKind, rightKind)
     val outer = this.outer(join)
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, join)
-    val copied =
-      outer && (turned(join) || chain.reads.rightKey(rightName, rightField.name, join))
+    // An inner join gives one key for both, unless they are of two kinds.
+    val copied = turned(join) || (outer || leftKind != rightKind) &&
+      chain.reads.rightKey(rightName, rightField.name, join)
     val joined =
-      if !outer then SqlRel.join(leftFrame.rows, rightRows, leftKey, rightKey)
+      if !outer && copied then SqlOuterJoin.inner(leftFrame.rows, rightRows, leftKey, rightKey)
+      else if !outer then SqlRel.join(leftFrame.rows, rightRows, leftKey, rightKey)
       else
         val pairs =
           (leftKey, rightKey) +: more.toVector.map(equiKeys(_, chain, rightName, rightFields))
@@ -295,7 +297,7 @@ private[sql] object SqlFrom:
     val rightWidth = if copied then rightFields.size else rightFields.size - 1
     val rightOrdinals = Vector.range(width, width + rightWidth)
     val survived =
-      if outer then leftFrame.keptKeys
+      if outer || copied then leftFrame.keptKeys
       else leftFrame.keptKeys :+ (rightName, rightField.name, leftKey)
     val sides = notedSides(chain, rightName, rightFields, filters) :+ Side(
       rightName,
