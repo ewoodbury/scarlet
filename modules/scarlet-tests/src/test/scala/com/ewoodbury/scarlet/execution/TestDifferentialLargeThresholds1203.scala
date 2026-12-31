@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * Assignment 1203: DuckDB differential at the 65,536 and 131,072 row thresholds. Joins, reordered
@@ -183,10 +182,6 @@ final class TestDifferentialLargeThresholds1203
     )
   }
 
-  private def refused(sql: String, message: String): Unit =
-    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables(65536)))
-    thrown.getMessage should include(message)
-
   "a join to an equally large table on id" should "match DuckDB at every threshold" in {
     eachSize(
       "select b1.k, count(*) as n from b b1 join b b2 on b2.id = b1.id group by b1.k order by b1.k",
@@ -194,11 +189,10 @@ final class TestDifferentialLargeThresholds1203
     )
   }
 
-  "a join to an equally large table with a key filter" should "be refused by name" in {
-    // DuckDB answers (3, count of k = 3 rows); SqlFrom.splitOn refuses a second ON condition.
-    refused(
-      "select k, count(*) as n from b b1 join b b2 on b2.id = b1.id and b1.k = 3 group by k order by k",
-      "JOIN is not supported",
+  "a join to an equally large table with a key filter" should "match DuckDB at every threshold" in {
+    eachSize(
+      "select b1.k, count(*) as n from b b1 join b b2 on b2.id = b1.id and b1.k = 3 group by b1.k order by b1.k",
+      n => List(Vector(Cell.Int32(3), Cell.Int64(countInGroup(n, 3)))),
     )
   }
 

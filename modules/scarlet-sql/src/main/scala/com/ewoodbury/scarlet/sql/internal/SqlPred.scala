@@ -43,6 +43,15 @@ private[sql] object SqlPred:
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE condition")
       case other => compare(other, frame)
 
+  /** The rows of `frame` that pass all of `parts`, without the columns those computed. */
+  private[sql] def keep(frame: SqlConvert.Frame, parts: List[Expression]): SqlConvert.Frame =
+    val fields = SqlConvert.fieldsOf(frame.rows)
+    val passed = parts.foldLeft(frame)((current, part) => predicate(part, current))
+    if SqlConvert.fieldsOf(passed.rows).sizeCompare(fields) == 0 then passed
+    else
+      val spec = fields.zipWithIndex.map((field, ordinal) => (ordinal, field.name))
+      passed.copy(rows = SqlRel.project(passed.rows, spec))
+
   /** `Some(true)` for an anti-join (`NOT EXISTS`), `Some(false)` for a semi-join (`EXISTS`). */
   private def existsPolarity(expr: Expression): Option[Boolean] =
     SqlConvert.unwrap(expr) match

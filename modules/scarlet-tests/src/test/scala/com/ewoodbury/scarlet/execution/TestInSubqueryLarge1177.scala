@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * suite adds inner aggregates, `DISTINCT`, filtered inners over a 200,000-row outer table, and a
  * self-referencing inner over the large table.
  *
- * An `ORDER BY` inside an `IN` subquery and string-key membership are refused by name; the string
- * shapes are left `pending` by 902 and pinned here as refusals instead.
+ * An `ORDER BY` inside an `IN` subquery is refused by name; string-key membership matches DuckDB
+ * on text keys.
  */
 final class TestInSubqueryLarge1177 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -142,17 +142,9 @@ final class TestInSubqueryLarge1177 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "string-key membership" should "be refused by name" in {
-    refusedAtCollect(
-      "select name from names where name in (select name from tags) order by name",
-      "a join key must be an int",
-      tables,
-    )
-    refusedAtCollect(
-      "select name from names where name not in (select name from tags) order by name",
-      "a join key must be an int",
-      tables,
-    )
+  "string-key membership" should "match DuckDB on text keys" in {
+    agree("select name from names where name in (select name from tags) order by name")
+    agree("select name from names where name not in (select name from tags) order by name")
   }
 
   "IN over 200,000 rows" should "match a small inner with NULLs and duplicates" in {

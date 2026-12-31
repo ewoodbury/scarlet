@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * and the DuckDB oracle). NULLs in the inner key, an empty inner input and duplicate inner
  * rows are included.
  *
- * No probe query returns a wrong answer. Eight shapes are refused by name and pinned with
- * `refused`: string correlation keys, `EXISTS` outside a plain WHERE predicate (select list,
+ * No probe query returns a wrong answer. Some shapes are refused by name and pinned with
+ * `refused`: `EXISTS` outside a plain WHERE predicate (select list,
  * OR, HAVING), derived tables, and EXISTS without exactly one outer column. Their DuckDB
  * answers are recorded in the assignment's Results; the admitting files (`SqlExists`,
  * `SqlFrom`, `SqlSubquery`) are reserved until `fix/lead-launch-answers` is merged.
@@ -146,12 +146,10 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "exists on a string key" should "be refused by name" in {
-    // DuckDB returns all 8 ids: both regions occur in t.
-    refused(
+  "exists on a string key" should "match every region" in {
+    agree(
       "select s.id from s where exists (select 1 from t where t.region = s.region) order by s.id",
-      "a join key must be an int",
-      tables,
+      List.range(1, 9).map(id => Vector(Cell.Int32(id))),
     )
   }
 

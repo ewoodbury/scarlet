@@ -218,8 +218,23 @@ private[scarlet] object PhysicalPlanner:
   ): Boolean =
     (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match
       case (Some(leftFields), Some(rightFields)) =>
-        WideLowering.keysMatch(leftFields, rightFields, leftKey.ordinal, rightKey.ordinal)
+        WideLowering.keysMatch(leftFields, rightFields, leftKey.ordinal, rightKey.ordinal) &&
+        (leftKey.more.isEmpty && rightKey.more.isEmpty ||
+          together(leftFields, rightFields, leftKey, rightKey))
       case _ => false
+
+  private def together(
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: JoinKey,
+      rightKey: JoinKey,
+  ): Boolean =
+    leftKey.more.size == rightKey.more.size &&
+      (leftKey.ordinal +: leftKey.more).zip(rightKey.ordinal +: rightKey.more).forall { (l, r) =>
+        leftFields.lift(l).exists { field =>
+          rightFields.lift(r).exists(other => JoinKey.together(field.kind, other.kind))
+        }
+      }
 
   private[execution] def sameWideSchema(left: PhysicalOp, right: PhysicalOp): Boolean =
     (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match

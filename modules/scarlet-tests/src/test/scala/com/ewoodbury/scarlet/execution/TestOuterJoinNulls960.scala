@@ -196,36 +196,25 @@ final class TestOuterJoinNulls960 extends AnyFlatSpec with SqlBatch with SqlQuer
     )
   }
 
-  "right join" should "refuse, keeping null keys on either side unmatched" in {
-    // DuckDB returns (1, 10, 100), (1, 10, 200), (1, 50, 100), (1, 50, 200),
-    // (null, null, 300), (null, null, 400); the planner refuses RIGHT JOIN.
-    // Recorded in Results.
-    refused(
+  "right join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a right join b on a.k = b.k order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "full outer join" should "refuse, keeping null keys on either side unmatched" in {
-    // DuckDB returns the left-join rows plus (null, null, 300) and
-    // (null, null, 400); the planner refuses FULL OUTER JOIN. Recorded
-    // in Results.
-    refused(
+  "full outer join" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a full outer join b on a.k = b.k " +
         "order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "multi-key left join" should "refuse, keeping null keys on either side unmatched" in {
-    // DuckDB returns (1, x, 10, 100), (1, y, 20, 200), (2, x, 30, null),
-    // (null, x, 40, null); multi-key joins are refused. Recorded in Results.
-    refused(
-      "select a.k, a.s, a.v, b.p from a2 left join b2 on a2.k = b2.k and a2.s = b2.s " +
-        "order by a2.k, a2.s, a2.v, b2.p",
-      "JOIN is not supported",
+  "multi-key left join" should "agree with DuckDB" in {
+    val _ = duckPaths(
+      "select a.k, a.s, a.v, b.p from a2 a left join b2 b on a.k = b.k and a.s = b.s " +
+        "order by a.k, a.s, a.v, b.p",
       tables,
     )
   }

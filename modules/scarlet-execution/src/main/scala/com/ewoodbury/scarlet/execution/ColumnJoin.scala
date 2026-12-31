@@ -1,12 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  HashJoin,
-  LongHashJoin,
-  WideBatch,
-  WideJoin,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
@@ -39,7 +33,7 @@ private[execution] object ColumnJoin:
       outer: Boolean,
       query: QueryContext,
       keep: Option[Set[Int]] = None,
-      second: Option[(Int, Int)] = None,
+      others: Vector[(Int, Int)] = Vector.empty,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
     val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
@@ -51,7 +45,7 @@ private[execution] object ColumnJoin:
       rightFields,
       leftKey,
       rightKey,
-      second,
+      others,
       leftBatches,
       rightBatches,
     ) match
@@ -63,7 +57,7 @@ private[execution] object ColumnJoin:
           plan.rightFields,
           plan.leftKey,
           plan.rightKey,
-          second.map((l, r) => (plan.keptLeft.indexOf(l), plan.keptRight.indexOf(r))),
+          others.map((l, r) => (plan.keptLeft.indexOf(l), plan.keptRight.indexOf(r))),
           broadcast,
           outer,
           query,
@@ -77,7 +71,7 @@ private[execution] object ColumnJoin:
           rightFields,
           leftKey,
           rightKey,
-          second,
+          others,
           broadcast,
           outer,
           query,
@@ -102,12 +96,12 @@ private[execution] object ColumnJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
-      second: Option[(Int, Int)],
+      others: Vector[(Int, Int)],
       leftBatches: Seq[ColumnBatch],
       rightBatches: Seq[ColumnBatch],
   ): Option[PrunePlan] = keep.flatMap { wanted =>
     val keptLeft =
-      (wanted.filter(_ < leftFields.size) + leftKey ++ second.map(_._1)).toVector.sorted
+      (wanted.filter(_ < leftFields.size) + leftKey ++ others.map(_._1)).toVector.sorted
     val keptRight =
       (
         wanted
@@ -115,7 +109,7 @@ private[execution] object ColumnJoin:
           .map { output =>
             val r = output - leftFields.size
             r + (if r >= rightKey then 1 else 0)
-          } + rightKey ++ second.map(_._2)
+          } + rightKey ++ others.map(_._2)
       ).toVector.sorted
     if keptLeft.size == leftFields.size && keptRight.size == rightFields.size then None
     else
@@ -144,7 +138,7 @@ private[execution] object ColumnJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
-      second: Option[(Int, Int)],
+      others: Vector[(Int, Int)],
       broadcast: Boolean,
       outer: Boolean,
       query: QueryContext,
@@ -164,6 +158,7 @@ private[execution] object ColumnJoin:
             leftKey,
             rightKey,
             buckets,
+            others,
           )
         else
           WideJoin.broadcastBatches(
@@ -174,7 +169,7 @@ private[execution] object ColumnJoin:
             leftKey,
             rightKey,
             buckets,
-            second,
+            others,
           )
       else if outer then
         WideJoin.hashLeft(
@@ -187,6 +182,7 @@ private[execution] object ColumnJoin:
           math.max(query.conf.defaultPartitions, 1),
           query.conf,
           buckets,
+          others,
         )
       else
         WideJoin.hash(
@@ -199,7 +195,7 @@ private[execution] object ColumnJoin:
           math.max(query.conf.defaultPartitions, 1),
           query.conf,
           buckets,
-          second,
+          others,
         )
     }
 
@@ -212,6 +208,7 @@ private[execution] object ColumnJoin:
         case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
             ColumnKind.Decimal(_, _) =>
           LongHashJoin.retainedBuildBytes(rows)
+        case ColumnKind.Utf8 => JoinProbe.indexBytes(field.kind, paired = false, rows)
         case _ => rows.toLong * 32L + 1024L
     }
 

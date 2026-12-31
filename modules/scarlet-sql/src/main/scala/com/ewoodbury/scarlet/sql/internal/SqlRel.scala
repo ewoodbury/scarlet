@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.sql.internal
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -24,6 +25,71 @@ private[sql] object SqlRel:
     wrap(DatasetPlans.plan(rows))(rel =>
       Rel.Project(rel, spec.map((ordinal, name) => Expr.Col(ordinal) -> name)),
     )
+
+  /** Inner join on one pair of keys. The right key is not in the result. */
+  def join(left: Dataset[Row], right: Dataset[Row], leftKey: Int, rightKey: Int): Dataset[Row] =
+    alike(left, right, leftKey, rightKey)((l, r, own, other) => l.joinColumns(r, own, other))
+
+  /** Left join on one pair of keys or more. The first right key is not in the result. */
+  def leftJoin(
+      left: Dataset[Row],
+      right: Dataset[Row],
+      leftKeys: Vector[Int],
+      rightKeys: Vector[Int],
+  ): Dataset[Row] =
+    (leftKeys, rightKeys) match
+      case (l +: leftMore, r +: rightMore) if leftMore.size == rightMore.size =>
+        alike(left, right, l, r) { (leftRows, rightRows, first, last) =>
+          DatasetPlans(
+            WideRel.join(DatasetPlans.plan(leftRows), DatasetPlans.plan(rightRows)) {
+              (leftRel, rightRel) =>
+                val (own, other) = (JoinKey(first, leftMore), JoinKey(last, rightMore))
+                Rel.Join(leftRel, rightRel, own, other, None, outer = true)
+            },
+          )
+        }
+      case _ => throw new IllegalArgumentException("a join needs pairs of keys")
+
+  /**
+   * Joins on keys that are stored alike. An int beside a long is cast to a long, and an int or a
+   * long beside a decimal to a decimal. The cast key is not in the result, and the columns keep
+   * their kinds.
+   */
+  private def alike(left: Dataset[Row], right: Dataset[Row], leftKey: Int, rightKey: Int)(
+      join: (Dataset[Row], Dataset[Row], Int, Int) => Dataset[Row],
+  ): Dataset[Row] =
+    val (leftFields, rightFields) = (SqlConvert.fieldsOf(left), SqlConvert.fieldsOf(right))
+    val kinds = (leftFields.lift(leftKey).map(_.kind), rightFields.lift(rightKey).map(_.kind))
+    val (leftCast, rightCast) = kinds match
+      case (Some(a), Some(b)) => (castFor(a, b), castFor(b, a))
+      case _ => (None, None)
+    if leftCast.isEmpty && rightCast.isEmpty then join(left, right, leftKey, rightKey)
+    else
+      def side(rows: Dataset[Row], key: Int, width: Int, cast: Option[ColumnKind]) =
+        cast.fold((rows, key)) { kind =>
+          (compute(rows, ColumnExpr.Cast(key, kind), "key#cast"), width)
+        }
+      val (leftRows, own) = side(left, leftKey, leftFields.size, leftCast)
+      val (rightRows, other) = side(right, rightKey, rightFields.size, rightCast)
+      val joined = join(leftRows, rightRows, own, other)
+      val start = leftFields.size + leftCast.size
+      // The join drops the cast key when the right one was cast, and else the key itself.
+      val rightKept =
+        if rightCast.isEmpty then Vector.range(0, rightFields.size - 1)
+        else rightFields.indices.toVector.filter(_ != rightKey)
+      val names = SqlConvert.fieldsOf(joined).map(_.name)
+      val kept = leftFields.indices.toVector ++ rightKept.map(start + _)
+      project(joined, kept.map(at => (at, names.lift(at).getOrElse(""))))
+
+  /** The kind that a key of kind `own` is cast to beside one of kind `other`. */
+  private def castFor(own: ColumnKind, other: ColumnKind): Option[ColumnKind] =
+    (own, other) match
+      case (ColumnKind.Int32, ColumnKind.Int64) => Some(ColumnKind.Int64)
+      case (ColumnKind.Int32, ColumnKind.Decimal(_, _)) =>
+        Some(ColumnKind.Decimal(DecimalRules.Int32Precision, 0))
+      case (ColumnKind.Int64, ColumnKind.Decimal(_, _)) =>
+        Some(ColumnKind.Decimal(DecimalRules.MaxPrecision, 0))
+      case _ => None
 
   def compute(rows: Dataset[Row], expr: ColumnExpr, name: String): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)

@@ -197,10 +197,6 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
     val _ = scarlet
 
   "inner join" should "agree on INT with BIGINT, with duplicate and NULL keys" in {
-    /* Finding (1382): mixed Int32/Int64 keys refuse with "Join could not be lowered onto
-     * Executor". */
-    // DuckDB answers 4 rows: (1, 10, 100), (1, 40, 100), (2, 20, 200), (2, 20, 400).
-    pending
     agree(
       "select a.k, a.v, b.p from a join b on a.k = b.k order by a.k, a.v, b.p",
       intA,
@@ -208,9 +204,6 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
   }
 
   it should "agree on INT with DECIMAL(10, 0)" in {
-    // Finding (1382): mixed Int32/Decimal(10, 0) keys refuse with "Join could not be lowered onto
-    // Executor". DuckDB answers 2 rows: (1, 10, 100), (2, 20, 200).
-    pending
     agree("select a.k, a.v, b.p from a join b on a.k = b.k order by a.k, a.v, b.p", intDecimal)
   }
 
@@ -242,9 +235,6 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
   }
 
   it should "agree on a two-column INT/BIGINT and VARCHAR key" in {
-    // Finding (1382): multi-column joins refuse with "JOIN is not supported". DuckDB answers 2
-    // rows: (1, x, 10, 100), (1, y, 20, 200).
-    pending
     agree(
       "select a.k, a.s, a.v, b.p from a join b on a.k = b.k and a.s = b.s order by a.k, a.s, a.v, b.p",
       twoKey,
@@ -252,18 +242,10 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
   }
 
   it should "agree on an empty right side" in {
-    // Finding (1382): an empty right side fails with "rel sort has no schema". DuckDB answers 0
-    // rows for the inner join.
-    pending
     agree("select a.k, a.v, b.p from a join b on a.k = b.k order by a.k, a.v", intEmpty)
   }
 
   "left join" should "agree on INT with BIGINT, keeping unmatched probes" in {
-    /* Finding (1382): mixed Int32/Int64 keys refuse with "Join could not be lowered onto
-     * Executor". */
-    // DuckDB answers 6 rows: (1, 10, 100), (1, 40, 100), (2, 20, 200), (2, 20, 400), (3, 30,
-    // NULL), (NULL, 50, NULL).
-    pending
     agree(
       "select a.k, a.v, b.p from a left join b on a.k = b.k order by a.k, a.v, b.p",
       intA,
@@ -271,9 +253,6 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
   }
 
   it should "agree on INT with DECIMAL(10, 0)" in {
-    // Finding (1382): mixed Int32/Decimal(10, 0) keys refuse with "Join could not be lowered onto
-    // Executor". DuckDB answers 3 rows: (1, 10, 100), (2, 20, 200), (3, 30, NULL).
-    pending
     agree(
       "select a.k, a.v, b.p from a left join b on a.k = b.k order by a.k, a.v, b.p",
       intDecimal,
@@ -308,16 +287,10 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
   }
 
   it should "agree on an empty right side" in {
-    // Finding (1382): an empty right side fails with "rel sort has no schema". DuckDB answers 2
-    // rows: (1, 10, NULL), (2, 20, NULL).
-    pending
     agree("select a.k, a.v, b.p from a left join b on a.k = b.k order by a.k, a.v", intEmpty)
   }
 
   "full join" should "agree on INT with BIGINT" in {
-    // Finding (1382): FULL joins refuse with "JOIN is not supported". DuckDB answers 7 rows: the
-    // 4 inner matches plus (3, 30, NULL), (NULL, 50, NULL) and (NULL, NULL, 300).
-    pending
     agree(
       "select a.k, a.v, b.p from a full join b on a.k = b.k order by a.k, a.v, b.p",
       intA,
@@ -342,10 +315,6 @@ final class TestDifferentialMixedJoinKeys1382 extends AnyFlatSpec with SqlBatch 
   }
 
   "grouped counts" should "agree on INT with BIGINT" in {
-    /* Finding (1382): mixed Int32/Int64 keys refuse with "Join could not be lowered onto
-     * Executor". */
-    // DuckDB answers (1, 2), (2, 2).
-    pending
     agree(
       "select a.k, count(*) as n from a join b on a.k = b.k group by a.k order by a.k",
       intA,

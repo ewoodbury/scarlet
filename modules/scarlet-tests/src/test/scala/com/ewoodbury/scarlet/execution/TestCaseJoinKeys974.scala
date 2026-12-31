@@ -232,10 +232,9 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "a two-sided inequality in ON" should "be refused by name" in {
-    refused(
-      "select a.id, b.rid from l as a join r as b on a.id = b.rid and a.id < b.rlg",
-      "JOIN",
+  "a two-sided inequality in ON" should "keep the pairs that pass it" in {
+    val _ = duckPaths(
+      "select a.id, b.rid from l as a join r as b on a.id = b.rid and a.id < b.rlg order by a.id, b.rid",
       tables,
     )
   }

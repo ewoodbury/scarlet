@@ -476,12 +476,12 @@ private[scarlet] object Optimize:
           if leftKey.ordinal >= 0 && leftKey.ordinal < leftWidth &&
             rightKey.ordinal >= 0 && rightKey.ordinal < rightWidth &&
             read.forall(ordinal => ordinal >= 0 && ordinal < leftWidth + rightWidth - 1) =>
-        val usedLeft = read.filter(_ < leftWidth) + leftKey.ordinal
+        val usedLeft = read.filter(_ < leftWidth) + leftKey.ordinal ++ leftKey.more
         val usedRight = read.flatMap { ordinal =>
           if ordinal >= leftWidth then
             rightOrdinal(ordinal - leftWidth, rightKey.ordinal, rightWidth)
           else None
-        } + rightKey.ordinal
+        } + rightKey.ordinal ++ rightKey.more
         val leftKept = keptOrdinals(usedLeft, leftWidth)
         val rightKept = keptOrdinals(usedRight, rightWidth)
         if leftKept.size == leftWidth && rightKept.size == rightWidth then Rel.Project(join, outer)
@@ -491,8 +491,8 @@ private[scarlet] object Optimize:
           val newJoin = join.copy(
             left = newLeft,
             right = newRight,
-            leftKey = JoinKey(leftMap(leftKey.ordinal)),
-            rightKey = JoinKey(rightMap(rightKey.ordinal)),
+            leftKey = leftKey.moved(leftMap),
+            rightKey = rightKey.moved(rightMap),
           )
           val payload = rightKept.filter(ordinal => ordinal != rightKey.ordinal)
           def at(ordinal: Int): Option[Int] =

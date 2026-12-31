@@ -37,13 +37,13 @@ private[sql] object SqlLateral:
         SqlConvert.kindAt(outer, outerKey),
         SqlConvert.kindAt(inner, innerKey),
       )
-    then throw ScarletFailure.user("correlation needs the same int, long, or decimal")
+    then throw ScarletFailure.user("correlation needs the same int, long, decimal, or text")
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val (rows, keyAt, keyName, selectedKey) = project(filtered, plain, innerKey, outer, inner)
     SqlClauses.refuseGroupedTail(plain)
     val name = aliasOf(lateral)
     val width = SqlConvert.schema(outer).size
-    val joined = outer.rows.joinColumns(rows, outerKey, keyAt)
+    val joined = SqlRel.join(outer.rows, rows, outerKey, keyAt)
     val ordinals = rightOrdinals(width, SqlConvert.fieldsOf(rows).size, keyAt)
     val kept = if selectedKey then Some((name, keyName, outerKey)) else None
     Joined(joined, name, ordinals, kept)

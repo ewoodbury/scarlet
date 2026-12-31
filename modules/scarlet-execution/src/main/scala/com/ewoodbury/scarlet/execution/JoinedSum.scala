@@ -47,8 +47,8 @@ private[execution] object JoinedSum:
             Rel.Join(
               Rel.Scan(_, _),
               Rel.Scan(_, _),
-              JoinKey(0),
-              JoinKey(0),
+              JoinKey(0, Vector()),
+              JoinKey(0, Vector()),
               _,
               false,
               JoinPlace.Wide,
