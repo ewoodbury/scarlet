@@ -233,15 +233,15 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
         WideInput.doubles("d", Array(-0.0)),
       ),
     )
-    val floatThrown = the[IllegalArgumentException] thrownBy {
-      WideExpr.append(
-        WideBatch.encode(negativeZero),
-        negativeZero.fields,
-        ColumnExpr.Div(0, 1),
-        "q",
-      )
-    }
-    floatThrown.getMessage shouldBe "divide by zero"
+    // A float follows IEEE 754 and does not fail.
+    val (quotFields, quotBatch) = WideExpr.append(
+      WideBatch.encode(negativeZero),
+      negativeZero.fields,
+      ColumnExpr.Div(0, 1),
+      "q",
+    )
+    WideBatch.decode(quotBatch, quotFields).map(row => Check.last(row.cells)) shouldBe
+      Vector(Cell.Float64(Double.NegativeInfinity))
   }
 
   it should "keep a null condition null and ignore the other arm" in {

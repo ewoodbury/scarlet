@@ -77,7 +77,7 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
    */
   "explain of a nested multiply-referenced cte" should "not execute it inside a derived table" in {
     val sql =
-      "select id from (with bad as (select id / 0 as id from t) " +
+      "select id from (with bad as (select id // 0 as id from t) " +
         "select a.id from bad a join bad b on a.id = b.id) d"
     val tables = input(Array(1, 2, 3), Array(0, 0, 0))
     Sql.explain(sql, tables).nonEmpty shouldBe true
@@ -86,7 +86,7 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   it should "not execute it inside a cte body" in {
     val sql =
-      "with outer_cte as (with bad as (select id / 0 as id from t) " +
+      "with outer_cte as (with bad as (select id // 0 as id from t) " +
         "select a.id from bad a join bad b on a.id = b.id) select id from outer_cte"
     val tables = input(Array(1, 2, 3), Array(0, 0, 0))
     Sql.explain(sql, tables).nonEmpty shouldBe true
@@ -95,7 +95,7 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   it should "not execute it inside a scalar subquery" in {
     val sql =
-      "select id, (with bad as (select id / 0 as id from t) " +
+      "select id, (with bad as (select id // 0 as id from t) " +
         "select max(a.id) from bad a join bad b on a.id = b.id) as m from t"
     val tables = input(Array(1, 2, 3), Array(0, 0, 0))
     Sql.explain(sql, tables).nonEmpty shouldBe true

@@ -15,13 +15,13 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * [[com.ewoodbury.scarlet.core.ColumnField]] schema positionally: column count, names, and kinds
  * must agree, decimals down to precision and scale. It reads files compressed with UNCOMPRESSED,
  * SNAPPY, or ZSTD, with PLAIN or RLE_DICTIONARY values and v1 data pages; other codecs, v2 pages,
- * dictionary-encoded files with other encodings, nested schemas, TIMESTAMP(NANOS), TIME, and INT96
- * columns are refused by name. A bare BYTE_ARRAY leaf reads as Binary and a
- * FIXED_LEN_BYTE_ARRAY(16) leaf reads as Uuid whether bare or annotated with the logical UUID
- * type, with other bare FIXED lengths refused. A DATE leaf reads as days since 1970-01-01 and a
- * TIMESTAMP leaf as micros, MILLIS scaling by an exact x1000. An optional [[RowGroupFilter]] skips
- * row groups whose statistics prove they hold no matching rows, which never changes the result — a
- * group is read whenever the file does not prove it empty.
+ * dictionary-encoded files with other encodings, TIMESTAMP(NANOS), TIME(NANOS), and INT96 columns
+ * are refused by name. A bare BYTE_ARRAY leaf reads as Binary and a FIXED_LEN_BYTE_ARRAY(16) leaf
+ * reads as Uuid whether bare or annotated with the logical UUID type, with other bare FIXED
+ * lengths refused. A DATE leaf reads as days since 1970-01-01 and a TIMESTAMP leaf as micros,
+ * MILLIS scaling by an exact x1000. An optional [[RowGroupFilter]] skips row groups whose
+ * statistics prove they hold no matching rows, which never changes the result — a group is read
+ * whenever the file does not prove it empty.
  */
 object ParquetReader:
 
@@ -40,6 +40,22 @@ object ParquetReader:
    */
   def source(path: Path, fields: Vector[ColumnField]): TableSource =
     new ParquetReaderInternal.ParquetTable(path, fields)
+
+  /**
+   * A lazy source over the Parquet file at `path`, or over all files below it that end in
+   * `.parquet` when it is a folder. The schema comes from the files.
+   *
+   * The files are sorted by their path, names that start with `_` or `.` are skipped, and all must
+   * have the same column names and kinds, in any order. The list of files is made once, here: a
+   * file that is gone when a query runs fails that query, and a new file needs a new source.
+   */
+  def source(path: Path): TableSource = ParquetDiscovery.table(path)
+
+  /** [[source]] over these files, in this order. */
+  def source(paths: Seq[Path]): TableSource = ParquetDiscovery.table(paths.toVector)
+
+  /** The columns of the file or the folder at `path`. Reads footers and no data. */
+  def schema(path: Path): Vector[ColumnField] = ParquetDiscovery.schema(path)
 
   /** Opens `path` for chunked reads; one column batch per row group, in file order. */
   def batches(

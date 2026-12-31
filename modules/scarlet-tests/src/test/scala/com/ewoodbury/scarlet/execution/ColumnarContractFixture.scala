@@ -377,7 +377,8 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Dedupe(_) | PhysicalOp.WideJoin(_, _, _, _, _, _) |
         PhysicalOp.WideGroup(_, _, _, _, _, _) | PhysicalOp.WideGroupList(_, _, _) |
         PhysicalOp.WideSort(_, _) | PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
-        PhysicalOp.WideSetOp(_, _, _, _) | PhysicalOp.WideWindow(_, _, _, _, _) =>
+        PhysicalOp.WideSetOp(_, _, _, _) | PhysicalOp.WideWindow(_, _, _, _, _) |
+        PhysicalOp.WideUnnest(_, _, _, _, _) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */
@@ -542,6 +543,7 @@ trait ColumnarContractFixture extends Matchers:
     case Rel.Intersect(_, _, _) => PlanNode.Intersect
     case Rel.Except(_, _, _) => PlanNode.Except
     case Rel.Window(_, _, _, _, _) => PlanNode.Window
+    case Rel.Unnest(_, _, _, _) => PlanNode.Window
 
   /**
    * Structural peel label of an accepted grouped sum. A grouped int-pair source, including an

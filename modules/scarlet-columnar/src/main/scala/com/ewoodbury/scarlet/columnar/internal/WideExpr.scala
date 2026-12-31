@@ -177,6 +177,16 @@ private[scarlet] object WideExpr:
         rounding(at(batch, input), length, floor = false)
       case ColumnExpr.Sign(input) =>
         signOf(at(batch, input), length)
+      case ColumnExpr.Field(input, place) =>
+        NestedAccess.field(at(batch, input), place, length)
+      case ColumnExpr.Element(input, index) =>
+        NestedAccess.element(at(batch, input), at(batch, index), length)
+      case ColumnExpr.Lookup(input, key) =>
+        NestedAccess.lookup(at(batch, input), at(batch, key), length)
+      case ColumnExpr.Size(input) =>
+        NestedAccess.size(at(batch, input), length)
+      case ColumnExpr.HasElement(input, value) =>
+        NestedAccess.hasElement(at(batch, input), at(batch, value), length)
       case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) |
           ColumnExpr.Half(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
@@ -282,8 +292,8 @@ private[scarlet] object WideExpr:
         out(row) =
           if !java.lang.Double.isFinite(value) then value
           else
-            java.math.BigDecimal
-              .valueOf(value)
+            // The number itself and not its shortest text: 8.575 is below the tie, as in DuckDB.
+            new java.math.BigDecimal(value)
               .setScale(digits, java.math.RoundingMode.HALF_UP)
               .doubleValue()
       row += 1
@@ -383,7 +393,7 @@ private[scarlet] object WideExpr:
         out(row) =
           if (add) then lv(row) + rv(row)
           else if (sub) then lv(row) - rv(row)
-          else if (div) then divFloat(lv(row), rv(row))
+          else if (div) then lv(row) / rv(row)
           else lv(row) * rv(row)
       row += 1
     }
@@ -424,9 +434,6 @@ private[scarlet] object WideExpr:
         out(row) = fn(castDouble(left, row), castDouble(right, row))
       row += 1
     Float64Column.of(out, Validity.packed(present), length)
-
-  private def divFloat(left: Float, right: Float): Float =
-    if (right == 0.0f) then throw new IllegalArgumentException("divide by zero") else left / right
 
   // The constant binary fill walks the rows by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -550,7 +557,7 @@ private[scarlet] object WideExpr:
     while (row < length) {
       if (lp(row) && rp(row)) then
         present(row) = true
-        if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
+        if (FloatOrder.passes(op, lv(row).toDouble, rv(row).toDouble)) then out(row) = 1.toByte
       row += 1
     }
     BoolColumn.of(out, Validity.packed(present), length)
@@ -696,20 +703,6 @@ private[scarlet] object WideExpr:
     }
     BoolColumn.of(out, Validity.packed(present), length)
 
-  /** A NaN on either side does not pass, including inequality. */
-  private def relate(op: CompareOp, left: Float, right: Float): Boolean =
-    if (java.lang.Float.isNaN(left) || java.lang.Float.isNaN(right)) then false
-    else
-      op match
-        case CompareOp.Gt => left > right
-        case CompareOp.Ge => left >= right
-        case CompareOp.Lt => left < right
-        case CompareOp.Le => left <= right
-        case CompareOp.Eq => left == right
-        case CompareOp.Ne => left != right
-        case CompareOp.Like | CompareOp.Unlike =>
-          throw new IllegalArgumentException("a pattern is not ordered")
-
   private def asDecimal(column: Column, length: Int): Column =
     WideCast.asDecimal(column, length)
 
@@ -741,9 +734,15 @@ private[scarlet] object WideExpr:
     try parse(bodyOf(text))
     catch case _: NumberFormatException => notNumber(text)
 
-  private[scarlet] def doubleOf(text: String): Double = parseOf(text)(java.lang.Double.parseDouble)
+  private[scarlet] def doubleOf(text: String): Double =
+    parseOf(text) { body =>
+      WideTryCastSources.named(body).getOrElse(java.lang.Double.parseDouble(body))
+    }
 
-  private[scarlet] def floatOf(text: String): Float = parseOf(text)(java.lang.Float.parseFloat)
+  private[scarlet] def floatOf(text: String): Float =
+    parseOf(text) { body =>
+      WideTryCastSources.named(body).map(_.toFloat).getOrElse(java.lang.Float.parseFloat(body))
+    }
 
   private def bodyOf(text: String): String =
     val body = trimmed(text)
@@ -931,7 +930,7 @@ private[scarlet] object WideExpr:
         throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
       )
 
-  private def kindOf(column: Column): ColumnKind = column.logicalType match
+  private[internal] def kindOf(column: Column): ColumnKind = column.logicalType match
     case LogicalType.Int32 => ColumnKind.Int32
     case LogicalType.Int64 => ColumnKind.Int64
     case LogicalType.Float64 => ColumnKind.Float64
@@ -944,3 +943,4 @@ private[scarlet] object WideExpr:
     case LogicalType.Binary => ColumnKind.Binary
     case LogicalType.Uuid => ColumnKind.Uuid
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)
+    case LogicalType.Nested(kind) => kind

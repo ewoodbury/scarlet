@@ -4,9 +4,9 @@ import com.ewoodbury.scarlet.core.internal.MemoryScope
 
 /**
  * Keeps the workers of one scan to as many as memory has room for. Each worker holds a dictionary
- * and a page of every column it reads, which for long text is many megabytes. A worker may also
- * leave between two row groups when little is left and the pages of the workers are a good part of
- * what is held. One always stays, so every scan ends.
+ * and a page of every column it reads, which for long text is many megabytes, and the arrays that
+ * it decodes a chunk into. A worker may also leave between two row groups when little is left and
+ * the pages of the workers are a good part of what is held. One always stays, so every scan ends.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class ScanRoom private (
@@ -34,6 +34,12 @@ private[parquet] object ScanRoom:
    */
   private val PageBytes = 16L << 20
 
+  /**
+   * What a scan leaves for the rest of its query, however small the limit is. A join that spills
+   * keeps up to a megabyte of rows for a file, and arrays to split them.
+   */
+  private val LeastElse = 2L << 20
+
   def of(meta: ParquetMeta.FileMeta, columns: Vector[Int], wanted: Int): ScanRoom =
     val scope = MemoryScope.current
     val each =
@@ -43,7 +49,7 @@ private[parquet] object ScanRoom:
       // Few pages do no harm while something else holds the memory, unless they take most of what
       // is left.
       val few = math.min(goodPart(memory) - 1L, memory.free / 2L)
-      math.max(memory.free - memory.limit / 4L, few) / each
+      math.max(memory.free - math.max(memory.limit / 4L, LeastElse), few) / each
     }
     new ScanRoom(math.max(math.min(fitting, wanted.toLong), 1L).toInt, each, scope)
 
@@ -55,7 +61,7 @@ private[parquet] object ScanRoom:
     val chunks = columns.flatMap(group.chunks.lift(_))
     // One page is also held as it is stored, while it is decompressed.
     val stored = chunks.iterator.map(_.totalCompressedSize).foldLeft(0L)(math.max)
-    math.min(stored, PageBytes) + chunks.iterator.map { chunk =>
+    PageSpares.working(chunks.size) + math.min(stored, PageBytes) + chunks.iterator.map { chunk =>
       val coded = chunk.dictionaryPageOffset
         .filter(at => at > 0L && at < chunk.dataPageOffset)
         .fold(0L)(chunk.dataPageOffset - _)

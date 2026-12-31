@@ -99,11 +99,12 @@ final class TestDoubleSpecialValues1069 extends AnyFlatSpec with SqlBatch with S
 
   private def id(value: Int): Vector[Cell] = Vector(Cell.Int32(value))
 
-  "doubles at or above 2.0" should "include plus infinity and both 2.0s" in {
-    // DuckDB orders NaN above +Infinity, so `d >= 2.0` also returns the two NaN rows (ids 1, 11).
-    // Scarlet's comparisons return false for NaN and drops them. Pending on the comparison
-    // lowering (WideExpr/NarrowKernels NaN handling), which is outside this test-only scope.
-    pending
+  "doubles at or above 2.0" should "include nan, plus infinity and both 2.0s" in {
+    agreePaths(
+      "select id from t where d >= 2.0 order by id",
+      List(id(1), id(2), id(9), id(10), id(11)),
+      tables,
+    )
   }
 
   "doubles at or below 0.0" should "include both signed zeros and minus infinity" in {
@@ -153,18 +154,20 @@ final class TestDoubleSpecialValues1069 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "doubles above 1.5 ordered by the double" should "put the 2.0s before plus infinity" in {
-    // DuckDB orders NaN above +Infinity, so its result is ids 9, 10, 2, 1, 11. Scarlet drops the
-    // two NaN rows. Pending on the comparison lowering, as for `d >= 2.0` above.
-    pending
+  "doubles above 1.5 ordered by the double" should "put the 2.0s before plus infinity, and nan last" in {
+    agreePaths(
+      "select id from t where d > 1.5 order by d, id",
+      List(id(9), id(10), id(2), id(1), id(11)),
+      tables,
+    )
   }
 
   "count of a double column" should "count non-null rows, nan included" in {
     scalarLong("select count(d) from t", 10L, tables)
   }
 
-  "count above a threshold" should "count plus infinity and both 2.0s" in {
-    scalarLong("select count(*) from t where d > 1.5", 3L, tables)
+  "count above a threshold" should "count nan, plus infinity and both 2.0s" in {
+    scalarLong("select count(*) from t where d > 1.5", 5L, tables)
   }
 
   "min and max over empty input" should "give nulls" in {
@@ -183,8 +186,8 @@ final class TestDoubleSpecialValues1069 extends AnyFlatSpec with SqlBatch with S
     agreePaths("select id from e where d > 1.5", List.empty[Vector[Cell]], tables)
   }
 
-  "sum of a double column" should "stay refused by name" in {
-    refused("select sum(d) from t", "sum of Float64 is not supported", tables)
+  "sum of a double column" should "give nan, the sum of nan and infinities over the count" in {
+    agreeDoubles("select sum(d) from t", List(Vector(Cell.Float64(Double.NaN))), tables)
   }
 
   "avg of a double column" should "give nan, the sum of nan and infinities over the count" in {

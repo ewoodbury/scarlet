@@ -120,35 +120,31 @@ final class TestHavingSubqueries1187 extends AnyFlatSpec with SqlBatch with SqlQ
     )
   }
 
-  "IN and EXISTS in HAVING" should "be refused by name" in {
-    /* DuckDB: the first two return no rows (no count matches 20/30/99); the rest return a, b (or
-     * c). */
-    refusedAtCollect(
+  "IN and EXISTS in HAVING" should "agree with DuckDB where supported" in {
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) in (select ok from other) order by g",
-      "IN is not supported",
       tables,
     )
-    refusedAtCollect(
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) in (1, 2, 3) order by g",
-      "IN is not supported",
       tables,
     )
-    refusedAtCollect(
+    duckPaths(
       "select g, count(*) as c from t group by g having exists (select 1 from other where other.og = t.g) order by g",
-      "EXISTS is not supported",
       tables,
     )
-    refusedAtCollect(
+    refused(
       "select g, count(*) as c from t group by g having exists (select 1 from other) order by g",
-      "EXISTS is not supported",
+      "exists needs one outer column",
       tables,
     )
-    refusedAtCollect(
+    duckPaths(
       "select g, count(*) as c from t group by g having not exists (select 1 from other where other.og = t.g) order by g",
-      "EXISTS is not supported",
       tables,
     )
   }
+
+
 
   "a select alias in HAVING" should "be refused by name" in {
     refusedAtCollect(

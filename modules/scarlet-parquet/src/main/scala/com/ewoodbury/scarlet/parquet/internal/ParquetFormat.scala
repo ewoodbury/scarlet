@@ -31,6 +31,16 @@ private[parquet] object ParquetFormat:
   final val DeltaLengthByteArray: Int = 6
   final val DeltaByteArray: Int = 7
   final val RleDictionary: Int = 8
+  final val ByteStreamSplit: Int = 9
+
+  /** The Parquet Encoding name, for clear refusals. */
+  def encodingName(encoding: Int): String = encoding match
+    case DeltaBinaryPacked => "DELTA_BINARY_PACKED"
+    case DeltaLengthByteArray => "DELTA_LENGTH_BYTE_ARRAY"
+    case DeltaByteArray => "DELTA_BYTE_ARRAY"
+    case ByteStreamSplit => "BYTE_STREAM_SPLIT"
+    case Rle => "RLE"
+    case other => s"encoding $other"
 
   // Compression codecs this module reads and writes.
   final val Uncompressed: Int = 0
@@ -58,6 +68,8 @@ private[parquet] object ParquetFormat:
 
   // Converted types this module maps.
   final val ConvertedUtf8: Int = 0
+  final val ConvertedMap: Int = 1
+  final val ConvertedList: Int = 3
   final val ConvertedEnum: Int = 4
   final val ConvertedDecimal: Int = 5
 
@@ -68,9 +80,10 @@ private[parquet] object ParquetFormat:
   final val ConvertedInt32: Int = 17
   final val ConvertedInt64: Int = 18
 
-  // Repetition levels; this module writes flat schemas, so only these two appear.
+  // How often a schema element may appear.
   final val RepetitionRequired: Int = 0
   final val RepetitionOptional: Int = 1
+  final val RepetitionRepeated: Int = 2
 
   // Converted types for the temporal kinds this module maps: DATE rides INT32 days and TIMESTAMP
   // rides INT64 micros, MILLIS an exact x1000 away from the micros the wide kind stores.
@@ -83,11 +96,15 @@ private[parquet] object ParquetFormat:
   // LogicalType union member ids this module maps (field 10 of a SchemaElement). A flat ENUM
   // leaf carries UTF-8 bytes like STRING, so it maps to Utf8 as well.
   final val LogicalString: Int = 1
+  final val LogicalMap: Int = 2
+  final val LogicalList: Int = 3
   final val LogicalEnum: Int = 4
   final val LogicalDecimal: Int = 5
   final val LogicalDate: Int = 6
   final val LogicalTime: Int = 7
   final val LogicalTimestamp: Int = 8
+  // The member of the format's TimeUnit union.
+  final val TimeUnitMicros: Int = 2
   final val LogicalInteger: Int = 10
   final val LogicalUuid: Int = 14
 
@@ -98,7 +115,7 @@ private[parquet] object ParquetFormat:
 
   /**
    * The physical type a decimal of the given precision rides on. The format allows INT64 up to 18
-   * digits; a longer decimal is written as 16 bytes, which this module's reader does not take.
+   * digits; a longer decimal is written as 16 bytes and read back as a wide decimal.
    */
   def decimalPhysical(precision: Int): Int =
     if precision <= 9 then TypeInt32 else if precision <= 18 then TypeInt64 else TypeFixed
@@ -124,16 +141,42 @@ private[parquet] final case class LeafSchema(
     decimalPrecision: Option[Int],
     decimalScale: Option[Int],
     timestampUnit: Option[Int],
+    refused: Option[String] = None,
+    stored: StoredForm = StoredForm.AsIs,
+    shape: Option[NestedShape] = None,
 ):
 
-  /** The wide kind this leaf carries, or a refusal naming the leaf and the reason. */
+  /** The wide kind this leaf carries. A leaf that cannot be read has the reason as its kind. */
   lazy val kind: ColumnKind =
+    (shape, refused) match
+      case (Some(nested), _) => nested.kind
+      case (_, Some(reason)) => ColumnKind.Unsupported(reason)
+      case _ =>
+        try mapped
+        catch case error: IllegalArgumentException => ColumnKind.Unsupported(error.getMessage)
+
+  private def mapped: ColumnKind =
     (physical, converted, logical) match
-      case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) | (_, _, Some(LogicalTime)) =>
-        throw refusal(s"column '$name' is a TIME, which this reader does not map")
       case (TypeBoolean, _, _) => ColumnKind.Bool
       case (TypeInt32, Some(ConvertedDate), _) | (TypeInt32, _, Some(LogicalDate)) =>
         ColumnKind.Date
+      case (TypeInt32, Some(ConvertedTimeMillis), _) => ColumnKind.Time
+      case (TypeInt64, Some(ConvertedTimeMicros), _) => ColumnKind.Time
+      case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) =>
+        throw refusal(
+          s"column '$name' is a TIME on physical type $physical, which is not a TIME width",
+        )
+      case (_, _, Some(LogicalTime)) =>
+        if timestampUnit.contains(UnitNanos) then
+          throw refusal(s"column '$name' is a TIME(NANOS), which this reader does not map")
+        else
+          (physical, timestampUnit) match
+            case (TypeInt32, Some(UnitMillis)) | (TypeInt64, Some(UnitMicros)) =>
+              ColumnKind.Time
+            case _ =>
+              throw refusal(
+                s"column '$name' is a TIME without a readable unit, which this reader does not map",
+              )
       case (TypeInt64, Some(ConvertedTimestampMicros), _) |
           (TypeInt64, Some(ConvertedTimestampMillis), _) =>
         ColumnKind.Timestamp
@@ -185,6 +228,15 @@ private[parquet] final case class LeafSchema(
     case Some(ConvertedTimestampMicros) => false
     case _ => logical.contains(LogicalTimestamp) && timestampUnit.contains(UnitMillis)
 
+  /**
+   * True when a TIME leaf carries milliseconds and needs the exact x1000 to reach the micros the
+   * wide kind stores. Only queried on a leaf whose [[kind]] is Time.
+   */
+  def timeMillis: Boolean = converted match
+    case Some(ConvertedTimeMillis) => true
+    case Some(ConvertedTimeMicros) => false
+    case _ => logical.contains(LogicalTime) && timestampUnit.contains(UnitMillis)
+
   private def decimal(column: String, physical: Int, length: Option[Int]): ColumnKind.Decimal =
     val precision = decimalPrecision.getOrElse(
       throw refusal(s"column '$column' is a decimal without a precision"),
@@ -203,15 +255,16 @@ private[parquet] final case class LeafSchema(
         require(precision <= 18, s"column '$column' is an INT64 decimal above precision 18")
       case TypeFixed =>
         require(
-          precision <= 18,
+          precision <= 38,
           s"column '$column' is a FIXED decimal of precision $precision, above the reader's " +
-            "18-digit unscaled range",
+            "38-digit range",
         )
         val needed = ParquetFormat.decimalBytes(precision)
+        val limit = if precision <= 18 then 8 else 16
         length.foreach { givenLength =>
           require(
-            givenLength >= needed && givenLength <= 8,
-            s"column '$column' is a FIXED decimal of length $givenLength, precision $precision needs $needed to 8 bytes",
+            givenLength >= needed && givenLength <= limit,
+            s"column '$column' is a FIXED decimal of length $givenLength, precision $precision needs $needed to $limit bytes",
           )
         }
       case _ =>

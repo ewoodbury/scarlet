@@ -97,7 +97,7 @@ class TestValueCountRoute
   it should "count on the SQL count kernel for filter-count" in {
     route(
       ints.filterKeys((key: Int) => key % 3 != 0).filterValues((value: Int) => value >= 0),
-      "select k from t where k - k / 3 * 3 <> 0 and v >= 0",
+      "select k from t where k - k // 3 * 3 <> 0 and v >= 0",
     )
   }
 

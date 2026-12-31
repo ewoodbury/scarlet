@@ -97,8 +97,10 @@ private[sql] object SqlString:
       case List(only) if isNull(only) => SqlParams.nullColumn(ColumnKind.Int32, frame)
       case List(only) =>
         val (placed, ordinal) = sideText(only, frame)
-        requireUtf8(placed, ordinal, name)
-        placed.bind(ColumnExpr.Len(ordinal))
+        SqlNested.listLength(placed, ordinal).getOrElse {
+          requireUtf8(placed, ordinal, name)
+          placed.bind(ColumnExpr.Len(ordinal))
+        }
       case _ => SqlConvert.unsupported(function)
 
   private def unary(

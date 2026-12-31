@@ -18,10 +18,10 @@ private[scarlet] object ParquetAggregates:
     meta(source).flatMap(presentOf(_, ordinal))
 
   def minimum(source: TableSource, ordinal: Int): Option[Cell] =
-    meta(source).flatMap(extremum(_, source.schema, ordinal, least = true))
+    written(source, ordinal).flatMap(extremum(_, source.schema, ordinal, least = true))
 
   def maximum(source: TableSource, ordinal: Int): Option[Cell] =
-    meta(source).flatMap(extremum(_, source.schema, ordinal, least = false))
+    written(source, ordinal).flatMap(extremum(_, source.schema, ordinal, least = false))
 
   /**
    * The row groups' ranges of an integer-like column added up, over the range of the whole file.
@@ -29,7 +29,7 @@ private[scarlet] object ParquetAggregates:
    * group covers every value. `None` when a group lacks an exact bound.
    */
   def spread(source: TableSource, ordinal: Int): Option[Cell] =
-    meta(source).flatMap { found =>
+    written(source, ordinal).flatMap { found =>
       def width(groups: Vector[ParquetMeta.RowGroupMeta]): Option[Double] =
         val part = found.copy(rowGroups = groups)
         for
@@ -70,6 +70,12 @@ private[scarlet] object ParquetAggregates:
     case table: ParquetReaderInternal.ParquetTable => Some(table.footer)
     case _ => None
 
+  /** Only when the bounds of the column have one meaning in all files. */
+  private def written(source: TableSource, ordinal: Int): Option[ParquetMeta.FileMeta] =
+    source match
+      case table: ParquetReaderInternal.ParquetTable => table.footerOf(ordinal)
+      case _ => None
+
   private def countOf(meta: ParquetMeta.FileMeta): Option[Long] =
     meta.rowGroups.foldLeft(Option(0L)) { (total, group) =>
       total.flatMap { found =>
@@ -101,7 +107,7 @@ private[scarlet] object ParquetAggregates:
     field.kind match
       case ColumnKind.Float32 | ColumnKind.Float64 | ColumnKind.Bool => None
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Decimal(_, _) | ColumnKind.Utf8 =>
+          ColumnKind.Time | ColumnKind.Decimal(_, _) | ColumnKind.Utf8 =>
         val orderKnown = meta.columnOrders.lift(ordinal).contains(true)
         val folded = meta.rowGroups.foldLeft(Option(Option.empty[Cell])) { (acc, group) =>
           acc.flatMap(best => absorb(group, leaf, field, ordinal, orderKnown, least, best))
@@ -144,7 +150,7 @@ private[scarlet] object ParquetAggregates:
         val chosen = if least then minBytes else maxBytes
         chosen.flatMap(utf8).map(Cell.Utf8(_))
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Decimal(_, _) =>
+          ColumnKind.Time | ColumnKind.Decimal(_, _) =>
         val exact = if least then stats.minExact else stats.maxExact
         val bytes = if least then stats.minBytes else stats.maxBytes
         if exact then bytes.flatMap(integerCell(field.kind, _, leaf)) else None
@@ -159,6 +165,8 @@ private[scarlet] object ParquetAggregates:
         case ColumnKind.Timestamp =>
           // Footer bounds are in the leaf's unit; Timestamp stores micros.
           Some(Cell.Timestamp(if leaf.timestampMillis then value * 1000L else value))
+        case ColumnKind.Time =>
+          Some(Cell.Time(if leaf.timeMillis then value * 1000L else value))
         case ColumnKind.Decimal(precision, scale) => Some(Cell.Decimal(precision, scale, value))
         case _ => None
     }

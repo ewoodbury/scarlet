@@ -69,7 +69,8 @@ private[execution] object ExecutorBounded:
       parts.nonEmpty &&
       parts.forall(_.data.isInstanceOf[WideColumns]) &&
       Executor.simpleStreamPieces(pieces) &&
-      pieces.exists(_.isInstanceOf[Executor.Piece.Limit])
+      pieces.exists(_.isInstanceOf[Executor.Piece.Limit]) &&
+      !pieces.exists(_.isInstanceOf[Executor.Piece.Unnest])
 
   /**
    * Reads an in-memory column scan in order and stops once `skip + count` surviving rows are in
@@ -178,7 +179,36 @@ private[execution] object ExecutorBounded:
           val (fields, batch) =
             NarrowPipeline.run(current.fields, current.batch, steps, 0, current.batch.length)
           WideColumnExchange.ColumnSlice(fields, batch)
+        case unnest: Executor.Piece.Unnest => unnested(current, unnest, 0, current.batch.length)
         case _ => current
+    }
+
+  /** Rows `[from, until)` of `slice`, with one row for each element of a list. */
+  private def unnested(
+      slice: WideColumnExchange.ColumnSlice,
+      piece: Executor.Piece.Unnest,
+      from: Int,
+      until: Int,
+  ): WideColumnExchange.ColumnSlice =
+    val fields = WideFields
+      .unnested(slice.fields, piece.column, piece.keep)
+      .getOrElse(throw new IllegalStateException(s"${slice.fields} has no list ${piece.column}"))
+    WideColumnExchange.ColumnSlice(
+      fields,
+      NestedAccess.unnest(slice.batch, piece.column, piece.keep, piece.outer, from, until),
+    )
+
+  private[execution] def unnestSlices(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      piece: Executor.Piece.Unnest,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    query.memory.holder { held =>
+      inPieces(parts, query) { (slice, from, until) =>
+        val out = unnested(slice, piece, from, until)
+        held.add(out.batch)
+        out
+      }.map(Partition(_))
     }
 
   private def applySimplePieces(
@@ -196,8 +226,25 @@ private[execution] object ExecutorBounded:
           query.memory.holding(batchesOf(current)) {
             Seq(limitSlices(current, count, skip))
           }
+        case unnest: Executor.Piece.Unnest =>
+          query.memory.holding(batchesOf(current))(unnestSlices(current, unnest, query))
         case _ => current
     }
+
+  /** Gives what `pieces` make of each batch of `stream` to `use`, and keeps none of it. */
+  private[execution] def eachSlice(
+      stream: StreamedPartitions,
+      pieces: Vector[Executor.Piece],
+      query: QueryContext,
+  )(use: WideColumnExchange.ColumnSlice => Unit): Unit =
+    try
+      stream.iterator.foreach { part =>
+        query.memory.holding(tableOf(part).iterator) {
+          val slice = applyNarrowPieces(sliceOf(part), pieces)
+          query.memory.holding(Iterator.single(slice.batch))(use(slice))
+        }
+      }
+    finally stream.close()
 
   private[execution] def evalStreamingChain(
       stream: StreamedPartitions,

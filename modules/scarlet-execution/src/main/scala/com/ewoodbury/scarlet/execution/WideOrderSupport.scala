@@ -4,13 +4,7 @@ import scala.annotation.targetName
 
 import com.ewoodbury.scarlet.columnar.internal.BinaryKey
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  Decimal38,
-  Partition,
-  ScarletFailure,
-  SortKey,
-  TextRule,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Numbered-row sort helpers used by [[WideOrderSpill]].
@@ -143,10 +137,10 @@ private[execution] object WideOrderSupport:
       .map((row, _) => row)
 
   private val doubleAscending: Ordering[Double] =
-    Ordering.fromLessThan((left, right) => java.lang.Double.compare(left, right) < 0)
+    Ordering.fromLessThan((left, right) => FloatOrder.compare(left, right) < 0)
 
   private val doubleDescending: Ordering[Double] =
-    Ordering.fromLessThan((left, right) => java.lang.Double.compare(right, left) < 0)
+    Ordering.fromLessThan((left, right) => FloatOrder.compare(right, left) < 0)
 
   private def orderedBool(
       rows: Vector[Row],
@@ -288,7 +282,7 @@ private[execution] object WideOrderSupport:
       kind match
         case ColumnKind.Float64 =>
           val compared =
-            java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
+            FloatOrder.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
           if descending then -compared else compared
         case _ => cellOrder(left, right, ordinal, descending, nullsFirst, kind)
 
@@ -312,7 +306,7 @@ private[execution] object WideOrderSupport:
         case ColumnKind.Utf8 =>
           TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
         case ColumnKind.Float64 =>
-          java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
+          FloatOrder.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
         case ColumnKind.Decimal(_, _) =>
           Decimal38.compareCells(decimalKey(left, ordinal), decimalKey(right, ordinal))
         case ColumnKind.Binary =>

@@ -9,7 +9,8 @@ import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
  * microseconds since 1970-01-01T00:00:00, Time microseconds since midnight, and Decimal unscaled),
  * `java.math.BigInteger` (the unscaled value of a Decimal result of more than 18 digits), `Double`
  * (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
- * `java.util.UUID` (Uuid), and `null` for a null cell.
+ * `java.util.UUID` (Uuid), a `Row` (Struct), an unmodifiable `java.util.List` (List) or
+ * `java.util.Map` (Map) of such values, and `null` for a null cell.
  *
  * A row built from a columnar batch reads straight from the batch's primitive arrays and presence
  * bitmaps, so it allocates no `Cell` or row vector until a typed getter asks for one cell.
@@ -41,23 +42,7 @@ final class Row private[javaapi] (private val backing: Row.Backing):
       case Row.FromBatch(batch, index) =>
         Row.valuesOf(batch, index)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def box(cell: Cell): Object =
-    cell match
-      case Cell.Int32(value) => Integer.valueOf(value)
-      case Cell.Int64(value) => java.lang.Long.valueOf(value)
-      case Cell.Float64(value) => java.lang.Double.valueOf(value)
-      case Cell.Float32(value) => java.lang.Float.valueOf(value)
-      case Cell.Bool(value) => java.lang.Boolean.valueOf(value)
-      case Cell.Utf8(value) => value
-      case Cell.Decimal(_, _, value) => java.lang.Long.valueOf(value)
-      case Cell.WideDecimal(_, _, value) => value
-      case Cell.Date(days) => Integer.valueOf(days)
-      case Cell.Timestamp(micros) => java.lang.Long.valueOf(micros)
-      case Cell.Time(micros) => java.lang.Long.valueOf(micros)
-      case Cell.Binary(value) => value.toArray
-      case Cell.Uuid(msb, lsb) => java.util.UUID(msb, lsb)
-      case Cell.Null => null
+  private def box(cell: Cell): Object = Row.box(cell)
 
   /** True when the cell at `ordinal` is null. */
   def isNull(ordinal: Int): Boolean = at(ordinal) == Cell.Null
@@ -185,6 +170,28 @@ object Row:
     new Row(FromBatch(batch, index))
 
   /**
+   * Builds one array of batch-backed rows across all partitions without decoding core rows or
+   * boxing cells eagerly.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private[javaapi] def fromBatches(batches: Vector[ColumnarBatch]): Array[Row] =
+    var total = 0L
+    batches.foreach(batch => total += batch.rowCount.toLong)
+    if total > Int.MaxValue.toLong then
+      throw ScarletFailure.user(s"result has $total rows, exceeding Java array length")
+    val out = new Array[Row](total.toInt)
+    var pos = 0
+    batches.foreach { batch =>
+      val count = batch.rowCount
+      var index = 0
+      while index < count do
+        out(pos) = new Row(FromBatch(batch, index))
+        pos += 1
+        index += 1
+    }
+    out
+
+  /**
    * The boxed values of one batch row, read directly from the primitive arrays and presence
    * bitmaps. Throws `IllegalArgumentException` when `index` is out of range.
    */
@@ -199,6 +206,9 @@ object Row:
       val present = rawPresence(batch, ordinal)
       if index < present.length && present(index) then
         fieldArray(ordinal).kind match
+          case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+          case _: ColumnKind.Nested =>
+            out(ordinal) = box(BatchAccess.column(batch, ordinal).cell(index))
           case ColumnKind.Int32 => out(ordinal) = Integer.valueOf(rawInts(batch, ordinal)(index))
           case ColumnKind.Int64 =>
             out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
@@ -231,6 +241,39 @@ object Row:
       ordinal += 1
     out
 
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private[javaapi] def box(cell: Cell): Object =
+    cell match
+      case Cell.Int32(value) => Integer.valueOf(value)
+      case Cell.Int64(value) => java.lang.Long.valueOf(value)
+      case Cell.Float64(value) => java.lang.Double.valueOf(value)
+      case Cell.Float32(value) => java.lang.Float.valueOf(value)
+      case Cell.Bool(value) => java.lang.Boolean.valueOf(value)
+      case Cell.Utf8(value) => value
+      case Cell.Decimal(_, _, value) => java.lang.Long.valueOf(value)
+      case Cell.WideDecimal(_, _, value) => value
+      case Cell.Date(days) => Integer.valueOf(days)
+      case Cell.Timestamp(micros) => java.lang.Long.valueOf(micros)
+      case Cell.Time(micros) => java.lang.Long.valueOf(micros)
+      case Cell.Binary(value) => value.toArray
+      case Cell.Uuid(msb, lsb) => java.util.UUID(msb, lsb)
+      case Cell.Struct(row) => fromCore(row)
+      case Cell.List(values) => listOf(values.map(box))
+      case Cell.Map(entries) => mapOf(entries.map((key, value) => (box(key), box(value))))
+      case Cell.Null => null
+
+  /** Unmodifiable, and unlike `List.of` it can hold a null. */
+  private def listOf(values: Vector[Object]): java.util.List[Object] =
+    val out = new java.util.ArrayList[Object](values.size)
+    values.foreach(out.add(_))
+    java.util.Collections.unmodifiableList(out)
+
+  /** Unmodifiable, in the order of the entries. The last entry of a repeated key stays. */
+  private def mapOf(entries: Vector[(Object, Object)]): java.util.Map[Object, Object] =
+    val out = new java.util.LinkedHashMap[Object, Object]()
+    entries.foreach((key, value) => out.put(key, value))
+    java.util.Collections.unmodifiableMap(out)
+
   /** One cell of a batch row, as a `Cell`. A clear presence bit is `Cell.Null`. */
   private[javaapi] def cellAt(batch: ColumnarBatch, ordinal: Int, index: Int): Cell =
     val present = rawPresence(batch, ordinal)
@@ -243,6 +286,8 @@ object Row:
           )
         case Some(field) =>
           field.kind match
+            case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+            case _: ColumnKind.Nested => BatchAccess.column(batch, ordinal).cell(index)
             case ColumnKind.Int32 => Cell.Int32(rawInts(batch, ordinal)(index))
             case ColumnKind.Int64 => Cell.Int64(rawLongs(batch, ordinal)(index))
             case ColumnKind.Float64 => Cell.Float64(rawDoubles(batch, ordinal)(index))
@@ -275,6 +320,7 @@ object Row:
       case found: WideTime => found.present
       case found: WideBinary => found.present
       case found: WideUuid => found.present
+      case found: WideNested => found.present
 
   private def rawInts(batch: ColumnarBatch, ordinal: Int): Array[Int] =
     BatchAccess.column(batch, ordinal) match

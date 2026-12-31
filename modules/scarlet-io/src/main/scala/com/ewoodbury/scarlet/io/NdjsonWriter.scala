@@ -2,17 +2,20 @@ package com.ewoodbury.scarlet.io
 
 import java.io.{BufferedWriter, OutputStream}
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
+import java.util.concurrent.atomic.AtomicLong
 
 import scala.annotation.nowarn
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.EachRow
 import com.ewoodbury.scarlet.core.Row
 import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOutput}
 
 /**
  * Streaming NDJSON writer: rows are written one at a time through a buffered UTF-8 writer, so the
- * writer holds only the current row while the file grows. The path form writes to a temporary
- * sibling file and renames it into place only on success, so a failure partway leaves no
+ * writer holds only the current row while the file grows. A query that sorts, groups or joins has
+ * its result in memory, as columns, before the first row is written. The path form writes to a
+ * temporary sibling file and renames it into place only on success, so a failure partway leaves no
  * complete-looking file.
  *
  * Keys are the row's field names in order, escaped as JSON strings; a null writes `null`, which
@@ -53,27 +56,20 @@ object NdjsonWriter:
       binary = TextCodec.jsonString,
       uuid = TextCodec.jsonString,
     )
-    writeRows(writer, collection.collect().iterator, 0, style)
+    val index = new AtomicLong(0L)
+    EachRow.of(collection)(row => writeRow(writer, row, index.getAndIncrement().toInt, style))
     writer.flush()
 
-  private def writeRows(
-      writer: BufferedWriter,
-      rows: Iterator[Row],
-      index: Int,
-      style: CellStyle,
-  ): Unit =
-    if rows.hasNext then
-      val row = rows.next()
-      writer.write("{")
-      row.fields.zip(row.cells).zipWithIndex.foreach { case ((field, cell), column) =>
-        if column > 0 then writer.write(",")
-        writer.write(TextCodec.jsonString(field.name))
-        writer.write(":")
-        writer.write(CellText.format(cell, index, column, style, "JSON"))
-      }
-      writer.write("}")
-      writer.write("\n")
-      writeRows(writer, rows, index + 1, style)
+  private def writeRow(writer: BufferedWriter, row: Row, index: Int, style: CellStyle): Unit =
+    writer.write("{")
+    row.fields.zip(row.cells).zipWithIndex.foreach { case ((field, cell), column) =>
+      if column > 0 then writer.write(",")
+      writer.write(TextCodec.jsonString(field.name))
+      writer.write(":")
+      writer.write(CellText.format(cell, index, column, style, "JSON"))
+    }
+    writer.write("}")
+    writer.write("\n")
 
   private def tempDirectory(path: Path): Path =
     path.toAbsolutePath.getParent

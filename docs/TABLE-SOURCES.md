@@ -57,6 +57,7 @@ depend on `scarlet-io` or `scarlet-parquet` (`build.sbt:311`, `:200-201`, `:212-
 | `NdjsonReader.source(path, schema, chunkRows = 4096)` | The path (`NdjsonReader.scala:112-117`). |
 | `NdjsonReader.source(open, schema, chunkRows)` | A fresh stream. `chunkRows` has no default on this overload (`:120-124`). |
 | `ParquetReader.source(path, fields)` | The path. The schema argument is named `fields` (`ParquetReader.scala:65-68`). |
+| `ParquetReader.source(path)` or `source(paths)` | One file, all `.parquet` files below a folder, or a list. The footers are read when the source is built, to get the schema; the rows are read on each scan. |
 
 Each of those scaladocs says `projection` and `limit` are honored. The stream owner is
 `private[io]` (`StreamTableSource.scala:14`).

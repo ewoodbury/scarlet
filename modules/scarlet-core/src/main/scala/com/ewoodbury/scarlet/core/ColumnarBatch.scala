@@ -128,6 +128,7 @@ final class ColumnarBatch private (private val stored: Vector[WideColumn]):
     case found: WideTime => copyOf(found.present)
     case found: WideBinary => copyOf(found.present)
     case found: WideUuid => copyOf(found.present)
+    case found: WideNested => copyOf(found.present)
 
   private def copiedText(
       length: Int,

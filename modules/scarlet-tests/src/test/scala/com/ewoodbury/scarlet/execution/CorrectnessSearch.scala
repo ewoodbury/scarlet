@@ -160,7 +160,13 @@ object CorrectnessSearch:
             case Held.Stopped(status, detail) => (status, detail, false)
             case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
             case Held.Table(other) =>
-              val (status, detail) = compare(rows, other, floatTolerance = false, generated.sql)
+              val (status, detail) = compare(
+                rows,
+                other,
+                floatTolerance = false,
+                generated.sql,
+                generated.tolerantOrdinals.toSet,
+              )
               (status, detail, false)
 
   /** Both engines read the same Parquet file written by [[CorrectnessParquet]]. */
@@ -182,7 +188,13 @@ object CorrectnessSearch:
           case Held.Stopped(status, detail) => (status, detail, false)
           case Held.Refused(message, allowlisted) => (Status.Refused, message, allowlisted)
           case Held.Table(other) =>
-            val (status, detail) = compare(rows, other, floatTolerance = false, generated.sql)
+            val (status, detail) = compare(
+              rows,
+              other,
+              floatTolerance = false,
+              generated.sql,
+              generated.tolerantOrdinals.toSet,
+            )
             (status, detail, false)
 
   private def scarletHeld(generated: CorrectnessGen.Generated): Held =
@@ -311,6 +323,10 @@ object CorrectnessSearch:
         val sqlType = column.kind match
           case CorrectnessGen.GenKind.Int32 => "INTEGER"
           case CorrectnessGen.GenKind.Int64 => "BIGINT"
+          case CorrectnessGen.GenKind.Utf8 => "VARCHAR"
+          case CorrectnessGen.GenKind.Decimal => s"DECIMAL(${column.precision}, ${column.scale})"
+          case CorrectnessGen.GenKind.Date => "DATE"
+          case CorrectnessGen.GenKind.Float64 => "DOUBLE"
         s"${q(column.name)} $sqlType"
       }
       .mkString(", ")
@@ -355,11 +371,28 @@ object CorrectnessSearch:
       val sqlType = column.kind match
         case CorrectnessGen.GenKind.Int32 => Types.INTEGER
         case CorrectnessGen.GenKind.Int64 => Types.BIGINT
+        case CorrectnessGen.GenKind.Utf8 => Types.VARCHAR
+        case CorrectnessGen.GenKind.Decimal => Types.DECIMAL
+        case CorrectnessGen.GenKind.Date => Types.DATE
+        case CorrectnessGen.GenKind.Float64 => Types.DOUBLE
       insert.setNull(index, sqlType)
     else
       column.kind match
         case CorrectnessGen.GenKind.Int32 => insert.setInt(index, column.values(row).toInt)
         case CorrectnessGen.GenKind.Int64 => insert.setLong(index, column.values(row))
+        case CorrectnessGen.GenKind.Utf8 => insert.setString(index, column.texts(row))
+        case CorrectnessGen.GenKind.Decimal =>
+          insert.setBigDecimal(
+            index,
+            new JBigDecimal(BigInteger.valueOf(column.values(row)), column.scale),
+          )
+        case CorrectnessGen.GenKind.Date =>
+          insert.setDate(
+            index,
+            java.sql.Date.valueOf(java.time.LocalDate.ofEpochDay(column.values(row))),
+          )
+        case CorrectnessGen.GenKind.Float64 =>
+          insert.setDouble(index, java.lang.Double.longBitsToDouble(column.values(row)))
 
   private def read(results: ResultSet): Answer =
     val meta = results.getMetaData
@@ -388,7 +421,11 @@ object CorrectnessSearch:
           CompareCell.Scarlet(Cell.Float32(results.getFloat(ordinal)))
         case Types.DOUBLE =>
           CompareCell.Scarlet(Cell.Float64(results.getDouble(ordinal)))
-        case Types.DECIMAL | Types.NUMERIC => decimalCell(results.getBigDecimal(ordinal))
+        case Types.DECIMAL | Types.NUMERIC => decimalCell(results, meta, ordinal)
+        case Types.VARCHAR | Types.CHAR =>
+          CompareCell.Scarlet(Cell.Utf8(results.getString(ordinal)))
+        case Types.DATE =>
+          CompareCell.Scarlet(Cell.Date(results.getDate(ordinal).toLocalDate.toEpochDay.toInt))
         case Types.OTHER => otherCell(raw)
         case other =>
           throw new IllegalArgumentException(
@@ -400,24 +437,32 @@ object CorrectnessSearch:
     case number: BigInteger =>
       if number.bitLength <= 63 then CompareCell.Scarlet(Cell.Int64(number.longValue))
       else CompareCell.HugeInt(number)
-    case number: JBigDecimal => decimalCell(number)
+    case number: JBigDecimal => decimalCell(number, 0)
     case _ =>
       throw new IllegalArgumentException(
         s"duckdb jdbc type ${Types.OTHER} class ${raw.getClass.getName}",
       )
 
-  private def decimalCell(value: JBigDecimal): CompareCell =
+  private def decimalCell(results: ResultSet, meta: ResultSetMetaData, ordinal: Int): CompareCell =
+    decimalCell(results.getBigDecimal(ordinal), declaredPrecision(meta, ordinal))
+
+  private def decimalCell(value: JBigDecimal, declared: Int): CompareCell =
     val fixed = if value.scale < 0 then value.setScale(0) else value
     val scale = fixed.scale
     val unscaled = fixed.unscaledValue
     if unscaled.bitLength <= 63 then
       val raw = unscaled.longValue
-      val precision = math.max(1, math.max(scale + 1, decimalDigits(raw)))
+      val derived = math.max(1, math.max(scale + 1, decimalDigits(raw)))
+      val precision = if declared > 0 then math.max(declared, derived) else derived
       if precision <= 18 then CompareCell.Scarlet(Cell.Decimal(precision, scale, raw))
       else CompareCell.BigDec(precision, scale, fixed)
     else
       val precision = math.max(scale + 1, fixed.precision)
       CompareCell.BigDec(precision, scale, fixed)
+
+  private def declaredPrecision(meta: ResultSetMetaData, ordinal: Int): Int =
+    try meta.getPrecision(ordinal)
+    catch case _: Exception => 0
 
   /** Digit count of a scaled long. `Long.MinValue` has 19 digits and does not negate. */
   private def decimalDigits(unscaled: Long): Int =
@@ -435,20 +480,28 @@ object CorrectnessSearch:
       right: Answer,
       floatTolerance: Boolean,
       sql: String,
+      tolerantOrdinals: Set[Int] = Set.empty[Int],
   ): (Status, String) =
+    val width =
+      left.rows.headOption
+        .map(_.length)
+        .orElse(right.rows.headOption.map(_.length))
+        .getOrElse(0)
+    val tolerant = if floatTolerance then (0 until width).toSet else tolerantOrdinals
     orderSpec(sql) match
       case Some((names, hasLimit)) =>
         val leftKeys = names.map(name => left.names.indexOf(name))
         val rightKeys = names.map(name => right.names.indexOf(name))
         if leftKeys.forall(_ >= 0) && rightKeys.forall(_ >= 0) then
-          compareOrdered(left, right, leftKeys, rightKeys, hasLimit, floatTolerance)
-        else compareUnordered(left, right, floatTolerance)
-      case None => compareUnordered(left, right, floatTolerance)
+          compareOrdered(left, right, leftKeys, rightKeys, hasLimit, tolerant)
+        else compareUnordered(left, right, tolerant)
+      case None => compareUnordered(left, right, tolerant)
 
+  /** Float tolerance applies only to the given output ordinals. */
   private def compareUnordered(
       left: Answer,
       right: Answer,
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): (Status, String) =
     val scarlet = sorted(left.rows)
     val duck = sorted(right.rows)
@@ -458,7 +511,7 @@ object CorrectnessSearch:
         s"row count ${scarlet.length} vs ${duck.length}; ${sample(scarlet, duck)}",
       )
     else
-      firstValueDiff(scarlet, duck, floatTolerance) match
+      firstValueDiff(scarlet, duck, tolerant) match
         case Some(detail) => (Status.Wrong, detail)
         case None if left.names != right.names =>
           (Status.Name, s"names ${left.names.mkString(",")} vs ${right.names.mkString(",")}")
@@ -491,12 +544,14 @@ object CorrectnessSearch:
       right: Vector[CompareCell],
       leftKeys: Vector[Int],
       rightKeys: Vector[Int],
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): Boolean =
     var at = 0
     var same = true
     while at < leftKeys.length && same do
-      if !sameValue(left(leftKeys(at)), right(rightKeys(at)), floatTolerance) then same = false
+      val column = leftKeys(at)
+      if !sameValue(left(column), right(rightKeys(at)), tolerant.contains(column)) then
+        same = false
       at += 1
     same
 
@@ -504,7 +559,7 @@ object CorrectnessSearch:
     var at = 1
     var tied = false
     while at < rows.length && !tied do
-      if sameKeys(rows(at - 1), rows(at), keys, keys, floatTolerance = false) then tied = true
+      if sameKeys(rows(at - 1), rows(at), keys, keys, Set.empty[Int]) then tied = true
       at += 1
     tied
 
@@ -514,7 +569,7 @@ object CorrectnessSearch:
       leftKeys: Vector[Int],
       rightKeys: Vector[Int],
       hasLimit: Boolean,
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): (Status, String) =
     val ls = left.rows
     val rs = right.rows
@@ -527,7 +582,7 @@ object CorrectnessSearch:
       var at = 0
       var keyDiff = Option.empty[String]
       while at < ls.length && keyDiff.isEmpty do
-        if !sameKeys(ls(at), rs(at), leftKeys, rightKeys, floatTolerance) then
+        if !sameKeys(ls(at), rs(at), leftKeys, rightKeys, tolerant) then
           val lk = leftKeys.map(i => showCell(ls(at)(i))).mkString("[", ",", "]")
           val rk = rightKeys.map(i => showCell(rs(at)(i))).mkString("[", ",", "]")
           keyDiff = Some(s"order row $at key scarlet $lk duck $rk")
@@ -540,7 +595,7 @@ object CorrectnessSearch:
             var diff = Option.empty[String]
             at = 0
             while at < ls.length && diff.isEmpty do
-              if !sameRow(ls(at), rs(at), floatTolerance) then
+              if !sameRow(ls(at), rs(at), tolerant) then
                 diff = Some(s"row $at scarlet ${show(ls(at))} duck ${show(rs(at))}")
               at += 1
             diff match
@@ -564,7 +619,7 @@ object CorrectnessSearch:
               firstKeyKindDiff(ls, rs, leftKeys, rightKeys) match
                 case Some(detail) => (Status.Kind, detail)
                 case None => (Status.Agreed, s"rows ${ls.length}")
-          else compareTieGroups(left, right, leftKeys, floatTolerance)
+          else compareTieGroups(left, right, leftKeys, tolerant)
 
   private def firstKeyKindDiff(
       left: Vector[Vector[CompareCell]],
@@ -588,7 +643,7 @@ object CorrectnessSearch:
       left: Answer,
       right: Answer,
       leftKeys: Vector[Int],
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): (Status, String) =
     val ls = left.rows
     val rs = right.rows
@@ -598,13 +653,13 @@ object CorrectnessSearch:
     while at < ls.length && valueDiff.isEmpty do
       var end = at + 1
       while end < ls.length &&
-        sameKeys(ls(at), ls(end), leftKeys, leftKeys, floatTolerance)
+        sameKeys(ls(at), ls(end), leftKeys, leftKeys, tolerant)
       do end += 1
       val lgroup = sorted(ls.slice(at, end))
       val rgroup = sorted(rs.slice(at, end))
       var inner = 0
       while inner < lgroup.length && valueDiff.isEmpty do
-        if !sameRow(lgroup(inner), rgroup(inner), floatTolerance) then
+        if !sameRow(lgroup(inner), rgroup(inner), tolerant) then
           valueDiff = Some(
             s"tie row ${at + inner} scarlet ${show(lgroup(inner))} duck ${show(rgroup(inner))}",
           )
@@ -623,14 +678,14 @@ object CorrectnessSearch:
   private def firstValueDiff(
       scarlet: Vector[Vector[CompareCell]],
       duck: Vector[Vector[CompareCell]],
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): Option[String] =
     var at = 0
     var found: Option[String] = None
     while at < scarlet.length && found.isEmpty do
-      if !sameRow(scarlet(at), duck(at), floatTolerance) then
+      if !sameRow(scarlet(at), duck(at), tolerant) then
         val note =
-          if swapped(scarlet(at), duck(at), floatTolerance) then " columns swapped" else ""
+          if swapped(scarlet(at), duck(at), tolerant) then " columns swapped" else ""
         found = Some(s"row $at scarlet ${show(scarlet(at))} duck ${show(duck(at))}$note")
       at += 1
     found
@@ -656,13 +711,13 @@ object CorrectnessSearch:
   private def sameRow(
       left: Vector[CompareCell],
       right: Vector[CompareCell],
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): Boolean =
     left.length == right.length && {
       var at = 0
       var same = true
       while at < left.length && same do
-        if !sameValue(left(at), right(at), floatTolerance) then same = false
+        if !sameValue(left(at), right(at), tolerant.contains(at)) then same = false
         at += 1
       same
     }
@@ -686,6 +741,7 @@ object CorrectnessSearch:
           case _ =>
             (left, right) match
               case (CompareCell.Scarlet(Cell.Null), CompareCell.Scarlet(Cell.Null)) => true
+              case (CompareCell.Scarlet(a), CompareCell.Scarlet(b)) => a == b
               case _ => false
 
   private def sameFloat(left: Double, right: Double, relative: Boolean): Boolean =
@@ -700,10 +756,10 @@ object CorrectnessSearch:
   private def swapped(
       left: Vector[CompareCell],
       right: Vector[CompareCell],
-      floatTolerance: Boolean,
+      tolerant: Set[Int],
   ): Boolean =
-    left.length == 2 && right.length == 2 && sameValue(left(0), right(1), floatTolerance) &&
-      sameValue(left(1), right(0), floatTolerance) && !sameRow(left, right, floatTolerance)
+    left.length == 2 && right.length == 2 && sameValue(left(0), right(1), tolerant.contains(0)) &&
+      sameValue(left(1), right(0), tolerant.contains(1)) && !sameRow(left, right, tolerant)
 
   private def numberOf(cell: CompareCell): Option[JBigDecimal] = cell match
     case CompareCell.Scarlet(Cell.Int32(value)) => Some(JBigDecimal.valueOf(value.toLong))
@@ -735,6 +791,9 @@ object CorrectnessSearch:
     case CompareCell.Scarlet(Cell.Time(_)) => "time"
     case CompareCell.Scarlet(Cell.Binary(_)) => "binary"
     case CompareCell.Scarlet(Cell.Uuid(_, _)) => "uuid"
+    case CompareCell.Scarlet(Cell.Struct(_)) => "struct"
+    case CompareCell.Scarlet(Cell.List(_)) => "list"
+    case CompareCell.Scarlet(Cell.Map(_)) => "map"
     case CompareCell.HugeInt(_) => "hugeint"
     case CompareCell.BigDec(precision, scale, _) => s"decimal($precision,$scale)"
 
@@ -795,6 +854,7 @@ object CorrectnessSearch:
     case CompareCell.Scarlet(Cell.Time(value)) => s"time $value"
     case CompareCell.Scarlet(Cell.Binary(_)) => "binary"
     case CompareCell.Scarlet(Cell.Uuid(msb, lsb)) => s"uuid $msb,$lsb"
+    case CompareCell.Scarlet(cell @ (Cell.Struct(_) | Cell.List(_) | Cell.Map(_))) => s"$cell"
     case CompareCell.HugeInt(value) => s"huge $value"
     case CompareCell.BigDec(precision, scale, value) => s"d$precision,$scale($value)"
 

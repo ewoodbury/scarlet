@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and
  * the DuckDB oracle. Small lists are covered by assignment 794.
  *
- * Three shapes are pinned as refusals with DuckDB's expected rows recorded in the assignment's
- * `## Results`: an int column tested against a long literal above the int range, a mixed
- * int/double/long list on an int column, and `NOT IN` in a join condition.
+ * Two shapes are pinned as refusals with DuckDB's expected rows recorded in the assignment's
+ * `## Results`: an int column tested against a long literal above the int range, and a mixed
+ * int/double/long list on an int column. `NOT IN` in a join condition matches DuckDB.
  */
 final class TestLargeInLists1136 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -154,11 +154,7 @@ final class TestLargeInLists1136 extends AnyFlatSpec with SqlBatch with SqlQuery
     )
   }
 
-  "NOT IN in a join condition" should "be refused by name" in {
-    // DuckDB returns no rows: every u.k is in 1..50.
-    refusedAtCollect(
-      s"select t.k, u.w from t join u on u.k = t.k and t.k not in ($list50) order by t.k",
-      "IN is not supported",
-      tables,
-    )
+  "NOT IN in a join condition" should "match DuckDB" in {
+    // Every u.k is in 1..50, so the join keeps no rows.
+    agree(s"select t.k, u.w from t join u on u.k = t.k and t.k not in ($list50) order by t.k")
   }

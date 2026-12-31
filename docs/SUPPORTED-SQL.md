@@ -51,7 +51,13 @@ select id from t where v is null
 select id from t where v is not null
 select id from t where not (v < 30)
 select id from t where v / 10 > 2
+select id, v // 10 as tens from t
 ```
+
+`/` is always a double, as in DuckDB and Spark: `7 / 2` is `3.5`, for whole numbers and for
+decimals. Postgres, Trino and DataFusion give `3` for whole numbers. Use `//` for that; it drops
+the fraction, takes whole numbers only, and can be a group key. Dividing by zero gives an infinity
+or `NaN` with `/` and fails with `//` and `%`. To keep a decimal, cast the quotient.
 
 ## GROUP BY and HAVING
 
@@ -117,6 +123,31 @@ select id from t order by v desc nulls last limit 2
 select id from t order by v nulls first
 select id from t order by id offset 2 limit 2
 ```
+
+## Nested columns
+
+A query reads inside the struct, list, and map columns of a Parquet file. A
+struct field is read by name with `s.a` or `s['a']`, at any depth. A list is
+read by a 1-based index with `l[1]`; the last element is `l[-1]`, and an index
+outside the list gives null. A map value is read with `m['k']`, or null when
+the map has no such key. `len` and `array_length` count the elements of a
+list, `cardinality` counts the elements of a list or the entries of a map, and
+`list_contains` tests whether a list holds a value. These reads work in the
+select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows, and
+subqueries.
+
+`unnest(l)` gives one row for each element of a list. In `FROM` it stands
+after the table it reads, after a comma, `CROSS JOIN`, or `JOIN ... ON`, with
+or without `LATERAL`; a row whose list is null or empty is dropped. In the
+select list it opens the rows that `WHERE` left, and with `GROUP BY` it has to
+be a key.
+
+A whole struct, list, or map is not a value on its own: comparing, grouping
+by, sorting, `DISTINCT`, and joining on a whole one are refused, as is a list
+slice such as `l[1:2]`. `unnest` of a map, `WITH ORDINALITY`, `unnest` as the
+first table of `FROM`, and `unnest` inside another expression or beside a
+window function are refused. See the "Structs, lists, and maps" section of
+[SQL-REFERENCE.md](SQL-REFERENCE.md) for the full list.
 
 ## Literals and casts
 

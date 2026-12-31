@@ -339,6 +339,8 @@ private[parquet] object ParquetChunkDecode:
           Some(ParquetPredicateEval.intRange(chunk.ints, has, all, range.low, range.high))
         case ColumnKind.Int64 | ColumnKind.Timestamp =>
           Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
+        case ColumnKind.Time =>
+          Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
         case ColumnKind.Decimal(_, _) if chunk.decimalValidated =>
           Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
         case _ => None
@@ -434,8 +436,8 @@ private[parquet] object ParquetChunkDecode:
 
   /**
    * Builds a per-dictionary boolean mask for a set of Compare conjuncts on `field`. Returns `None`
-   * if any conjunct cannot be decided purely on dictionary entries (e.g. NaN, IsNull, absence
-   * compare, unsupported op), so the caller falls back to materialized evaluation.
+   * if any conjunct cannot be decided purely on dictionary entries (e.g. IsNull, absence compare,
+   * unsupported op), so the caller falls back to materialized evaluation.
    */
   private def buildDictMask(
       field: ColumnField,
@@ -459,6 +461,8 @@ private[parquet] object ParquetChunkDecode:
           evalLongDict(values, compares, false) { case Cell.Int64(c) => c }
         case (ColumnKind.Timestamp, Dictionary.Ints(values, _)) =>
           evalLongDict(values, compares, leaf.timestampMillis) { case Cell.Timestamp(c) => c }
+        case (ColumnKind.Time, Dictionary.Ints(values, _)) =>
+          evalLongDict(values, compares, leaf.timeMillis) { case Cell.Time(c) => c }
         case (ColumnKind.Decimal(_, valueScale), Dictionary.Ints(values, _)) =>
           evalDecimalDict(values, valueScale, compares)
         case (ColumnKind.Float64, Dictionary.Doubles(values)) =>
@@ -549,11 +553,11 @@ private[parquet] object ParquetChunkDecode:
       compares: Vector[(TableCompareOp, Cell)],
   ): Option[Array[Boolean]] =
     val parsed = compares.map {
-      case (op, Cell.Float64(lit)) if isOrderedOp(op) && !java.lang.Double.isNaN(lit) =>
+      case (op, Cell.Float64(lit)) if isOrderedOp(op) =>
         Some((op, lit))
       case _ => None
     }
-    if parsed.exists(_.isEmpty) || values.exists(java.lang.Double.isNaN) then None
+    if parsed.exists(_.isEmpty) then None
     else
       val checks = parsed.flatten.toArray
       val mask = new Array[Boolean](values.length)
@@ -575,11 +579,11 @@ private[parquet] object ParquetChunkDecode:
       compares: Vector[(TableCompareOp, Cell)],
   ): Option[Array[Boolean]] =
     val parsed = compares.map {
-      case (op, Cell.Float32(lit)) if isOrderedOp(op) && !java.lang.Float.isNaN(lit) =>
+      case (op, Cell.Float32(lit)) if isOrderedOp(op) =>
         Some((op, lit.toDouble))
       case _ => None
     }
-    if parsed.exists(_.isEmpty) || values.exists(java.lang.Float.isNaN) then None
+    if parsed.exists(_.isEmpty) then None
     else
       val checks = parsed.flatten.toArray
       val mask = new Array[Boolean](values.length)
@@ -631,12 +635,12 @@ private[parquet] object ParquetChunkDecode:
     case _ => false
 
   private def matchDouble(op: TableCompareOp, v: Double, lit: Double): Boolean = op match
-    case TableCompareOp.Eq => v == lit
-    case TableCompareOp.Ne => v != lit
-    case TableCompareOp.Lt => v < lit
-    case TableCompareOp.Le => v <= lit
-    case TableCompareOp.Gt => v > lit
-    case TableCompareOp.Ge => v >= lit
+    case TableCompareOp.Eq => FloatOrder.same(v, lit)
+    case TableCompareOp.Ne => !FloatOrder.same(v, lit)
+    case TableCompareOp.Lt => FloatOrder.above(lit, v)
+    case TableCompareOp.Le => FloatOrder.atLeast(lit, v)
+    case TableCompareOp.Gt => FloatOrder.above(v, lit)
+    case TableCompareOp.Ge => FloatOrder.atLeast(v, lit)
     case _ => false
 
   private[parquet] def matchString(op: TableCompareOp, v: String, lit: String): Boolean = op match
@@ -714,6 +718,14 @@ private[parquet] object ParquetChunkDecode:
           mask(i) = bloom.has(values(i))
           i += 1
         Some(mask)
+      case (ColumnKind.Time, Dictionary.Ints(values, _)) =>
+        val scale = if leaf.timeMillis then 1000L else 1L
+        val mask = new Array[Boolean](values.length)
+        var i = 0
+        while i < values.length do
+          mask(i) = bloom.has(values(i) * scale)
+          i += 1
+        Some(mask)
       case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
         val values = entries.all
         val mask = new Array[Boolean](values.length)
@@ -745,7 +757,7 @@ private[parquet] object ParquetChunkDecode:
             out(kept) = r
             kept += (if !pres(r) || bloom.has(vals(r).toLong) then 1 else 0)
             i += 1
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val vals = chunk.longs
         if all then kept = bloom.selectLongs(vals, sel, selCount, out)
         else

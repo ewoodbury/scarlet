@@ -10,10 +10,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * CASE, COALESCE, and arithmetic in join `ON` clauses, verified with [[SqlQueryCheck.agreePaths]]
  * (optimize on and off, the row path, and the DuckDB oracle) for the joins the binder can build: a
- * plain column key with one-sided `BETWEEN` and inequality filters. An `ON` equality whose key is
- * itself a CASE, COALESCE, or arithmetic expression, and one-sided arithmetic or CASE filters in
- * `ON`, are refused by the join binder; those refusals are pinned by name instead. Nulls, empty
- * inputs, and duplicate keys are included.
+ * plain column key with one-sided `BETWEEN`, inequality, and arithmetic comparison filters. An
+ * `ON` equality whose key is itself a CASE, COALESCE, or arithmetic expression, and a one-sided
+ * CASE filter in `ON`, are refused by the join binder; those refusals are pinned by name instead.
+ * Nulls, empty inputs, and duplicate keys are included.
  *
  * The agree queries select at most one of the two key columns: the binder drops the right key of
  * an inner join and reads a later reference back through the surviving left key, so selecting both
@@ -129,10 +129,9 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "an arithmetic inequality filter in ON" should "be refused" in {
-    refused(
+  "an arithmetic inequality filter in ON" should "keep the pairs that pass it" in {
+    val _ = duckPaths(
       "select a.id, a.tag, b.rtag from l as a join r as b on a.id = b.rid and b.rlg + 10 > 40 order by a.id, a.tag, b.rtag",
-      "that SQL syntax",
       tables,
     )
   }

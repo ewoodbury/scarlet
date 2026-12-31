@@ -17,6 +17,7 @@ private[parquet] object ParquetPages:
 /** The decoded dictionary page values, by physical kind. */
 private[parquet] enum Dictionary:
   case Ints(values: Array[Long], decimalValid: Boolean = false)
+  case Wides(highs: Array[Long], lows: Array[Long])
   case Doubles(values: Array[Double])
   case Floats(values: Array[Float])
   case Bools(values: Array[Boolean])
@@ -31,6 +32,7 @@ private[parquet] enum Dictionary:
 
   def size: Int = this match
     case Ints(values, _) => values.length
+    case Wides(_, lows) => lows.length
     case Doubles(values) => values.length
     case Floats(values) => values.length
     case Bools(values) => values.length

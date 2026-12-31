@@ -8,6 +8,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
   Division,
+  IntegerDivision,
   Multiplication,
   Subtraction,
 }
@@ -191,36 +192,56 @@ private[sql] object SqlConvert:
         throw ScarletFailure.user("explain does not compute a scalar")
 
   private[sql] def convert(
-      plain: PlainSelect,
+      written: PlainSelect,
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
+      asRows: Boolean = false,
   ): QueryResult =
-    val bound = SqlWith.bind(plain, tables, explainOnly)
-    val joins = plain.getJoins
-    if plain.getTop != null then unsupported(plain.getTop)
-    val from = plain.getFromItem
-    if from == null then unsupported(plain)
-    val read = SqlFrom.read(from, joins, bound, plain.getWhere, SqlReads.of(plain))
-    val filtered =
-      read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
+    val bound = SqlWith.bind(written, tables, explainOnly)
+    if written.getTop != null then unsupported(written.getTop)
+    if written.getFromItem == null then unsupported(written)
+    val (linked, known) = SqlNestedFrom.joined(written, bound)
+    val read = SqlFrom.read(
+      linked.getFromItem,
+      linked.getJoins,
+      known,
+      linked.getWhere,
+      SqlReads.of(linked),
+    )
+    val (where, ready, placed) = SqlNested.where(read.where, read.frame)
+    val wide = where.fold(ready)(SqlPred.predicate(_, ready))
+    // A subquery reads such columns, and a statement of its own must not show them.
+    val extra = !(linked eq written)
+    val (listed, opened) =
+      SqlUnnest.select(linked, if extra then SqlNestedFrom.shown(wide) else wide)
+    val (plain, filtered) = SqlNested.select(listed, opened, placed)
+    val fields = schema(read.frame)
     val scoped = filtered.copy(
       windows = SqlWindow.windowsOf(plain),
-      width = Some(schema(read.frame).size),
+      width = Some(if extra then fields.count(!SqlNestedFrom.hidden(_)) else fields.size),
     )
     val grouped = plain.getGroupBy
     val prepared =
       if grouped == null then
-        if plain.getHaving != null then unsupported(plain.getHaving)
-        select(plain, scoped, explainOnly)
+        if SqlGroupScope.oneGroup(plain) then
+          SqlGroupScope
+            .prepare(plain, scoped, Nil, Nil)(global(_, scoped))
+            .getOrElse(global(plain, scoped))
+        else
+          if plain.getHaving != null then unsupported(plain.getHaving)
+          // A table needs the row of an aggregate, not the number that a scalar result is.
+          val one = asRows && itemsOf(plain).sizeIs == 1 &&
+            itemsOf(plain).map(expressionOf).exists(SqlGroupScope.aggregate)
+          if one then global(plain, scoped) else select(plain, scoped, explainOnly)
+      else if SqlGroupingSets.special(grouped) then
+        def sets(list: PlainSelect): Prepared = SqlGroupingSets.prepare(list, grouped, scoped)
+        val (keyed, ordinals, exprs) = SqlGroupingSets.keys(plain, grouped, scoped)
+        SqlGroupScope.prepare(plain, keyed, ordinals, exprs)(sets).getOrElse(sets(plain))
       else
-        SqlGroupingSets
-          .prepare(plain, grouped, scoped)
-          .getOrElse {
-            val (keyed, ordinals, exprs) =
-              keys(plain, grouped.getGroupByExpressionList, scoped)
-            if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
-            SqlGroup.prepare(plain, ordinals, exprs, keyed)
-          }
+        val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
+        if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
+        def group(list: PlainSelect): Prepared = SqlGroup.prepare(list, ordinals, exprs, keyed)
+        SqlGroupScope.prepare(plain, keyed, ordinals, exprs)(group).getOrElse(group(plain))
     SqlFinish.finish(plain, prepared)
 
   private def select(
@@ -253,15 +274,12 @@ private[sql] object SqlConvert:
         found match
           case Aggregate.Avg(_) => global(plain, frame)
           case Aggregate.Of(name, expr)
-              if (name == "sum" || name == "min" || name == "max") && decimalArgument(
-                expr,
-                frame,
-              ) =>
+              if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "min" || name == "max") && nonNumericExtremum(expr, frame) =>
             global(plain, frame)
-          case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
+          case Aggregate.Distinct(expr) if fractional(expr, frame) => global(plain, frame)
           case kind =>
             // Explain describes the rows the scalar folds; the fold is an action on them.
             if explainOnly then Prepared.Rows(frame.rows, starSpec(frame), Origin.Input(frame))
@@ -284,11 +302,11 @@ private[sql] object SqlConvert:
   private def global(plain: PlainSelect, frame: Frame): Prepared =
     SqlGroup.prepare(plain, Nil, Nil, frame)
 
-  /** A decimal sum is a cell. The long returned by [[scalar]] cannot be null. */
-  private def decimalArgument(expr: Expression, frame: Frame): Boolean =
+  /** A decimal or a float has no place in the long that [[scalar]] returns. */
+  private def fractional(expr: Expression, frame: Frame): Boolean =
     val (placed, ordinal) = SqlExpr.side(expr, frame)
     kindAt(placed, ordinal) match
-      case ColumnKind.Decimal(_, _) => true
+      case ColumnKind.Decimal(_, _) | ColumnKind.Float64 | ColumnKind.Float32 => true
       case _ => false
 
   /** A single min/max of text or a temporal kind needs the global group, not the long fold. */
@@ -448,29 +466,29 @@ private[sql] object SqlConvert:
           case _ => None
       case _ => None
 
-  private def project(
+  private[sql] def project(
       items: List[SelectItem[?]],
       frame: Frame,
   ): (Frame, Vector[(Int, String)]) =
     // A plain star expands in place over the input schema, before any computed column is
     // appended, so `select id + 1 as next, * from t` keeps the written order.
     val input = frame.input.zipWithIndex
-    val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
-      case ((current, spec), item) =>
-        unwrap(expressionOf(item)) match
-          case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
-            input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
-              val (ready, at) =
-                if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
-                else (builtFrame, ordinal)
-              (ready, done :+ (at, field.name))
-            }
-          case _ =>
-            val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
-            val name = outputName(item, next, ordinal)
+    val start = (frame.copy(windowed = true), Vector.empty[(Int, String)])
+    val (built, spec) = items.foldLeft(start) { case ((current, spec), item) =>
+      unwrap(expressionOf(item)) match
+        case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
+          input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
             val (ready, at) =
-              if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
-            (ready, spec :+ (at, name))
+              if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
+              else (builtFrame, ordinal)
+            (ready, done :+ (at, field.name))
+          }
+        case _ =>
+          val (next, ordinal) = SqlExpr.side(expressionOf(item), current)
+          val name = outputName(item, next, ordinal)
+          val (ready, at) =
+            if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
+          (ready, spec :+ (at, name))
     }
     (built, uniqueNames(spec))
 
@@ -598,6 +616,7 @@ private[sql] object SqlConvert:
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
           case searched: CaseExpression => SqlCase.bind(searched, frame)
+          case _: ArrayExpression | _: RowGetExpression => SqlExpr.side(bare, frame)
           case function: Function if SqlExpr.scalar(function) =>
             SqlExpr.side(function, frame)
           case _ =>
@@ -618,7 +637,11 @@ private[sql] object SqlConvert:
     case add: Addition => binaryKey(add, frame, ColumnExpr.Add.apply)
     case sub: Subtraction => binaryKey(sub, frame, ColumnExpr.Sub.apply)
     case mul: Multiplication => binaryKey(mul, frame, ColumnExpr.Mul.apply)
-    case div: Division => binaryKey(div, frame, ColumnExpr.Div.apply)
+    case div: IntegerDivision => binaryKey(div, frame, ColumnExpr.Div.apply)
+    case _: Division =>
+      throw ScarletFailure.unsupported(
+        "a group key with / is a float, which is not supported. Use // to divide whole numbers",
+      )
     case other => unsupported(other)
 
   private def binaryKey(
@@ -667,7 +690,7 @@ private[sql] object SqlConvert:
       case Some(found) => found == ordinal
       case None => sameExpression(expr, keyExpr, frame)
 
-  private def sameExpression(left: Expression, right: Expression, frame: Frame): Boolean =
+  private[sql] def sameExpression(left: Expression, right: Expression, frame: Frame): Boolean =
     val leftBare = unwrap(left)
     val rightBare = unwrap(right)
     if leftBare.equals(rightBare) then true
@@ -686,6 +709,9 @@ private[sql] object SqlConvert:
         case (leftBinary: BinaryExpression, rightBinary: BinaryExpression)
             if arithmetic(leftBinary) && leftBinary.getClass == rightBinary.getClass =>
           sameBinary(leftBinary, rightBinary, frame)
+        case (_: ArrayExpression, _: ArrayExpression) |
+            (_: RowGetExpression, _: RowGetExpression) =>
+          String.valueOf(leftBare) == String.valueOf(rightBare)
         case (leftText: StringValue, rightText: StringValue) =>
           val leftValue = leftText.getValue
           val rightValue = rightText.getValue
@@ -758,7 +784,8 @@ private[sql] object SqlConvert:
 
   /** Only `+`, `-`, `*`, and `/` compare structurally; other binary operators do not. */
   private def arithmetic(expr: BinaryExpression): Boolean = expr match
-    case _: Addition | _: Subtraction | _: Multiplication | _: Division => true
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: IntegerDivision =>
+      true
     case _ => false
 
   private def sameBinary(left: BinaryExpression, right: BinaryExpression, frame: Frame): Boolean =
@@ -809,8 +836,26 @@ private[sql] object SqlConvert:
     schema(frame).lift(ordinal).map(_.name).getOrElse(s"e${frame.next}")
 
   private[sql] def columnOrdinal(frame: Frame, column: Column): Int =
+    frame.groups match
+      case None => inputOrdinal(frame, column)
+      case Some(groups) =>
+        groups
+          .key(inputOrdinal(groups.input, column))
+          .getOrElse(
+            throw ScarletFailure.user(
+              s"column $column must be in the GROUP BY or inside an aggregate",
+            ),
+          )
+
+  private def inputOrdinal(frame: Frame, column: Column): Int =
+    val found = placeOf(frame, column)
+    schema(frame).lift(found).foreach(field => UnsupportedColumn.check(field.kind))
+    found
+
+  private def placeOf(frame: Frame, column: Column): Int =
     val name = column.getColumnName
     if name == null then unsupported(column)
+    if SqlNested.marked(column) then SqlNested.refuse(column)
     SqlFrom.requireTable(frame, column)
     if frame.scopes.nonEmpty then
       SqlFrom
@@ -929,6 +974,8 @@ private[sql] object SqlConvert:
       windows: Map[String, WindowDefinition] = Map.empty,
       userMask: Option[Int] = None,
       width: Option[Int] = None,
+      groups: Option[SqlGroupScope.Groups] = None,
+      windowed: Boolean = false,
   ):
     /** The columns that `FROM` gave. What `WHERE` computed comes after them. */
     def input: Vector[ColumnField] = width.fold(schema(this))(schema(this).take)
@@ -936,6 +983,10 @@ private[sql] object SqlConvert:
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = SqlRel.compute(rows, expr, s"e$next")
       (copy(rows = updated, next = next + 1), nextColumn(updated))
+
+    /** Computes a column that the statement can read by `name`. */
+    def bind(expr: ColumnExpr, name: String): Frame =
+      copy(rows = SqlRel.compute(rows, expr, name))
 
     def filter(ordinal: Int, compare: ColumnCompare): Frame =
       val kind = kindAt(this, ordinal)

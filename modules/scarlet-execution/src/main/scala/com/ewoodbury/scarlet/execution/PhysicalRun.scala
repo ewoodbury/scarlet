@@ -143,6 +143,15 @@ private[scarlet] object PhysicalRun:
     case Rel.Window(input, partitions, keys, calls, frame) =>
       val (child, rest) = PhysicalPlanner.physical(input, sources)
       (child.flatMap(op => PlanSort(op, partitions, keys, calls, frame)), rest)
+    case Rel.Unnest(input, column, keep, outer) =>
+      val (child, rest) = PhysicalPlanner.physical(input, sources)
+      val lowered = child.flatMap { op =>
+        WideLowering
+          .fieldsOf(op)
+          .flatMap(WideFields.unnested(_, column, keep))
+          .map(fields => PhysicalOp.WideUnnest(op, column, keep, outer, fields))
+      }
+      (lowered, rest)
 
   private[execution] def run(
       rel: Rel,

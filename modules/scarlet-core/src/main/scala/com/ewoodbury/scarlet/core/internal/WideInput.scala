@@ -72,6 +72,9 @@ private[scarlet] object WideInput:
   private[scarlet] def allNull(field: ColumnField, length: Int): WideInput =
     val present = Array.fill(length)(false)
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested =>
+        of(WideNested.ofCells(field, kind, Vector.fill(length)(Cell.Null)))
       case ColumnKind.Int32 => nullableInts(field.name, Array.ofDim[Int](length), present)
       case ColumnKind.Int64 => nullableLongs(field.name, Array.ofDim[Long](length), present)
       case ColumnKind.Float64 => nullableDoubles(field.name, Array.ofDim[Double](length), present)
@@ -475,11 +478,12 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       coded: Option[Utf8Codes],
       fullyPresent: Boolean,
+      textBytes: Long = 0L,
   ): WideInput =
     requireRows(name, values.length, present.length, fullyPresent)
     coded.foreach(view => requireLength(name, values.length, view.codes.length))
     requireNoNull(name, values)
-    new StringInput(name, values, present, fullyPresent, coded)
+    new StringInput(name, values, present, fullyPresent, coded, textBytes)
 
   /**
    * Text held only as dictionary codes, for a reader that never asks for a row's string. `blank`
@@ -774,10 +778,12 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       val fullyPresent: Boolean = false,
       coded: Option[Utf8Codes] = None,
+      textBytes: Long = 0L,
   ) extends WideInput:
     def length: Int = coded.fold(values.length)(_.codes.length)
     private[scarlet] def toColumn: WideColumn =
-      new WideUtf8(ColumnField(name, ColumnKind.Utf8), values, present, fullyPresent, coded)
+      val field = ColumnField(name, ColumnKind.Utf8)
+      new WideUtf8(field, values, present, fullyPresent, coded, textBytes)
 
   private final class FloatInput(
       val name: String,
@@ -828,6 +834,15 @@ private[scarlet] object WideInput:
     def length: Int = values.length
     private[scarlet] def toColumn: WideColumn =
       new WideBinary(ColumnField(name, ColumnKind.Binary), values, present, fullyPresent)
+
+  /** A column that is built already. */
+  private[scarlet] def of(column: WideColumn): WideInput = new BuiltInput(column)
+
+  private final class BuiltInput(column: WideColumn) extends WideInput:
+    def name: String = column.field.name
+    def length: Int = column.length
+    def fullyPresent: Boolean = false
+    private[scarlet] def toColumn: WideColumn = column
 
   private final class UuidInput(
       val name: String,

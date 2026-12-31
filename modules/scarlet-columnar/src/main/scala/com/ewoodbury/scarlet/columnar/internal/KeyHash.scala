@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.UnsupportedColumn
 
 /**
  * One hash of every group key of a row, by content, so equal keys agree across batches and
@@ -73,6 +74,7 @@ private[scarlet] object KeyHash:
       case c: BinaryColumn => row => bytesHash(c.bytes, c.offsets(row), c.offsets(row + 1), 1)
       case c: UuidColumn =>
         row => java.lang.Long.hashCode(c.msbs(row) * 31L + c.lssbs(row))
+      case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
       case c: Float64Column =>
         row => java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(c.values(row)))
       case c: Float32Column => row => java.lang.Float.floatToIntBits(c.values(row))

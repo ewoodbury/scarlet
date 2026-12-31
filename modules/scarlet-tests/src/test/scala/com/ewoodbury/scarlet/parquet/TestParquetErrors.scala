@@ -185,7 +185,7 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     }
   }
 
-  "a temporal annotation" should "map DATE and TIMESTAMP, and refuse NANOS and INT96 by name" in {
+  "a temporal annotation" should "map DATE and TIMESTAMP, and give the reason for NANOS and INT96" in {
     val date = leaf("d", ParquetFormat.TypeInt32, Some(ParquetFormat.ConvertedDate), None, None)
     date.kind shouldBe ColumnKind.Date
     leaf("d", ParquetFormat.TypeInt32, None, Some(ParquetFormat.LogicalDate), None).kind shouldBe
@@ -215,7 +215,7 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       Some(ParquetFormat.UnitMillis),
     ).timestampMillis shouldBe true
 
-    val nanos = intercept[IllegalArgumentException](
+    val nanos = reason(
       leaf(
         "t",
         ParquetFormat.TypeInt64,
@@ -224,16 +224,20 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         Some(ParquetFormat.UnitNanos),
       ).kind,
     )
-    nanos.getMessage should include("TIMESTAMP(NANOS)")
-    val unitless = intercept[IllegalArgumentException](
+    nanos should include("TIMESTAMP(NANOS)")
+    val unitless = reason(
       leaf("t", ParquetFormat.TypeInt64, None, Some(ParquetFormat.LogicalTimestamp), None).kind,
     )
-    unitless.getMessage should include("without a readable unit")
-    val int96 = intercept[IllegalArgumentException](
+    unitless should include("without a readable unit")
+    val int96 = reason(
       leaf("t", ParquetFormat.TypeInt96, None, None, None).kind,
     )
-    int96.getMessage should include("INT96")
+    int96 should include("INT96")
   }
+
+  private def reason(kind: ColumnKind): String = kind match
+    case ColumnKind.Unsupported(reason) => reason
+    case other => fail(s"expected an unsupported kind, got $other")
 
   private def leaf(
       name: String,

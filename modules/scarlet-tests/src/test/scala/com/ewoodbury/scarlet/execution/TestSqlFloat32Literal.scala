@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * A numeric literal beside a Float32 column is `toFloat`, so the compare stays in Float32. `0.1`
- * matches a stored `0.1f`. `16777217` matches the stored `16777217.0f`. A NaN matches neither an
- * ordered compare nor an equality compare. A null stays null. Float64 and decimal literals stay on
+ * matches a stored `0.1f`. `16777217` matches the stored `16777217.0f`. A NaN is equal to itself
+ * and larger than every other number. A null stays null. Float64 and decimal literals stay on
  * their own kinds.
  */
 class TestSqlFloat32Literal extends AnyFlatSpec with Matchers with SqlBatch:
@@ -22,15 +22,15 @@ class TestSqlFloat32Literal extends AnyFlatSpec with Matchers with SqlBatch:
     ids("select id from t where f = +0.1 order by id") shouldBe List(1)
     ids("select id from t where f = -1 order by id") shouldBe List(3)
     ids("select id from t where f = -1.0 order by id") shouldBe List(3)
-    ids("select id from t where f > 0.1 order by id") shouldBe List(4, 5, 6, 7)
+    ids("select id from t where f > 0.1 order by id") shouldBe List(4, 5, 6, 7, 8)
     ids("select id from t where f < 2 order by id") shouldBe List(1, 2, 3, 4)
     ids("select id from t where f <= 0 order by id") shouldBe List(2, 3)
-    ids("select id from t where f > 1 order by id") shouldBe List(4, 5, 6, 7)
+    ids("select id from t where f > 1 order by id") shouldBe List(4, 5, 6, 7, 8)
   }
 
   it should "match the float a large integer becomes" in {
     ids("select id from t where f = 16777217.0 order by id") shouldBe List(6)
-    ids("select id from t where f >= 16777217.0 order by id") shouldBe List(6, 7)
+    ids("select id from t where f >= 16777217.0 order by id") shouldBe List(6, 7, 8)
     ids("select id from t where f = 16777217 order by id") shouldBe List(6)
   }
 
@@ -42,22 +42,23 @@ class TestSqlFloat32Literal extends AnyFlatSpec with Matchers with SqlBatch:
     ids("select id from t where f in (1, 2) order by id") shouldBe List.empty[Int]
   }
 
-  it should "drop a NaN and a null" in {
+  it should "put a NaN above every number and drop a null" in {
     ids("select id from t where f = 0.1 or f <> 0.1 order by id") shouldBe List(
-      1, 2, 3, 4, 5, 6, 7,
+      1, 2, 3, 4, 5, 6, 7, 8,
     )
-    ids("select id from t where f > 0 order by id") shouldBe List(1, 4, 5, 6, 7)
+    ids("select id from t where f > 0 order by id") shouldBe List(1, 4, 5, 6, 7, 8)
     ids("select id from t where f < 0 order by id") shouldBe List(3)
-    ids("select id from t where f >= 0 order by id") shouldBe List(1, 2, 4, 5, 6, 7)
+    ids("select id from t where f >= 0 order by id") shouldBe List(1, 2, 4, 5, 6, 7, 8)
     ids("select id from t where f is null order by id") shouldBe List(9)
     val eq = ColumnCompare(CompareOp.Eq, ColumnLiteral.Float32(0.1f))
     eq.keep(Cell.Float32(Float.NaN)) shouldBe false
     eq.keep(Cell.Null) shouldBe false
     val ne = ColumnCompare(CompareOp.Ne, ColumnLiteral.Float32(0.1f))
-    ne.keep(Cell.Float32(Float.NaN)) shouldBe false
+    ne.keep(Cell.Float32(Float.NaN)) shouldBe true
     ne.keep(Cell.Float32(1.0f)) shouldBe true
     val nan = ColumnCompare(CompareOp.Ne, ColumnLiteral.Float32(Float.NaN))
-    nan.keep(Cell.Float32(1.0f)) shouldBe false
+    nan.keep(Cell.Float32(1.0f)) shouldBe true
+    nan.keep(Cell.Float32(Float.NaN)) shouldBe false
   }
 
   it should "keep the absence compare and refuse a non-numeric literal" in {

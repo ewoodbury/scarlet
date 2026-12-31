@@ -195,6 +195,18 @@ private[execution] object TableScanRun:
   private def rebound(op: Plan.RelOp[?], rel: Rel, sources: Vector[Plan[?]]): Plan[?] =
     op.copy(rel = rel, sources = sources)
 
+  /** Whether a query reads a struct, list or map of `source`. A table can have many columns. */
+  private def nested(source: Plan[?], needed: Option[Set[Int]]): Boolean = source match
+    case Plan.TableScan(table) =>
+      needed match
+        case Some(columns) => columns.exists(at => table.schema.lift(at).exists(nested))
+        case None => table.schema.exists(nested)
+    case _ => false
+
+  private def nested(field: ColumnField): Boolean = field.kind match
+    case _: ColumnKind.Nested => true
+    case _ => false
+
   private def rewriteSources(
       rel: Rel,
       split: TableScanExact.Split,
@@ -206,6 +218,11 @@ private[execution] object TableScanRun:
     val single = TableScanProjection.scanCount(rel) == 1
     // The limit and the hints come from the plan as written; a moved filter drops only a column.
     val needed = TableScanProjection.sourceNeeds(split.rel, sources, neededOutput)
+    // A query without nested columns does not load the classes for this.
+    val parts =
+      if sources.indices.exists(at => sources.lift(at).exists(nested(_, needed.lift(at).flatten)))
+      then TableScanParts.of(split.rel, sources, neededOutput)
+      else Vector.empty[Option[Map[Int, ColumnPart]]]
     val limit = if single then TableScanProjection.pushedLimit(rel, takeRows) else None
     // Leaf ordinals match `sources` only when every source is a table scan; otherwise the
     // recursive rewrite below binds each scan under its own Rel.
@@ -224,7 +241,8 @@ private[execution] object TableScanRun:
               TableScanProjection.projectionFor(scan.source.schema, needed.lift(index).flatten)
             val applied = split.of(index)
             val pushed = TableScanExact.predicate(applied, predicate)
-            readSource(scan, projection, limit, pushed, own, input, applied.map(_.test))
+            val narrow = parts.lift(index).flatten.fold(scan)(TableScanParts.narrowed(scan, _))
+            readSource(narrow, projection, limit, pushed, own, input, applied.map(_.test))
           case other => rewrite(other, None, input, None)
     }
 
@@ -477,24 +495,15 @@ private[execution] object TableScanRun:
           closeSuppressed(error)
           throw error
 
+    @scala.annotation.nowarn("id=E235")
     private def closeAll(): Unit =
       stored.foreach(_.close())
-      val failure = new AtomicReference[Option[Throwable]](None)
+      val failure = new AtomicReference[Throwable]()
       streams.forEach { stream =>
         try stream.close()
-        catch
-          case error =>
-            val _ = failure.getAndUpdate { current =>
-              current match
-                case Some(existing) =>
-                  existing.addSuppressed(error)
-                  current
-                case None => Some(error)
-            }
+        catch case error: Throwable => TableScanRun.CloseFailure.keep(failure, error)
       }
-      failure.get() match
-        case Some(error) => throw error
-        case None => ()
+      TableScanRun.CloseFailure.rethrow(failure)
 
     private def closeSuppressed(error: Throwable): Unit =
       stored.foreach(_.close())
@@ -502,3 +511,18 @@ private[execution] object TableScanRun:
         try stream.close()
         catch case closing => error.addSuppressed(closing)
       }
+
+  /**
+   * First close failure wins, stored without allocating a wrapper. Later failures are suppressed
+   * on that first throwable.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  private[execution] object CloseFailure:
+    def keep(failure: AtomicReference[Throwable], error: Throwable): Unit =
+      if !failure.compareAndSet(null, error) then
+        val existing = failure.get()
+        if (existing ne null) && (existing ne error) then existing.addSuppressed(error)
+
+    def rethrow(failure: AtomicReference[Throwable]): Unit =
+      val found = failure.get()
+      if found != null then throw found

@@ -64,9 +64,9 @@ class TestSqlTextTables extends SqlStringFixture:
   "trim leading and trailing" should "keep the other end" in {
     val sql =
       """select k,
-        |  trim(leading from w) as leading_end,
-        |  trim(trailing from w) as trailing_end,
-        |  trim(both from w) as both_ends
+        |  ltrim(w) as leading_end,
+        |  rtrim(w) as trailing_end,
+        |  trim(w) as both_ends
         |from pads order by k""".stripMargin
     val expected = List(
       Vector(Cell.Int32(1), Cell.Utf8("hi  "), Cell.Utf8("  hi"), Cell.Utf8("hi")),

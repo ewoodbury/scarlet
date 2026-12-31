@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.ColumnKind
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.internal.Check.require
 
@@ -825,3 +826,189 @@ private[scarlet] object UuidColumn:
       slot += 1
     }
     of(msbs, lssbs, Validity.pack(capacity, row => present(row)), count)
+
+/**
+ * A struct, list or map column. `children` has one column for each field of a struct, the elements
+ * of a list, or the keys and the values of a map.
+ *
+ * A struct has no `offsets`, and its children have a slot for each row. In a list or map, row `r`
+ * has the slots from `offsets(r)` until `offsets(r + 1)` of the children. A null row has none. So
+ * a null list, an empty list and a list of one null stay different.
+ */
+private[scarlet] final class NestedColumn private (
+    val kind: ColumnKind.Nested,
+    val offsets: Array[Int],
+    val children: Vector[Column],
+    val validity: Validity,
+    val length: Int,
+) extends Column:
+  def logicalType: LogicalType = LogicalType.Nested(kind)
+
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+private[scarlet] object NestedColumn:
+
+  def struct(
+      kind: ColumnKind.Struct,
+      children: Vector[Column],
+      validity: Validity,
+      length: Int,
+  ): NestedColumn =
+    require(length >= 0 && validity.capacity >= length, s"$length rows outside the validity")
+    require(
+      children.sizeCompare(kind.fields) == 0 && children.forall(_.length >= length),
+      s"the children do not fit ${kind.label} of $length rows",
+    )
+    new NestedColumn(kind, Array.emptyIntArray, children, validity, length)
+
+  /** A list has one child and a map has two. */
+  def repeated(
+      kind: ColumnKind.List | ColumnKind.Map,
+      offsets: Array[Int],
+      children: Vector[Column],
+      validity: Validity,
+      length: Int,
+  ): NestedColumn =
+    require(length >= 0 && validity.capacity >= length, s"$length rows outside the validity")
+    require(offsets.length > length, s"${offsets.length} offsets for $length rows")
+    val width = kind match
+      case _: ColumnKind.List => 1
+      case _: ColumnKind.Map => 2
+    require(
+      children.sizeIs == width && children.forall(_.length >= offsets(length)),
+      s"the children do not fit ${kind.label} of ${offsets(length)} elements",
+    )
+    new NestedColumn(kind, offsets, children, validity, length)
+
+  /** `length` null rows. A struct child is as long as the struct, and `bits` has no set bit. */
+  def absent(kind: ColumnKind.Nested, bits: Validity, length: Int): NestedColumn =
+    def none(child: ColumnKind, rows: Int): Column =
+      new AbsentColumns(rows).ofKind(child, rows)
+    kind match
+      case struct: ColumnKind.Struct =>
+        val children = struct.fields.map(field => none(field.kind, length))
+        NestedColumn.struct(struct, children, bits, length)
+      case list: ColumnKind.List =>
+        repeated(list, new Array[Int](length + 1), Vector(none(list.element, 0)), bits, length)
+      case map: ColumnKind.Map =>
+        val children = Vector(none(map.key, 0), none(map.value, 0))
+        repeated(map, new Array[Int](length + 1), children, bits, length)
+
+  /** The rows `rowsOf(i)` of each source `i`, one source after the other, `total` rows in all. */
+  def taken(
+      kind: ColumnKind.Nested,
+      sources: Vector[NestedColumn],
+      rowsOf: Int => Array[Int],
+      total: Int,
+  ): NestedColumn =
+    val parts = sources.zipWithIndex.map { (source, index) =>
+      val rows = rowsOf(index)
+      gather(source, rows, rows.length, rows.length)
+    }
+    concat(kind, parts, total)
+
+  /** One contiguous range. The elements of a list or map are shared, not copied. */
+  def slice(column: NestedColumn, start: Int, length: Int): NestedColumn =
+    val validity = Validity.pack(length, row => column.validity.isValid(start + row))
+    column.kind match
+      case kind: ColumnKind.Struct =>
+        struct(
+          kind,
+          column.children.map(ColumnBatches.childSlice(_, start, length)),
+          validity,
+          length,
+        )
+      case kind: (ColumnKind.List | ColumnKind.Map) =>
+        val offsets = java.util.Arrays.copyOfRange(column.offsets, start, start + length + 1)
+        repeated(kind, offsets, column.children, validity, length)
+
+  /** Rows `index(0 until count)` in that order. The elements of a list or map are copied. */
+  def gather(column: NestedColumn, index: Array[Int], count: Int, capacity: Int): NestedColumn =
+    val validity =
+      Validity.pack(capacity, slot => slot < count && column.isValid(index(slot)))
+    column.kind match
+      case kind: ColumnKind.Struct =>
+        val children = column.children.map(ColumnGather.gather(_, index, count, capacity))
+        struct(kind, children, validity, count)
+      case kind: (ColumnKind.List | ColumnKind.Map) =>
+        val from = column.offsets
+        val offsets = new Array[Int](count + 1)
+        var total = 0L
+        var slot = 0
+        while slot < count do
+          total += from(index(slot) + 1) - from(index(slot))
+          if total > Int.MaxValue then
+            throw ScarletFailure.unsupported("the elements of one nested column exceed 2^31 - 1")
+          offsets(slot + 1) = total.toInt
+          slot += 1
+        val elements = new Array[Int](total.toInt)
+        slot = 0
+        while slot < count do
+          var source = from(index(slot))
+          var target = offsets(slot)
+          while target < offsets(slot + 1) do
+            elements(target) = source
+            source += 1
+            target += 1
+          slot += 1
+        val children = column.children
+          .map(ColumnGather.gather(_, elements, elements.length, elements.length))
+        repeated(kind, offsets, children, validity, count)
+
+  /** The rows of all `parts`, which have the same kind, one after the other. */
+  def concat(kind: ColumnKind.Nested, parts: Vector[NestedColumn], total: Int): NestedColumn =
+    val present = new Array[Boolean](total)
+    var at = 0
+    parts.foreach { part =>
+      var row = 0
+      while row < part.length do
+        present(at) = part.isValid(row)
+        at += 1
+        row += 1
+    }
+    val validity = Validity.packed(present)
+    kind match
+      case struct: ColumnKind.Struct =>
+        val children = struct.fields.indices.toVector.map { field =>
+          joined(parts.map(part => (child(part, field), 0, part.length)))
+        }
+        NestedColumn.struct(struct, children, validity, total)
+      case repeated: (ColumnKind.List | ColumnKind.Map) =>
+        val offsets = new Array[Int](total + 1)
+        var row = 0
+        var base = 0L
+        parts.foreach { part =>
+          val first = part.offsets(0)
+          var local = 0
+          while local < part.length do
+            val end = base + part.offsets(local + 1) - first
+            if end > Int.MaxValue then
+              throw ScarletFailure.unsupported("the elements of one nested column exceed 2^31 - 1")
+            offsets(row + 1) = end.toInt
+            row += 1
+            local += 1
+          base = offsets(row).toLong
+        }
+        val width = repeated match
+          case _: ColumnKind.List => 1
+          case _: ColumnKind.Map => 2
+        val children = Vector.range(0, width).map { place =>
+          joined(parts.map { part =>
+            val first = part.offsets(0)
+            (child(part, place), first, part.offsets(part.length) - first)
+          })
+        }
+        NestedColumn.repeated(repeated, offsets, children, validity, total)
+
+  private def child(column: NestedColumn, place: Int): Column =
+    column.children
+      .lift(place)
+      .getOrElse(throw new IllegalStateException(s"${column.kind.label} has no child $place"))
+
+  private def joined(ranges: Vector[(Column, Int, Int)]): Column =
+    ColumnBatches.childConcat(
+      ranges.map((column, start, length) =>
+        if start == 0 && length == column.length then column
+        else ColumnBatches.childSlice(column, start, length),
+      ),
+      ranges.foldLeft(0)((sum, range) => sum + range._3),
+    )

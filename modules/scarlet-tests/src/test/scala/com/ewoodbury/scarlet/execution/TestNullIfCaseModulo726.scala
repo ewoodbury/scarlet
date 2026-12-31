@@ -162,8 +162,11 @@ final class TestNullIfCaseModulo726 extends AnyFlatSpec with SqlBatch with SqlQu
     check("select k, case when i > 0 then 1 else d end as r from t order by k")
   }
 
-  "a float arm beside a decimal" should "stay refused" in {
-    refused("select case when i > 0 then f else d end as r from t", "CASE", tables)
+  "a float arm beside a decimal" should "give a double, as in DuckDB" in {
+    check("select k, case when i > 0 then f else d end as r from t order by k")
+    check("select k, case when i > 0 then d else f end as r from t order by k")
+    val rows = agree("select k, case when k > 0 then d else f end as r from t order by k")
+    rows.flatMap(_.lift(1)).filter(_ != Cell.Null).foreach(_ shouldBe a[Cell.Float64])
   }
 
   "integer modulo" should "match DuckDB, including negatives and nulls" in {

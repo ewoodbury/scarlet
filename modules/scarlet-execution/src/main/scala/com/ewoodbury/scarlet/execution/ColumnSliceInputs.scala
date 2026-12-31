@@ -81,6 +81,7 @@ private[execution] object ColumnSliceInputs:
       lazyText: Boolean,
   ): Option[WideInput] =
     field.kind match
+      case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => None
       case ColumnKind.Int32 =>
         raw[Int](
           batches,

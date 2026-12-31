@@ -60,9 +60,13 @@ private[scarlet] final class AbsentColumns(val capacity: Int):
     case _: BinaryColumn =>
       BinaryColumn.of(new Array[Int](length + 1), Array.emptyByteArray, bits, length)
     case _: UuidColumn => UuidColumn.of(longsArray, uuidLow, bits, length)
+    case nested: NestedColumn => NestedColumn.absent(nested.kind, bits, length)
 
   /** [[column]] for a kind alone. */
   def ofKind(kind: ColumnKind, length: Int): Column = kind match
+    // Keeps the place of a column that the query does not use. No decode accepts it for its kind.
+    case ColumnKind.Unsupported(_) => BoolColumn.of(boolArray, bits, length)
+    case nested: ColumnKind.Nested => NestedColumn.absent(nested, bits, length)
     case ColumnKind.Int32 => Int32Column.of(intsArray, bits, length)
     case ColumnKind.Int64 => Int64Column.of(longsArray, bits, length)
     case ColumnKind.Float64 => Float64Column.of(doublesArray, bits, length)

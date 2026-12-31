@@ -86,10 +86,6 @@ final class TestParquetDuckDbAllNull1167 extends AnyFlatSpec with Matchers with 
   private def check(path: Path, schema: Vector[ColumnField], sql: String): Unit =
     rowsOf(path, schema, sql) shouldBe duckQuery(path, sql)
 
-  private def refused(path: Path, schema: Vector[ColumnField], sql: String, node: String): Unit =
-    val thrown = intercept[IllegalArgumentException](rowsOf(path, schema, sql))
-    thrown.getMessage should include(node)
-
   private def withFile(data: String, rowGroupSize: Int)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-1167")
     val path = dir.resolve("data.parquet")
@@ -179,25 +175,18 @@ final class TestParquetDuckDbAllNull1167 extends AnyFlatSpec with Matchers with 
     }
   }
 
-  "count of a boolean column" should "be refused by name" in {
+  "count of a boolean column" should "be refused by name beside another count" in {
     withFile(allNullData, 5) { path =>
-      refused(
-        path,
-        allNullSchema,
-        "select count(*), count(ok) from t",
-        "count of Bool is not supported",
+      val thrown = intercept[IllegalArgumentException](
+        rowsOf(path, allNullSchema, "select count(*), count(ok) from t"),
       )
+      thrown.getMessage should include("count of Bool is not supported")
     }
   }
 
-  "equality on a boolean column" should "be refused by name" in {
+  "equality on a boolean column" should "agree with DuckDB" in {
     withFile(allNullData, 5) { path =>
-      refused(
-        path,
-        allNullSchema,
-        "select id from t where ok = true order by id",
-        "that SQL syntax is not supported",
-      )
+      check(path, allNullSchema, "select id from t where ok = true order by id")
     }
   }
 

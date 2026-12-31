@@ -13,3 +13,20 @@
 # parameter, which removes the old eight-parameter signature. This internal
 # helper is implementation-facing; the caller passes the limit named.
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openBatches(java.nio.file.Path,scala.collection.immutable.Vector,scala.Option,scala.Option,scala.Function2,scala.Option,scala.Option,scala.collection.immutable.Vector)java.lang.AutoCloseable")
+
+# 2061 made ParquetReaderInternal.openCursor private and gave it the list of files in place of one
+# path. Only ParquetTable in the same object called it.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$6")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$7")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$8")
+
+# 2079 gave the internal LeafSchema the reason why a column cannot be read and the form of its
+# stored values. Only the footer parser builds it.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.LeafSchema.this")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.LeafSchema.copy")
+
+# The pull request for struct, list and map columns gave the internal ColumnChunkMeta the chunks of
+# the leaves below a nested column. Only the footer parser builds it.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetMeta#ColumnChunkMeta.this")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetMeta#ColumnChunkMeta.copy")

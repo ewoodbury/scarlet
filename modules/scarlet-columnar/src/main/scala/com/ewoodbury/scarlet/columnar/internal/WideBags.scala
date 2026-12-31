@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.UnsupportedColumn
+
 /**
  * Rows that are kept once, with counts. The first `keys` columns make a row, and nulls in them
  * compare equal. Each column after them is a count, which is never null, and [[merge]] adds the
@@ -177,6 +179,7 @@ private[columnar] object RowSame:
         new RowSame(words):
           protected def equal(left: Int, right: Int): Boolean =
             c.msbs(left) == c.msbs(right) && c.lssbs(left) == c.lssbs(right)
+      case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
 
   private final class Ints(values: Array[Int], words: Array[Long]) extends RowSame(words):
     protected def equal(left: Int, right: Int): Boolean = values(left) == values(right)

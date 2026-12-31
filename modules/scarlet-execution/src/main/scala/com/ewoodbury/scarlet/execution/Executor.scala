@@ -273,6 +273,7 @@ private[execution] object Executor:
   private[execution] enum Piece:
     case Narrow(steps: Vector[Step])
     case Limit(count: Int, skip: Int)
+    case Unnest(column: Int, keep: Vector[Int], outer: Boolean)
     case Group(
         key: Int,
         measure: Int,
@@ -364,6 +365,39 @@ private[execution] object Executor:
     }
 
   /**
+   * Runs a wide physical tree and gives its columns to `use`, in the order of [[run]]. A result
+   * that is made row by row from a streamed scan is given as it is read, and is never all in
+   * memory. Any other result is complete first.
+   */
+  def each(op: PhysicalOp, query: QueryContext)(
+      use: WideColumnExchange.ColumnSlice => Unit,
+  ): Option[Unit] =
+    compiled(op).map(JoinLiveness.annotate).map(tree => scoped(query)(each(tree, query)(use)))
+
+  private def each(tree: Tree, query: QueryContext)(
+      use: WideColumnExchange.ColumnSlice => Unit,
+  ): Unit =
+    val streamed = tree match
+      case Tree.Scan(scan) => streamOf(scan.partitions).map((_, Vector.empty[Piece]))
+      case Tree.Chain(Tree.Scan(scan), pieces) if pieces.forall {
+            case _: Piece.Narrow | _: Piece.Unnest => true
+            case _ => false
+          } =>
+        streamOf(scan.partitions).map((_, pieces))
+      case _ => None
+    (streamed, tree) match
+      case (Some((stream, pieces)), _) =>
+        ExecutorBounded.eachSlice(stream, pieces, query)(use)
+      case (None, Tree.Union(left, right)) =>
+        each(left, query)(use)
+        each(right, query)(use)
+      case _ =>
+        val finished = eval(tree, query)
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          finished.foreach(part => WideColumnExchange.slicesOf(part).foreach(use))
+        }
+
+  /**
    * Tag shuffle writes with the active job, or bind and release this query's job when the caller
    * has no scope (direct tests).
    */
@@ -375,6 +409,8 @@ private[execution] object Executor:
     case scan: PhysicalOp.Scan => Some(Tree.Scan(scan))
     case PhysicalOp.WideLimit(child, count, skip) =>
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
+    case PhysicalOp.WideUnnest(child, column, keep, outer, _) =>
+      compiled(child).map(tree => chain(tree, Piece.Unnest(column, keep, outer)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
     // A select over a sort keeps only its columns and the keys through the sort, so an int pair
@@ -704,6 +740,8 @@ private[execution] object Executor:
         ExecutorBounded.narrowSlices(parts, steps, query)
       case Piece.Limit(count, skip) =>
         Seq(ExecutorBounded.limitSlices(parts, count, skip))
+      case unnest: Piece.Unnest =>
+        ExecutorBounded.unnestSlices(parts, unnest, query)
       // Group and sort reserve what they add in ColumnSpill.
       case Piece.Group(key, measure, key2, distinct, textMin) =>
         ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
@@ -919,8 +957,9 @@ private[execution] object Executor:
     case stream: StreamedPartitions => Some(stream)
     case _ => None
 
+  /** Pieces that take each part of a scan alone. A limit stops the scan. */
   private[execution] def simpleStreamPieces(pieces: Vector[Piece]): Boolean =
     pieces.forall {
-      case _: Piece.Narrow | _: Piece.Limit => true
+      case _: Piece.Narrow | _: Piece.Limit | _: Piece.Unnest => true
       case _ => false
     }

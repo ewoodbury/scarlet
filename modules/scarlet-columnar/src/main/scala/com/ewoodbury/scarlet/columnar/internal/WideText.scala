@@ -38,6 +38,8 @@ private[scarlet] object WideText:
       throw ScarletFailure.unsupported(s"length of ${other.logicalType} is not supported")
 
   def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column = column match
+    case texts: DictUtf8Column if texts.texts.encoded && texts.texts.ascii && start >= 1 =>
+      sliceBytes(texts, start, units, count)
     case texts: DictUtf8Column =>
       val values = new Array[String](count)
       val present = new Array[Boolean](count)
@@ -50,6 +52,37 @@ private[scarlet] object WideText:
       internPresent(values, present, count)
     case other =>
       throw ScarletFailure.unsupported(s"substring of ${other.logicalType} is not supported")
+
+  /** [[slice]] of ASCII bytes. It makes no string, neither of a text nor of its slice. */
+  private def sliceBytes(
+      column: DictUtf8Column,
+      start: Int,
+      units: Int,
+      count: Int,
+  ): DictUtf8Column =
+    val texts = column.texts
+    val made = new TextGather(count)
+    val codes = new Array[Int](count)
+    var whole = new Array[Byte](64)
+    var row = 0
+    while row < count do
+      if column.isValid(row) then
+        val code = column.codes(row)
+        val size = texts.size(code)
+        if size > whole.length then whole = new Array[Byte](math.max(size, whole.length * 2))
+        texts.copyTo(code, whole, 0)
+        val from = math.min(start - 1, size)
+        val until = math.min(from.toLong + math.max(units, 0), size.toLong).toInt
+        codes(row) = made.add(whole, from, until)
+      row += 1
+    val (sliced, hashes) = made.take()
+    DictUtf8Column.hashed(
+      sliced,
+      hashes,
+      codes,
+      Validity.copyPrefix(column.validity, count),
+      count,
+    )
 
   def host(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>

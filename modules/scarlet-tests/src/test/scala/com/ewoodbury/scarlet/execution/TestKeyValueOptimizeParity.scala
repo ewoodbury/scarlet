@@ -56,7 +56,7 @@ class TestKeyValueOptimizeParity
   "a typed filterKeys" should "reach Optimize like its SQL twin" in {
     val typed = ints.filterKeys((key: Int) => key % 3 != 0)
     passesOptimize(typed)
-    val sql = "select k, v from t where k - k / 3 * 3 <> 0"
+    val sql = "select k, v from t where k - k // 3 * 3 <> 0"
     sqlPassesOptimize(sql)
     pairRows(typed.collect().toList) shouldBe sqlRows(sql)
   }
@@ -80,7 +80,7 @@ class TestKeyValueOptimizeParity
   "a typed mapIntKey" should "reach Optimize like its SQL twin" in {
     val typed = ints.mapIntKey((key: Int) => key % 100)
     passesOptimize(typed)
-    val sql = "select k - k / 100 * 100, v from t"
+    val sql = "select k - k // 100 * 100, v from t"
     sqlPassesOptimize(sql)
     pairRows(typed.collect().toList) shouldBe sqlRows(sql)
   }

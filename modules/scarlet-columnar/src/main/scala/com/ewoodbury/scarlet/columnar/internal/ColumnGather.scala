@@ -32,6 +32,7 @@ private[scarlet] object ColumnGather:
       case source: TimeColumn => gatherTime(source, rows, count, capacity, whole)
       case source: BinaryColumn => BinaryColumn.gather(source, rows, count, capacity)
       case source: UuidColumn => UuidColumn.gather(source, rows, count, capacity)
+      case source: NestedColumn => NestedColumn.gather(source, rows, count, capacity)
 
   private inline def gatherValidity(
       source: Validity,

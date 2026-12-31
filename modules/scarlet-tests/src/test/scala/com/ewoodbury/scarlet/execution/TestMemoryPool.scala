@@ -35,7 +35,8 @@ class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
     pool.usedBytes should (be >= 90 * MB and be <= 92 * MB)
     pool.running shouldBe 2
     a.release(60 * MB)
-    pool.usedBytes should be <= 33 * MB
+    // It keeps the share that it started with.
+    pool.usedBytes should be <= 35 * MB
     b.reserve(60 * MB)
     a.reset()
     b.reset()
@@ -53,7 +54,7 @@ class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
     refused.limitBytes shouldBe 100 * MB
     b.usedBytes shouldBe 0L
     // All that is left is still there to take.
-    b.reserve(100 * MB - pool.usedBytes)
+    b.reserve(b.free)
     pool.usedBytes shouldBe 100 * MB
     a.reset()
     b.reset()
@@ -87,6 +88,27 @@ class TestMemoryPool extends AnyFlatSpec with Matchers with Eventually:
     inner.reset()
     a.reset()
     pool.usedBytes shouldBe 0L
+  }
+
+  it should "wait while many others have started and reserved nothing yet" in {
+    val pool = new MemoryPool(64 * MB, 60000L)
+    val first = Vector.fill(32)(started(pool))
+    pool.usedBytes shouldBe 64 * MB
+    val waiting = new Thread(() => started(pool).reset())
+    waiting.start()
+    eventually(waiting.getState shouldBe Thread.State.TIMED_WAITING)
+    pool.running shouldBe 32
+    // What a query reserves comes out of its share first.
+    first.foreach(_.reserve(2 * MB))
+    pool.usedBytes shouldBe 64 * MB
+    first.foreach(_.release(2 * MB))
+    pool.usedBytes shouldBe 64 * MB
+    first.headOption.foreach(_.reset())
+    waiting.join(5000L)
+    waiting.isAlive shouldBe false
+    first.foreach(_.reset())
+    pool.usedBytes shouldBe 0L
+    pool.running shouldBe 0
   }
 
   it should "stop waiting when it is cancelled" in {

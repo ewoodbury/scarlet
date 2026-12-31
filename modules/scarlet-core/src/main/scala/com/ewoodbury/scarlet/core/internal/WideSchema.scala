@@ -205,18 +205,10 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
       CompareOp.signed(operator, java.lang.Integer.compare(value, constant))
     case (operator, ColumnLiteral.Int64(constant), Cell.Int64(value)) if numeric(operator) =>
       CompareOp.signed(operator, java.lang.Long.compare(value, constant))
-    case (CompareOp.Gt, ColumnLiteral.Float64(constant), Cell.Float64(value)) => value > constant
-    case (CompareOp.Ge, ColumnLiteral.Float64(constant), Cell.Float64(value)) =>
-      value >= constant
-    case (CompareOp.Lt, ColumnLiteral.Float64(constant), Cell.Float64(value)) => value < constant
-    case (CompareOp.Le, ColumnLiteral.Float64(constant), Cell.Float64(value)) =>
-      value <= constant
-    case (CompareOp.Eq, ColumnLiteral.Float64(constant), Cell.Float64(value)) =>
-      value == constant
-    case (CompareOp.Ne, ColumnLiteral.Float64(constant), Cell.Float64(value)) =>
-      value != constant
+    case (operator, ColumnLiteral.Float64(constant), Cell.Float64(value)) if numeric(operator) =>
+      FloatOrder.passes(operator, value, constant)
     case (operator, ColumnLiteral.Float32(constant), Cell.Float32(value)) if numeric(operator) =>
-      relateFloat32(operator, constant, value)
+      FloatOrder.passes(operator, value.toDouble, constant.toDouble)
     case (CompareOp.Eq, ColumnLiteral.Bool(constant), Cell.Bool(value)) =>
       sameBool(constant, value)
     case (CompareOp.Ne, ColumnLiteral.Bool(constant), Cell.Bool(value)) =>
@@ -239,9 +231,9 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
     case (CompareOp.Eq, ColumnLiteral.Int64s(constants), Cell.Int64(value)) =>
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Float64s(constants), Cell.Float64(value)) =>
-      constants.contains(value)
+      constants.exists(FloatOrder.same(value, _))
     case (CompareOp.Eq, ColumnLiteral.Float32s(constants), Cell.Float32(value)) =>
-      !java.lang.Float.isNaN(value) && constants.contains(value)
+      constants.exists(constant => FloatOrder.same(value.toDouble, constant.toDouble))
     case (CompareOp.Eq, ColumnLiteral.Bools(constants), Cell.Bool(value)) =>
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Utf8s(constants), Cell.Utf8(value)) =>
@@ -289,20 +281,6 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
       msbs.zip(lssbs).contains((valueMsb, valueLsb))
     case _ =>
       throw new IllegalArgumentException(s"$this does not apply to $cell")
-
-  /** A NaN on either side does not pass, including inequality. */
-  private def relateFloat32(op: CompareOp, constant: Float, value: Float): Boolean =
-    if (java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant)) then false
-    else
-      op match
-        case CompareOp.Gt => value > constant
-        case CompareOp.Ge => value >= constant
-        case CompareOp.Lt => value < constant
-        case CompareOp.Le => value <= constant
-        case CompareOp.Eq => value == constant
-        case CompareOp.Ne => value != constant
-        case CompareOp.Like | CompareOp.Unlike =>
-          throw new IllegalArgumentException("a pattern is not ordered")
 
   private def numeric(operator: CompareOp): Boolean = operator match
     case CompareOp.Like | CompareOp.Unlike => false

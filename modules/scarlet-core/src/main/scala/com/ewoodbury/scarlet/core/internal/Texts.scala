@@ -165,6 +165,23 @@ private[scarlet] final class Texts private (
     else if ascii then size(code)
     else TextBytes.units(bytes, starts(code), end(code))
 
+  /** [[TextRule.compare]] of entries `left` and `right` without decoding strings. */
+  def compare(left: Int, right: Int): Int =
+    if left == right then 0
+    else if bytes ne null then
+      Arrays.compareUnsigned(bytes, starts(left), end(left), bytes, starts(right), end(right))
+    else if picked then leaf(left).compareTo(refs(left).toInt, leaf(right), refs(right).toInt)
+    else TextRule.compare(made(left), made(right))
+
+  private def compareTo(left: Int, other: Texts, right: Int): Int =
+    if (bytes ne null) && other.encoded then
+      -other.compareWith(right, bytes, starts(left), end(left))
+    else TextRule.compare(apply(left), other(right))
+
+  private def compareWith(code: Int, other: Array[Byte], from: Int, until: Int): Int =
+    if picked then leaf(code).compareWith(refs(code).toInt, other, from, until)
+    else Arrays.compareUnsigned(bytes, starts(code), end(code), other, from, until)
+
   /** Whether entry `code` is the same text as entry `at` of `other`. */
   def same(code: Int, other: Texts, at: Int): Boolean =
     if picked then leaf(code).same(refs(code).toInt, other, at)

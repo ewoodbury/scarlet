@@ -698,7 +698,7 @@ private[scarlet] object WideWindow:
           java.lang.Long.compare(stamps.values(left), stamps.values(right))
         case times: TimeColumn => java.lang.Long.compare(times.values(left), times.values(right))
         case reals: Float64Column =>
-          java.lang.Double.compare(reals.values(left), reals.values(right))
+          FloatOrder.compare(reals.values(left), reals.values(right))
         case texts: DictUtf8Column =>
           TextRule.compare(
             texts.texts(texts.codes(left)),
@@ -729,6 +729,7 @@ private[scarlet] object WideWindow:
             uuids.msbs(right),
             uuids.lssbs(right),
           )
+        case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
         case other =>
           throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")
       if key.descending then -compared else compared

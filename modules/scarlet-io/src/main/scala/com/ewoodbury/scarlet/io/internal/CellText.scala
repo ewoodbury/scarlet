@@ -45,6 +45,14 @@ private[io] object CellText:
         )
       case Cell.Binary(value) => style.binary(BinaryCodec.encode(value))
       case Cell.Uuid(msb, lsb) => style.uuid(UuidRule.format(msb, lsb))
+      case Cell.Struct(_) => nested("struct", row, column, formatName)
+      case Cell.List(_) => nested("list", row, column, formatName)
+      case Cell.Map(_) => nested("map", row, column, formatName)
+
+  private def nested(kind: String, row: Int, column: Int, formatName: String): Nothing =
+    throw ScarletFailure.unsupported(
+      s"row ${row + 1}, column ${column + 1}: writing a $kind as $formatName is not supported",
+    )
 
   private def temporalText(
       kind: String,

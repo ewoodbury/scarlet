@@ -85,7 +85,7 @@ class TestCteColumnarMaterialize extends AnyFlatSpec with SqlBatch with SqlQuery
       WideInput.ints("v", Array(10, 20, 30)),
     )
     val sql =
-      "with bad as (select id / 0 as id from t) " +
+      "with bad as (select id // 0 as id from t) " +
         "select a.id from bad a join bad b on a.id = b.id"
     Sql.explain(sql, tables).nonEmpty shouldBe true
     intercept[Exception](Sql.run(sql, tables))
