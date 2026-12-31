@@ -4,7 +4,7 @@ import java.io.RandomAccessFile
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.{ColumnPart, WideInput}
+import com.ewoodbury.scarlet.core.internal.{ColumnPart, MemoryScope, Reservation, WideInput}
 import com.ewoodbury.scarlet.core.{ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
@@ -112,7 +112,23 @@ private[parquet] final class ParquetFileReader(
 
   def close(): Unit =
     spares.close()
+    building.close()
     file.close()
+
+  /**
+   * What the columns of the row group being read take until they are handed over: their buffers,
+   * the dictionaries, and the page that is decoded. Whoever decodes a group closes it at the end.
+   */
+  private[parquet] val building = new Reservation(MemoryScope.current)
+
+  /**
+   * Runs `body` with one data page reserved, its bytes and a level and an index for each value.
+   */
+  private def paged(header: ParquetMeta.PageHeaderInfo)(body: => Unit): Unit =
+    val bytes = math.max(header.uncompressedSize, 0).toLong + math.max(header.numValues, 0) * 8L
+    building.add(bytes)
+    body
+    building.add(-bytes)
 
   /**
    * UTF-8 bounds a predicate may use. Deprecated bounds are included only when this leaf's column
@@ -264,18 +280,13 @@ private[parquet] final class ParquetFileReader(
       header.pageType match
         case ParquetFormat.DictionaryPage =>
           dictionary = cachedDictionary(groupIndex, leafIndex).orElse {
-            Some(
-              readDictionary(
-                where,
-                leaf,
-                readPage(chunk.codec, pageStart, header, where),
-                header.numValues,
-              ),
-            )
+            Some(dictionaryAt(chunk.codec, pageStart, header, leaf, where))
           }
         case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
-          val page = plainPage(chunk.codec, pageStart, header, leaf, where)
-          ParquetPageValues.page(where, leaf, buffer, page, header, dictionary)
+          paged(header) {
+            val page = plainPage(chunk.codec, pageStart, header, leaf, where)
+            ParquetPageValues.page(where, leaf, buffer, page, header, dictionary)
+          }
           remaining -= header.numValues
         case ParquetFormat.IndexPage =>
           throw new IllegalArgumentException(
@@ -330,8 +341,10 @@ private[parquet] final class ParquetFileReader(
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
         val pageStart = location.offset + header.headerBytes
-        val page = plainPage(chunk.codec, pageStart, header, leaf, where)
-        ParquetPageValues.page(where, leaf, buffer, page, header, dictionary)
+        paged(header) {
+          val page = plainPage(chunk.codec, pageStart, header, leaf, where)
+          ParquetPageValues.page(where, leaf, buffer, page, header, dictionary)
+        }
         expected += header.numValues
     }
     if buffer.rows - before != expected then
@@ -402,8 +415,7 @@ private[parquet] final class ParquetFileReader(
           throw new IllegalArgumentException(
             s"$where: the dictionary offset is not a dictionary page",
           )
-        val page = readPage(chunk.codec, offset + header.headerBytes, header, where)
-        readDictionary(where, leaf, page, header.numValues)
+        dictionaryAt(chunk.codec, offset + header.headerBytes, header, leaf, where)
       }
     }
 
@@ -586,10 +598,22 @@ private[parquet] final class ParquetFileReader(
     else
       dictionaryHeader match
         case Some(header) if dictionaryStart >= 0L =>
-          val page = readPage(chunk.codec, dictionaryStart, header, where)
-          val found = readDictionary(where, leaf, page, header.numValues)
+          val found = dictionaryAt(chunk.codec, dictionaryStart, header, leaf, where)
           ChunkInfo.HasDictionary(found, dictionaryOnly)
         case _ => ChunkInfo.NoDictionary
+
+  /** Reads the dictionary page at `start`, which stays reserved as long as [[building]]. */
+  private[parquet] def dictionaryAt(
+      codec: Int,
+      start: Long,
+      header: ParquetMeta.PageHeaderInfo,
+      leaf: LeafSchema,
+      where: String,
+  ): Dictionary =
+    // A dictionary of texts keeps the page, and any other has eight bytes or more for each entry.
+    val entries = math.max(header.numValues, 0).toLong
+    building.add(math.max(header.uncompressedSize.toLong, 0L) + entries * 8L)
+    readDictionary(where, leaf, readPage(codec, start, header, where), header.numValues)
 
   /**
    * The dictionary page's values, PLAIN-encoded per the physical type. FIXED entries are decimal
@@ -703,8 +727,10 @@ private[parquet] final class ParquetFileReader(
           val from = next
           while next < count && rows(next) < end do next += 1
           if next > from then
-            val page = plainPage(chunk.codec, start, header, leaf, where)
-            pickPage(where, leaf, buffer, page, header, dictionary, rows, from, next, base)
+            paged(header) {
+              val page = plainPage(chunk.codec, start, header, leaf, where)
+              pickPage(where, leaf, buffer, page, header, dictionary, rows, from, next, base)
+            }
           base = end
         case other =>
           throw new IllegalArgumentException(s"$where: page type $other is not supported")

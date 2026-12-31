@@ -89,10 +89,7 @@ private[parquet] final class ParquetColumnCursor(
         case ParquetFormat.DictionaryPage =>
           dictionary = reader
             .loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
-            .orElse {
-              val raw = reader.readDecompressedPage(chunk.codec, pageStart, header, where)
-              Some(reader.readDictionary(where, leaf, raw, header.numValues))
-            }
+            .orElse(Some(reader.dictionaryAt(chunk.codec, pageStart, header, leaf, where)))
         case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
           initDataPage(pageStart, header)
           remainingInChunk -= header.numValues

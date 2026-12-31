@@ -30,6 +30,7 @@ private[parquet] object ParquetGroupDecode:
           case _ => None
       case _ => None
 
+  /** The caller reserves what this gives, which until then the reader has. */
   def batchFor(
       reader: ParquetFileReader,
       group: Int,
@@ -40,9 +41,11 @@ private[parquet] object ParquetGroupDecode:
       bloomColumn: Option[String] = None,
       compares: Vector[ScanColumnCompare] = Vector.empty,
   ): Option[Vector[WideInput]] =
-    DamagedFile.guard(s"${reader.path}, row group $group")(
-      batchOf(reader, group, schema, indices, predicate, bloom, bloomColumn, compares),
-    )
+    try
+      DamagedFile.guard(s"${reader.path}, row group $group")(
+        batchOf(reader, group, schema, indices, predicate, bloom, bloomColumn, compares),
+      )
+    finally reader.building.close()
 
   private def batchOf(
       reader: ParquetFileReader,
@@ -285,7 +288,8 @@ private[parquet] object ParquetGroupDecode:
     ColumnBuffer.of(
       schemaArray(index),
       reader.leafOf(index),
-      expectedRows = expectedRows(reader, group),
+      expectedRows(reader, group),
+      reader.building,
     )
 
   /** Every row in order, as a candidate set. */
@@ -529,18 +533,20 @@ private[parquet] object ParquetGroupDecode:
     indices.map { index =>
       if sparse && !decoded.contains(index) && reader.selectable(index) then
         val picked =
-          ColumnBuffer.of(schemaArray(index), reader.leafOf(index), expectedRows = count)
+          ColumnBuffer.of(schemaArray(index), reader.leafOf(index), count, reader.building)
         reader.readSelected(group, index, picked, survivors, count)
         picked.input
       else
-        val buffer = decoded.getOrElse(
-          index, {
-            val late = bufferFor(reader, group, schemaArray, index)
-            decodeMasked(reader, group, Vector(index), Vector(late), mask)
-            late
-          },
-        )
-        buffer.select(survivors, count)
+        val before = decoded.get(index)
+        val buffer = before.getOrElse {
+          val late = bufferFor(reader, group, schemaArray, index)
+          decodeMasked(reader, group, Vector(index), Vector(late), mask)
+          late
+        }
+        buffer.reserveSelected(count)
+        val made = buffer.select(survivors, count)
+        if before.isEmpty then buffer.drop()
+        made
     }
 
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */

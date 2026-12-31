@@ -20,13 +20,67 @@ private[parquet] trait ColumnBuffer:
   /** The column compacted to `rows` (the first `count` entries), in that order. */
   def select(rows: Array[Int], count: Int): WideInput
 
+  /** Reserves the arrays of a column of `count` rows, before [[select]] makes it. */
+  def reserveSelected(@scala.annotation.unused count: Int): Unit = ()
+
+  /** Gives back what this buffer has reserved, when nothing reads it any more. */
+  def drop(): Unit = ()
+
 /** A primitive fill: the generic Array.fill writes each flag through a boxed closure. */
 private def allPresent(count: Int): Array[Boolean] =
   val flags = new Array[Boolean](count)
   java.util.Arrays.fill(flags, true)
   flags
 
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuffer:
+  /* The arrays are reserved before they are made, and grow by doubling, so no row pays for it. */
+  private var held = new Reservation(None)
+  private var mine = 0L
+  // The part of `mine` for what the slots refer to, and how much of that is used.
+  private var content = 0L
+  private var used = 0L
+
+  /** Counts with `by` from here on. The caller has added `first`, the first arrays of this. */
+  final private[parquet] def countWith(by: Reservation, first: Long): this.type =
+    held = by
+    mine = first
+    this
+
+  protected final def reserveBytes(bytes: Long): Unit =
+    held.add(bytes)
+    mine += bytes
+
+  /** Counts what a slot refers to, a step at a time. */
+  protected final def addContent(bytes: Long): Unit =
+    used += bytes
+    if used > content then
+      val step = math.max(ValueBuffer.ContentStep, used - content)
+      reserveBytes(step)
+      content += step
+
+  /** The bytes of one value slot. */
+  private[parquet] def width: Int
+
+  /** What an array slot of this column takes beside [[width]] while it is filled. */
+  protected def codeWidth: Int = 0
+
+  private def slots(count: Int): Long =
+    HeapArrays.bytes(count, width) + HeapArrays.bytes(count, codeWidth)
+
+  private def grow(next: Int): Unit =
+    val before = capacity
+    reserveBytes(slots(next) + (if absentRef(0) then HeapArrays.bytes(next, 1) else 0L))
+    growValues(next)
+    if absentRef(0) then presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+    reserveBytes(-slots(before) - (if absentRef(0) then HeapArrays.bytes(before, 1) else 0L))
+
+  override def reserveSelected(count: Int): Unit =
+    held.add(slots(count) + HeapArrays.bytes(count, 1))
+
+  // The rows that were selected still refer to the content.
+  override def drop(): Unit = reserveBytes(content - mine)
+
   /* Allocated lazily on the first absent row; while `!anyAbsent`, presence is tracked by flag
    * only. */
   protected val presentRef = new Array[Array[Boolean]](1)
@@ -42,10 +96,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
 
   protected inline def reserve(): Int =
     val slot = sizeRef(0)
-    if slot == capacity then
-      val next = math.max(16, capacity * 2)
-      growValues(next)
-      if absentRef(0) then presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+    if slot == capacity then grow(math.max(16, capacity * 2))
     sizeRef(0) = slot + 1
     slot
 
@@ -57,9 +108,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
     val slot = sizeRef(0)
     val needed = slot + count
     if needed > capacity then
-      val next = math.max(16, Integer.highestOneBit(math.max(1, needed - 1)) << 1)
-      growValues(next)
-      if absentRef(0) then presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+      grow(math.max(16, Integer.highestOneBit(math.max(1, needed - 1)) << 1))
     sizeRef(0) = needed
     slot
 
@@ -70,7 +119,9 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
     else java.util.Arrays.copyOf(presentRef(0), rows)
 
   protected final def presentForInput(n: Int): Array[Boolean] =
-    if !absentRef(0) then allPresent(n)
+    if !absentRef(0) then
+      reserveBytes(HeapArrays.bytes(n, 1))
+      allPresent(n)
     else if presentRef(0).length == n then presentRef(0)
     else java.util.Arrays.copyOf(presentRef(0), n)
 
@@ -87,6 +138,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
     val firstAbsent = !absentRef(0)
     val slot = reserve()
     if firstAbsent then
+      reserveBytes(HeapArrays.bytes(capacity, 1))
       val bits = new Array[Boolean](capacity)
       if slot > 0 then java.util.Arrays.fill(bits, 0, slot, true)
       presentRef(0) = bits
@@ -96,11 +148,15 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
 
   protected def onAbsent(): Unit = ()
 
+private[parquet] object ValueBuffer:
+  private val ContentStep = 1L << 18
+
 private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Int], present: Array[Boolean]): WideInput =
     build(values, present)
+  private[parquet] def width: Int = 4
   private val valuesRef = new Array[Array[Int]](1)
   valuesRef(0) = new Array[Int](math.max(16, initial))
 
@@ -198,6 +254,7 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
     build(values, present)
+  private[parquet] def width: Int = 8
   private val valuesRef = new Array[Array[Long]](1)
   valuesRef(0) = new Array[Long](math.max(16, initial))
 
@@ -383,6 +440,7 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Double], present: Array[Boolean]): WideInput =
     build(values, present)
+  private[parquet] def width: Int = 8
   private val valuesRef = new Array[Array[Double]](1)
   valuesRef(0) = new Array[Double](math.max(16, initial))
 
@@ -432,6 +490,7 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Float], present: Array[Boolean]): WideInput =
     build(values, present)
+  private[parquet] def width: Int = 4
   private val valuesRef = new Array[Array[Float]](1)
   valuesRef(0) = new Array[Float](math.max(16, initial))
 
@@ -481,6 +540,7 @@ private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Boolean], present: Array[Boolean]): WideInput =
     build(values, present)
+  private[parquet] def width: Int = 1
   private val valuesRef = new Array[Array[Boolean]](1)
   valuesRef(0) = new Array[Boolean](math.max(16, initial))
 
@@ -536,6 +596,7 @@ private[parquet] final class Utf8Buffer(
     name: String,
     initial: Int = 16,
 ) extends ValueBuffer(name):
+  private[parquet] def width: Int = HeapArrays.Reference
   private val valuesRef = new Array[Array[String]](1)
   valuesRef(0) = new Array[String](math.max(16, initial))
   private val dictionaryStore = Array[Array[String]](Array.empty[String])
@@ -548,6 +609,8 @@ private[parquet] final class Utf8Buffer(
   // What the strings take that `add` was given. Those of a dictionary are counted with it.
   private val textBytes = Array(0L)
 
+  override protected def codeWidth: Int = if coded then 4 else 0
+
   protected def capacity: Int = valuesRef(0).length
   protected def growValues(next: Int): Unit =
     valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
@@ -556,7 +619,9 @@ private[parquet] final class Utf8Buffer(
 
   def add(value: String): Unit =
     codedStore(0) = false
-    textBytes(0) += HeapArrays.EmptyString + value.length
+    val bytes = HeapArrays.EmptyString + value.length
+    textBytes(0) += bytes
+    addContent(bytes)
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
@@ -604,6 +669,9 @@ private[parquet] final class Utf8Buffer(
     if !hasDictionary(0) then
       dictionaryStore(0) = dictionary
       hashStore(0) = new DictHashes(dictionary)
+      // A code for each slot, and the strings of the dictionary, of which this has the only use.
+      reserveBytes(HeapArrays.bytes(capacity, 4))
+      addContent(dictionary.length.toLong * HeapArrays.EmptyString)
       hasDictionary(0) = true
       codeStore(0) = new Array[Int](capacity)
     else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
@@ -676,6 +744,7 @@ private[parquet] final case class CodedUtf8(
 
 private[parquet] final class BinaryBuffer(name: String, initial: Int = 16)
     extends ValueBuffer(name):
+  private[parquet] def width: Int = HeapArrays.Reference
   private val valuesRef = new Array[Array[BinaryBytes]](1)
   valuesRef(0) = new Array[BinaryBytes](math.max(16, initial))
 
@@ -685,6 +754,7 @@ private[parquet] final class BinaryBuffer(name: String, initial: Int = 16)
   protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = BinaryBytes.empty
 
   def add(value: BinaryBytes): Unit =
+    addContent(HeapArrays.Object + HeapArrays.bytes(value.length, 1))
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
@@ -756,14 +826,29 @@ private[parquet] object ColumnBuffer:
   /**
    * The buffer for one declared column, decoded from the file's own leaf: the leaf decides only
    * the TIMESTAMP unit (MILLIS scales by an exact x1000), since `validate` has already matched
-   * every other part of the two.
+   * every other part of the two. `held` gets the bytes of its arrays before each is made.
    */
   def of(
       field: ColumnField,
       leaf: LeafSchema,
       expectedRows: Int = 16,
+      held: Reservation = new Reservation(None),
   ): ColumnBuffer =
     val initial = math.max(16, expectedRows)
+    val first = field.kind match
+      case ColumnKind.Unsupported(_) | _: ColumnKind.Nested | ColumnKind.Time => 0L
+      // Two boxed longs, and a slot for each of them and for the flag.
+      case ColumnKind.Uuid => initial * (2L * 24L + 3L * HeapArrays.Reference)
+      case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Float32 => HeapArrays.bytes(initial, 4)
+      case ColumnKind.Bool => HeapArrays.bytes(initial, 1)
+      case ColumnKind.Utf8 | ColumnKind.Binary => HeapArrays.bytes(initial, HeapArrays.Reference)
+      case _ => HeapArrays.bytes(initial, 8)
+    held.add(first)
+    empty(field, leaf, initial) match
+      case buffer: ValueBuffer => buffer.countWith(held, first)
+      case other => other
+
+  private def empty(field: ColumnField, leaf: LeafSchema, initial: Int): ColumnBuffer =
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case kind: ColumnKind.Nested =>
