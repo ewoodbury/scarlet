@@ -180,10 +180,9 @@ object CorrectnessGen:
   private def pickShape(rng: Random, seed: Long): Shape =
     // Buckets 4 and 5 are shared by the second engines' shapes: seed-derived side draws split
     // them between Join and Group, and Subqueries and Order, without consuming the main draw,
-    // so existing seeds keep their previous shape. The two draws use different multipliers so
-    // the splits are independent.
+    // so existing seeds keep their previous shape.
     val joinSide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
-    val subquerySide = ((seed * 2862933555777941757L) >>> 32) % 2 == 0
+    val subquerySide = ((seed * 6364136223846793005L) >>> 32) % 2 == 0
     rng.nextInt(6) match
       case 0 | 1 => Shape.Project
       case 2 | 3 => Shape.Filter
