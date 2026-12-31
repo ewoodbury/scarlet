@@ -564,6 +564,7 @@ object ParquetWriter:
       }
     }
     meta.textField(6, "scarlet-parquet")
+    // One for each leaf and none for the root, or PyArrow refuses the file.
     meta.listHeader(7, leaves.length, Thrift.StructType)
     leaves.foreach { _ =>
       meta.listStruct { order =>
@@ -639,6 +640,11 @@ object ParquetWriter:
         element.intField(6, ParquetFormat.ConvertedDate.toLong)
       case ColumnKind.Timestamp =>
         element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
+        // Without this, readers take the value for an instant in UTC. It has no zone.
+        element.unionField(10, ParquetFormat.LogicalTimestamp) { timestamp =>
+          timestamp.boolField(1, value = false)
+          timestamp.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
+        }
       case ColumnKind.Uuid =>
         // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
         // bytes are the most-significant long, the last eight the least-significant, both
