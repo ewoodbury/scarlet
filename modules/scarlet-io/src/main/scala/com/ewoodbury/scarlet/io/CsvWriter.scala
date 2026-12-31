@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOu
 /**
  * Streaming CSV writer: rows are written one at a time through a buffered UTF-8 writer, so the
  * writer holds only the current row while the file grows. A query that sorts, groups or joins has
- * its result in memory, as columns, before the first row is written. The path form writes to a temporary
- * sibling file and renames it into place only on success, so a failure partway leaves no
+ * its result in memory, as columns, before the first row is written. The path form writes to a
+ * temporary sibling file and renames it into place only on success, so a failure partway leaves no
  * complete-looking file.
  *
  * Quoting is minimal and RFC 4180: a field is quoted only when it holds the delimiter, a quote, a

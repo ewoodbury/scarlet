@@ -83,7 +83,7 @@ final class TestStreamedWrite extends NestedAgainstDuckDb:
     NdjsonWriter.write(dataset(sql, limit), json)
     Vector(s"read_csv('$csv', header = true)", s"read_ndjson('$json')").foreach { file =>
       withClue(s"$file\n") {
-        number(s"""select count(*) from ($query except all
+        number(s"""select count(*) from ($sql except all
           select id::bigint, x::double, s, n::int from $file)""") shouldBe 0L
         number(s"select count(*) from $file") shouldBe number(s"select count(*) from ($sql)")
       }

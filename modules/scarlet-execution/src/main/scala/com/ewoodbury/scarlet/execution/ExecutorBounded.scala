@@ -237,12 +237,14 @@ private[execution] object ExecutorBounded:
       pieces: Vector[Executor.Piece],
       query: QueryContext,
   )(use: WideColumnExchange.ColumnSlice => Unit): Unit =
-    stream.iterator.foreach { part =>
-      query.memory.holding(tableOf(part).iterator) {
-        val slice = applyNarrowPieces(sliceOf(part), pieces)
-        query.memory.holding(Iterator.single(slice.batch))(use(slice))
+    try
+      stream.iterator.foreach { part =>
+        query.memory.holding(tableOf(part).iterator) {
+          val slice = applyNarrowPieces(sliceOf(part), pieces)
+          query.memory.holding(Iterator.single(slice.batch))(use(slice))
+        }
       }
-    }
+    finally stream.close()
 
   private[execution] def evalStreamingChain(
       stream: StreamedPartitions,

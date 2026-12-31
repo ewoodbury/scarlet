@@ -180,10 +180,10 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   override def executeEach(plan: Plan[Row])(use: Row => Unit): Unit =
     runPublic(plan) { query =>
-      val given = new AtomicLong(0L)
+      val givenRows = new AtomicLong(0L)
       def some(rows: Iterable[Row]): Unit =
         CancellationToken.checkCurrent()
-        refuseResult(given.addAndGet(rows.size.toLong), query)
+        refuseResult(givenRows.addAndGet(rows.size.toLong), query)
         rows.foreach(use)
       TableScanRun.withBound(plan) { bound =>
         val op = bound match
@@ -195,9 +195,17 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         val done = bound match
           case Plan.Source(stream: StreamedPartitions, _) =>
             Some(ExecutorBounded.eachSlice(stream, Vector.empty, query)(eachRows(_, query)(some)))
+          case Plan.FilterOp(source: Plan.Source[?], keep) =>
+            source.partitions match
+              case stream: StreamedPartitions =>
+                Some(
+                  ExecutorBounded.eachSlice(stream, Vector.empty, query)(
+                    eachRows(_, query)(rows => some(rows.filter(keep))),
+                  ),
+                )
+              case _ => None
           case _ => op.flatMap(Executor.each(_, query)(eachRows(_, query)(some)))
-        if done.isEmpty then
-          executePartitionsBound(bound, query).foreach(part => some(part.data.toVector))
+        if done.isEmpty then executePartitionsBound(bound, query).foreach(part => some(part.data))
       }
     }
 
