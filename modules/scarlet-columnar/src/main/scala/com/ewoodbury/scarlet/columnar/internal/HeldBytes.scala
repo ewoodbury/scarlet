@@ -106,6 +106,9 @@ private[scarlet] object HeldBytes:
       case c: UuidColumn =>
         longs(c.msbs, out)
         longs(c.lssbs, out)
+      case c: NestedColumn =>
+        ints(c.offsets, out)
+        c.children.foreach(visit(_, out))
     longs(column.validity.words, out)
 
   private def ints(values: Array[Int], out: HeapArrays): Unit =

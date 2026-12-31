@@ -46,6 +46,7 @@ private[parquet] object ParquetChunkFold:
     val schema = files.fields
     val indices = ParquetReaderInternal.projected(schema, projection)
     val bloomLeaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
+    val nested = ParquetGroupDecode.readsNested(schema, indices, predicate, compares)
     val scan = files.survey()
     try
       val groupCount = scan.groupCount
@@ -70,6 +71,7 @@ private[parquet] object ParquetChunkFold:
         ) // The reader waits for this thread, so it must hear of any end.
         def runWorker(slot: Int): Unit =
           val groups = scan.reader((_, _) => ParquetPages.note())
+          val held = new Reservation(MemoryScope.current)
           try
             val state = newState()
             val gather = new ChunkGather((columns, span) => consume(state, columns, span))
@@ -98,7 +100,37 @@ private[parquet] object ParquetChunkFold:
               CancellationToken.checkCurrent()
               val reader = groups.of(group)
               val inFile = group - groups.first
-              if ParquetGroupDecode.kept(reader, inFile, schema, predicate) then
+              if nested then
+                ParquetGroupDecode
+                  .batchFor(
+                    reader,
+                    inFile,
+                    schema,
+                    indices,
+                    predicate,
+                    bloom,
+                    bloomColumn,
+                    compares,
+                  )
+                  .foreach { batch =>
+                    held.set(WideArrays.bytes(batch))
+                    val columns = batch.map(_.toColumn)
+                    val rows = columns.headOption.fold(0)(_.length)
+                    var from = 0
+                    while from < rows && !stopping.get() do
+                      CancellationToken.checkCurrent()
+                      val size = math.min(ParquetChunkDecode.ChunkSize, rows - from)
+                      val at = from / ParquetChunkDecode.ChunkSize
+                      val window = Array.range(from, from + size)
+                      val _ = consume(
+                        state,
+                        columns.map(column => WideInput.of(column.copyRows(window, size))),
+                        ChunkSpan(size, group, at, at),
+                      )
+                      from += size
+                    held.set(0L)
+                  }
+              else if ParquetGroupDecode.kept(reader, inFile, schema, predicate) then
                 ParquetChunkDecode.decodeChunks(
                   reader,
                   inFile,
@@ -118,6 +150,7 @@ private[parquet] object ParquetChunkFold:
               val _ = failure.compareAndSet(None, Some(error))
               stopping.set(true)
           finally
+            held.close()
             try groups.close()
             catch case _: Exception => ()
 

@@ -44,6 +44,10 @@ private[scarlet] object WideArrays:
       case c: WideUuid =>
         out.held(c.msbs, HeapArrays.bytes(c.msbs.length, 8))
         put(c.lssbs, c.lssbs.length, 8, c.present, out)
+      case c: WideNested =>
+        out.held(c.offsets, HeapArrays.bytes(c.offsets.length, 4))
+        c.children.foreach(visit(_, out))
+        c.present
       case c: WideBinary =>
         val slots = HeapArrays.bytes(c.values.length, HeapArrays.Reference)
         out.held(c.values, slots + binaryBytes(c.values))

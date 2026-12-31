@@ -308,6 +308,8 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
     case Cell.Time(_) => throw new IllegalArgumentException("Time is not supported")
     case Cell.Binary(_) => throw new IllegalArgumentException("Binary is not supported")
     case Cell.Uuid(_, _) => throw new IllegalArgumentException("Uuid is not supported")
+    case Cell.Struct(_) | Cell.List(_) | Cell.Map(_) =>
+      throw new IllegalArgumentException(s"$cell is not supported")
 
   private def run(
       sql: String,

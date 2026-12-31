@@ -138,4 +138,5 @@ private[scarlet] object BatchFold:
     case Cell.Time(value) => Some(ColumnLiteral.Time(value))
     case Cell.Binary(value) => Some(ColumnLiteral.Binary(value))
     case Cell.Uuid(msb, lsb) => Some(ColumnLiteral.Uuid(msb, lsb))
+    case _: Cell.Struct | _: Cell.List | _: Cell.Map => None
     case Cell.Null => None

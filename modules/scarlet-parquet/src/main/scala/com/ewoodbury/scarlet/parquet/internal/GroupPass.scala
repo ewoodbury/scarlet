@@ -73,10 +73,15 @@ private[parquet] final class GroupPass private (
       pendingSkip(at) = 0
 
   private def decode(): Unit =
-    reach(slot)
-    if whole then cursors(slot).decodeChunk(rows, chunks(slot), codesOnly)
-    else cursors(slot).decodeChunkAt(rows, sel, count, chunks(slot), codesOnly)
+    DamagedFile.guard(where(slot)) {
+      reach(slot)
+      if whole then cursors(slot).decodeChunk(rows, chunks(slot), codesOnly)
+      else cursors(slot).decodeChunkAt(rows, sel, count, chunks(slot), codesOnly)
+    }
     loaded(slot) = true
+
+  private def where(at: Int): String =
+    s"${reader.path}, row group $group, column '${schema(leaves(at)).name}'"
 
   private def pass(): Unit =
     var at = 0

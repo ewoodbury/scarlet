@@ -308,6 +308,7 @@ final class TestWideOrderGather731 extends AnyFlatSpec with Matchers:
       case _: BinaryColumn => BinaryColumn.of(Array(0), Array.empty[Byte], Validity.allValid(0), 0)
       case _: UuidColumn =>
         UuidColumn.of(Array.empty[Long], Array.empty[Long], Validity.allValid(0), 0)
+      case nested: NestedColumn => NestedColumn.slice(nested, 0, 0)
     }
     new ColumnBatch(sample.schema, columns, 0)
 

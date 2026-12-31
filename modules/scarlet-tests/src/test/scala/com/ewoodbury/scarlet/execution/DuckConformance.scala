@@ -128,7 +128,7 @@ private[execution] object DuckConformance:
       case Cell.Timestamp(micros) => appender.append(localTimestamp(micros))
       case Cell.Time(micros) =>
         appender.append(java.time.LocalTime.ofNanoOfDay(micros * 1000L))
-      case Cell.Binary(_) | Cell.Uuid(_, _) =>
+      case Cell.Binary(_) | Cell.Uuid(_, _) | Cell.Struct(_) | Cell.List(_) | Cell.Map(_) =>
         throw new IllegalArgumentException(s"$cell is not supported")
 
   private def typeSql(kind: ColumnKind): String = kind match
@@ -143,7 +143,8 @@ private[execution] object DuckConformance:
     case ColumnKind.Date => "DATE"
     case ColumnKind.Timestamp => "TIMESTAMP"
     case ColumnKind.Time => "TIME"
-    case ColumnKind.Binary | ColumnKind.Uuid =>
+    case ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Struct(_) | ColumnKind.List(_) |
+        ColumnKind.Map(_, _) =>
       throw new IllegalArgumentException(s"$kind is not supported")
 
   private def read(results: ResultSet): List[Vector[Cell]] =

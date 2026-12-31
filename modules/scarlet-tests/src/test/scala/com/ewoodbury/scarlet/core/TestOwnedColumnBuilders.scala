@@ -127,6 +127,8 @@ class TestOwnedColumnBuilders extends AnyFunSuite with Matchers:
         val present = batch.presence(ordinal)
         field.kind match
           case ColumnKind.Unsupported(reason) => throw new IllegalArgumentException(reason)
+          case ColumnKind.Struct(_) | ColumnKind.List(_) | ColumnKind.Map(_, _) =>
+            throw new IllegalArgumentException(s"${field.kind} is not supported")
           case ColumnKind.Int32 =>
             val values = batch.ints(ordinal)
             Array.tabulate[Cell](batch.length) { row =>

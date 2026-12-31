@@ -25,3 +25,8 @@ ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parque
 # stored values. Only the footer parser builds it.
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.LeafSchema.this")
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.LeafSchema.copy")
+
+# The pull request for struct, list and map columns gave the internal ColumnChunkMeta the chunks of
+# the leaves below a nested column. Only the footer parser builds it.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetMeta#ColumnChunkMeta.this")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetMeta#ColumnChunkMeta.copy")

@@ -410,10 +410,24 @@ private[scarlet] object ColumnExpr:
     require(name.nonEmpty, "column name must not be empty")
     require(!fields.exists(column => column.name.equals(name)), s"column $name already exists")
     resultKind(expr, fields).getOrElse(
-      throw new IllegalArgumentException(
-        s"$expr does not apply to ${fields.map(_.kind).mkString("[", ",", "]")}",
-      ),
+      nestedOperand(expr, fields) match
+        case Some(kind) =>
+          throw ScarletFailure.unsupported(
+            s"${expr.productPrefix} of ${kind.label} is not supported",
+          )
+        case None =>
+          throw new IllegalArgumentException(
+            s"$expr does not apply to ${fields.map(_.kind).mkString("[", ",", "]")}",
+          ),
     )
+
+  /** The kind of a struct, list or map that `expr` reads. */
+  private def nestedOperand(expr: ColumnExpr, fields: Vector[ColumnField]): Option[ColumnKind] =
+    fields.zipWithIndex.collectFirst {
+      case (ColumnField(_, kind: ColumnKind.Nested), at)
+          if mapOperands(expr, ordinal => if ordinal == at then -1 else ordinal) != expr =>
+        kind
+    }
 
   /** Wider of two numeric kinds. [[None]] when either kind is not numeric. */
   def wider(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =
@@ -488,7 +502,7 @@ private[scarlet] object ColumnExpr:
     (isDecimal(left) && decimalPartner(right)) || (isDecimal(right) && decimalPartner(left))
 
   private def decimalPartner(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
         ColumnKind.Float64 =>
       true
@@ -808,7 +822,7 @@ private[scarlet] object ColumnExpr:
     kind == ColumnKind.Int32 || kind == ColumnKind.Int64
 
   private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
     case ColumnKind.Time => clock
     case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |
@@ -832,14 +846,14 @@ private[scarlet] object ColumnExpr:
     yield ColumnKind.Float64
 
   private def mathInput(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary |
         ColumnKind.Uuid | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       false
 
   private def minuteKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
     case ColumnKind.Int32 | ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool |
         ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>

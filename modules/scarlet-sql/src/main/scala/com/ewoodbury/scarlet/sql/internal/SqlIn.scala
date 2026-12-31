@@ -437,7 +437,7 @@ private[sql] object SqlIn:
       case _ => Some(literal)
 
   private def refusedNumber(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Unsupported(_) => false
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Decimal(_, _) =>
       false
@@ -447,6 +447,7 @@ private[sql] object SqlIn:
 
   private def kindPhrase(kind: ColumnKind): String = kind match
     case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
     case ColumnKind.Int32 => "an int"
     case ColumnKind.Int64 => "a long"
     case ColumnKind.Float64 => "a double"
@@ -483,6 +484,7 @@ private[sql] object SqlIn:
       )
     kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 =>
         ColumnLiteral.Int32s(cast { case ColumnLiteral.Int32(value) => value })
       case ColumnKind.Int64 =>

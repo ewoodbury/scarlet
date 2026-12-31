@@ -99,6 +99,8 @@ private[parquet] object ParquetFormat:
   final val LogicalDate: Int = 6
   final val LogicalTime: Int = 7
   final val LogicalTimestamp: Int = 8
+  // The member of the format's TimeUnit union.
+  final val TimeUnitMicros: Int = 2
   final val LogicalInteger: Int = 10
   final val LogicalUuid: Int = 14
 
@@ -137,13 +139,15 @@ private[parquet] final case class LeafSchema(
     timestampUnit: Option[Int],
     refused: Option[String] = None,
     stored: StoredForm = StoredForm.AsIs,
+    shape: Option[NestedShape] = None,
 ):
 
   /** The wide kind this leaf carries. A leaf that cannot be read has the reason as its kind. */
   lazy val kind: ColumnKind =
-    refused match
-      case Some(reason) => ColumnKind.Unsupported(reason)
-      case None =>
+    (shape, refused) match
+      case (Some(nested), _) => nested.kind
+      case (_, Some(reason)) => ColumnKind.Unsupported(reason)
+      case _ =>
         try mapped
         catch case error: IllegalArgumentException => ColumnKind.Unsupported(error.getMessage)
 
