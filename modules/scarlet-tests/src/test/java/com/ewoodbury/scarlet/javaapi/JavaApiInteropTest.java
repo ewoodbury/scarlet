@@ -4,6 +4,7 @@ import com.ewoodbury.scarlet.javaapi.sql.Engine;
 import com.ewoodbury.scarlet.javaapi.sql.PreparedQuery;
 import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
 import com.ewoodbury.scarlet.javaapi.sql.Sql;
+import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -195,6 +196,37 @@ public final class JavaApiInteropTest {
         } finally {
             engine.close();
         }
+    }
+
+    /** Builds engine options from Java and runs SQL on engines with 1 and 2 threads. */
+    public static void engineOptions() {
+        Table table = Table.builder()
+                .int32("k", new int[] {1, 1, 2, 3, 3, 3})
+                .int64("v", new long[] {10L, 20L, 5L, 1L, 2L, 3L})
+                .build();
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("t", table);
+        EngineOptions options = EngineOptions.builder().threads(2).build();
+        try (Engine engine = Engine.create(options)) {
+            QueryResult result = engine.sql(
+                    "select k, sum(v) as total from t group by k order by k", tables);
+            Row[] rows = result.rows();
+            checkEquals(3, rows.length, "grouped rows");
+            checkEquals(Long.valueOf(30L), rows[0].values()[1], "first group sum");
+            checkEquals(Long.valueOf(6L), rows[2].values()[1], "last group sum");
+        }
+        try (Engine engine = Engine.create(
+                EngineOptions.builder().threads(1).build(),
+                SqlFunctions.builder().build())) {
+            checkEquals(6L, engine.sql("select count(*) from t", tables).scalarValue(), "count");
+        }
+        boolean refused = false;
+        try {
+            EngineOptions.builder().threads(0).build();
+        } catch (IllegalArgumentException error) {
+            refused = error.getMessage().contains("threads must be >= 1");
+        }
+        check(refused, "zero threads is refused");
     }
 
     /** Closes the engine idempotently, fails actions after close, and keeps a borrowed pool running. */
