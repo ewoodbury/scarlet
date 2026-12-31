@@ -200,9 +200,11 @@ private[execution] object TableScanStream:
       else if limit.exists(rows.get() >= _) then
         close()
         None
-      else if !fallback.get() && !populating.get() && (replay
-          .get()
-          .isDefined || (cacheable && input.decodeReplay(source, decodeKey).isDefined))
+      // Replay only from the first batch. A scan that already decoded from its own
+      // cursor must not attach: those rows would be returned again, and a finished
+      // cache would then hide the rest of the file.
+      else if !fallback.get() && !populating.get() && (replay.get().isDefined ||
+          (cacheable && cursor.get().isEmpty && input.decodeReplay(source, decodeKey).isDefined))
       then
         replay.get() match
           case Some((batches, at)) =>

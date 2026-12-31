@@ -1,0 +1,10 @@
+# MiMa backward-compatibility filters for scarlet-sql against 0.1.0-SNAPSHOT.
+#
+# One filter per line, of the form:
+#   ProblemFilters.exclude[<Problem type>]("fully.qualified.Class")
+#
+# Add a line only for a reviewed, deliberate pre-1.0 change (see
+# docs/BINARY-COMPATIBILITY.md, "Recording a deliberate pre-1.0 change").
+# Category (c) implementation-facing types are filtered here, never silently
+# ignored: the filter names the class and the PR that added it.
+# No filters are needed yet: the baseline is the commit that introduced MiMa.

@@ -64,7 +64,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
       WideInput.nullableStrings(
         "bad",
-        Array("2020-01-02T05:06:07", "", "", ""),
+        Array("not-a-date", "", "", ""),
         Array(true, false, false, false),
       ),
     ),
@@ -358,9 +358,10 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     scalarValue("select count(d) as c from events", tables) shouldBe 4L
   }
 
-  it should "refuse a temporal min, max, or sum" in {
-    refused("select min(d) as mn from events", "min of Date is not supported", tables)
-    refused("select max(ts) as mx from events", "max of Timestamp is not supported", tables)
+  it should "agree on a temporal min or max and refuse a temporal sum" in {
+    samePaths("select min(d) as mn from events", tables)._1 shouldBe List(Vector(Cell.Date(-2)))
+    samePaths("select max(ts) as mx from events", tables)._1 shouldBe
+      List(Vector(Cell.Timestamp(1_500_000L)))
     refused("select sum(d) as s from events", "sum of Date is not supported", tables)
   }
 
@@ -476,14 +477,19 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       "bad is not a date",
       tables,
     )
-    refused(
+    samePaths(
       "select k, cast('2020-01-02T05:06:07' as date) as d from legacy order by k",
-      "2020-01-02T05:06:07 is not a date",
       tables,
-    )
+    )._1 shouldBe
+      List(
+        // A literal CAST to DATE folds through SqlDate, which yields the legacy Int32 day.
+        Vector(Cell.Int32(1), Cell.Int32(18263)),
+        Vector(Cell.Int32(2), Cell.Int32(18263)),
+        Vector(Cell.Int32(3), Cell.Int32(18263)),
+      )
     refusedAtCollect(
       "select k, cast(bad as date) as d from castTable order by k",
-      "2020-01-02T05:06:07 is not a DATE",
+      "not-a-date is not a DATE",
       tables,
     )
   }

@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * `sum(left + right)` over an int-key inner join. Each case checks the SQL value against the pairs
  * written out here: a null key or value drops the pair, a key with no match adds nothing, an int
- * add keeps its per-pair wrap, and a divide runs only on rows the join keeps.
+ * add that overflows raises, and a divide runs only on rows the join keeps.
  */
 class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -137,10 +137,11 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     value("select sum(t.v) from t left join s on t.k = s.k", source) shouldBe expected.sum.toString
   }
 
-  it should "keep the per-pair int wrap when the ranges could overflow" in {
+  it should "raise on a per-pair int overflow, as DuckDB does" in {
     val big = leftValues.map(v => Int.MaxValue - 1000 + v)
-    value("select sum(t.v + s.w) from t join s on t.k = s.k", tables(big, rightValues)) shouldBe
-      pairs((a, b) => (Int.MaxValue - 1000 + a + b).toLong).toString
+    val thrown = the[IllegalArgumentException] thrownBy
+      value("select sum(t.v + s.w) from t join s on t.k = s.k", tables(big, rightValues))
+    thrown.getMessage should include("integer overflow")
   }
 
   it should "sum long sides in the long ring" in {
