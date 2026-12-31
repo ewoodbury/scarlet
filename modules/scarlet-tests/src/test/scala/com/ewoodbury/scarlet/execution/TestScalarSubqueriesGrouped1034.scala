@@ -11,9 +11,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1034: scalar subqueries in SELECT and WHERE, combined with GROUP BY, joins, and
  * NULL-producing subqueries, against the DuckDB oracle through [[SqlQueryCheck.agreePaths]]
  * (optimize on and off, the row path, and the DuckDB oracle). NULL keys, NULL values, duplicate
- * keys, and empty inputs are included. Grouped select lists refuse a scalar subquery by name
- * (SqlGroup, reserved), and a bare scalar select with no FROM is refused by name; both are pinned
- * with `refused`. Two plain select-list scalar cases use [[SqlQueryCheck.samePaths]] because
+ * keys, and empty inputs are included. A bare scalar select with no FROM is refused by name and
+ * pinned with `refused`. Grouped select lists agree with DuckDB on a correlated scalar subquery
+ * with one outer equi-key. Two plain select-list scalar cases use [[SqlQueryCheck.samePaths]] because
  * Scarlet widens a scalar aggregate to Int64 where DuckDB keeps Int32 (the same pin as
  * TestSqlSharedSubquery).
  */
@@ -169,20 +169,18 @@ final class TestScalarSubqueriesGrouped1034 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "grouped SELECT" should "refuse a correlated scalar subquery in the select list" in {
+  "grouped SELECT" should "agree with DuckDB on a correlated scalar subquery in the select list" in {
     // DuckDB returns (1, 20), (2, 30), (3, 50), (null, null).
-    refused(
+    duckPaths(
       "select g, (select max(v) from a a2 where a2.g = a.g) as m from a group by g order by g",
-      "a correlated subquery is not supported",
       tables,
     )
   }
 
-  "grouped SELECT" should "refuse a scalar subquery over a join" in {
+  "grouped SELECT" should "agree with DuckDB on a scalar subquery over a join" in {
     // DuckDB returns (1, 2, 100), (2, 4, 300).
-    refused(
+    duckPaths(
       "select a.g, count(*), (select max(w) from b where b.g = a.g) as m from a join b on a.g = b.g group by a.g order by a.g",
-      "a correlated subquery is not supported",
       tables,
     )
   }

@@ -742,71 +742,11 @@ private[sql] object SqlFrom:
           s"a text, a binary, or a uuid, found $leftKind and $rightKind",
       )
 
-  /**
-   * Exists keeps each outer row whose key is in the inner rows. The inner key is one group, so a
-   * repeated match does not multiply the outer row. One `<>` of another outer column uses the
-   * distinct inner values and still emits each outer row once.
-   */
   private[sql] def existsFrame(
       exists: ExistsExpression,
       frame: SqlConvert.Frame,
       negated: Boolean,
-  ): SqlConvert.Frame =
-    val reject = exists.isNot != negated
-    val right = exists.getRightExpression
-    if right == null then SqlConvert.unsupported(exists)
-    val plain = SqlConvert.unwrap(right) match
-      case select: ParenthesedSelect =>
-        val body = select.getPlainSelect
-        if body == null then SqlConvert.unsupported(select) else body
-      case other => SqlConvert.unsupported(other)
-    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
-    val joins = plain.getJoins
-    val joined = joins != null && !joins.isEmpty && joins.asScala.forall(SqlCommaLink.commaJoin)
-    if joins != null && !joins.isEmpty && !joined then SqlConvert.unsupported(joins.get(0))
-    if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
-    if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
-    val ordering = plain.getOrderByElements
-    if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
-    if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
-    SqlClauses.refuseTail(plain)
-    val from = plain.getFromItem
-    if from == null then SqlConvert.unsupported(plain)
-    val inner =
-      if joined then SqlSubquery.joinedExists(plain, frame)
-      else SqlConvert.bind(frame.tables, from)
-    if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
-      throw ScarletFailure.user("exists does not aggregate")
-    val where = plain.getWhere
-    if where == null then throw ScarletFailure.user("exists needs one outer column")
-    val (links, local, extra) = SqlExists.split(where, frame, inner)
-    val (outerKey, innerKey) = links match
-      case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
-      case _ => throw ScarletFailure.user("exists needs one outer column")
-    val leftKind = SqlConvert.kindAt(frame, outerKey)
-    val rightKind = SqlConvert.kindAt(inner, innerKey)
-    requireJoinKey(leftKind, rightKind)
-    val filtered =
-      if joined then inner
-      else
-        local.foldLeft(inner) { (current, part) =>
-          if SqlSubquery.nested(part) then
-            throw ScarletFailure.unsupported("a nested subquery is not supported")
-          SqlPred.predicate(part, current)
-        }
-    extra match
-      case Some((outerValue, innerValue)) =>
-        SqlExists.keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
-      case None =>
-        val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
-        val grouped = SqlRel.groupOne(filtered.rows, innerKey, innerKey)
-        if reject then
-          val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
-          val built = SqlRel.project(grouped, Vector((0, keyName), (1, countName)))
-          SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
-        else
-          val built = SqlRel.project(grouped, Vector((0, keyName)))
-          frame.copy(rows = SqlRel.join(frame.rows, built, outerKey, 0))
+  ): SqlConvert.Frame = SqlExists.existsFrame(exists, frame, negated)
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>
@@ -1083,7 +1023,10 @@ private[sql] object SqlFrom:
       SqlConvert.schema(frame).exists(field => field.name.equalsIgnoreCase(name))
 
   private def inFrame(frame: SqlConvert.Frame, name: String): Boolean =
-    frame.names.exists(known => known.equalsIgnoreCase(name))
+    frame.names.exists(known => known.equalsIgnoreCase(name)) ||
+      // A grouped frame carries no names of its own; its input frame still
+      // owns the qualifiers, so `t.g` in a HAVING exists is outer.
+      frame.groups.exists(groups => inFrame(groups.input, name))
 
   private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
     SqlCommaLink.columnsIn(expr).exists(column => owned(outer, column).isDefined)
