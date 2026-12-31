@@ -192,22 +192,31 @@ private[sql] object SqlConvert:
         throw ScarletFailure.user("explain does not compute a scalar")
 
   private[sql] def convert(
-      plain: PlainSelect,
+      written: PlainSelect,
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
       asRows: Boolean = false,
   ): QueryResult =
-    val bound = SqlWith.bind(plain, tables, explainOnly)
-    val joins = plain.getJoins
-    if plain.getTop != null then unsupported(plain.getTop)
-    val from = plain.getFromItem
-    if from == null then unsupported(plain)
-    val read = SqlFrom.read(from, joins, bound, plain.getWhere, SqlReads.of(plain))
-    val filtered =
-      read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
+    val bound = SqlWith.bind(written, tables, explainOnly)
+    if written.getTop != null then unsupported(written.getTop)
+    if written.getFromItem == null then unsupported(written)
+    val (linked, known) = SqlNestedFrom.joined(written, bound)
+    val read = SqlFrom.read(
+      linked.getFromItem,
+      linked.getJoins,
+      known,
+      linked.getWhere,
+      SqlReads.of(linked),
+    )
+    val (where, ready, placed) = SqlNested.where(read.where, read.frame)
+    val wide = where.fold(ready)(SqlPred.predicate(_, ready))
+    // A subquery reads such columns, and a statement of its own must not show them.
+    val extra = !(linked eq written)
+    val (plain, filtered) =
+      SqlNested.select(linked, if extra then SqlNestedFrom.shown(wide) else wide, placed)
     val scoped = filtered.copy(
       windows = SqlWindow.windowsOf(plain),
-      width = Some(schema(read.frame).size),
+      width = Some(schema(read.frame).count(field => !extra || !SqlNestedFrom.hidden(field))),
     )
     val grouped = plain.getGroupBy
     val prepared =
@@ -605,6 +614,7 @@ private[sql] object SqlConvert:
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
           case searched: CaseExpression => SqlCase.bind(searched, frame)
+          case _: ArrayExpression | _: RowGetExpression => SqlExpr.side(bare, frame)
           case function: Function if SqlExpr.scalar(function) =>
             SqlExpr.side(function, frame)
           case _ =>
@@ -697,6 +707,9 @@ private[sql] object SqlConvert:
         case (leftBinary: BinaryExpression, rightBinary: BinaryExpression)
             if arithmetic(leftBinary) && leftBinary.getClass == rightBinary.getClass =>
           sameBinary(leftBinary, rightBinary, frame)
+        case (_: ArrayExpression, _: ArrayExpression) |
+            (_: RowGetExpression, _: RowGetExpression) =>
+          String.valueOf(leftBare) == String.valueOf(rightBare)
         case (leftText: StringValue, rightText: StringValue) =>
           val leftValue = leftText.getValue
           val rightValue = rightText.getValue
@@ -840,6 +853,7 @@ private[sql] object SqlConvert:
   private def placeOf(frame: Frame, column: Column): Int =
     val name = column.getColumnName
     if name == null then unsupported(column)
+    if SqlNested.marked(column) then SqlNested.refuse(column)
     SqlFrom.requireTable(frame, column)
     if frame.scopes.nonEmpty then
       SqlFrom
@@ -967,6 +981,10 @@ private[sql] object SqlConvert:
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = SqlRel.compute(rows, expr, s"e$next")
       (copy(rows = updated, next = next + 1), nextColumn(updated))
+
+    /** Computes a column that the statement can read by `name`. */
+    def bind(expr: ColumnExpr, name: String): Frame =
+      copy(rows = SqlRel.compute(rows, expr, name))
 
     def filter(ordinal: Int, compare: ColumnCompare): Frame =
       val kind = kindAt(this, ordinal)

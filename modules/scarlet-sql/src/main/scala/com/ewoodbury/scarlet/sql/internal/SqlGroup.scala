@@ -790,6 +790,8 @@ private[sql] object SqlGroup:
       at.keys
         .collectFirst { case (label, ordinal) if label.equalsIgnoreCase(name) => ordinal }
         .orElse(aggregateColumn(name, post, at))
+        // The select may give the key another name.
+        .orElse(SqlFrom.owned(pre, column).flatMap(at.places.get))
 
   private def aggregateColumn(name: String, post: SqlConvert.Frame, at: AggAt): Option[Int] =
     val fields = SqlConvert.schema(post)

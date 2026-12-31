@@ -239,11 +239,8 @@ private[sql] object SqlClauses:
   private final class Expressions extends ExpressionDeParser:
 
     override def visit[S](column: Column, context: S): java.lang.StringBuilder =
-      refuse(column.getArrayConstructor != null, "an array index")
       refuse(column.getCommentText != null, "a column comment")
-      Option(column.getTable).foreach { table =>
-        refuse(qualifiedTable(table), "a schema or database name")
-      }
+      SqlNested.mark(column)
       super.visit(column, context)
 
     override def visit[S](node: Function, context: S): java.lang.StringBuilder =

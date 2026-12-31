@@ -61,7 +61,8 @@ private[core] object Pushable:
           cmp != CompareOp.Like && cmp != CompareOp.Unlike && !decimal(l) && !decimal(r) &&
           ColumnExpr.resultKind(op, argFields).isDefined
         case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
-            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
+            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue | _: ColumnExpr.Field | _: ColumnExpr.Element | _: ColumnExpr.Lookup | _: ColumnExpr.Size |
+            _: ColumnExpr.HasElement =>
           argFields.size == args.size && ColumnExpr.resultKind(op, argFields).isDefined
         case _: ColumnExpr.UserCall => false
         case _ => false

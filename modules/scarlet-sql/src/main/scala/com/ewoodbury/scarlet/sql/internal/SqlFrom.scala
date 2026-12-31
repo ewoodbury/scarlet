@@ -283,7 +283,9 @@ private[sql] object SqlFrom:
     val outer = this.outer(join)
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, join)
     // An inner join gives one key for both, unless they are of two kinds.
-    val copied = turned(join) || (outer || leftKind != rightKind) &&
+    val computed = leftFields.lift(leftKey).exists(SqlNestedFrom.hidden) ||
+      SqlNestedFrom.hidden(rightField)
+    val copied = turned(join) || computed || (outer || leftKind != rightKind) &&
       chain.reads.rightKey(rightName, rightField.name, join)
     val joined =
       if !outer && copied then SqlOuterJoin.inner(leftFrame.rows, rightRows, leftKey, rightKey)
@@ -358,7 +360,7 @@ private[sql] object SqlFrom:
     rest.partition(part => pushSide(part, chain, rightName, rightFields).isDefined)
 
   /** A table name, a table alias, a parenthesized select under its alias, or a VALUES list. */
-  private def opened(
+  private[sql] def opened(
       item: FromItem,
       tables: Map[String, Dataset[Row]],
   ): (String, Dataset[Row], Boolean) = item match
