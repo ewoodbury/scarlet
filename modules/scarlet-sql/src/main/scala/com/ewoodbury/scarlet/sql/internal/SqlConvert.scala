@@ -664,6 +664,7 @@ private[sql] object SqlConvert:
       value.getExpression match
         case inner: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-inner.getValue)))
         case other => unsupported(other)
+    case value: StringValue => SqlExpr.side(value, frame)
     case other => SqlDate.bindLiteral(other, frame).getOrElse(arithmeticKey(other, frame))
 
   private def constantKey(expr: Expression): Boolean = unwrap(expr) match

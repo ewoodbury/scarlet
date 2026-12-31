@@ -50,9 +50,13 @@ final class TestDifferentialCoalesceGreatest1365
     val _ = textFallback
   }
 
-  "coalesce of a decimal with a fractional literal and of a date with a date literal" should "be refused" in {
+  "coalesce of a decimal with a fractional literal" should "be refused" in {
     refused("select k, coalesce(dec, 1.25) from t order by k", "not supported", tables)
-    refused("select k, coalesce(d, date '2020-01-01') from t order by k", "not supported", tables)
+  }
+
+  "coalesce of a date with a date literal" should "match DuckDB" in {
+    duckPaths("select k, coalesce(d, date '2020-01-01') as c from t order by k", tables)
+    duckPaths("select k, nullif(d, date '2020-01-15') as c from t order by k", tables)
   }
 
   "coalesce with a NULL literal argument" should "skip it" in {
@@ -97,8 +101,6 @@ final class TestDifferentialCoalesceGreatest1365
   }
 
   "greatest and least of dates" should "agree on every path" in {
-    // DuckDB returns the same epoch days (verified against DuckConformance.query), but its
-    // DATE results read back as Int32, so this uses samePaths with pinned Cell.Date values.
     val expected = List(
       Vector(Cell.Int32(1), Cell.Date(day("2020-01-15")), Cell.Date(day("2020-01-15"))),
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
@@ -108,13 +110,9 @@ final class TestDifferentialCoalesceGreatest1365
       Vector(Cell.Int32(6), Cell.Date(day("2021-03-05")), Cell.Date(day("2021-03-05"))),
     )
     val (columnar, _) =
-      samePaths("select k, greatest(d, d), least(d, d) from t order by k", tables)
+      duckPaths("select k, greatest(d, d), least(d, d) from t order by k", tables)
     columnar shouldBe expected
-    refused(
-      "select k, greatest(d, date '2020-06-01') from t order by k",
-      "not supported",
-      tables,
-    )
+    duckPaths("select k, greatest(d, date '2020-06-01') as g from t order by k", tables)
   }
 
   "these functions in a WHERE filter" should "match DuckDB" in {

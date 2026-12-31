@@ -17,12 +17,12 @@ import com.ewoodbury.scarlet.core.internal.{
 /**
  * A date literal, a timestamp literal, a time literal, and the one interval folded onto a date.
  *
- * A `YYYY-MM-DD` literal is an int32 day count. Compared with an int64 column it is midnight
- * seconds. A timestamp literal is int64 seconds; a fraction is a timestamp microsecond count.
- * Compared with a date column a date literal is a day count and a timestamp is its midnight
- * microseconds; compared with a timestamp column a date is midnight microseconds and a timestamp
- * is microseconds. A `HH:MM:SS[.ffffff]` literal is a time microsecond count beside a time column.
- * A month or a year shifts the calendar month, clamping the day to the target month's last day, as
+ * On its own a literal has its own kind. Compared with an int32 column a date is its day count,
+ * and with an int64 column it is midnight seconds, as a whole timestamp is seconds. Compared with
+ * a date column a date literal is a day count and a timestamp is its midnight microseconds;
+ * compared with a timestamp column a date is midnight microseconds and a timestamp is
+ * microseconds. A `HH:MM:SS[.ffffff]` literal is a time microsecond count beside a time column. A
+ * month or a year shifts the calendar month, clamping the day to the target month's last day, as
  * DuckDB does. An hour, minute, or second interval on a date or a timestamp shifts the
  * microseconds, and a day interval on a timestamp keeps its time of day. A day interval adds or
  * subtracts days, including a zero count. Anything else is absent, so the caller keeps its old
@@ -127,17 +127,14 @@ private[sql] object SqlDate:
       case Found.Time(micros) => forTime(micros, kind)
 
   /**
-   * One constant. A date is int32. A timestamp is int64 seconds, even when the seconds fit in an
-   * int; a fraction, which has no seconds form, is a timestamp microsecond count.
+   * One constant, of its own kind: a date, a timestamp, or a time.
    */
   private[sql] def constant(expr: Expression): Option[ColumnLiteral] =
     read(expr) match
       case Found.Absent => None
       case bad: Found.Bad => refusal(bad)
-      case Found.Day(day) => Some(ColumnLiteral.Int32(day))
-      case Found.Stamp(micros) =>
-        if micros % MicrosPerSecond == 0L then Some(ColumnLiteral.Int64(micros / MicrosPerSecond))
-        else Some(ColumnLiteral.Timestamp(micros))
+      case Found.Day(day) => Some(ColumnLiteral.Date(day))
+      case Found.Stamp(micros) => Some(ColumnLiteral.Timestamp(micros))
       case Found.Time(micros) => Some(ColumnLiteral.Time(micros))
 
   /** Bind that constant, or none when `expr` is not a date. A malformed date throws. */

@@ -59,9 +59,10 @@ final class TestSqlSelectTextLiterals1207 extends AnyFlatSpec with SqlQueryCheck
     duckPaths("select 'row' as label, id, q from t where q is null", nullableTable)
   }
 
-  "a date-shaped text literal" should "still bind as a date" in {
-    val (rows, _) = samePaths("select '2024-01-01' from t", table(3))
-    rows shouldBe List.fill(3)(Vector(Cell.Int32(19723)))
+  "a date-shaped text literal" should "stay text" in {
+    duckPaths("select '2024-01-01' from t", table(3))
+    duckPaths("select '2024-01-01' as day, '10:20:30' as time, id from t", table(3))
+    duckPaths("select 'DHL,BARIAN' as ten, 'a-b' as dash, 'a:b' as colon, id from t", table(3))
   }
 
   "a text literal over more than 131,072 rows" should "agree with DuckDB" in {

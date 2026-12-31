@@ -507,17 +507,19 @@ JOIN products p ON p.id = i.product_id
   (`SqlExpr.scala:24-26`).
 - **Strings.** A quoted string in a trim, substring, or other text call, and a string beside a
   string column, is a UTF-8 literal, not a date (`SqlString.scala:160-164`, `SqlPred.scala:253-268`).
-  A `CASE` arm folds a date or whole-second timestamp string the same way and keeps any other
-  string as UTF-8 (`SqlCase.scala:87-98`). A date-shaped string elsewhere folds where the expression
-  expects a date or timestamp: a 10-character `YYYY-MM-DD` is an int32 day count (or
-  `ColumnLiteral.Date` beside a Date column), and a timestamp string is int64 seconds (or
-  `ColumnLiteral.Timestamp` microseconds when it has a fraction, or beside a Timestamp column)
-  (`SqlDate.scala:37-48`, `:64-85`, `:115-121`; `SqlExpr.scala:243-247`). A `CAST('...' AS DATE)` or
-  `CAST('...' AS TIMESTAMP)` folds the same way (`SqlDate.scala:92-99`, `:123-131`). A malformed
+  A quoted string that is a value of its own, in a select list, a `CASE` arm, or a group key, is
+  text too, whatever it looks like: `SELECT '2024-01-15'` is a string, as in DuckDB. It is read as
+  a date, a timestamp, or a time where the other side of a comparison, a `BETWEEN`, or an `IN` is
+  one, computed sides such as `CAST(ts AS DATE)` included (`SqlPred.scala`, `literalAs`). Beside an
+  Int32 or Int64 column it is a day count or a second count, for tables that store dates that way.
+  A malformed
   date-shaped string is `<text> is not a date` (`SqlDate.scala:120`, `:126`, `:131`). A null string
   literal is refused (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:15-16`,
   `SqlExpr.scala:37-38`).
-- **Dates and intervals.** A `YYYY-MM-DD` literal is an int32 day count in a constant, midnight
+- **Dates and intervals.** `DATE '...'` and `CAST('...' AS DATE)` are a Date, and the timestamp and
+  time forms are a Timestamp and a Time. A date plus or minus a whole number is a Date, and a date
+  minus a date is the Int64 count of days between them (`SqlDateMath.scala`). Beside an integer
+  column the literal is a day count beside an Int32 column, midnight
   seconds beside an Int64 column, `ColumnLiteral.Date` days beside a Date column, and midnight
   microseconds beside a Timestamp column (`SqlDate.scala:13-16`, `:64-70`). A timestamp literal
   without a fraction is int64 seconds beside an Int64 column or `ColumnLiteral.Timestamp`

@@ -143,9 +143,7 @@ final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with Sq
   }
 
   "TRY_CAST of text to DATE over a column" should "keep the day count on every path" in {
-    // The DuckDB oracle reports DATE results as Int32 day counts while Scarlet returns
-    // Cell.Date, so this shape is checked across Scarlet's own paths only.
-    val (scarlet, _) = samePaths("select k, try_cast(s as date) as v from t order by k", tables)
+    val (scarlet, _) = duckPaths("select k, try_cast(s as date) as v from t order by k", tables)
     scarlet shouldBe List(
       Vector(Cell.Int32(1), Cell.Null),
       Vector(Cell.Int32(2), Cell.Null),
@@ -234,11 +232,10 @@ final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with Sq
     refused("select try_cast(s as integer) as v, count(*) as c from t group by 1 order by 1")
   }
 
-  "CAST of a date-only literal to TIMESTAMP" should "keep Scarlet's seconds form, pending DuckDB parity" in {
-    // DuckDB returns Timestamp(1709164800000000); Scarlet returns the int64 second count.
-    val (scarlet, _) = samePaths(
+  "CAST of a date-only literal to TIMESTAMP" should "agree with DuckDB" in {
+    val (scarlet, _) = duckPaths(
       "select k, cast('2024-02-29' as timestamp) as v from t order by k limit 1",
       tables,
     )
-    scarlet shouldBe List(Vector(Cell.Int32(1), Cell.Int64(1709164800L)))
+    scarlet shouldBe List(Vector(Cell.Int32(1), Cell.Timestamp(1709164800000000L)))
   }

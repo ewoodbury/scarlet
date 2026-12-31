@@ -112,8 +112,6 @@ final class TestDateArithmeticDifferential890 extends AnyFlatSpec with SqlBatch 
     )
   }
 
-  it should "still refuse column arithmetic, which needs a ColumnExpr kernel" in {
-    refused("select k, d + 1 from w", "does not apply", tables)
-    refused("select k, d - e from w", "does not apply", tables)
+  it should "still refuse an interval beside a column" in {
     refused("select k, t + interval '1 hour' from w", "an interval", tables)
   }

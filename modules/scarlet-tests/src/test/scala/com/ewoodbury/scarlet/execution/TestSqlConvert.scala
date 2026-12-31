@@ -343,14 +343,13 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a date group key" should "compute one constant" in {
-    val day = dayOf("2013-07-01")
     val tables = Map("tiny" -> tiny())
     val sql = "select '2013-07-01', count(*) from tiny group by '2013-07-01'"
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
     shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
-    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(day), Cell.Int64(4L)))
+    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Utf8("2013-07-01"), Cell.Int64(4L)))
   }
 
   "a folded month" should "group by one constant" in {
@@ -363,7 +362,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val (rows, _) = listed(sql, columnar = false, tables)
     shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
-    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(end), Cell.Int64(4L)))
+    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Date(end), Cell.Int64(4L)))
   }
 
   "a malformed date group" should "name the text" in {

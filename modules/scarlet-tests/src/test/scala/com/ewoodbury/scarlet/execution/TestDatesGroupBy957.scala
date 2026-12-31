@@ -390,15 +390,10 @@ final class TestDatesGroupBy957 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "a date difference" should "stay refused, even inside aggregates" in {
-    refused("select k, d - e as gap from events order by k", "does not apply", tables)
-    refused("select sum(d - e) as total from events", "does not apply", tables)
-    refused("select max(d - e) as mx from events", "does not apply", tables)
-    refused(
-      "select k, min(d - e) as gap from events group by k order by k",
-      "does not apply",
-      tables,
-    )
+  "a date difference" should "agree with DuckDB, also inside aggregates" in {
+    duckPaths("select k, d - e as gap from events order by k, gap", tables)
+    duckPaths("select k, min(d - e) as gap from events group by k order by k", tables)
+    duckPaths("select k, max(e - d) as gap from events group by k order by k", tables)
   }
 
   "HAVING on an EXTRACT of the key" should "agree with DuckDB" in {

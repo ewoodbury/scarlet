@@ -359,10 +359,9 @@ private[sql] object SqlPred:
           rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
 
   /**
-   * A string literal beside a computed expression binds as text when the computed side is text.
-   * Binding the computed side first keeps a date-shaped literal from taking the date literal path.
-   * A computed side of any other kind keeps the original frame untouched, so the plain path
-   * rebuilds it.
+   * A string, or a date, timestamp or time literal, beside a computed expression takes the kind of
+   * that side, which is bound first. A literal that has no such form keeps the original frame
+   * untouched, so the plain path rebuilds it.
    */
   private def computedTextComparison(
       op: CompareOp,
@@ -373,31 +372,46 @@ private[sql] object SqlPred:
     val sides = (SqlConvert.unwrap(left), SqlConvert.unwrap(right))
     val picked =
       sides match
-        case (value: StringValue, other) if computedSide(other, frame) =>
+        case (value, other) if constant(value) && computedSide(other, frame) =>
           Some((value, other, true))
-        case (other, value: StringValue) if computedSide(other, frame) =>
+        case (other, value) if constant(value) && computedSide(other, frame) =>
           Some((value, other, false))
         case _ => None
     picked.flatMap { case (value, computed, literalIsLeft) =>
       val (computedFrame, computedOrdinal) = SqlExpr.side(computed, frame)
-      if SqlConvert.kindAt(computedFrame, computedOrdinal) != ColumnKind.Utf8 then None
-      else
-        val text = value.getValue
-        if text == null then SqlConvert.unsupported(value)
-        val (literalFrame, literalOrdinal) =
-          computedFrame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
+      literalAs(value, SqlConvert.kindAt(computedFrame, computedOrdinal)).map { literal =>
+        val (literalFrame, literalOrdinal) = computedFrame.bind(ColumnExpr.Lit(literal))
         val (first, second) =
           if literalIsLeft then (literalOrdinal, computedOrdinal)
           else (computedOrdinal, literalOrdinal)
-        Some(literalFrame.bind(ColumnExpr.Compare(op, first, second)))
+        literalFrame.bind(ColumnExpr.Compare(op, first, second))
+      }
     }
 
-  /** A peer that is neither a plain column, a string literal, nor a parameter. */
+  /** A string, or a date, timestamp or time literal. A string is not read as a date here. */
+  private def constant(expr: Expression): Boolean = expr match
+    case _: StringValue => true
+    case other => SqlDate.binds(other)
+
+  private def literalAs(value: Expression, kind: ColumnKind): Option[ColumnLiteral] =
+    (kind, value) match
+      case (ColumnKind.Utf8, text: StringValue) =>
+        if text.getValue == null then SqlConvert.unsupported(text)
+        Some(ColumnLiteral.Utf8(text.getValue))
+      case (
+            ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Int32 |
+            ColumnKind.Int64,
+            _,
+          ) =>
+        SqlDate.literal(value, kind)
+      case _ => None
+
+  /** A peer that is neither a plain column, a constant, nor a parameter. */
   private def computedSide(peer: Expression, frame: SqlConvert.Frame): Boolean =
     SqlConvert.plainColumn(peer, frame).isEmpty &&
       (SqlConvert.unwrap(peer) match
-        case _: StringValue | _: JdbcParameter => false
-        case _ => true)
+        case _: JdbcParameter => false
+        case other => !constant(other))
 
   /**
    * A string beside a string column stays text, including a date-shaped literal. A canonical uuid
@@ -442,6 +456,8 @@ private[sql] object SqlPred:
               else SqlExpr.typedLiteral(value, ColumnKind.Uuid)
             case _: JdbcParameter => SqlExpr.typedLiteral(expr, ColumnKind.Uuid)
             case _ => None
+        case kind @ (ColumnKind.Int32 | ColumnKind.Int64) if SqlDate.binds(expr) =>
+          SqlDate.literal(expr, kind)
         case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time)
             if SqlDate.binds(expr) || paramExpr(expr) =>
           SqlExpr.typedLiteral(expr, kind).filter(_.kind == kind)

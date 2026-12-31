@@ -59,16 +59,12 @@ private[sql] object SqlExpr:
       case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
       case value: SignedExpression => signedSide(value, frame)
       case value: StringValue =>
-        SqlDate
-          .bindLiteral(value, frame)
-          .getOrElse(
-            frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue.replace("''", "'")))),
-          )
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue.replace("''", "'"))))
       case cast: CastExpression => SqlCast.bind(cast, frame)
       case add: Addition =>
-        SqlDate.bindLiteral(add, frame).getOrElse(binary(add, frame, ColumnExpr.Add.apply))
+        SqlDate.bindLiteral(add, frame).getOrElse(SqlDateMath.add(add, frame))
       case sub: Subtraction =>
-        SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
+        SqlDate.bindLiteral(sub, frame).getOrElse(SqlDateMath.subtract(sub, frame))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => divide(div, frame)
       case div: IntegerDivision => divideWhole(div, frame)

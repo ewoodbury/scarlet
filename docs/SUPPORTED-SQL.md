@@ -158,6 +158,13 @@ select cast(v as bigint) from t limit 2
 select cast('2024-01-15' as date) from t limit 1
 ```
 
+A date plus or minus a whole number is a date, and a date minus a date is a number of days:
+
+```sql
+select id, date '2024-01-15' + v as due from t
+select id, date '2024-03-01' - date '2024-01-15' as days from t
+```
+
 `CASE` picks a value by condition:
 
 ```sql
