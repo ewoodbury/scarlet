@@ -52,7 +52,7 @@ class TestColumnarDensePresence1413 extends AnyFlatSpec with Matchers:
       ),
     )
     ColumnSliceInputs
-      .inputs(batches, Vector(intsField, boolsField), cache)
+      .inputs(batches, Vector(intsField, boolsField), cache, allowAbsence = false)
       .map(cells) shouldBe Some(
       Vector(
         Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3)),
@@ -64,11 +64,13 @@ class TestColumnarDensePresence1413 extends AnyFlatSpec with Matchers:
       Vector(Int32Column.of(Array(9), Validity.allValid(1), 1)),
       Vector(LogicalType.Int32),
     )
-    ColumnSliceInputs.inputs(Seq(single), Vector(intsField), cache).map(cells) shouldBe Some(
+    ColumnSliceInputs
+      .inputs(Seq(single), Vector(intsField), cache, allowAbsence = false)
+      .map(cells) shouldBe Some(
       Vector(Vector(Cell.Int32(9))),
     )
     ColumnSliceInputs
-      .inputs(batches, Vector(intsField, boolsField), cache)
+      .inputs(batches, Vector(intsField, boolsField), cache, allowAbsence = false)
       .map(cells) shouldBe Some(
       Vector(
         Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3)),
@@ -88,6 +90,6 @@ class TestColumnarDensePresence1413 extends AnyFlatSpec with Matchers:
       Vector(LogicalType.Int32),
     )
     ColumnSliceInputs
-      .inputs(Seq(empty, real, empty), Vector(intsField), cache)
+      .inputs(Seq(empty, real, empty), Vector(intsField), cache, allowAbsence = false)
       .map(cells) shouldBe Some(Vector(Vector(Cell.Int32(7), Cell.Int32(8))))
   }

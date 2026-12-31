@@ -33,7 +33,12 @@ private[execution] object ColumnarResult:
               )
             if fields.isEmpty then BatchAccess.create(Vector.empty)
             else
-              ColumnSliceInputs.inputs(slices.map(_.batch), fields, presence, allowAbsence = true) match
+              ColumnSliceInputs.inputs(
+                slices.map(_.batch),
+                fields,
+                presence,
+                allowAbsence = true,
+              ) match
                 case Some(inputs) =>
                   val unique = fields.map(_.name).distinct.size == fields.size
                   val table =
