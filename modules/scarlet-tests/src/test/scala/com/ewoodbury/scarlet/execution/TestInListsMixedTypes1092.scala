@@ -168,11 +168,10 @@ final class TestInListsMixedTypes1092 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "an in list after a join" should "stay refused at collect: the join cannot be lowered" in {
-    // DuckDB returns ids 1, 2, 7 and 8. PhysicalPlanner.fallback refuses the lowered join.
-    refusedAtCollect(
+  "an in list after a join" should "keep the matching ids" in {
+    agreePaths(
       "select t.id from t join u on u.k = t.k where t.k in (1, 2) order by t.id",
-      "Join could not be lowered onto Executor",
+      ids(List(1, 2, 7, 8)),
       tables,
     )
   }

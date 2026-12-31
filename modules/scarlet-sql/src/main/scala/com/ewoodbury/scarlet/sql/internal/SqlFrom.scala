@@ -422,7 +422,10 @@ private[sql] object SqlFrom:
       .orElse(equations.headOption)
       .getOrElse {
         rest.flatMap(equationOf) match
-          case List(computed) => SqlConvert.unsupported(computed)
+          case List(computed) =>
+            // Keep the named ambiguity error for a bare column written on both sides.
+            val _ = equiKeys(computed, chain, rightName, rightFields)
+            SqlConvert.unsupported(computed)
           case _ => SqlConvert.unsupported(join)
       }
     val others = equations.filterNot(_ eq chosen)

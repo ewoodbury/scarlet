@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 /**
  * Inner join of wide batches on one int, long, decimal, date, timestamp, time, text, binary, or
  * uuid key. Int, long, and decimal use the hash join kernel. Binary and uuid hash and compare by
- * value. Text, and keys of several columns, become numbers first: see [[JoinCodes]].
- * Each side's value column is the row index, so payload columns are copied by that index. A null
- * key is not inserted and is not probed. A null payload is copied. Hash mode joins each shuffle
- * bucket with itself and returns one output batch per bucket, including an empty one. `eval` runs
- * the per-bucket join; the default is sequential. Spill writes an int or long bucket whose build
+ * value. Text, and keys of several columns, become numbers first: see [[JoinCodes]]. Each side's
+ * value column is the row index, so payload columns are copied by that index. A null key is not
+ * inserted and is not probed. A null payload is copied. Hash mode joins each shuffle bucket with
+ * itself and returns one output batch per bucket, including an empty one. `eval` runs the
+ * per-bucket join; the default is sequential. Spill writes an int or long bucket whose build
  * estimate is over budget and reads it back. Other kinds stay in memory. Broadcast hashes the
  * right side once. Output is every left column, then every right column except the key. A left
  * outer join keeps each present left key; a missing partner is invalid, and a stored zero stays

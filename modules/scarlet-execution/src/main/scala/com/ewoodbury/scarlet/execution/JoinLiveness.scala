@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.execution.Executor.{JoinSides, Piece, Tree}
  * surviving positions. A chain that cannot be rewritten keeps the full output.
  *
  * A join below a pruned join is pruned to what the upper one reads, so a column is not gathered
- * once for each join after its last use. A chain above a join also gives it more pairs of
- * keys, when its first filters compare one column of each side.
+ * once for each join after its last use. A chain above a join also gives it more pairs of keys,
+ * when its first filters compare one column of each side.
  */
 private[execution] object JoinLiveness:
 
@@ -157,9 +157,8 @@ private[execution] object JoinLiveness:
       val total = width + rightNames.size - 1
       val computed = steps.collect { case Step.Compute(expr, _) => expr }
       steps
-        .collect {
-          case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
-            equalSides(at - total, computed, width, total)
+        .collect { case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
+          equalSides(at - total, computed, width, total)
         }
         .flatten
         .distinct
@@ -185,7 +184,8 @@ private[execution] object JoinLiveness:
           equalSides(b - total, computed, width, total)
       case Some(ColumnExpr.Compare(CompareOp.Eq, a, b)) =>
         val (low, high) = (a min b, a max b)
-        if low < width && high >= width && high < total then Vector((low, high)) else Vector.empty[(Int, Int)]
+        if low < width && high >= width && high < total then Vector((low, high))
+        else Vector.empty[(Int, Int)]
       case _ => Vector.empty[(Int, Int)]
 
   /**

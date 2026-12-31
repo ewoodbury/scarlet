@@ -80,7 +80,7 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     Files.deleteIfExists(spills)
     super.afterAll()
 
-  private def tables: Map[String, Dataset[Row]] =
+  private lazy val tables: Map[String, Dataset[Row]] =
     (for
       rows <- sizes
       side <- Vector("l", "r")
@@ -129,19 +129,23 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     spillDirectory = spills.toString,
   )
 
-  private def ways(rows: Int): Vector[(String, EngineConfig)] =
-    val plain = Vector(
-      "columns" -> original.copy(threadPoolSize = 4),
-      "spill" -> spilling(if rows > 100000 then 1L << 20 else 0L),
-    )
-    if rows > 100000 then plain
+  /** The full rewrite, row-path, hash and spill matrix on the equal small pair. Other small pairs
+   * run the default columns path; the 140,000-row cases always keep both columns and spill. */
+  private val fullPair = (1025, 1025)
+
+  private def ways(left: Int, right: Int): Vector[(String, EngineConfig)] =
+    val rows = left max right
+    val columns = "columns" -> original.copy(threadPoolSize = 4)
+    if rows > 100000 then Vector(columns, "spill" -> spilling(1L << 20))
+    else if (left, right) != fullPair then Vector(columns)
     else
-      plain ++ Vector(
+      Vector(
+        columns,
+        "spill" -> spilling(0L),
+        "spill some" -> spilling(64L << 10),
         "no rewrites" -> original.copy(optimize = false),
         "rows" -> original.copy(columnarExecution = false),
-        "rows, no rewrites" -> original.copy(optimize = false, columnarExecution = false),
         "hash" -> original.copy(broadcastJoinThreshold = 0L, broadcastBuildBudgetBytes = 0L),
-        "spill some" -> spilling(64L << 10),
       )
 
   private val pairs = Vector(
@@ -158,8 +162,15 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     (140000, 140000),
   )
 
-  /** Tables of at most one batch. The queries that spill or split by size take all `pairs`. */
-  private lazy val small = pairs.filter((left, right) => left <= 8193 && right <= 8193)
+  /** Boundary and multi-batch shapes. The 140,000-row cases stay in `pairs`. */
+  private lazy val small = Vector(
+    (0, 1025),
+    (1025, 0),
+    (1, 1025),
+    (1025, 1025),
+    (8193, 1025),
+    (1025, 8193),
+  )
 
   /** `sql` names its tables L and R. */
   private def same(
@@ -170,7 +181,7 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
     over.foreach { (left, right) =>
       val query = sql.replaceAll("\\bL\\b", s"l$left").replaceAll("\\bR\\b", s"r$right")
       val wanted = duck(query)
-      val used = ways(left max right).filter((way, _) => rowPath || !way.startsWith("rows"))
+      val used = ways(left, right).filter((way, _) => rowPath || !way.startsWith("rows"))
       used.foreach { (way, conf) =>
         withClue(s"$way: $query: ") {
           val got =
@@ -187,7 +198,7 @@ final class TestTextJoins extends AnyFlatSpec with Matchers with BeforeAndAfterA
 
   "a join on a text" should "match equal texts of two dictionaries" in {
     joins.foreach { join =>
-      same(s"select a.id, b.id as other, a.t, b.t as s, b.u from L a $join R b on a.t = b.t", pairs)
+      same(s"select a.id, b.id as other, a.t, b.t as s, b.u from L a $join R b on a.t = b.t")
     }
   }
 

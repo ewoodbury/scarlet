@@ -100,7 +100,8 @@ private[scarlet] object JoinProbe:
 
   /**
    * `others` are more pairs of keys that are equal in every row the caller will keep, or that
-   * decide what matches when `exact`. `held` gets the bytes of everything the probe keeps. The caller can let go of `right` after this.
+   * decide what matches when `exact`. `held` gets the bytes of everything the probe keeps. The
+   * caller can let go of `right` after this.
    */
   def of(
       right: Seq[ColumnBatch],
