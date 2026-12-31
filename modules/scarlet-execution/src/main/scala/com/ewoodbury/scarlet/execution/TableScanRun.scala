@@ -206,6 +206,7 @@ private[execution] object TableScanRun:
     val single = TableScanProjection.scanCount(rel) == 1
     // The limit and the hints come from the plan as written; a moved filter drops only a column.
     val needed = TableScanProjection.sourceNeeds(split.rel, sources, neededOutput)
+    val parts = TableScanParts.of(split.rel, sources, neededOutput)
     val limit = if single then TableScanProjection.pushedLimit(rel, takeRows) else None
     // Leaf ordinals match `sources` only when every source is a table scan; otherwise the
     // recursive rewrite below binds each scan under its own Rel.
@@ -224,7 +225,8 @@ private[execution] object TableScanRun:
               TableScanProjection.projectionFor(scan.source.schema, needed.lift(index).flatten)
             val applied = split.of(index)
             val pushed = TableScanExact.predicate(applied, predicate)
-            readSource(scan, projection, limit, pushed, own, input, applied.map(_.test))
+            val narrow = TableScanParts.narrowed(scan, parts.lift(index).flatten)
+            readSource(narrow, projection, limit, pushed, own, input, applied.map(_.test))
           case other => rewrite(other, None, input, None)
     }
 

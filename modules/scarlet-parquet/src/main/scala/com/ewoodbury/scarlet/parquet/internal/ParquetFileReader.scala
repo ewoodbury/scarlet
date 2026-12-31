@@ -4,7 +4,7 @@ import java.io.RandomAccessFile
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{ColumnPart, WideInput}
 import com.ewoodbury.scarlet.core.{ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
@@ -22,9 +22,17 @@ private[parquet] final class ParquetFileReader(
     val file: RandomAccessFile,
     val meta: ParquetMeta.FileMeta,
     onDecode: (Int, Int) => Unit = (_, _) => (),
+    parts: Map[String, ColumnPart] = Map.empty,
 ):
   private val groupArray: Array[ParquetMeta.RowGroupMeta] = meta.rowGroups.toArray
-  private val leafArray: Array[LeafSchema] = meta.leaves.toArray
+  private val leafArray: Array[LeafSchema] =
+    if parts.isEmpty then meta.leaves.toArray
+    else
+      meta.leaves.map { leaf =>
+        parts.get(leaf.name).fold(leaf) { part =>
+          leaf.copy(shape = leaf.shape.map(_.reading(part)))
+        }
+      }.toArray
   private val chunkArrays: Array[Array[ParquetMeta.ColumnChunkMeta]] =
     meta.rowGroups.map(_.chunks.toArray).toArray
   private var cachedGroup: Int = -1

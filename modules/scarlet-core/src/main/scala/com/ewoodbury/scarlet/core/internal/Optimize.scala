@@ -634,7 +634,11 @@ private[scarlet] object Optimize:
     case Rel.Distinct(input) => literals(input)
     case other => width(other).map(size => Vector.fill(size)(None))
 
-  private[core] def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
+  private[scarlet] def rightOrdinal(
+      joinedIndex: Int,
+      droppedKey: Int,
+      rightWidth: Int,
+  ): Option[Int] =
     if joinedIndex < 0 || droppedKey < 0 || droppedKey >= rightWidth then None
     else
       val source = if joinedIndex < droppedKey then joinedIndex else joinedIndex + 1
