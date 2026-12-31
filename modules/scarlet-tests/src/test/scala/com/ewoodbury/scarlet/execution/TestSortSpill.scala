@@ -101,6 +101,7 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
                 case c: BinaryColumn =>
                   c.bytes.slice(c.offsets(row), c.offsets(row + 1)).mkString("[", ",", "]")
                 case c: UuidColumn => new UUID(c.msbs(row), c.lssbs(row)).toString
+                case c: NestedColumn => fail(s"${c.kind} cannot be sorted on disk")
           }
           .mkString(" ")
       }

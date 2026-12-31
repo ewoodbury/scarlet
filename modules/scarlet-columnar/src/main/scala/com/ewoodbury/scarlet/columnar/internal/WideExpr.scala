@@ -941,3 +941,4 @@ private[scarlet] object WideExpr:
     case LogicalType.Binary => ColumnKind.Binary
     case LogicalType.Uuid => ColumnKind.Uuid
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)
+    case LogicalType.Nested(kind) => kind

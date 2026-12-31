@@ -43,6 +43,9 @@ private[execution] object TableScanPredicate:
     case Cell.Uuid(msb, lsb) => s"uuid(${java.util.UUID(msb, lsb)})"
     case Cell.Decimal(_, scale, value) => s"$value scale $scale"
     case Cell.WideDecimal(_, scale, value) => s"$value scale $scale"
+    case Cell.Struct(_) => "struct"
+    case Cell.List(values) => s"list(${values.size} values)"
+    case Cell.Map(entries) => s"map(${entries.size} entries)"
     case Cell.Null => "NULL"
 
   /** The simplified predicate pushable into leaf `leaf` of `rel`. */

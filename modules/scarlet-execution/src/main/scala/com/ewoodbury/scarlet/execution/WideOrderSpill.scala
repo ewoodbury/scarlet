@@ -328,6 +328,7 @@ private[execution] object WideOrderSpill:
     fields.map {
       case ColumnField(_, ColumnKind.Unsupported(reason)) =>
         UnsupportedColumn.refuse(reason)
+      case ColumnField(_, kind: ColumnKind.Nested) => LogicalType.Nested(kind)
       case ColumnField(_, ColumnKind.Int32) => LogicalType.Int32
       case ColumnField(_, ColumnKind.Int64) => LogicalType.Int64
       case ColumnField(_, ColumnKind.Float64) => LogicalType.Float64

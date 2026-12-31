@@ -102,6 +102,7 @@ private[execution] object ResultRows:
     case c: WideTime => countPresent(c.length, c.fullyPresent, c.present)
     case c: WideBinary => countPresent(c.length, c.fullyPresent, c.present)
     case c: WideUuid => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideNested => countPresent(c.length, c.fullyPresent, c.present)
 
   private val Uncounted = 64L << 10
 

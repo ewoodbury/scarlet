@@ -875,6 +875,20 @@ private[scarlet] object NestedColumn:
     )
     new NestedColumn(kind, offsets, children, validity, length)
 
+  /** `length` null rows. A struct child is as long as the struct, and `bits` has no set bit. */
+  def absent(kind: ColumnKind.Nested, bits: Validity, length: Int): NestedColumn =
+    def none(child: ColumnKind, rows: Int): Column =
+      new AbsentColumns(rows).ofKind(child, rows)
+    kind match
+      case struct: ColumnKind.Struct =>
+        val children = struct.fields.map(field => none(field.kind, length))
+        NestedColumn.struct(struct, children, bits, length)
+      case list: ColumnKind.List =>
+        repeated(list, new Array[Int](length + 1), Vector(none(list.element, 0)), bits, length)
+      case map: ColumnKind.Map =>
+        val children = Vector(none(map.key, 0), none(map.value, 0))
+        repeated(map, new Array[Int](length + 1), children, bits, length)
+
   /** One contiguous range. The elements of a list or map are shared, not copied. */
   def slice(column: NestedColumn, start: Int, length: Int): NestedColumn =
     val validity = Validity.pack(length, row => column.validity.isValid(start + row))

@@ -112,6 +112,10 @@ private[execution] object PlanParity:
     case Cell.Time(micros) => mix(9L, micros)
     case Cell.Binary(value) => mix(10L, java.util.Arrays.hashCode(value.toArray).toLong)
     case Cell.Uuid(msb, lsb) => mix(11L, msb) * 31L + mix(12L, lsb)
+    case Cell.Struct(row) => mix(13L, row.cells.foldLeft(0L)((hash, c) => mix(hash, cellHash(c))))
+    case Cell.List(values) => mix(14L, values.foldLeft(0L)((hash, c) => mix(hash, cellHash(c))))
+    case Cell.Map(entries) =>
+      mix(15L, entries.foldLeft(0L)((hash, e) => mix(mix(hash, cellHash(e._1)), cellHash(e._2))))
 
   private def mix(left: Long, right: Long): Long = left * 31L + right
 

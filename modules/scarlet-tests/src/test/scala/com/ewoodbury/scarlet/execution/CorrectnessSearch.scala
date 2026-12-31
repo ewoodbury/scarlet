@@ -735,6 +735,9 @@ object CorrectnessSearch:
     case CompareCell.Scarlet(Cell.Time(_)) => "time"
     case CompareCell.Scarlet(Cell.Binary(_)) => "binary"
     case CompareCell.Scarlet(Cell.Uuid(_, _)) => "uuid"
+    case CompareCell.Scarlet(Cell.Struct(_)) => "struct"
+    case CompareCell.Scarlet(Cell.List(_)) => "list"
+    case CompareCell.Scarlet(Cell.Map(_)) => "map"
     case CompareCell.HugeInt(_) => "hugeint"
     case CompareCell.BigDec(precision, scale, _) => s"decimal($precision,$scale)"
 
@@ -795,6 +798,7 @@ object CorrectnessSearch:
     case CompareCell.Scarlet(Cell.Time(value)) => s"time $value"
     case CompareCell.Scarlet(Cell.Binary(_)) => "binary"
     case CompareCell.Scarlet(Cell.Uuid(msb, lsb)) => s"uuid $msb,$lsb"
+    case CompareCell.Scarlet(cell @ (Cell.Struct(_) | Cell.List(_) | Cell.Map(_))) => s"$cell"
     case CompareCell.HugeInt(value) => s"huge $value"
     case CompareCell.BigDec(precision, scale, value) => s"d$precision,$scale($value)"
 

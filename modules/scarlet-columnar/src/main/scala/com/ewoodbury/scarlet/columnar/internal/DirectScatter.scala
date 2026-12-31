@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.internal.UnsupportedColumn
 
 @SuppressWarnings(
   Array(
@@ -217,6 +218,7 @@ private[scarlet] object DirectScatter:
       case _: DictUtf8Column => new TextFill(layout, sources.map(columnAt[DictUtf8Column](_)))
       case _: BinaryColumn => new BinaryFill(layout, sources.map(columnAt[BinaryColumn](_)))
       case _: UuidColumn => new UuidFill(layout, sources.map(columnAt[UuidColumn](_)))
+      case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
 
   /** The absence words per batch, or `None` when no batch has any. */
   private def absences(columns: Array[Option[Validity]]): Option[Array[Array[Long]]] =

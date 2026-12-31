@@ -36,6 +36,10 @@ private[scarlet] object HashScatter:
         scatterIndexed(dest, counts)((indices, count) =>
           UuidColumn.gather(uuid, indices, count, count),
         )
+      case nested: NestedColumn =>
+        scatterIndexed(dest, counts)((indices, count) =>
+          NestedColumn.gather(nested, indices, count, count),
+        )
 
   /* The scatter fills one index array per part by slot; a while loop avoids an iterator
    * allocation. */

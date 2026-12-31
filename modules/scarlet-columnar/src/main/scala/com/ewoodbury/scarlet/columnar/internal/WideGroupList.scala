@@ -245,6 +245,7 @@ private[scarlet] object WideGroupList:
     val keyAt = keys.headOption.getOrElse(-1)
     keyKind match
       case Some(ColumnKind.Unsupported(reason)) => UnsupportedColumn.refuse(reason)
+      case Some(kind: ColumnKind.Nested) => UnsupportedColumn.nested(kind)
       case Some(ColumnKind.Int32) =>
         val table = new LongKeys(rows)
         absorbNumber(batches, keyAt, intKey = true, table, sides, ordinals)
