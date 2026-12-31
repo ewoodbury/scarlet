@@ -121,6 +121,7 @@ private[execution] object WideOrderSupport:
         ColumnKind.Time =>
       ordered(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Utf8 => orderedText(rows, ordinal, descending, nullsFirst)
+    case ColumnKind.Bool => orderedBool(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Float64 => orderedDouble(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Decimal(_, _) => orderedDecimal(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Binary => orderedBinary(rows, ordinal, descending, nullsFirst)
@@ -146,6 +147,20 @@ private[execution] object WideOrderSupport:
 
   private val doubleDescending: Ordering[Double] =
     Ordering.fromLessThan((left, right) => java.lang.Double.compare(right, left) < 0)
+
+  private def orderedBool(
+      rows: Vector[Row],
+      ordinal: Int,
+      descending: Boolean,
+      nullsFirst: Boolean,
+  ): Vector[Row] =
+    val values = if descending then Ordering.Boolean.reverse else Ordering.Boolean
+    val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
+    rows.zipWithIndex
+      .sortBy((row, index) => (nullRank(row, ordinal, nullsFirst), boolKey(row, ordinal), index))(
+        using ordering,
+      )
+      .map((row, _) => row)
 
   private def orderedDouble(
       rows: Vector[Row],
@@ -292,6 +307,8 @@ private[execution] object WideOrderSupport:
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
             ColumnKind.Time =>
           java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
+        case ColumnKind.Bool =>
+          java.lang.Boolean.compare(boolKey(left, ordinal), boolKey(right, ordinal))
         case ColumnKind.Utf8 =>
           TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
         case ColumnKind.Float64 =>
@@ -355,6 +372,14 @@ private[execution] object WideOrderSupport:
     else if nullsFirst then if leftAbsent then -1 else 1
     else if leftAbsent then 1
     else -1
+
+  private def boolKey(row: Row, ordinal: Int): Boolean = row.cells.lift(ordinal) match
+    case Some(Cell.Bool(value)) => value
+    case Some(Cell.Null) => false
+    case Some(other) =>
+      throw new IllegalArgumentException(s"sort cell is $other")
+    case None =>
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
   private val zero: Cell = Cell.Decimal(1, 0, 0L)
 

@@ -157,36 +157,29 @@ final class TestLeftJoinRightKeys1205 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "two- and three-key left joins" should "be refused by name" in {
-    // DuckDB matches on all keys; Scarlet refuses an `AND` in the ON clause.
-    refused(
+  "two- and three-key left joins" should "match on all keys" in {
+    val _ = duckPaths(
       "select a.k1, a.k2, b.k1, b.k2, b.v from a left join b on a.k1 = b.k1 and a.k2 = b.k2 order by a.k1, a.k2, b.k1",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k1, b.k2 from a left join b on a.k1 = b.k1 and a.k2 = b.k2 order by a.k1, a.k2, b.k2",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k1, coalesce(b.k2, -1) as bk from a left join b on a.k1 = b.k1 and a.k2 = b.k2 order by a.k1, a.k2, bk",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select b.k2, count(*) as c from a left join b on a.k1 = b.k1 and a.k2 = b.k2 group by b.k2 order by b.k2",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k1, a.k2 from a left join b on a.k1 = b.k1 and a.k2 = b.k2 where b.k1 is null order by a.k1, a.k2",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k1, a.k2, a.k3, b.k1, b.k2, b.k3, b.v from a left join b on a.k1 = b.k1 and a.k2 = b.k2 and a.k3 = b.k3 order by a.k1, a.k2, a.k3",
-      "JOIN is not supported",
       tables,
     )
   }

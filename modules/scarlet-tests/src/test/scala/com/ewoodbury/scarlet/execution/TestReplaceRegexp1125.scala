@@ -148,11 +148,9 @@ final class TestReplaceRegexp1125 extends AnyFlatSpec with SqlBatch with SqlQuer
     )
   }
 
-  "`regexp_matches` as a WHERE condition" should "be refused by name" in {
+  "`regexp_matches` as a WHERE condition" should "match DuckDB" in {
     // DuckDB returns (1, true), (3, true), (6, true), (8, true).
-    refused(
+    agree(
       "select k, regexp_matches(s, 'a') as r from t where regexp_matches(s, 'a') order by k",
-      "that function is not supported",
-      tables,
     )
   }

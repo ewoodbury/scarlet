@@ -27,7 +27,8 @@ historical internal PR log is kept separately in
   and `openColumns` streams the same batches through an `AutoCloseable`
   `ColumnarCursor`.
 - SQL: `Sql.run` converts a `SELECT` into the same table plans as the Scala
-  API — joins, grouping, windows, CTEs, set operations, and parameters via
+  API — joins on numbers, dates, or text and on one or several columns (inner,
+  left, right, and full), grouping, windows, CTEs, set operations, and parameters via
   `Sql.prepare`. Scalar aggregates come back as `QueryResult.Value` holding
   `Option[Long]` (`None` is SQL NULL).
 - `QueryOptions` bounds one query with memory limits, spill caps, a timeout,

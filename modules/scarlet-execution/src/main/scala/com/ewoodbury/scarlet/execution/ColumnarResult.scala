@@ -21,6 +21,7 @@ private[execution] object ColumnarResult:
       ResultRows.scoped(query.memory) { rows =>
         var textBytes = 0L
         try
+          val presence = new ColumnSliceInputs.PresenceCache
           finished.iterator.map { part =>
             val slices = WideColumnExchange.slicesOf(part)
             val fields = slices.headOption
@@ -32,7 +33,12 @@ private[execution] object ColumnarResult:
               )
             if fields.isEmpty then BatchAccess.create(Vector.empty)
             else
-              ColumnSliceInputs.inputs(slices.map(_.batch), fields, allowAbsence = true) match
+              ColumnSliceInputs.inputs(
+                slices.map(_.batch),
+                fields,
+                presence,
+                allowAbsence = true,
+              ) match
                 case Some(inputs) =>
                   val unique = fields.map(_.name).distinct.size == fields.size
                   val table =

@@ -21,26 +21,55 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Each field is gathered once: batch values are scattered straight into the final array, and the
  * presence array is built from the validity words only when some row is null. A single batch whose
  * value array has no spare capacity is handed to the owned builder as-is, since the column never
- * mutates its arrays after publication.
+ * mutates its arrays after publication. Fully present columns share one read-only all-true
+ * presence array per length from the action's [[PresenceCache]] and skip the validity scan.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ColumnSliceInputs:
+
+  /**
+   * One all-true presence array per length within one result action. Dense result columns share
+   * it; the arrays are read-only after publication and callers get copies through the public API.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  final class PresenceCache:
+    private var lastLength = -1
+    private var last = Array.emptyBooleanArray
+
+    def allTrue(length: Int): Array[Boolean] =
+      if length == 0 then Array.emptyBooleanArray
+      else if length == lastLength then last
+      else
+        val out = new Array[Boolean](length)
+        java.util.Arrays.fill(out, true)
+        lastLength = length
+        last = out
+        out
 
   def inputs(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       allowAbsence: Boolean = false,
   ): Option[Vector[WideInput]] =
+    inputs(batches, fields, new PresenceCache, allowAbsence)
+
+  def inputs(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      presence: PresenceCache,
+      allowAbsence: Boolean,
+  ): Option[Vector[WideInput]] =
     if batches.exists(batch => batch.columns.length != fields.length) then None
     else
       all(fields.zipWithIndex.map { (field, ordinal) =>
-        column(batches, field, ordinal, allowAbsence)
+        column(batches, field, ordinal, presence, allowAbsence)
       })
 
   private def column(
       batches: Seq[ColumnBatch],
       field: ColumnField,
       ordinal: Int,
+      presence: PresenceCache,
       allowAbsence: Boolean,
   ): Option[WideInput] =
     field.kind match
@@ -48,7 +77,7 @@ private[execution] object ColumnSliceInputs:
         raw[Int](
           batches,
           ordinal,
-          WideInput.ownedNullableInts(field.name, _, _),
+          (values, present, dense) => WideInput.ownedInts(field.name, values, present, dense),
           {
             case column: Int32Column if allowAbsence || !column.anyAbsent => Some(column)
             case _ => None
@@ -57,12 +86,13 @@ private[execution] object ColumnSliceInputs:
             case column: Int32Column => intsOf(column, allowAbsence)
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
       case ColumnKind.Int64 =>
         raw[Long](
           batches,
           ordinal,
-          WideInput.ownedNullableLongs(field.name, _, _),
+          (values, present, dense) => WideInput.ownedLongs(field.name, values, present, dense),
           {
             case column: Int64Column => Some(column)
             case _ => None
@@ -71,16 +101,17 @@ private[execution] object ColumnSliceInputs:
             case column: Int64Column => longsOf(column, allowAbsence)
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
       case ColumnKind.Decimal(precision, scale)
           if batches.exists(_.columns.lift(ordinal).exists(Decimal128.isWide)) =>
-        wideDecimals(batches, ordinal, field.name, precision, scale)
+        wideDecimals(batches, ordinal, field.name, precision, scale, presence)
       case ColumnKind.Decimal(precision, scale) =>
         raw[Long](
           batches,
           ordinal,
-          (values, present) =>
-            WideInput.ownedNullableDecimals(field.name, precision, scale, values, present),
+          (values, present, dense) =>
+            WideInput.ownedDecimals(field.name, precision, scale, values, present, dense),
           {
             case column: DecimalColumn if column.precision == precision && column.scale == scale =>
               Some(column)
@@ -92,12 +123,13 @@ private[execution] object ColumnSliceInputs:
             case column: Int64Column => column.values
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
       case ColumnKind.Float64 =>
         raw[Double](
           batches,
           ordinal,
-          WideInput.ownedNullableDoubles(field.name, _, _),
+          (values, present, dense) => WideInput.ownedDoubles(field.name, values, present, dense),
           {
             case column: Float64Column => Some(column)
             case _ => None
@@ -106,12 +138,13 @@ private[execution] object ColumnSliceInputs:
             case column: Float64Column => column.values
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
       case ColumnKind.Float32 =>
         raw[Float](
           batches,
           ordinal,
-          WideInput.ownedNullableFloats(field.name, _, _),
+          (values, present, dense) => WideInput.ownedFloats(field.name, values, present, dense),
           {
             case column: Float32Column => Some(column)
             case _ => None
@@ -120,14 +153,16 @@ private[execution] object ColumnSliceInputs:
             case column: Float32Column => column.values
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
-      case ColumnKind.Bool => bools(batches, ordinal, field.name)
-      case ColumnKind.Utf8 => utf8s(batches, ordinal, field.name)
+      case ColumnKind.Bool => bools(batches, ordinal, field.name, presence)
+      case ColumnKind.Utf8 => utf8s(batches, ordinal, field.name, presence)
       case ColumnKind.Date =>
         raw[Int](
           batches,
           ordinal,
-          WideInput.ownedNullableDates(field.name, _, _),
+          (values, present, dense) =>
+            WideInput.ownedNullableDates(field.name, values, present, dense),
           {
             case column: DateColumn => Some(column)
             case _ => None
@@ -136,12 +171,14 @@ private[execution] object ColumnSliceInputs:
             case column: DateColumn => column.values
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
       case ColumnKind.Timestamp =>
         raw[Long](
           batches,
           ordinal,
-          WideInput.ownedNullableTimestamps(field.name, _, _),
+          (values, present, dense) =>
+            WideInput.ownedNullableTimestamps(field.name, values, present, dense),
           {
             case column: TimestampColumn => Some(column)
             case _ => None
@@ -150,12 +187,13 @@ private[execution] object ColumnSliceInputs:
             case column: TimestampColumn => column.values
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
       case ColumnKind.Time =>
         raw[Long](
           batches,
           ordinal,
-          WideInput.ownedNullableTimes(field.name, _, _),
+          (values, present, _) => WideInput.ownedNullableTimes(field.name, values, present),
           {
             case column: TimeColumn => Some(column)
             case _ => None
@@ -164,9 +202,10 @@ private[execution] object ColumnSliceInputs:
             case column: TimeColumn => column.values
             case _ => throw new IllegalStateException("unexpected column")
           },
+          presence,
         )
-      case ColumnKind.Binary => binaries(batches, ordinal, field.name)
-      case ColumnKind.Uuid => uuids(batches, ordinal, field.name)
+      case ColumnKind.Binary => binaries(batches, ordinal, field.name, presence)
+      case ColumnKind.Uuid => uuids(batches, ordinal, field.name, presence)
 
   /**
    * One raw-array column kind. Accepts the batches' columns, then scatters each live prefix into
@@ -175,26 +214,28 @@ private[execution] object ColumnSliceInputs:
   private def raw[A: ClassTag](
       batches: Seq[ColumnBatch],
       ordinal: Int,
-      build: (Array[A], Array[Boolean]) => WideInput,
+      build: (Array[A], Array[Boolean], Boolean) => WideInput,
       accept: Column => Option[Column],
       values: Column => Array[A],
+      cache: PresenceCache,
   ): Option[WideInput] =
     all(batches.map(batch => batch.columns.lift(ordinal).flatMap(accept))).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
       // Empty batches contribute no rows, so a partition of one real batch plus empty
       // batches still hands the real batch's exact-length array over as-is.
       val live = found.filter(_.length != 0)
-      val present = presence(found)
       def gather(): WideInput =
         val out = new Array[A](found.iterator.map(_.length).sum)
         val _ = found.foldLeft(0) { (at, column) =>
           System.arraycopy(values(column), 0, out, at, column.length)
           at + column.length
         }
-        build(out, present)
+        build(out, present, dense)
       live.headOption match
         case Some(single) if live.size == 1 =>
           val taken = values(single)
-          if taken.length == single.length then build(taken, present) else gather()
+          if taken.length == single.length then build(taken, present, dense) else gather()
         case _ =>
           gather()
     }
@@ -245,7 +286,12 @@ private[execution] object ColumnSliceInputs:
       out
 
   /** A boolean column: fill the final array with a plain loop over each batch's values. */
-  private def bools(batches: Seq[ColumnBatch], ordinal: Int, name: String): Option[WideInput] =
+  private def bools(
+      batches: Seq[ColumnBatch],
+      ordinal: Int,
+      name: String,
+      cache: PresenceCache,
+  ): Option[WideInput] =
     all(
       batches.map(batch =>
         batch.columns.lift(ordinal) match
@@ -253,6 +299,8 @@ private[execution] object ColumnSliceInputs:
           case _ => None,
       ),
     ).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
       val out = new Array[Boolean](found.iterator.map(_.length).sum)
       val _ = found.foldLeft(0) { (at, column) =>
         var row = 0
@@ -262,11 +310,16 @@ private[execution] object ColumnSliceInputs:
         }
         at + column.length
       }
-      WideInput.ownedNullableBools(name, out, presence(found))
+      WideInput.ownedBools(name, out, present, dense)
     }
 
   /** A dictionary text column: expand codes to texts with a plain loop per batch. */
-  private def utf8s(batches: Seq[ColumnBatch], ordinal: Int, name: String): Option[WideInput] =
+  private def utf8s(
+      batches: Seq[ColumnBatch],
+      ordinal: Int,
+      name: String,
+      cache: PresenceCache,
+  ): Option[WideInput] =
     all(
       batches.map(batch =>
         batch.columns.lift(ordinal) match
@@ -274,6 +327,8 @@ private[execution] object ColumnSliceInputs:
           case _ => None,
       ),
     ).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
       val out = new Array[String](found.iterator.map(_.length).sum)
       val _ = found.foldLeft(0) { (at, column) =>
         var row = 0
@@ -284,7 +339,7 @@ private[execution] object ColumnSliceInputs:
         }
         at + column.length
       }
-      WideInput.ownedNullableStrings(name, out, presence(found))
+      WideInput.ownedCodedStrings(name, out, present, None, dense)
     }
 
   /** A binary column: copy each present row's slice with a plain loop per batch. */
@@ -292,6 +347,7 @@ private[execution] object ColumnSliceInputs:
       batches: Seq[ColumnBatch],
       ordinal: Int,
       name: String,
+      cache: PresenceCache,
   ): Option[WideInput] =
     all(
       batches.map(batch =>
@@ -300,6 +356,8 @@ private[execution] object ColumnSliceInputs:
           case _ => None,
       ),
     ).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
       val out = new Array[BinaryBytes](found.iterator.map(_.length).sum)
       val _ = found.foldLeft(0) { (at, column) =>
         var row = 0
@@ -318,7 +376,7 @@ private[execution] object ColumnSliceInputs:
         }
         at + column.length
       }
-      WideInput.ownedNullableBinaries(name, out, presence(found))
+      WideInput.ownedNullableBinaries(name, out, present, dense)
     }
 
   /** Both halves of each value, when a batch has a value of more than 18 digits. */
@@ -328,6 +386,7 @@ private[execution] object ColumnSliceInputs:
       name: String,
       precision: Int,
       scale: Int,
+      cache: PresenceCache,
   ): Option[WideInput] =
     all(
       batches.map(batch =>
@@ -336,6 +395,8 @@ private[execution] object ColumnSliceInputs:
           case _ => None,
       ),
     ).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
       val highs = new Array[Long](found.iterator.map(_.length).sum)
       val lows = new Array[Long](highs.length)
       val _ = found.foldLeft(0) { (at, column) =>
@@ -343,13 +404,14 @@ private[execution] object ColumnSliceInputs:
         System.arraycopy(column.lows, 0, lows, at, column.length)
         at + column.length
       }
-      WideInput.ownedWideDecimals(name, precision, scale, highs, lows, presence(found))
+      WideInput.ownedWideDecimals(name, precision, scale, highs, lows, present)
     }
 
   private def uuids(
       batches: Seq[ColumnBatch],
       ordinal: Int,
       name: String,
+      cache: PresenceCache,
   ): Option[WideInput] =
     all(
       batches.map(batch =>
@@ -358,10 +420,12 @@ private[execution] object ColumnSliceInputs:
           case _ => None,
       ),
     ).map { found =>
+      val dense = found.forall(fullyPresent)
+      val present = presenceOf(found, dense, cache)
       val live = found.filter(_.length != 0)
       live.headOption match
         case Some(single) if live.size == 1 && single.msbs.length == single.length =>
-          WideInput.ownedNullableUuids(name, single.msbs, single.lssbs, presence(found))
+          WideInput.ownedNullableUuids(name, single.msbs, single.lssbs, present, dense)
         case _ =>
           val msbs = new Array[Long](found.iterator.map(_.length).sum)
           val lssbs = new Array[Long](msbs.length)
@@ -370,23 +434,23 @@ private[execution] object ColumnSliceInputs:
             System.arraycopy(column.lssbs, 0, lssbs, at, column.length)
             at + column.length
           }
-          WideInput.ownedNullableUuids(name, msbs, lssbs, presence(found))
+          WideInput.ownedNullableUuids(name, msbs, lssbs, present, dense)
     }
 
   /**
-   * Presence for the gathered columns. A fully present column set fills one all-true array; a set
-   * with nulls packs each batch's validity words directly, without a per-row `isValid` scan.
+   * Presence for the gathered columns. A fully present column set reuses the action's one all-true
+   * array for its length; a set with nulls packs each batch's validity words directly, without a
+   * per-row `isValid` scan.
    */
-  private def presence(columns: Seq[Column]): Array[Boolean] =
-    val out = new Array[Boolean](columns.iterator.map(_.length).sum)
-    if columns.forall(fullyPresent) then
-      @tailrec def fill(index: Int): Unit =
-        if (index < out.length) then
-          out(index) = true
-          fill(index + 1)
-      fill(0)
-      out
+  private def presenceOf(
+      columns: Seq[Column],
+      dense: Boolean,
+      cache: PresenceCache,
+  ): Array[Boolean] =
+    val total = columns.iterator.map(_.length).sum
+    if dense then cache.allTrue(total)
     else
+      val out = new Array[Boolean](total)
       val _ = columns.foldLeft(0) { (at, column) =>
         pack(out, at, column)
         at + column.length

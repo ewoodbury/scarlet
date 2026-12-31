@@ -341,9 +341,13 @@ private[execution] object LocalGroup:
       case ColumnKind.Decimal(_, _) => true
       case _ => false
     }
+    val temporal = kind.exists {
+      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+      case _ => false
+    }
     measure match
       case Measure.Sum(_) => plain && !kind.contains(ColumnKind.Utf8)
-      case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => plain
+      case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => plain || temporal
       case Measure.Distinct(_) => false
 
   /** A partial row is the keys, the row count, then one column per measure. */

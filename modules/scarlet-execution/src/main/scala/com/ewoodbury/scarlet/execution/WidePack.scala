@@ -38,11 +38,10 @@ private[execution] object WidePack:
   def packed(rows: Vector[Row], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = true)
 
+  /** Two columns may have one name, as those of the two sides of a join do. */
   def checked(spec: Vector[(Int, String)]): Unit =
     require(spec.nonEmpty, "project needs a column")
-    val names = spec.map(_._2)
-    require(names.forall(_.nonEmpty), "column name must not be empty")
-    require(names.distinct.size == names.size, "column names must be unique")
+    require(spec.forall(_._2.nonEmpty), "column name must not be empty")
     val ordinals = spec.map(_._1)
     require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
 

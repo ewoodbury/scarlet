@@ -112,10 +112,9 @@ final class TestSelfJoinsAliases1101 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse non-equi, inequality and CROSS joins" in {
-    refused(
+  it should "refuse non-equi and CROSS joins" in {
+    val _ = duckPaths(
       "select a.id, b.id from t a join t b on a.k = b.k and a.id < b.id order by a.id, b.id",
-      "JOIN is not supported",
       input,
     )
     refused(

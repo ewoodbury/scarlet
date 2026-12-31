@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * duplicates. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off,
  * the row path, and the DuckDB oracle.
  *
- * Only residuals on the left side against a constant agree; every residual naming both sides is
+ * An inner join takes any residual beside its key. A residual naming both sides of a left join is
  * pinned as a refusal (`JOIN is not supported`), and a left-only constant residual on a left join
  * is pinned as a refusal (`a left join filter must name the right side`). DuckDB expected rows for
  * the refused shapes are recorded in the assignment's `## Results`.
@@ -128,55 +128,47 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "an inner join with a cross-column inequality" should "be refused by name" in {
+  "an inner join with a cross-column inequality" should "agree" in {
     // DuckDB returns (1,10,15), (1,10,25), (3,30,35), (9,90,95).
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v < b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v <= b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v >= b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v <> b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "an inner join with a cross-column BETWEEN" should "be refused by name" in {
-    refused(
+  "an inner join with a cross-column BETWEEN" should "agree" in {
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v between 15 and b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
-    refused(
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v between a.v and b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "an inner join with a second equality key and an inequality" should "be refused by name" in {
-    refused(
+  "an inner join with a second equality key and an inequality" should "agree" in {
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.r = b.r and a.v < b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "an inner join with an OR of cross-column inequalities" should "be refused by name" in {
-    refused(
+  "an inner join with an OR of cross-column inequalities" should "agree when the key is outside the OR" in {
+    val _ = duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and (a.v < b.p or a.v > b.p) order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
     refused(
@@ -234,10 +226,9 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a join against an empty right side with a cross-column inequality" should "be refused by name" in {
-    refused(
-      "select a.k, a.v, b.p from a join emptyb on a.k = emptyb.k and a.v < emptyb.p order by a.k",
-      "JOIN is not supported",
+  "a join against an empty right side with a cross-column inequality" should "agree, and refuse it in a left join" in {
+    val _ = duckPaths(
+      "select a.k, a.v, emptyb.p from a join emptyb on a.k = emptyb.k and a.v < emptyb.p order by a.k",
       tables,
     )
     refused(

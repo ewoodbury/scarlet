@@ -43,7 +43,7 @@ private[execution] object PhysicalOpShape:
         )
       val name = if computes then "WideCompute" else "WideProject"
       s"$name(${child.shape})"
-    case join @ WideJoin(_, _, _, _, strategy) =>
+    case join @ WideJoin(_, _, _, _, strategy, _) =>
       require(join.children.size == 2, "wide join shape expected two children")
       s"${strategy.tag}(${join.left.shape},${join.right.shape})"
     case WideLimit(child, _, skip) =>

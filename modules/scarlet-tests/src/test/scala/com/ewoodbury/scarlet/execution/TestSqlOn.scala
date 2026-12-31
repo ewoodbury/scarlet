@@ -74,16 +74,14 @@ class TestSqlOn extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureC
     failed.getMessage should include("right side")
   }
 
-  "a filter on both sides" should "name the join" in {
-    val failed = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select customer.id from customer
-          |join orders on customer.id = orders.cid
-          |and customer.id > orders.oid""".stripMargin,
-        tables,
-      )
-    }
-    failed.getMessage should include("JOIN")
+  "a filter on both sides" should "match DuckDB" in {
+    val sql =
+      """select customer.id from customer
+        |join orders on customer.id = orders.cid
+        |and customer.id > orders.oid""".stripMargin
+    val rows = run(sql)
+    rows shouldBe List.empty[Vector[Cell]]
+    DuckConformance.query(sql, tables) shouldBe rows
   }
 
   /** Columnar and row. The statement's order is the assertion. */
