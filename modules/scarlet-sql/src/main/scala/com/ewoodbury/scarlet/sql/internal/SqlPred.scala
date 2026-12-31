@@ -72,10 +72,7 @@ private[sql] object SqlPred:
       case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
       case other =>
         comparison(other) match
-          case Some((CompareOp.Ne, left, right)) if floatingCompare(left, right, frame) =>
-            val (built, column) = orderedNotEqual(left, right, frame)
-            built.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-          case Some((op, left, right)) if !floatingCompare(left, right, frame) =>
+          case Some((op, left, right)) =>
             wideOrBool(CompareOp.negate(op), left, right, frame)
           case _ =>
             val (built, ordinal) = boolExpr(other, frame)
@@ -130,33 +127,6 @@ private[sql] object SqlPred:
       case node: MinorThanEquals =>
         Some((CompareOp.Le, node.getLeftExpression, node.getRightExpression))
       case _ => None
-
-  /**
-   * `NOT (a <> b)` for a float column. `<` and `>` are false for NaN, so this `NOT` keeps the row.
-   * A fused `<>` is true for NaN and would drop it.
-   */
-  private def orderedNotEqual(
-      left: Expression,
-      right: Expression,
-      frame: SqlConvert.Frame,
-  ): (SqlConvert.Frame, Int) =
-    val (belowFrame, below) = compareBool(CompareOp.Lt, left, right, frame)
-    val (aboveFrame, above) = compareBool(CompareOp.Gt, left, right, belowFrame)
-    val (eitherFrame, either) = aboveFrame.bind(ColumnExpr.Or(below, above))
-    eitherFrame.bind(ColumnExpr.Not(either))
-
-  /** A float column stays under `NOT`. NaN fails the flipped compare, so the row would change. */
-  private def floatingCompare(
-      left: Expression,
-      right: Expression,
-      frame: SqlConvert.Frame,
-  ): Boolean =
-    floatingColumn(left, frame) || floatingColumn(right, frame)
-
-  private def floatingColumn(expr: Expression, frame: SqlConvert.Frame): Boolean =
-    SqlConvert.plainColumn(expr, frame).exists { ordinal =>
-      Expr.floating(SqlConvert.kindAt(frame, ordinal))
-    }
 
   private def likeFrame(
       op: CompareOp,
@@ -292,12 +262,8 @@ private[sql] object SqlPred:
         SqlConvert.unwrap(not.getExpression) match
           case between: Between => SqlBetween.asBool(between, frame, outerNot = true)
           case inner =>
-            comparison(inner) match
-              case Some((CompareOp.Ne, left, right)) if floatingCompare(left, right, frame) =>
-                orderedNotEqual(left, right, frame)
-              case _ =>
-                val (built, ordinal) = boolExpr(inner, frame)
-                built.bind(ColumnExpr.Not(ordinal))
+            val (built, ordinal) = boolExpr(inner, frame)
+            built.bind(ColumnExpr.Not(ordinal))
       case like: LikeExpression => likeBool(like, frame)
       case in: InExpression => SqlIn.asBool(in, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)

@@ -698,7 +698,7 @@ private[scarlet] object WideWindow:
           java.lang.Long.compare(stamps.values(left), stamps.values(right))
         case times: TimeColumn => java.lang.Long.compare(times.values(left), times.values(right))
         case reals: Float64Column =>
-          java.lang.Double.compare(reals.values(left), reals.values(right))
+          FloatOrder.compare(reals.values(left), reals.values(right))
         case texts: DictUtf8Column =>
           TextRule.compare(
             texts.texts(texts.codes(left)),

@@ -16,7 +16,7 @@ class TestScanRoom extends AnyFlatSpec with Matchers:
     def reserve(bytes: Long): Long = bytes
     def release(bytes: Long): Long = bytes
 
-  /** One column of 10 MB in one page that is stored in 2 MB. */
+  /** One column of 10 MB in one page that is stored in 2 MB. A worker holds 12.2 MB for it. */
   private val meta = FileMeta(
     1L,
     Vector.empty,
@@ -29,8 +29,8 @@ class TestScanRoom extends AnyFlatSpec with Matchers:
   "a scan" should "start the workers that fit three quarters of the limit" in {
     room(None).workers shouldBe 8
     room(Some(new Memory(1000 * MB, 1000 * MB))).workers shouldBe 8
-    room(Some(new Memory(64 * MB, 64 * MB))).workers shouldBe 4
-    room(Some(new Memory(64 * MB, 0L))).workers shouldBe 1
+    room(Some(new Memory(66 * MB, 66 * MB))).workers shouldBe 4
+    room(Some(new Memory(66 * MB, 0L))).workers shouldBe 1
   }
 
   it should "start all workers when something else holds the memory and their pages are few" in {
@@ -39,7 +39,7 @@ class TestScanRoom extends AnyFlatSpec with Matchers:
   }
 
   it should "let workers go while little is left, but keep one" in {
-    val memory = new Memory(64 * MB, 64 * MB)
+    val memory = new Memory(66 * MB, 66 * MB)
     val scan = room(Some(memory))
     scan.stays() shouldBe true
     memory.free = MB

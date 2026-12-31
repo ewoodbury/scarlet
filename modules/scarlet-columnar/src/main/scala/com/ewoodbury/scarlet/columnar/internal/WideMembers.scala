@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnLiteral, Compar
  * binary, or uuid column.
  *
  * A null column value does not pass. A value passes when one literal equals it. An empty list
- * keeps nothing. A NaN does not pass a Float32 compare. A binary compares by content, and a uuid
+ * keeps nothing. A NaN is larger than every other number. A binary compares by content, and a uuid
  * by its two longs.
  */
 private[scarlet] object WideMembers:

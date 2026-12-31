@@ -10,10 +10,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * p` and `TRUE OR p` become the deciding literal, only when `p` cannot raise. `NULL AND FALSE` is
  * false and `NULL OR TRUE` is true for the same reason: a null literal is not a value, and a quiet
  * null-producing expression is dropped only on that deciding side. `NOT` of a compare flips the
- * operator, except a float or double compare: NaN fails every comparison. A float `<>` is
- * rewritten to `NOT (a < b OR a > b)`, because a fused `<>` is true for NaN. Every other float
- * `NOT` stays. `NOT NOT p` is `p`. A cast whose kind, precision, and scale already match its input
- * is removed. A one-element membership compare becomes the scalar compare.
+ * operator. `NOT NOT p` is `p`. A cast whose kind, precision, and scale already match its input is
+ * removed. A one-element membership compare becomes the scalar compare.
  */
 private[scarlet] object ExprFold:
 
@@ -56,7 +54,7 @@ private[scarlet] object ExprFold:
     case ColumnExpr.Or(left, right) =>
       absorb(at(args, left), at(args, right), fields, and = false)
     case ColumnExpr.Not(input) =>
-      at(args, input).flatMap(flippedNot(_, fields))
+      at(args, input).flatMap(flippedNot(_))
     case ColumnExpr.Cast(input, to) =>
       at(args, input).flatMap(identityCast(_, to, fields))
     case _ => None
@@ -87,38 +85,12 @@ private[scarlet] object ExprFold:
           case _ => None
       case _ => None
 
-  private def flippedNot(expr: Expr, fields: Vector[ColumnField]): Option[Expr] = expr match
+  private def flippedNot(expr: Expr): Option[Expr] = expr match
     case Expr.Call(ColumnExpr.Not(input), args) =>
       at(args, input)
-    case Expr.Call(ColumnExpr.Compare(CompareOp.Ne, left, right), args)
-        if floatOperands(args, left, right, fields) =>
-      Some(orderedInequality(args, left, right))
-    case Expr.Call(ColumnExpr.Compare(op, left, right), args)
-        if !floatOperands(args, left, right, fields) =>
+    case Expr.Call(ColumnExpr.Compare(op, left, right), args) =>
       Some(Expr.Call(ColumnExpr.Compare(CompareOp.negate(op), left, right), args))
     case _ => None
-
-  /**
-   * `NOT (a <> b)` when either side is float or double. `<` and `>` are false for NaN, so `NOT` of
-   * their disjunction is true. A fused `<>` would be true for NaN and the row would drop.
-   */
-  private def orderedInequality(args: Vector[Expr], left: Int, right: Int): Expr =
-    val below = Expr.Call(ColumnExpr.Compare(CompareOp.Lt, left, right), args)
-    val above = Expr.Call(ColumnExpr.Compare(CompareOp.Gt, left, right), args)
-    val either = Expr.Call(ColumnExpr.Or(0, 1), Vector(below, above))
-    Expr.Call(ColumnExpr.Not(0), Vector(either))
-
-  /** True when either side is float or double. NaN makes a flipped compare a different answer. */
-  private def floatOperands(
-      args: Vector[Expr],
-      left: Int,
-      right: Int,
-      fields: Vector[ColumnField],
-  ): Boolean =
-    at(args, left).exists(floating(_, fields)) || at(args, right).exists(floating(_, fields))
-
-  private def floating(expr: Expr, fields: Vector[ColumnField]): Boolean =
-    Expr.kind(expr, fields).exists(Expr.floating)
 
   /** A cast that does not change kind, precision, or scale. */
   private def identityCast(expr: Expr, to: ColumnKind, fields: Vector[ColumnField]): Option[Expr] =
@@ -171,12 +143,7 @@ private[scarlet] object ExprFold:
       swapped: Boolean,
       fields: Vector[ColumnField],
   ): Option[Vector[(Int, ColumnCompare)]] =
-    val floatColumn =
-      fields
-        .lift(column)
-        .exists(field => Expr.floating(field.kind))
     if swapped && (op == CompareOp.Like || op == CompareOp.Unlike) then None
-    else if !positive && (floatColumn || floating(literal, fields)) then None
     else
       Expr.literal(literal).flatMap { value =>
         val directedOp = if swapped then CompareOp.reflect(op) else op
