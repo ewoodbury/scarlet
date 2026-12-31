@@ -558,13 +558,14 @@ private[parquet] final class ParquetColumnCursor(
           at += 1
           pos += 4
         plainPos = pos
-      case (ParquetFormat.TypeInt32, ColumnKind.Time) =>
+      case (ParquetFormat.TypeInt32 | ParquetFormat.TypeInt64, ColumnKind.Time) =>
+        val width = if leaf.physical == ParquetFormat.TypeInt32 then 4 else 8
         val arr = out.ensureLongs()
         val millis = leaf.timeMillis
         val cur = Cursor(page, p)
         var at = dstOffset
         while at < end do
-          val raw = cur.littleEndian(4)
+          val raw = cur.littleEndian(width)
           arr(at) = if millis then scaleTimeMillis(raw) else raw
           at += 1
         plainPos = cur.position
@@ -585,16 +586,6 @@ private[parquet] final class ParquetColumnCursor(
         while at < end do
           val raw = cur.littleEndian(8)
           arr(at) = if millis then scaleMillis(raw) else raw
-          at += 1
-        plainPos = cur.position
-      case (ParquetFormat.TypeInt64, ColumnKind.Time) =>
-        val arr = out.ensureLongs()
-        val millis = leaf.timeMillis
-        val cur = Cursor(page, p)
-        var at = dstOffset
-        while at < end do
-          val raw = cur.littleEndian(8)
-          arr(at) = if millis then scaleTimeMillis(raw) else raw
           at += 1
         plainPos = cur.position
       case (ParquetFormat.TypeDouble, ColumnKind.Float64) =>
@@ -1018,18 +1009,8 @@ private[parquet] final class ParquetColumnCursor(
           typed.add(highs(c), lows(c))
           i += 1
         true
-      case (Dictionary.Ints(values, _), typed: TimeBuffer) =>
-        var i = 0
-        while i < selCount do
-          val c = sc(sel(i))
-          if java.lang.Integer.compareUnsigned(c, dictSize) >= 0 then
-            throw new IllegalArgumentException(
-              s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
-            )
-          typed.add(values(c))
-          i += 1
-        true
       case (Dictionary.Ints(values, _), typed: LongValueBuffer) =>
+        // A buffer of times scales by itself.
         val millis = field.kind == ColumnKind.Timestamp && leaf.timestampMillis
         var i = 0
         while i < selCount do
