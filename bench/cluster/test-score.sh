@@ -362,7 +362,7 @@ mkdir -p "$TMP/sf10"
 {
   echo "RANKED TPC-H"
   echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
-  refused_row Q1
+  row Q1 100.0 match
   row Q2 100.0 match
 } > "$TMP/sf10/base1.log"
 cp "$TMP/sf10/base1.log" "$TMP/sf10/head1.log"
@@ -372,12 +372,12 @@ printf 'TPC-H Q1\nTPC-H Q2\n' > "$TMP/sf10/expect.txt"
 : > "$TMP/sf10/crash.txt"
 rc=$(score "$TMP/sf10" full tpch-sf10 "Q1,Q2" "$TMP/sf10/expect.txt" 0)
 if [ "$rc" -ne 0 ]; then
-  fail "expected SF10 Q1 refusal exited $rc" "$TMP/sf10/decision.txt"
+  fail "SF10 Q1 match exited $rc" "$TMP/sf10/decision.txt"
 fi
-grep -q '^refused	TPC-H	Q1' "$TMP/sf10/decision.txt" || fail "Q1 was not reported as refused" "$TMP/sf10/decision.txt"
-grep -q 'refused=1' "$TMP/sf10/decision.txt" || fail "refused was not counted" "$TMP/sf10/decision.txt"
+grep -q '^noise	TPC-H	Q1' "$TMP/sf10/decision.txt" || fail "Q1 was not timed" "$TMP/sf10/decision.txt"
 grep -q '^noise	TPC-H	Q2' "$TMP/sf10/decision.txt" || fail "Q2 was not timed as usual" "$TMP/sf10/decision.txt"
-echo "tpch-sf10 Q1 decimal refusal is refused, untimed, and passes"
+grep -q 'refused=0' "$TMP/sf10/decision.txt" || fail "refused was counted" "$TMP/sf10/decision.txt"
+echo "tpch-sf10 Q1 is timed and scored like every other query"
 
 mkdir -p "$TMP/sf10all"
 {
@@ -385,7 +385,7 @@ mkdir -p "$TMP/sf10all"
   echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
   i=1
   while [ "$i" -le 22 ]; do
-    if [ "$i" = 1 ]; then refused_row Q1; else row "Q$i" 100.0 match; fi
+    row "Q$i" 100.0 match
     i=$((i + 1))
   done
 } > "$TMP/sf10all/base1.log"
@@ -397,8 +397,8 @@ rc=$(score "$TMP/sf10all" full tpch-sf10 "" "" 0)
 if [ "$rc" -ne 0 ]; then
   fail "full tpch-sf10 set exited $rc" "$TMP/sf10all/decision.txt"
 fi
-grep -q 'refused=1' "$TMP/sf10all/decision.txt" || fail "full tpch-sf10 set did not count the refusal" "$TMP/sf10all/decision.txt"
-echo "tpch-sf10 expects all 22 queries with Q1 refused"
+grep -q 'scored=22' "$TMP/sf10all/decision.txt" || fail "full tpch-sf10 set did not score all 22 queries" "$TMP/sf10all/decision.txt"
+echo "tpch-sf10 scores all 22 queries, Q1 included"
 
 mkdir -p "$TMP/sf10bad"
 {
@@ -450,7 +450,7 @@ rc=$(score "$TMP/sf1refused" full tpch Q1 "" 0)
 if [ "$rc" -ne 3 ]; then
   fail "refused row at SF1 exited $rc" "$TMP/sf1refused/decision.txt"
 fi
-echo "the refused treatment is tpch-sf10 only"
+echo "a refused row fails at SF1 too"
 
 sh "$HERE/interference.sh" selftest
 
