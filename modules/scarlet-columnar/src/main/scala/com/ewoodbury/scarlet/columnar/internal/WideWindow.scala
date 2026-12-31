@@ -729,6 +729,7 @@ private[scarlet] object WideWindow:
             uuids.msbs(right),
             uuids.lssbs(right),
           )
+        case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
         case other =>
           throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")
       if key.descending then -compared else compared

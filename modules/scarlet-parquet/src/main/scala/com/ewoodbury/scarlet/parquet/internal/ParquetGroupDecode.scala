@@ -40,11 +40,26 @@ private[parquet] object ParquetGroupDecode:
       bloomColumn: Option[String] = None,
       compares: Vector[ScanColumnCompare] = Vector.empty,
   ): Option[Vector[WideInput]] =
+    DamagedFile.guard(s"${reader.path}, row group $group")(
+      batchOf(reader, group, schema, indices, predicate, bloom, bloomColumn, compares),
+    )
+
+  private def batchOf(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      bloom: Option[ScanBloom],
+      bloomColumn: Option[String],
+      compares: Vector[ScanColumnCompare],
+  ): Option[Vector[WideInput]] =
     if !kept(reader, group, schema, predicate) then None
     else
       val bloomLeaf = resolveBloomLeaf(schema, bloom, bloomColumn)
       val useChunked =
         QueryOptions.current.maxInputRows.isEmpty &&
+          !readsNested(schema, indices, predicate, compares) &&
           pageSkips(reader, group, predicate).isEmpty &&
           (predicate.isDefined || bloomLeaf.isDefined || compares.nonEmpty)
       if useChunked then
@@ -69,6 +84,23 @@ private[parquet] object ParquetGroupDecode:
               case Some(leaf) if QueryOptions.current.maxInputRows.isEmpty && bloom.isDefined =>
                 bloomBatch(reader, group, schema, indices, predicate, bloom.get, leaf)
               case _ => plainBatch(reader, group, schema, indices, predicate)
+
+  /** Whether a scan reads a struct, list or map. Those are decoded a whole row group at a time. */
+  def readsNested(
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      compares: Vector[ScanColumnCompare],
+  ): Boolean =
+    def nested(field: ColumnField): Boolean = field.kind match
+      case _: ColumnKind.Nested => true
+      case _ => false
+    schema.exists(nested) && {
+      val names = predicate.toVector.flatMap(predicateNames) ++
+        compares.flatMap(compare => Vector(compare.left, compare.right))
+      indices.flatMap(schema.lift(_)).exists(nested) ||
+      schema.exists(field => nested(field) && names.contains(field.name))
+    }
 
   /** Decode only the compared columns, keep the rows no compare rejects, then gather the rest. */
   private def compareBatch(
@@ -210,12 +242,14 @@ private[parquet] object ParquetGroupDecode:
     case Some(pushed) =>
       if QueryOptions.current.maxInputRows.isDefined then true
       else
-        ParquetPageEval.groupMayMatch(
-          pushed,
-          schema,
-          reader.statisticsOf(group),
-          reader.textBounds(group),
-        ) && dictionaryMayMatch(reader, group, schema, pushed)
+        DamagedFile.guard(s"${reader.path}, row group $group") {
+          ParquetPageEval.groupMayMatch(
+            pushed,
+            schema,
+            reader.statisticsOf(group),
+            reader.textBounds(group),
+          ) && dictionaryMayMatch(reader, group, schema, pushed)
+        }
 
   /**
    * A group is skipped when a dictionary-encoded UTF-8 column's dictionary has no entry matching

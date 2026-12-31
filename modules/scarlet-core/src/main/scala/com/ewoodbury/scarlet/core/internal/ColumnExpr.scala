@@ -410,10 +410,24 @@ private[scarlet] object ColumnExpr:
     require(name.nonEmpty, "column name must not be empty")
     require(!fields.exists(column => column.name.equals(name)), s"column $name already exists")
     resultKind(expr, fields).getOrElse(
-      throw new IllegalArgumentException(
-        s"$expr does not apply to ${fields.map(_.kind).mkString("[", ",", "]")}",
-      ),
+      nestedOperand(expr, fields) match
+        case Some(kind) =>
+          throw ScarletFailure.unsupported(
+            s"${expr.productPrefix} of ${kind.label} is not supported",
+          )
+        case None =>
+          throw new IllegalArgumentException(
+            s"$expr does not apply to ${fields.map(_.kind).mkString("[", ",", "]")}",
+          ),
     )
+
+  /** The kind of a struct, list or map that `expr` reads. */
+  private def nestedOperand(expr: ColumnExpr, fields: Vector[ColumnField]): Option[ColumnKind] =
+    fields.zipWithIndex.collectFirst {
+      case (ColumnField(_, kind: ColumnKind.Nested), at)
+          if mapOperands(expr, ordinal => if ordinal == at then -1 else ordinal) != expr =>
+        kind
+    }
 
   /** Wider of two numeric kinds. [[None]] when either kind is not numeric. */
   def wider(left: ColumnKind, right: ColumnKind): Option[ColumnKind] =

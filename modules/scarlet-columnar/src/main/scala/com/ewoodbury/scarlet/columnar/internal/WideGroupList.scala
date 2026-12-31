@@ -186,8 +186,7 @@ private[scarlet] object WideGroupList:
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
         kind match
-          case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
-          case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
+          case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
           case ColumnKind.Float64 | ColumnKind.Float32 =>
             measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
@@ -463,8 +462,7 @@ private[scarlet] object WideGroupList:
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
         kind match
-          case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
-          case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
+          case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
           case ColumnKind.Float64 | ColumnKind.Float32 =>
             measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
           case _ => true

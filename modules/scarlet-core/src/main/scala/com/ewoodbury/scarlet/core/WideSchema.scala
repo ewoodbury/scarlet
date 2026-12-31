@@ -58,6 +58,12 @@ enum ColumnKind:
     case List(element) => s"List(${element.label})"
     case Map(key, value) => s"Map(${key.label}, ${value.label})"
 
+  // Messages show kinds, and the fields of a struct are unreadable in the generated text.
+  override def toString: String = this match
+    case Decimal(precision, scale) => s"Decimal($precision,$scale)"
+    case Unsupported(reason) => s"Unsupported($reason)"
+    case other => other.label
+
 object ColumnKind:
   private[scarlet] type Nested = ColumnKind.Struct | ColumnKind.List | ColumnKind.Map
 

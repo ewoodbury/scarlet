@@ -246,14 +246,14 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
 
   /** `part` with a column of each unreadable kind before, between and after the others. */
   private def mixed(from: Int, to: Int): String =
-    s"""SELECT {'x': id, 'y': {'z': name}} AS part, id, big, [id, id + 1] AS items, name, f, price,
-       |MAP {coalesce(name, ''): id} AS pairs, day, moment, CAST(id AS UINTEGER) AS plain, flag,
+    s"""SELECT {'x': id, 'y': {'z': CAST(moment AS TIME)}} AS part, id, big, [CAST(moment AS TIME)] AS items, name, f, price,
+       |CAST(moment AS TIME) AS clock, day, moment, CAST(id AS UINTEGER) AS plain, flag,
        |CAST(moment AS TIMESTAMP_NS) AS exact FROM (${part(from, to)})""".stripMargin
 
   private val unreadable = Vector(
-    "part" -> "struct",
-    "items" -> "list",
-    "pairs" -> "map",
+    "part" -> "part.y.z",
+    "items" -> "items.element",
+    "clock" -> "TIME",
   )
 
   test("a file with columns that cannot be read answers the queries that do not use them") {
@@ -278,7 +278,7 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
         "name",
         "f",
         "price",
-        "pairs",
+        "clock",
         "day",
         "moment",
         "plain",
@@ -306,10 +306,10 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
         s"select a.id from t a join t b on a.$name = b.$name",
       ).foreach(sql => withClue(s"$sql: ")(refused(name, word)(run(sql, source))))
     }
-    refused("part", "struct")(run("select * from t", source))
-    refused("part", "struct")(run("select * from t union all select * from t", source))
-    refused("part", "struct")(Dataset.fromSource(source).collect())
-    refused("part", "struct")(
+    refused("part.y.z", "TIME")(run("select * from t", source))
+    refused("part.y.z", "TIME")(run("select * from t union all select * from t", source))
+    refused("part.y.z", "TIME")(Dataset.fromSource(source).collect())
+    refused("part.y.z", "TIME")(
       ParquetReader.read(
         path,
         ParquetReader.schema(path).map { field =>
@@ -319,7 +319,7 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
     )
   }
 
-  test("a file of only nested columns still counts its rows") {
+  test("a file of only a nested column counts its rows") {
     val source =
       ParquetReader.source(write("only.parquet", "SELECT {'a': i} AS s FROM range(70) r(i)"))
     run("select count(*) from t", source) shouldBe Vector("70")
@@ -338,9 +338,6 @@ final class TestParquetDiscovery extends AnyFunSuite with Matchers with BeforeAn
       "select id from t where us < timestamp '1970-01-01 00:00:00' order by id",
       "select id, i8 from t order by id",
     ).foreach(sql => withClue(s"$sql: ")(run(sql, source) shouldBe duck(sql, Vector(types))))
-    Vector("s" -> "struct", "l" -> "list").foreach { (name, word) =>
-      refused(name, word)(run(s"select $name from t", source))
-    }
     refused("above the range of Int64")(run("select u64 from t", source))
     for name <- Vector("pages-v1", "pages-v2", "pages-v1-plain", "pages-v2-plain") do
       val path = resource(s"$name.parquet")

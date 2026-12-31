@@ -137,7 +137,8 @@ private[execution] object WidePack:
     val count = rows.size
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
-      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
+      case kind: ColumnKind.Nested =>
+        WideInput.of(WideNested.ofCells(field, kind, rows.map(cellAt(_, ordinal))))
       case ColumnKind.Int32 =>
         val values = Array.ofDim[Int](count)
         val present = Array.ofDim[Boolean](count)

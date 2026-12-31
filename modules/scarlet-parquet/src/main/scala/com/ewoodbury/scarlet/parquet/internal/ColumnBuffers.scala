@@ -767,7 +767,10 @@ private[parquet] object ColumnBuffer:
     val initial = math.max(16, expectedRows)
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
-      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
+      case kind: ColumnKind.Nested =>
+        leaf.shape match
+          case Some(shape) if shape.kind == kind => new NestedBuffer(field, kind, shape)
+          case _ => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 => Int32Buffer(field.name, initial)
       case ColumnKind.Int64 => Int64Buffer(field.name, initial)
       case ColumnKind.Float64 => Float64Buffer(field.name, initial)
