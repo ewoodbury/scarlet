@@ -55,6 +55,9 @@ private[sql] object SqlGroupScope:
 
   private val aggregates = Set("count", "sum", "min", "max", "avg")
 
+  /** Those that no select can hold yet are collected too, so that the refusal names them. */
+  private val collected = aggregates ++ Set("grouping", "string_agg", "listagg")
+
   private[sql] def aggregate(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case function: Function => named(function, aggregates)
     case _ => false
@@ -68,11 +71,39 @@ private[sql] object SqlGroupScope:
     var found: Vector[Expression] = Vector.empty
 
     override def visit[S](function: Function, context: S): Unit =
-      if named(function, aggregates + "grouping") then found = found :+ function
+      if named(function, collected) then found = found :+ function
       else super.visit(function, context)
+
+    override def visit[S](analytic: AnalyticExpression, context: S): Unit =
+      if filtered(analytic) then found = found :+ analytic
+      else
+        val order = Option(analytic.getOrderByElements).toList.flatMap(_.asScala)
+        val partition = Option(analytic.getPartitionExpressionList).toList.flatMap(_.asScala)
+        (Option(analytic.getExpression) ++ partition ++ order.map(_.getExpression)).foreach {
+          read => found = found ++ callsIn(read)
+        }
 
     override def visit[S](select: ParenthesedSelect, context: S): Unit = ()
     override def visit[S](select: Select, context: S): Unit = ()
+
+  /** `sum(x) FILTER (WHERE p)`, an aggregate and not a window. */
+  private def filtered(analytic: AnalyticExpression): Boolean =
+    analytic.getType == AnalyticType.FILTER_ONLY && analytic.getFilterExpression != null &&
+      aggregates(String.valueOf(analytic.getName).toLowerCase(Locale.ROOT))
+
+  /** A filtered aggregate as the same aggregate of a `CASE` without an `ELSE`. */
+  private def grouped(call: Expression): Expression = call match
+    case analytic: AnalyticExpression =>
+      val star = analytic.isAllColumns || analytic.getExpression == null ||
+        analytic.getExpression.isInstanceOf[AllColumns]
+      val value = if star then new LongValue(1L) else analytic.getExpression
+      val choice = new CaseExpression(new WhenClause(analytic.getFilterExpression, value))
+      val plain = new Function
+      plain.setName(analytic.getName)
+      plain.setDistinct(analytic.isDistinct)
+      plain.setParameters(new ExpressionList[Expression](choice))
+      plain
+    case other => other
 
   private def callsIn(expr: Expression): Vector[Expression] =
     if expr == null then Vector.empty
@@ -116,13 +147,13 @@ private[sql] object SqlGroupScope:
     if !needed(plain, keyed, ordinals, keys) then None
     else
       val asked = SqlConvert.itemsOf(plain).map(SqlConvert.expressionOf) ++
-        Option(plain.getHaving) ++ orderKeys(plain)
+        Option(plain.getHaving) ++ orderKeys(plain) ++ windowKeys(plain)
       val calls = asked.flatMap(callsIn).foldLeft(Vector.empty[Expression]) { (done, call) =>
         if done.exists(same(_, call, keyed)) then done else done :+ call
       }
       // A group that asks for no aggregate still needs one to be a group.
-      val counted = if calls.exists(aggregate) then calls else calls :+ countStar
-      group(listing(plain, keys.toVector ++ counted)) match
+      val counted = if calls.exists(call => !grouping(call)) then calls else calls :+ countStar
+      group(listing(plain, keys.toVector ++ counted.map(grouped))) match
         case Prepared.Value(_) => None
         case Prepared.Rows(rows, spec, _) =>
           val grouped = SqlConvert.frameOf(listed(rows, spec))
@@ -157,7 +188,16 @@ private[sql] object SqlGroupScope:
     inner
 
   private def orderKeys(plain: PlainSelect): List[Expression] =
-    Option(plain.getOrderByElements).toList.flatMap(_.asScala).flatMap(e => Option(e.getExpression))
+    Option(plain.getOrderByElements).toList
+      .flatMap(_.asScala)
+      .flatMap(e => Option(e.getExpression))
+
+  /** What the `WINDOW` clause partitions and orders by. */
+  private def windowKeys(plain: PlainSelect): List[Expression] =
+    Option(plain.getWindowDefinitions).toList.flatMap(_.asScala).flatMap { window =>
+      Option(window.getPartitionExpressionList).toList.flatMap(_.asScala) ++
+        Option(window.getOrderByElements).toList.flatMap(_.asScala.map(_.getExpression))
+    }
 
   private def needed(
       plain: PlainSelect,
@@ -173,9 +213,10 @@ private[sql] object SqlGroupScope:
     val rest = exprs.filterNot(expr => aggregate(expr) || strictItem(expr) || grouping(expr))
     val listed = rest.forall(expr => pairs.exists(isKey(expr, _))) &&
       pairs.forall(pair => rest.exists(isKey(_, pair))) && rest.sizeIs == pairs.size
-    !listed || (keys.isEmpty && plain.getHaving != null) || !exprs.exists(aggregate) &&
-    !exprs.exists(strictItem) || Option(plain.getHaving).exists(looseHaving) ||
-    orderKeys(plain).exists(looseOrder(_, items))
+    val star = exprs.exists(_.isInstanceOf[AllColumns])
+    !star && (!listed || (keys.isEmpty && plain.getHaving != null) || !exprs.exists(aggregate) &&
+      !exprs.exists(strictItem) || Option(plain.getHaving).exists(looseHaving) ||
+      orderKeys(plain).exists(looseOrder(_, items)))
 
   private def grouping(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case function: Function => named(function, Set("grouping"))
@@ -197,6 +238,7 @@ private[sql] object SqlGroupScope:
           between.getBetweenExpressionEnd,
         ),
       )
+    case _: JdbcParameter => false
     case other if SqlUserCall.contains(other) => false
     case other =>
       SqlPred.comparison(other).forall((_, left, right) => looseSides(List(left, right)))

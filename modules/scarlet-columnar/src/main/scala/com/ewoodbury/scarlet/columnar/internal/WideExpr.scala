@@ -282,8 +282,8 @@ private[scarlet] object WideExpr:
         out(row) =
           if !java.lang.Double.isFinite(value) then value
           else
-            java.math.BigDecimal
-              .valueOf(value)
+            // The number itself and not its shortest text: 8.575 is below the tie, as in DuckDB.
+            new java.math.BigDecimal(value)
               .setScale(digits, java.math.RoundingMode.HALF_UP)
               .doubleValue()
       row += 1

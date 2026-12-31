@@ -270,6 +270,7 @@ private[sql] object SqlFinish:
           tables = input.tables,
           windows = input.windows,
           groups = input.groups,
+          windowed = input.windowed,
         )
       case _ =>
         SqlFrom.columnsIn(expr).foreach { column =>

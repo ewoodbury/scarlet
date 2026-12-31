@@ -204,7 +204,10 @@ private[sql] object SqlConvert:
     val read = SqlFrom.read(from, joins, bound, plain.getWhere, SqlReads.of(plain))
     val filtered =
       read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
-    val scoped = filtered.copy(windows = SqlWindow.windowsOf(plain))
+    val scoped = filtered.copy(
+      windows = SqlWindow.windowsOf(plain),
+      width = Some(schema(read.frame).size),
+    )
     val grouped = plain.getGroupBy
     val prepared =
       if grouped == null then
@@ -315,7 +318,7 @@ private[sql] object SqlConvert:
     (excepted == null || excepted.isEmpty) && (replaced == null || replaced.isEmpty)
 
   private def starSpec(frame: Frame): Vector[(Int, String)] =
-    uniqueNames(identitySpec(schema(frame)))
+    uniqueNames(identitySpec(frame.input))
 
   /** A repeated output name takes the next free `name2`, `name3`, like a second avg. */
   private[sql] def uniqueNames(spec: Vector[(Int, String)]): Vector[(Int, String)] =
@@ -457,23 +460,23 @@ private[sql] object SqlConvert:
   ): (Frame, Vector[(Int, String)]) =
     // A plain star expands in place over the input schema, before any computed column is
     // appended, so `select id + 1 as next, * from t` keeps the written order.
-    val input = schema(frame).zipWithIndex
-    val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
-      case ((current, spec), item) =>
-        unwrap(expressionOf(item)) match
-          case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
-            input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
-              val (ready, at) =
-                if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
-                else (builtFrame, ordinal)
-              (ready, done :+ (at, field.name))
-            }
-          case _ =>
-            val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
-            val name = outputName(item, next, ordinal)
+    val input = frame.input.zipWithIndex
+    val start = (frame.copy(windowed = true), Vector.empty[(Int, String)])
+    val (built, spec) = items.foldLeft(start) { case ((current, spec), item) =>
+      unwrap(expressionOf(item)) match
+        case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
+          input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
             val (ready, at) =
-              if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
-            (ready, spec :+ (at, name))
+              if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
+              else (builtFrame, ordinal)
+            (ready, done :+ (at, field.name))
+          }
+        case _ =>
+          val (next, ordinal) = SqlExpr.side(expressionOf(item), current)
+          val name = outputName(item, next, ordinal)
+          val (ready, at) =
+            if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
+          (ready, spec :+ (at, name))
     }
     (built, uniqueNames(spec))
 
@@ -943,8 +946,13 @@ private[sql] object SqlConvert:
       keptKeys: Vector[(String, String, Int)] = Vector.empty,
       windows: Map[String, WindowDefinition] = Map.empty,
       userMask: Option[Int] = None,
+      width: Option[Int] = None,
       groups: Option[SqlGroupScope.Groups] = None,
+      windowed: Boolean = false,
   ):
+    /** The columns that `FROM` gave. What `WHERE` computed comes after them. */
+    def input: Vector[ColumnField] = width.fold(schema(this))(schema(this).take)
+
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = SqlRel.compute(rows, expr, s"e$next")
       (copy(rows = updated, next = next + 1), nextColumn(updated))

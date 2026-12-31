@@ -71,7 +71,7 @@ private[sql] object SqlExpr:
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division if frame.groups.isDefined => divideGroups(div, frame)
-      case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case div: Division => divide(div, frame)
       case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
@@ -80,6 +80,8 @@ private[sql] object SqlExpr:
           case Some(bind) => bind(function, frame)
           case None => lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
+      // Only the select list and ORDER BY run after the rows that a window reads are known.
+      case analytic: AnalyticExpression if frame.windowed => SqlWindow.bind(analytic, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
       case select: ParenthesedSelect =>
         SqlCorrelate
@@ -289,7 +291,7 @@ private[sql] object SqlExpr:
       val (zeroFrame, zeroReg) = frame.bind(ColumnExpr.Lit(zero))
       zeroFrame.bind(ColumnExpr.Mul(left, zeroReg))
     else
-      val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
+      val (quoted, quot) = quotient(frame, left, right, divisor)
       val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
       product.bind(ColumnExpr.Sub(left, prod))
 
@@ -330,8 +332,32 @@ private[sql] object SqlExpr:
     then
       val (first, floatLeft) = rightFrame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
       val (second, floatRight) = first.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
-      second.bind(ColumnExpr.Div(floatLeft, floatRight))
-    else rightFrame.bind(ColumnExpr.Div(left, right))
+      quotient(second, floatLeft, floatRight, expr.getRightExpression)
+    else quotient(rightFrame, left, right, expr.getRightExpression)
+
+  private def divide(expr: Division, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    quotient(rightFrame, left, right, expr.getRightExpression)
+
+  /**
+   * `left / right`. An arm of a `CASE` is computed for every row, so where the arm does not apply
+   * the divisor is null: `CASE WHEN n <> 0 THEN x / n END` does not fail where `n` is zero.
+   */
+  private def quotient(
+      frame: SqlConvert.Frame,
+      left: Int,
+      right: Int,
+      divisor: Expression,
+  ): (SqlConvert.Frame, Int) =
+    val constant = SqlConvert.unwrap(divisor) match
+      case _: LongValue | _: DoubleValue => true
+      case _ => false
+    frame.userMask match
+      case Some(mask) if !constant =>
+        val (masked, guarded) = frame.bind(ColumnExpr.Case(mask, Some(right), None))
+        masked.bind(ColumnExpr.Div(left, guarded))
+      case _ => frame.bind(ColumnExpr.Div(left, right))
 
   private def binary(
       expr: BinaryExpression,
