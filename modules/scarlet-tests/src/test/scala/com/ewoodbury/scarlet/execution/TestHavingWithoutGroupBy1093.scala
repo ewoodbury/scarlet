@@ -50,57 +50,22 @@ final class TestHavingWithoutGroupBy1093 extends AnyFlatSpec with SqlQueryCheck:
     scalar("select count(*) from empty", Some(0L))
   }
 
-  it should "refuse HAVING without GROUP BY" in {
-    refused(
-      "select count(*) from t having count(*) > 2",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select count(*) from t having count(*) > 10",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused("select sum(v) from t having sum(v) > 10", "that SQL syntax is not supported", input)
-    refused("select sum(v) from t having sum(v) > 100", "that SQL syntax is not supported", input)
-    refused(
-      "select count(*) from t having count(*) > 2 and sum(v) > 10",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select count(*) from empty having count(*) = 0",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select sum(v) from empty having sum(v) is null",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select count(*) from t where w > 100 having count(*) = 0",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select count(*) from t having count(*) + 1 > 4",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select count(v), count(*) from t having count(v) < count(*)",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select count(*) from t having count(*) > 0 or count(*) = 0",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused("select max(v) from t having max(v) > 20", "that SQL syntax is not supported", input)
-    refused("select count(*) from t having avg(v) > 10", "that SQL syntax is not supported", input)
+  it should "agree with DuckDB on HAVING without GROUP BY" in {
+    duckPaths("select count(*) from t having count(*) > 2", input)
+    duckPaths("select count(*) from t having count(*) > 10", input)
+    duckPaths("select sum(v) from t having sum(v) > 10", input)
+    duckPaths("select sum(v) from t having sum(v) > 100", input)
+    duckPaths("select count(*) from t having count(*) > 2 and sum(v) > 10", input)
+    duckPaths("select count(*) from empty having count(*) = 0", input)
+    duckPaths("select sum(v) from empty having sum(v) is null", input)
+    duckPaths("select count(*) from t where w > 100 having count(*) = 0", input)
+    duckPaths("select count(*) from t having count(*) + 1 > 4", input)
+    duckPaths("select count(v), count(*) from t having count(v) < count(*)", input)
+    duckPaths("select count(*) from t having count(*) > 0 or count(*) = 0", input)
+    duckPaths("select max(v) from t having max(v) > 20", input)
+    duckPaths("select count(*) from t having avg(v) > 10", input)
   }
+
 
   it should "agree on ORDER BY on an aggregate with no GROUP BY" in {
     agreePaths(

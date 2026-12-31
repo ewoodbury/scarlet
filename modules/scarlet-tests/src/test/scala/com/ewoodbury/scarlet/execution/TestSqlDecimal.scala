@@ -328,15 +328,15 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  "a decimal quotient" should "round half away from zero" in {
+  "a decimal quotient" should "be a float" in {
     val sql = "select price / cut as q from t"
     val (columnar, plain, shape) = both(sql, priced())
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
-    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 166667L)))
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Float64(16.666666666666668)))
   }
 
-  it should "keep a null dividend and refuse a present zero" in {
+  it should "keep a null dividend and divide by a present zero" in {
     val mixed = Map(
       "t" -> DatasetPlans.ofColumns(
         Vector(
@@ -350,7 +350,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe List(
-      Vector(Cell.Decimal(18, 4, 2500L)),
+      Vector(Cell.Float64(0.25)),
       Vector(Cell.Null),
     )
     val zero = Map(
@@ -362,10 +362,9 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
         2,
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy runQuotient(zero, columnar = false)
-    val batchThrown = the[IllegalArgumentException] thrownBy runQuotient(zero, columnar = true)
-    rowThrown.getMessage shouldBe "divide by zero"
-    batchThrown.getMessage shouldBe "divide by zero"
+    val (infinite, plainInfinite, _) = both("select price / cut as q from t", zero)
+    infinite.map(_.cells) shouldBe plainInfinite.map(_.cells)
+    infinite.map(_.cells) shouldBe List(Vector(Cell.Float64(Double.PositiveInfinity)))
   }
 
   it should "leave a sum divided by a sum as a float" in {
@@ -402,17 +401,6 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
         2,
       ),
     )
-
-  private def runQuotient(
-      tables: Map[String, Dataset[Row]],
-      columnar: Boolean,
-  ): Unit =
-    EngineConfig.set(base.copy(columnarExecution = columnar))
-    Sql.run("select price / cut from t", tables) match
-      case QueryResult.Value(None, _) => fail("expected a scalar value")
-      case QueryResult.Rows(rows) =>
-        val _ = rows.collect()
-      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
   private def priced(): Map[String, Dataset[Row]] =
     Map(

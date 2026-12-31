@@ -26,7 +26,7 @@ class TestSqlGroupOrder extends AnyFlatSpec with Matchers with SqlBatch:
     val failed = the[IllegalArgumentException] thrownBy {
       val _ = cells(ungrouped, columnar = false)
     }
-    failed.getMessage should include("grouped select")
+    failed.getMessage should include("must be in the GROUP BY or inside an aggregate")
   }
 
   private def cells(sql: String, columnar: Boolean): List[Vector[Cell]] =

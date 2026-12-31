@@ -199,12 +199,12 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
     pending
   }
 
-  "division by zero" should "be refused by Scarlet" in {
-    // DuckDB returns NULL for integer and decimal division by zero instead of erroring,
-    // so only the Scarlet side is asserted here.
-    scarletRefuses("SELECT id, i / 0 AS r FROM d", d)
-    scarletRefuses("SELECT id, j / 0 AS r FROM d", d)
-    scarletRefuses("SELECT id, a / 0 AS r FROM d", d)
+  "division by zero" should "agree with DuckDB, and fail for //" in {
+    duckPaths("SELECT id, i / 0 AS r FROM d WHERE i <> 0 ORDER BY id", d)
+    duckPaths("SELECT id, j / 0 AS r FROM d WHERE j <> 0 ORDER BY id", d)
+    duckPaths("SELECT id, a / 0 AS r FROM d WHERE a <> 0 ORDER BY id", d)
+    scarletRefuses("SELECT id, i // 0 AS r FROM d", d)
+    scarletRefuses("SELECT id, j // 0 AS r FROM d", d)
   }
 
   "casts between integers, decimals, floats, and strings" should "agree with DuckDB" in {

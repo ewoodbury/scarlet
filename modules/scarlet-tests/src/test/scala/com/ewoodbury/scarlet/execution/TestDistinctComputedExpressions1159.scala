@@ -150,8 +150,8 @@ final class TestDistinctComputedExpressions1159
   }
 
   "distinct over arithmetic" should "use integer division" in {
-    // DuckDB divides as doubles (-0.5, 0.0, 1.0, 2.0, 10.0); Scarlet divides as ints.
-    val (rows, _) = samePaths("select distinct n / 10 as v from t order by v", tables)
+    duckPaths("select distinct n / 10 as v from t order by v", tables)
+    val (rows, _) = samePaths("select distinct n // 10 as v from t order by v", tables)
     rows shouldBe List(
       Vector(Cell.Int32(0)),
       Vector(Cell.Int32(1)),

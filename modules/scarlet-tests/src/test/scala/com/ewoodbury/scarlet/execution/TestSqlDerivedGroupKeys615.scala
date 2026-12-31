@@ -86,7 +86,7 @@ final class TestSqlDerivedGroupKeys615 extends AnyFlatSpec with Matchers with Sq
 
   "GROUP BY k, k / 2, 10 - k (division and literal-first)" should "match the row oracle" in {
     val (columnar, plain, _) = both(
-      "select k, k / 2 as half, 10 - k as rest, count(*) as n from t group by k, k / 2, 10 - k order by k",
+      "select k, k // 2 as half, 10 - k as rest, count(*) as n from t group by k, k // 2, 10 - k order by k",
       input,
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)

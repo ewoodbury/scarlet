@@ -186,7 +186,7 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     refused(
       "select region, count(*) from s group by region " +
         "having exists (select 1 from t where t.region = s.region) order by region",
-      "EXISTS is not supported",
+      "exists needs one outer column",
       tables,
     )
   }

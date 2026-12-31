@@ -467,7 +467,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a string expression group" should "name the node" in {
     refused(
       "select SearchPhrase, count(*) from hits group by length(SearchPhrase)",
-      "a grouped select lists the keys",
+      "must be in the GROUP BY or inside an aggregate",
       Map("hits" -> ClickBenchSlice.phrases()),
     )
   }
@@ -501,7 +501,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "divide" should "divide toward zero" in {
-    val (result, _) = value("select sum(id / 2) from tiny", Map("tiny" -> tiny()))
+    val (result, _) = value("select sum(id // 2) from tiny", Map("tiny" -> tiny()))
     result shouldBe 4L
   }
 

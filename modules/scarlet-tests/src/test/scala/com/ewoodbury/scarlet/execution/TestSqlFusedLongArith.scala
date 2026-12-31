@@ -28,7 +28,7 @@ class TestSqlFusedLongArith extends AnyFlatSpec with Matchers with SqlBatch:
       (Array(Long.MinValue, Long.MaxValue, -1000003L, -7L, -3L, -1L, 0L, 1L, 3L, 7L, 1000003L)
         ++ Array.tabulate(300)(row => row.toLong * 31L - 4650L)).distinct
     val source = table(2)(WideInput.longs("k", keys))
-    val sql = "select k, cast(k - k / 7 * 7 as int) as r from t order by k"
+    val sql = "select k, cast(k - k // 7 * 7 as int) as r from t order by k"
     columnarRows(sql, source) shouldBe
       keys.sorted
         .map(key => Vector(Cell.Int64(key), Cell.Int32((key - key / 7 * 7).toInt)))
@@ -40,7 +40,7 @@ class TestSqlFusedLongArith extends AnyFlatSpec with Matchers with SqlBatch:
     val keys = Array.tabulate(count)(row => row.toLong * 37L - 7400L)
     val values = Array.tabulate(count)(row => (row.toLong * 137L) % 1009L - 500L)
     val source = table(2)(WideInput.longs("k", keys), WideInput.longs("v", values))
-    val sql = "select k, v from t where k / 3 > v - 1 order by k"
+    val sql = "select k, v from t where k // 3 > v - 1 order by k"
     columnarRows(sql, source) shouldBe
       keys.indices
         .filter(index => keys(index) / 3 > values(index) - 1)
@@ -53,7 +53,7 @@ class TestSqlFusedLongArith extends AnyFlatSpec with Matchers with SqlBatch:
       (Array(Long.MinValue + 1, -1000000L, -6L, -3L, -1L, 0L, 1L, 3L, 6L, 1000000L)
         ++ Array.tabulate(300)(row => row.toLong * 29L - 4350L)).distinct
     val source = table(2)(WideInput.longs("k", keys))
-    val sql = "select k from t where (k / 3) / 2 <> 0 order by k"
+    val sql = "select k from t where (k // 3) // 2 <> 0 order by k"
     columnarRows(sql, source) shouldBe
       keys.sorted
         .filter(key => (key / 3) / 2 != 0)

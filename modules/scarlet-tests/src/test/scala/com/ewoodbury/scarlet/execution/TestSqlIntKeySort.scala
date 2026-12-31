@@ -43,7 +43,7 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
       case other => fail(s"unexpected key $other")
     } shouldBe keys.sorted.toList
     routed(
-      "select k, v from t where k - k / 3 * 3 <> 0 and v >= 0 order by k",
+      "select k, v from t where k - k // 3 * 3 <> 0 and v >= 0 order by k",
       source,
     ) shouldBe true
     run("select v, k from t where v < 500 order by v", source).size shouldBe
@@ -71,8 +71,8 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
       table(3)(WideInput.ints("k", keys), WideInput.ints("v", values), WideInput.ints("w", values))
     routed("select v, k from t where w >= 10 order by k", wide) shouldBe true
     run("select v, k from t where w >= 10 order by k", wide).size shouldBe rows - 10
-    routed("select w from t where k - k / 3 * 3 <> 0 order by w desc", wide) shouldBe false
-    run("select w from t where k - k / 3 * 3 <> 0 order by w desc", wide)
+    routed("select w from t where k - k // 3 * 3 <> 0 order by w desc", wide) shouldBe false
+    run("select w from t where k - k // 3 * 3 <> 0 order by w desc", wide)
     run("select k from t where v >= 0 order by k, w", wide)
   }
 

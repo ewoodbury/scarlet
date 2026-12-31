@@ -18,10 +18,10 @@ private[scarlet] object ParquetAggregates:
     meta(source).flatMap(presentOf(_, ordinal))
 
   def minimum(source: TableSource, ordinal: Int): Option[Cell] =
-    meta(source).flatMap(extremum(_, source.schema, ordinal, least = true))
+    written(source, ordinal).flatMap(extremum(_, source.schema, ordinal, least = true))
 
   def maximum(source: TableSource, ordinal: Int): Option[Cell] =
-    meta(source).flatMap(extremum(_, source.schema, ordinal, least = false))
+    written(source, ordinal).flatMap(extremum(_, source.schema, ordinal, least = false))
 
   /**
    * The row groups' ranges of an integer-like column added up, over the range of the whole file.
@@ -29,7 +29,7 @@ private[scarlet] object ParquetAggregates:
    * group covers every value. `None` when a group lacks an exact bound.
    */
   def spread(source: TableSource, ordinal: Int): Option[Cell] =
-    meta(source).flatMap { found =>
+    written(source, ordinal).flatMap { found =>
       def width(groups: Vector[ParquetMeta.RowGroupMeta]): Option[Double] =
         val part = found.copy(rowGroups = groups)
         for
@@ -69,6 +69,12 @@ private[scarlet] object ParquetAggregates:
   private def meta(source: TableSource): Option[ParquetMeta.FileMeta] = source match
     case table: ParquetReaderInternal.ParquetTable => Some(table.footer)
     case _ => None
+
+  /** Only when the bounds of the column have one meaning in all files. */
+  private def written(source: TableSource, ordinal: Int): Option[ParquetMeta.FileMeta] =
+    source match
+      case table: ParquetReaderInternal.ParquetTable => table.footerOf(ordinal)
+      case _ => None
 
   private def countOf(meta: ParquetMeta.FileMeta): Option[Long] =
     meta.rowGroups.foldLeft(Option(0L)) { (total, group) =>

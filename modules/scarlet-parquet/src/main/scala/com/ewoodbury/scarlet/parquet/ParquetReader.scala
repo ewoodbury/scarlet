@@ -41,6 +41,22 @@ object ParquetReader:
   def source(path: Path, fields: Vector[ColumnField]): TableSource =
     new ParquetReaderInternal.ParquetTable(path, fields)
 
+  /**
+   * A lazy source over the Parquet file at `path`, or over all files below it that end in
+   * `.parquet` when it is a folder. The schema comes from the files.
+   *
+   * The files are sorted by their path, names that start with `_` or `.` are skipped, and all must
+   * have the same column names and kinds, in any order. The list of files is made once, here: a
+   * file that is gone when a query runs fails that query, and a new file needs a new source.
+   */
+  def source(path: Path): TableSource = ParquetDiscovery.table(path)
+
+  /** [[source]] over these files, in this order. */
+  def source(paths: Seq[Path]): TableSource = ParquetDiscovery.table(paths.toVector)
+
+  /** The columns of the file or the folder at `path`. Reads footers and no data. */
+  def schema(path: Path): Vector[ColumnField] = ParquetDiscovery.schema(path)
+
   /** Opens `path` for chunked reads; one column batch per row group, in file order. */
   def batches(
       path: Path,

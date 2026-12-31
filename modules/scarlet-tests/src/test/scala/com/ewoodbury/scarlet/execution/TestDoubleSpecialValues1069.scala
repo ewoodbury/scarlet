@@ -183,8 +183,8 @@ final class TestDoubleSpecialValues1069 extends AnyFlatSpec with SqlBatch with S
     agreePaths("select id from e where d > 1.5", List.empty[Vector[Cell]], tables)
   }
 
-  "sum of a double column" should "stay refused by name" in {
-    refused("select sum(d) from t", "sum of Float64 is not supported", tables)
+  "sum of a double column" should "give nan, the sum of nan and infinities over the count" in {
+    agreeDoubles("select sum(d) from t", List(Vector(Cell.Float64(Double.NaN))), tables)
   }
 
   "avg of a double column" should "give nan, the sum of nan and infinities over the count" in {

@@ -955,7 +955,8 @@ private[sql] object SqlFrom:
   private[sql] def isQualified(column: Column): Boolean = qualifier(column).isDefined
 
   /** A column written with a table that FROM does not have is refused, not read by its name. */
-  private[sql] def requireTable(frame: SqlConvert.Frame, column: Column): Unit =
+  private[sql] def requireTable(from: SqlConvert.Frame, column: Column): Unit =
+    val frame = from.groups.fold(from)(_.input)
     val known = frame.scopes.map(_._1) ++ frame.names
     qualifier(column).foreach { table =>
       if known.nonEmpty && !known.exists(_.equalsIgnoreCase(table)) then
@@ -1110,6 +1111,8 @@ private[sql] object SqlFrom:
   private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
     val name = column.getColumnName
     if name == null then None
+    else if frame.groups.isDefined then
+      frame.groups.flatMap(groups => owned(groups.input, column).flatMap(groups.key))
     else if frame.scopes.nonEmpty then scoped(frame, column, name)
     else
       val qualifier = Option(column.getTable).flatMap(t => Option(t.getName))
