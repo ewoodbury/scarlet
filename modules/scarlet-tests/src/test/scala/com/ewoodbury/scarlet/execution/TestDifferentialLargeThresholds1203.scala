@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * Assignment 1203: DuckDB differential at the 65,536 and 131,072 row thresholds. Joins, reordered
@@ -182,10 +181,6 @@ final class TestDifferentialLargeThresholds1203
       n => (0 until 10).map(k => Vector(Cell.Utf8("k" + k), Cell.Int64(countInGroup(n, k)))).toList,
     )
   }
-
-  private def refused(sql: String, message: String): Unit =
-    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables(65536)))
-    thrown.getMessage should include(message)
 
   "a join to an equally large table on id" should "match DuckDB at every threshold" in {
     eachSize(
