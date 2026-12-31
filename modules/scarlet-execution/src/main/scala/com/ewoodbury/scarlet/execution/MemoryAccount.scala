@@ -214,7 +214,7 @@ private[scarlet] final class MemoryAccount(
    * already, by an operator above this one or by another batch, is not reserved again. The arrays
    * of a batch that is held already are not even looked at.
    */
-  def holding[A](batches: Iterator[ColumnBatch])(body: => A): A =
+  def holding[A](batches: Iterator[ColumnBatch | WideColumns])(body: => A): A =
     val held = take(batches.toVector)
     try body
     finally

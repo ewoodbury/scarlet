@@ -350,6 +350,20 @@ private[execution] object Executor:
     }
 
   /**
+   * Runs a wide physical tree into public columnar batches without decoding rows. The partition
+   * count, row order, and schema match [[run]].
+   */
+  def columnarBatches(op: PhysicalOp, query: QueryContext): Option[Vector[ColumnarBatch]] =
+    compiled(op).map(JoinLiveness.annotate).map { tree =>
+      scoped(query) {
+        val finished = eval(tree, query)
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          ColumnarResult.of(finished, WideLowering.fieldsOf(op), query)
+        }
+      }
+    }
+
+  /**
    * Tag shuffle writes with the active job, or bind and release this query's job when the caller
    * has no scope (direct tests).
    */
@@ -774,7 +788,7 @@ private[execution] object Executor:
           case (
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Sort(
-                  Vector(SortKey(value, true), SortKey(key, false)),
+                  Vector(SortKey(value, true, false), SortKey(key, false, false)),
                 ) +:
                 Piece.Limit(count, 0) +: after,
               ) if after.size <= 1 =>

@@ -145,7 +145,23 @@ private[sql] object SqlDate:
       expr: Expression,
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
-    constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
+    SqlConvert.unwrap(expr) match
+      case cast: CastExpression if cast.isTimeStamp =>
+        val left = cast.getLeftExpression
+        val dateCast = left != null && (SqlConvert.unwrap(left) match
+          case inner: CastExpression => inner.isDate
+          case _ => false)
+        if dateCast then
+          read(cast) match
+            case Found.Absent => None
+            case bad: Found.Bad => refusal(bad)
+            case Found.Day(day) =>
+              Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(day.toLong * MicrosPerDay))))
+            case Found.Stamp(micros) =>
+              Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(micros))))
+            case Found.Time(_) => None
+        else constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
+      case _ => constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
 
   /** True when `expr` folds to a date, timestamp, or time. A malformed temporal throws. */
   private[sql] def binds(expr: Expression): Boolean =
@@ -201,12 +217,12 @@ private[sql] object SqlDate:
         if text == null then Found.Absent else looseText(text)
       case cast: CastExpression if cast.isDate =>
         textOf(cast) match
-          case Some(text) => dayText(text)
+          case Some(text) => parsed(text, DateRule.parseDateText(text), "date", Found.Day.apply)
           case None => Found.Absent
       case cast: CastExpression if cast.isTimeStamp =>
         textOf(cast) match
           case Some(text) => stampText(text)
-          case None => Found.Absent
+          case None => dateStampOf(cast.getLeftExpression)
       case cast: CastExpression if cast.isTime =>
         textOf(cast) match
           case Some(text) => timeText(text)
@@ -215,6 +231,17 @@ private[sql] object SqlDate:
       case sub: Subtraction =>
         shift(sub.getLeftExpression, sub.getRightExpression, subtract = true)
       case _ => Found.Absent
+
+  /** A DATE cast inside a TIMESTAMP cast becomes midnight microseconds. */
+  private def dateStampOf(left: Expression): Found =
+    if left == null then Found.Absent
+    else
+      SqlConvert.unwrap(left) match
+        case inner: CastExpression if inner.isDate =>
+          read(inner) match
+            case Found.Day(day) => Found.Stamp(day.toLong * MicrosPerDay)
+            case other => other
+        case _ => Found.Absent
 
   private def textOf(cast: CastExpression): Option[String] =
     val left = cast.getLeftExpression
