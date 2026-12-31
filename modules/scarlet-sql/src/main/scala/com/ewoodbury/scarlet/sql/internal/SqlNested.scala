@@ -93,11 +93,13 @@ private[sql] object SqlNested:
 
   /** Whether an expression, or a subquery in it, has an access to compute. */
   private def reads(exprs: Vector[Expression], frame: Frame): Boolean =
-    val within = SqlNestedReads.in(exprs)
-    within.columns.exists(resolve(frame, _).isDefined) ||
-    within.subqueries.exists { inner =>
-      SqlNestedFrom.needed(inner.body, frame.tables) ||
-      inner.outside.exists(ofOuter(frame, _).isDefined)
+    !exprs.forall(SqlNestedReads.simple) && {
+      val within = SqlNestedReads.in(exprs)
+      within.columns.exists(resolve(frame, _).isDefined) ||
+      within.subqueries.exists { inner =>
+        SqlNestedFrom.needed(inner.body, frame.tables) ||
+        inner.outside.exists(ofOuter(frame, _).isDefined)
+      }
     }
 
   private def place(

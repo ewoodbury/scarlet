@@ -215,9 +215,10 @@ private[sql] object SqlConvert:
     val (listed, opened) =
       SqlUnnest.select(linked, if extra then SqlNestedFrom.shown(wide) else wide)
     val (plain, filtered) = SqlNested.select(listed, opened, placed)
+    val fields = schema(read.frame)
     val scoped = filtered.copy(
       windows = SqlWindow.windowsOf(plain),
-      width = Some(schema(read.frame).count(field => !extra || !SqlNestedFrom.hidden(field))),
+      width = Some(if extra then fields.count(!SqlNestedFrom.hidden(_)) else fields.size),
     )
     val grouped = plain.getGroupBy
     val prepared =

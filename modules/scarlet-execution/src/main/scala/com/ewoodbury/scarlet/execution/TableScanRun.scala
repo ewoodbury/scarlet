@@ -195,11 +195,16 @@ private[execution] object TableScanRun:
   private def rebound(op: Plan.RelOp[?], rel: Rel, sources: Vector[Plan[?]]): Plan[?] =
     op.copy(rel = rel, sources = sources)
 
-  private def nested(source: Plan[?]): Boolean = source match
+  /** Whether a query reads a struct, list or map of `source`. A table can have many columns. */
+  private def nested(source: Plan[?], needed: Option[Set[Int]]): Boolean = source match
     case Plan.TableScan(table) =>
-      table.schema.exists(_.kind match
-        case _: ColumnKind.Nested => true
-        case _ => false)
+      needed match
+        case Some(columns) => columns.exists(at => table.schema.lift(at).exists(nested))
+        case None => table.schema.exists(nested)
+    case _ => false
+
+  private def nested(field: ColumnField): Boolean = field.kind match
+    case _: ColumnKind.Nested => true
     case _ => false
 
   private def rewriteSources(
@@ -215,7 +220,8 @@ private[execution] object TableScanRun:
     val needed = TableScanProjection.sourceNeeds(split.rel, sources, neededOutput)
     // A query without nested columns does not load the classes for this.
     val parts =
-      if sources.exists(nested) then TableScanParts.of(split.rel, sources, neededOutput)
+      if sources.indices.exists(at => sources.lift(at).exists(nested(_, needed.lift(at).flatten)))
+      then TableScanParts.of(split.rel, sources, neededOutput)
       else Vector.empty[Option[Map[Int, ColumnPart]]]
     val limit = if single then TableScanProjection.pushedLimit(rel, takeRows) else None
     // Leaf ordinals match `sources` only when every source is a table scan; otherwise the
