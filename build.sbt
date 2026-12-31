@@ -90,6 +90,12 @@ lazy val licenseMappings = Def.setting {
 }
 
 lazy val commonSettings = Seq(
+  // Emit JDK 17 bytecode for the Java sources too. The Scala compiler
+  // already gets -release:17 above; without this, a Java source such
+  // as DatasetHook compiles at the build JDK level and a JDK 17
+  // consumer cannot load it.
+  Compile / javacOptions ++= Seq("--release", "17"),
+  Test / javacOptions ++= Seq("--release", "17"),
   semanticdbEnabled := true,
   scalacOptions ++= List(
     // Emit JDK 17 bytecode (classfile major 61) even when compiled on CI's JDK 25.
@@ -520,7 +526,7 @@ lazy val `scarlet-crossengine` = (project in file("modules/scarlet-crossengine")
     crossPaths := false,
     autoScalaLibrary := false,
     // Emit JDK 17 bytecode so the Spark child JVM (which prefers JDK 17) can load it.
-    Test / javacOptions ++= Seq("-source", "17", "-target", "17"),
+    Test / javacOptions ++= Seq("--release", "17"),
     publish / skip := true,
     libraryDependencies ++= Seq(
       "org.apache.spark" % "spark-sql_2.13" % "4.0.0" % Test,
