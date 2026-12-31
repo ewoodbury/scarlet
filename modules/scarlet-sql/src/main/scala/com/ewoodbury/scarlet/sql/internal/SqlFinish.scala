@@ -273,7 +273,7 @@ private[sql] object SqlFinish:
           windowed = input.windowed,
         )
       case _ =>
-        SqlFrom.columnsIn(expr).foreach { column =>
+        SqlCommaLink.columnsIn(expr).foreach { column =>
           SqlFrom.requireTable(tail.origin.frame, column)
           SqlFrom.qualified(tail.origin.frame, column).foreach { source =>
             if tail.place(source) != columnOrdinal(column, fields) then

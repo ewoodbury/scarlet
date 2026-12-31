@@ -146,7 +146,12 @@ private[scarlet] object WideOrder:
       row += 1
     heap.kept
 
-  /** Text-lead top-k: rank is dictionary rank plus row index, so ties keep input order. */
+  /**
+   * Text-lead top-k without decoding strings or sorting the dictionary.
+   *
+   * Ties keep input order. Once the heap holds `count` rows and its worst entry is present, any
+   * dictionary code >= that worst entry is marked rejected and skipped in O(1) on later rows.
+   */
   private def textTop(
       batch: ColumnBatch,
       ordinal: Int,
@@ -154,34 +159,126 @@ private[scarlet] object WideOrder:
       nullsFirst: Boolean,
       count: Int,
   ): Array[Int] =
-    val column = WideOrderColumns.columnAt(batch, ordinal) match
-      case texts: DictUtf8Column => texts
-      case other =>
-        throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
-    val fitted = column.fitted(batch.length)
-    val dictionary = fitted.dictionary
-    val order = DictCode.rank(dictionary)
-    val codes = fitted.codes
-    val words = fitted.validity.words
     val rows = batch.length
-    val size = dictionary.length
-    val heap = new RowHeap(count, (left, right) => left < right)
-    var bar = Long.MaxValue
-    var row = 0
-    while row < rows do
-      val rank =
-        if Validity.isSet(words, row) then
+    if count == 0 || rows == 0 then Array.emptyIntArray
+    else
+      val column = WideOrderColumns.columnAt(batch, ordinal) match
+        case texts: DictUtf8Column => texts
+        case other =>
+          throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+      val texts = column.texts
+      val codes = column.codes
+      val words = column.validity.words
+      val allPresent = Validity.livePresent(words, rows)
+      val heap = new TextRowHeap(count, texts, codes, words, allPresent, descending, nullsFirst)
+      val useRejected = rows > count && texts.length <= rows * 2
+      val rejected =
+        if useRejected then new Array[Boolean](texts.length) else Array.emptyBooleanArray
+      var barValid = false
+      var barCode = -1
+      var barAllNulls = false
+      var row = 0
+      while row < rows do
+        val present = allPresent || Validity.isSet(words, row)
+        if !heap.full then
+          heap.insert(row)
+          if heap.full then
+            val worst = heap.root
+            if allPresent || Validity.isSet(words, worst) then
+              barValid = true
+              barCode = codes(worst)
+            else if nullsFirst then barAllNulls = true
+        else if barAllNulls then row = rows
+        else if !present then
+          if nullsFirst then
+            heap.replaceRoot(row)
+            val worst = heap.root
+            if allPresent || Validity.isSet(words, worst) then
+              barValid = true
+              barCode = codes(worst)
+            else
+              barValid = false
+              barAllNulls = true
+        else
           val code = codes(row)
-          val ascending = order(code)
-          (if descending then size - 1 - ascending else ascending).toLong
-        else if nullsFirst then -1L
-        else size.toLong
-      val unique = (rank << 32) | row.toLong
-      if unique <= bar then
-        heap.offer(row, unique)
-        if heap.full then bar = heap.worst
-      row += 1
-    heap.kept
+          if !barValid then
+            heap.replaceRoot(row)
+            val worst = heap.root
+            if allPresent || Validity.isSet(words, worst) then
+              barValid = true
+              barCode = codes(worst)
+          else if !useRejected || !rejected(code) then
+            val cmp =
+              if code == barCode then 0
+              else
+                val raw = texts.compare(code, barCode)
+                if descending then -raw else raw
+            if cmp < 0 then
+              heap.replaceRoot(row)
+              barCode = codes(heap.root)
+            else if useRejected then rejected(code) = true
+        row += 1
+      heap.kept
+
+  /** Unboxed max-heap of row indices for [[textTop]] so the hot loop allocates no closures. */
+  private final class TextRowHeap(
+      capacity: Int,
+      texts: com.ewoodbury.scarlet.core.internal.Texts,
+      codes: Array[Int],
+      words: Array[Long],
+      allPresent: Boolean,
+      descending: Boolean,
+      nullsFirst: Boolean,
+  ):
+    private val heap = new Array[Int](capacity)
+    private var size = 0
+
+    def full: Boolean = size == capacity
+    def root: Int = heap(0)
+    def kept: Array[Int] = if size == capacity then heap else java.util.Arrays.copyOf(heap, size)
+
+    def insert(row: Int): Unit =
+      heap(size) = row
+      var at = size
+      size += 1
+      while at > 0 do
+        val parent = (at - 1) >>> 1
+        if worse(heap(at), heap(parent)) then
+          val held = heap(at)
+          heap(at) = heap(parent)
+          heap(parent) = held
+          at = parent
+        else at = 0
+
+    def replaceRoot(row: Int): Unit =
+      heap(0) = row
+      var at = 0
+      var done = false
+      while !done do
+        val left = (at << 1) + 1
+        val right = left + 1
+        var pick = at
+        if left < size && worse(heap(left), heap(pick)) then pick = left
+        if right < size && worse(heap(right), heap(pick)) then pick = right
+        if pick == at then done = true
+        else
+          val held = heap(at)
+          heap(at) = heap(pick)
+          heap(pick) = held
+          at = pick
+
+    private def worse(a: Int, b: Int): Boolean =
+      val aPresent = allPresent || Validity.isSet(words, a)
+      val bPresent = allPresent || Validity.isSet(words, b)
+      val cmp =
+        if aPresent && bPresent then
+          val raw = texts.compare(codes(a), codes(b))
+          if descending then -raw else raw
+        else if aPresent == bPresent then 0
+        else if aPresent then if nullsFirst then 1 else -1
+        else if nullsFirst then -1
+        else 1
+      cmp > 0 || (cmp == 0 && a > b)
 
   /** The `count` best rows offered, in no order. Equal ranks fall to `before`. */
   private[scarlet] final class RowHeap(count: Int, before: (Int, Int) => Boolean):

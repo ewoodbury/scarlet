@@ -153,6 +153,66 @@ final class TestSqlNestedAccess extends NestedAgainstDuckDb:
     )
   }
 
+  test("comma joins on a value inside") {
+    same(
+      file,
+      "select a.id, b.id from t a, t b where a.s.a = b.id - 5 and a.id < 60 order by 1, 2",
+      "select a.id, a.s.a, m.top from t a, (select max(s.a) as top from t) m" +
+        " where a.s.a = m.top - 1 order by a.id",
+      "select a.id, e.v from t a, unnest(a.l) e(v), t b where e.v = b.id - 3 and a.id < 40" +
+        " order by 1, 2",
+      "select a.id from t a where a.id < 60 and exists (select 1 from t b, unnest(b.l) e(v)" +
+        " where e.v = a.id) order by 1",
+    )
+  }
+
+  test("EXISTS over tables with columns of the same names") {
+    val conditions = Vector(
+      "b.id = c.id - 1 and b.pos = a.k",
+      "b.id = c.id - 1 and c.pos = a.k",
+      "b.id = c.id - 1 and c.k = a.k and b.id < 9",
+      "c.pos = a.k and b.id = c.id - 1 and b.k = 2",
+      "b.id = c.id - 1 and b.s.a = a.k",
+      "b.id = c.id - 1 and c.s.a = a.k and b.id < 40",
+      "b.id = c.id - 1 and b.s.a > 3 and c.pos = a.k and c.id < 30",
+      "b.id = c.id - 1 and c.k = a.k and c.id < 8 and b.k > 3",
+      "b.id = c.id and c.k = a.k and b.id < 6",
+      "b.id = c.id - 1 and c.k = a.k and c.id <> a.id and b.id < 9",
+    )
+    val queries = conditions.flatMap { condition =>
+      Vector("exists (select *", "exists (select 1", "not exists (select b.id").map { start =>
+        s"select a.id from t a where a.id < 90 and $start from t b, t c where $condition) order by 1"
+      }
+    }
+    same(file, queries*)
+    same(
+      file,
+      "select a.id from t a where a.id < 60 and exists (select 1 from t b, t c, t d" +
+        " where b.id = c.id and c.id = d.id - 1 and d.k = a.k and b.id < 6) order by 1",
+    )
+    // The inner table hides the outer one of its name, so nothing here reads the outer row.
+    refusal(
+      "select a.id from t a where exists (select 1 from t a, t c where a.id = c.id - 1)",
+    ) should include("exists needs one outer column")
+  }
+
+  test("boolean fields and elements as conditions") {
+    val flags = dir.resolve("flags.parquet")
+    execute(
+      s"""copy (select i as id, {'on': case when i % 3 = 0 then null else i % 2 = 0 end} as s,
+      [i % 2 = 0, null] as l from range(50) r(i)) to '$flags' (format parquet)""",
+    )
+    same(
+      flags,
+      "select id from t where s.on order by id",
+      "select id from t where not s.on order by id",
+      "select id from t where s.on = false and id > 7 order by id",
+      "select id from t where l[1] or s.on order by id",
+      "select id from t where l[1] = true order by id",
+      "select id from t where l[2] is null and s.on <> true order by id",
+    )
+  }
+
   test("grouping sets, set operations, WITH and EXPLAIN") {
     same(
       file,

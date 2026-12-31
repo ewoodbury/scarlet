@@ -173,11 +173,136 @@ private[scarlet] object FusedUserCalls:
 
   private final class Ready(val pass: FusedUserTemplates.Pass, val banks: FusedUserTemplates.Banks)
 
+  /**
+   * The per-batch binding: input references and fresh output arrays, plus the slot data the
+   * descriptor is built from. Descriptor arrays and the hidden-class pass are cached by [[Shape]]
+   * and reused while the shape is unchanged; only this binding runs per batch.
+   */
+  private final class Binding(
+      val banks: FusedUserTemplates.Banks,
+      val args: Array[Array[Src]],
+      val mask: Array[Int],
+      val outK: Array[Int],
+      val outB: Array[Int],
+  )
+
+  /**
+   * What the descriptor depends on: the steps, the input field kinds, the batch schema and whether
+   * the batch is dense. Density decides whether an intermediate result gets a presence array
+   * (`outputPresent()` gives null when dense), and that presence is baked into the descriptor's
+   * `ap`/`bp` slots, so a dense and a non-dense batch need distinct descriptors.
+   */
+  private final class Shape(
+      val fields: Vector[ColumnField],
+      val steps: Vector[Step],
+      val schema: IndexedSeq[LogicalType],
+      val dense: Boolean,
+  ):
+    override def hashCode: Int =
+      var hash = fields.hashCode
+      hash = hash * 31 + steps.hashCode
+      hash = hash * 31 + schema.hashCode
+      hash * 31 + (if dense then 1 else 0)
+
+    override def equals(other: Any): Boolean = other match
+      case shape: Shape =>
+        fields == shape.fields && steps == shape.steps && schema == shape.schema &&
+        dense == shape.dense
+      case _ => false
+
+  private final class CachedShape(
+      val plan: FusedUserTemplates.Plan,
+      val pass: FusedUserTemplates.Pass,
+  )
+
+  private val MaxShapes = 64
+  private val shapes = new ConcurrentHashMap[Shape, CachedShape]
+
   private def prepare(
       fields: Vector[ColumnField],
       batch: ColumnBatch,
       steps: Vector[Step],
   ): Option[Ready] =
+    bind(fields, batch, steps).flatMap { binding =>
+      val shape = new Shape(fields, steps, batch.schema, binding.banks.dense)
+      val found = shapes.get(shape)
+      if found != null then Some(new Ready(found.pass, binding.banks))
+      else
+        val plan = toPlan(binding, fields, steps)
+        val pass = cached(new Key(plan), plan)
+        val used =
+          if shapes.size < MaxShapes then
+            val raced = shapes.putIfAbsent(shape, new CachedShape(plan, pass))
+            if raced != null then raced.pass else pass
+          else pass
+        Some(new Ready(used, binding.banks))
+    }
+
+  /** Descriptor arrays for a binding, from the steps and the slot data. */
+  private def toPlan(
+      binding: Binding,
+      fields: Vector[ColumnField],
+      steps: Vector[Step],
+  ): FusedUserTemplates.Plan =
+    val kind = new Array[Int](FusedUserTemplates.MAX)
+    val handle = new Array[MethodHandle](FusedUserTemplates.MAX)
+    val ak = new Array[Int](FusedUserTemplates.MAX)
+    val ab = new Array[Int](FusedUserTemplates.MAX)
+    val ap = new Array[Int](FusedUserTemplates.MAX)
+    val bk = new Array[Int](FusedUserTemplates.MAX)
+    val bb = new Array[Int](FusedUserTemplates.MAX)
+    val bp = new Array[Int](FusedUserTemplates.MAX)
+    val scale = new Array[Int](FusedUserTemplates.MAX)
+    var slot = 0
+    while slot < steps.length do
+      steps.lift(slot) match
+        case Some(Step.Compute(ColumnExpr.UserCall(function, _, _), _)) =>
+          kind(slot) = callCode(function)
+          handle(slot) = function.handle
+          var arg = 0
+          while arg < binding.args(slot).length do
+            val src = binding.args(slot)(arg)
+            if arg > 0 then
+              bk(slot) = src.kind
+              bb(slot) = src.bank
+              bp(slot) = src.presence
+            else
+              ak(slot) = src.kind
+              ab(slot) = src.bank
+              ap(slot) = src.presence
+            if src.kind == 5 then scale(slot) = src.scale
+            arg += 1
+        case Some(Step.Compute(ColumnExpr.Cast(input, to), _)) =>
+          kind(slot) = castCode(fields, input, to).getOrElse(0)
+          val src = binding.args(slot)(0)
+          ak(slot) = src.kind
+          ab(slot) = src.bank
+          ap(slot) = src.presence
+          if src.kind == 5 then scale(slot) = src.scale
+        case _ =>
+          throw new IllegalArgumentException("a fused user run holds computes only")
+      slot += 1
+    new FusedUserTemplates.Plan(
+      steps.length,
+      kind,
+      handle,
+      ak,
+      ab,
+      ap,
+      bk,
+      bb,
+      bp,
+      binding.mask,
+      scale,
+      binding.outK,
+      binding.outB,
+    )
+
+  private def bind(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+  ): Option[Binding] =
     val width = batch.columns.length
     val length = batch.length
     val dense = inputsDense(batch, steps, width, length)
@@ -199,6 +324,12 @@ private[scarlet] object FusedUserCalls:
     val bound = new Array[Src](width + steps.length)
     val maskBound = new Array[Int](width + steps.length)
     java.util.Arrays.fill(maskBound, -1)
+    // Plan arrays stay MAX long: the hidden class reads every slot at init.
+    val argSlots = new Array[Array[Src]](steps.length)
+    val maskSlots = new Array[Int](FusedUserTemplates.MAX)
+    val outK = new Array[Int](FusedUserTemplates.MAX)
+    val outB = new Array[Int](FusedUserTemplates.MAX)
+    java.util.Arrays.fill(maskSlots, -1)
 
     def wordsOf(column: Column): Array[Long] =
       if Validity.livePresent(column.validity, length) then null else column.validity.words
@@ -286,32 +417,6 @@ private[scarlet] object FusedUserCalls:
     def outputPresent(): Array[Boolean] =
       if dense then null else new Array[Boolean](length)
 
-    val kind = new Array[Int](FusedUserTemplates.MAX)
-    val handle = new Array[MethodHandle](FusedUserTemplates.MAX)
-    val ak = new Array[Int](FusedUserTemplates.MAX)
-    val ab = new Array[Int](FusedUserTemplates.MAX)
-    val ap = new Array[Int](FusedUserTemplates.MAX)
-    val bk = new Array[Int](FusedUserTemplates.MAX)
-    val bb = new Array[Int](FusedUserTemplates.MAX)
-    val bp = new Array[Int](FusedUserTemplates.MAX)
-    val mask = new Array[Int](FusedUserTemplates.MAX)
-    val scale = new Array[Int](FusedUserTemplates.MAX)
-    val outK = new Array[Int](FusedUserTemplates.MAX)
-    val outB = new Array[Int](FusedUserTemplates.MAX)
-    java.util.Arrays.fill(mask, -1)
-
-    def fillArg(slot: Int, src: Src, second: Boolean): Unit =
-      if second then
-        bk(slot) = src.kind
-        bb(slot) = src.bank
-        bp(slot) = src.presence
-        if src.kind == 5 then scale(slot) = src.scale
-      else
-        ak(slot) = src.kind
-        ab(slot) = src.bank
-        ap(slot) = src.presence
-        if src.kind == 5 then scale(slot) = src.scale
-
     var slot = 0
     var failed = false
     while slot < steps.length && !failed do
@@ -324,17 +429,8 @@ private[scarlet] object FusedUserCalls:
             case Some(at) => bindMask(at)
           (sources.forall(_.isDefined), maskBank, outKind(function.resultKind)) match
             case (true, Some(bank), out) if out != 0 && callCode(function) != 0 =>
-              kind(slot) = callCode(function)
-              handle(slot) = function.handle
-              mask(slot) = bank
-              var arg = 0
-              while arg < sources.length && !failed do
-                sources.lift(arg) match
-                  case Some(Some(src)) =>
-                    fillArg(slot, src, arg > 0)
-                    arg += 1
-                  case _ =>
-                    failed = true
+              maskSlots(slot) = bank
+              argSlots(slot) = sources.map(_.get).toArray
               val present = outputPresent()
               val src = function.resultKind match
                 case ColumnKind.Float64 =>
@@ -353,9 +449,8 @@ private[scarlet] object FusedUserCalls:
               failed = true
         case Some(Step.Compute(ColumnExpr.Cast(input, to), _)) =>
           (bindInput(input), castCode(fields, input, to)) match
-            case (Some(src), Some(code)) =>
-              kind(slot) = code
-              fillArg(slot, src, false)
+            case (Some(src), Some(_)) =>
+              argSlots(slot) = Array(src)
               val present = outputPresent()
               val written = to match
                 case ColumnKind.Float64 =>
@@ -378,24 +473,6 @@ private[scarlet] object FusedUserCalls:
 
     if failed then None
     else
-      val plan =
-        new FusedUserTemplates.Plan(
-          steps.length,
-          kind,
-          handle,
-          ak,
-          ab,
-          ap,
-          bk,
-          bb,
-          bp,
-          mask,
-          scale,
-          outK,
-          outB,
-        )
-      val key = new Key(plan)
-      val pass = cached(key, plan)
       val banks = new FusedUserTemplates.Banks
       banks.d = doubles.toArray
       banks.dv = doubleWords.toArray
@@ -413,7 +490,7 @@ private[scarlet] object FusedUserCalls:
       banks.maskV = maskValues.toArray
       banks.maskW = maskWords.toArray
       banks.dense = dense
-      Some(new Ready(pass, banks))
+      Some(new Binding(banks, argSlots, maskSlots, outK, outB))
 
   private def inputsDense(
       batch: ColumnBatch,
