@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -10,7 +12,8 @@ import com.ewoodbury.scarlet.core.internal.*
  * filters. Filters and projects between the joins are part of it, so a chain is not cut in two by
  * a computed column. Columns that must be equal form one class: when `a = b` and `b = c`, `a` can
  * join `c` directly. The search is over every connected shape, bushy ones too, and it minimises
- * the rows the joins read and write by [[RowEstimate]].
+ * the rows the joins read and write by [[RowEstimate]]. With more inputs than that can cover, it
+ * joins the two parts that give the fewest rows, again and again.
  *
  * The result is the written output, column for column. A filter that could throw waits until every
  * input it was written above is joined, so it never sees a row the written order would not show
@@ -27,8 +30,11 @@ private[execution] object JoinGraph:
   private def leafOf(id: Int): Int = id >>> Shift
   private def columnOf(id: Int): Int = id & 0xffff
 
-  /** Above this many inputs the exhaustive search is not tried, and the written order stays. */
-  private inline val MaxInputs = 10
+  /** Above this many inputs the exhaustive search takes too long, and a greedy one is used. */
+  private inline val MaxSearched = 10
+
+  /** Above this many inputs the written order stays. A set of inputs is the bits of an `Int`. */
+  private inline val MaxInputs = 30
 
   /** A new order must be estimated at least this much cheaper than the written one. */
   private inline val Margin = 0.9
@@ -301,9 +307,17 @@ private[execution] object JoinGraph:
     private val alone: Array[Double] = Array.tabulate(count) { at =>
       estimates(at).rows * shareWithin(1 << at, 0, 0)
     }
-    private val rows = new Array[Double](full + 1)
-    private val costs = Array.fill(full + 1)(Double.PositiveInfinity)
-    private val split = new Array[Int](full + 1)
+    private val searched = count <= MaxSearched
+    private val sets = if searched then full + 1 else 0
+    private val rows = new Array[Double](sets)
+    private val costs = Array.fill(sets)(Double.PositiveInfinity)
+    private val split = new Array[Int](sets)
+
+    /** The rows of each set the greedy shape joins. */
+    private var greedyRows = Map.empty[Int, Double]
+
+    private def rowsOf(mask: Int): Double =
+      if searched then rows(mask) else greedyRows.getOrElse(mask, 1.0)
 
     private def shareWithin(mask: Int, left: Int, right: Int): Double =
       var share = 1.0
@@ -409,12 +423,88 @@ private[execution] object JoinGraph:
         pairCost(l, r) - costs(l) - costs(r) + costOf(left) + costOf(right)
 
     def best(): Option[PhysicalOp] =
+      val chosen = if searched then searchedShape() else greedyShape()
+      chosen.flatMap(build).flatMap(finish)
+
+    private def searchedShape(): Option[Shape] =
       search()
       if costs(full).isInfinite then None
+      else if costs(full) < Margin * costOf(flat.written) then Some(shapeOf(full))
+      else Some(flat.written)
+
+    /** A joined set of inputs, its estimated rows, and what its joins cost. */
+    private final case class Part(shape: Shape, mask: Int, rows: Double, cost: Double)
+
+    private def input(at: Int): Part =
+      Part(Shape.Input(at), 1 << at, math.max(1.0, alone(at)), 0.0)
+
+    /** `left` joined to `right`, or nothing when no key links them. */
+    private def linked(left: Part, right: Part): Option[Part] =
+      val key = widestKey(left.mask, right.mask)
+      if key < 0 then None
       else
-        val chosen =
-          if costs(full) < Margin * costOf(flat.written) then shapeOf(full) else flat.written
-        build(chosen).flatMap(finish)
+        val mask = left.mask | right.mask
+        val share = shareWithin(mask, left.mask, right.mask)
+        val found =
+          math.max(1.0, left.rows * right.rows / between(left.mask, right.mask) * share)
+        val matched = math.max(left.rows * right.rows / classKeys(key), found)
+        val cost = left.cost + right.cost + BuildWeight * math.min(left.rows, right.rows) + matched
+        Some(Part(Shape.Pair(left.shape, right.shape), mask, found, cost))
+
+    /** [[divisor]] for two sets: keys that one table on each side holds are one compound key. */
+    private def between(left: Int, right: Int): Double =
+      var keys = 1.0
+      var lefts = left
+      var rights = right
+      var found = 0
+      var k = 0
+      while k < classLeaves.length do
+        if (classLeaves(k) & left) != 0 && (classLeaves(k) & right) != 0 then
+          keys *= classKeys(k)
+          lefts &= classLeaves(k)
+          rights &= classLeaves(k)
+          found += 1
+        k += 1
+      if found > 1 && lefts != 0 && rights != 0 then
+        val most = math.min(
+          base(Integer.numberOfTrailingZeros(lefts)),
+          base(Integer.numberOfTrailingZeros(rights)),
+        )
+        math.min(keys, math.max(1.0, most))
+      else keys
+
+    private def greedyShape(): Option[Shape] =
+      for
+        written <- measured(flat.written)
+        found <- greedy(Vector.tabulate(count)(input))
+        chosen = if found.cost < Margin * written.cost then found.shape else written.shape
+        _ <- measured(chosen)
+      yield chosen
+
+    /** Joins the two parts that give the fewest rows until one is left. */
+    @tailrec
+    private def greedy(parts: Vector[Part]): Option[Part] =
+      if parts.sizeIs <= 1 then parts.headOption
+      else
+        val pairs = parts.indices.toVector.flatMap { at =>
+          parts.take(at).flatMap(left => linked(left, parts(at)))
+        }
+        pairs.reduceOption((a, b) => if b.rows < a.rows then b else a) match
+          case None => None
+          case Some(next) => greedy(parts.filter(part => (part.mask & next.mask) == 0) :+ next)
+
+    /** The rows and cost of a shape. It notes the rows of every set in it for [[rowsOf]]. */
+    private def measured(shape: Shape): Option[Part] =
+      val part = shape match
+        case Shape.Input(at) => Some(input(at))
+        case Shape.Pair(left, right) =>
+          for
+            l <- measured(left)
+            r <- measured(right)
+            both <- linked(l, r)
+          yield both
+      part.foreach(found => greedyRows = greedyRows.updated(found.mask, found.rows))
+      part
 
     private def build(shape: Shape): Option[Built] = shape match
       case Shape.Input(at) =>
@@ -448,7 +538,7 @@ private[execution] object JoinGraph:
     private def pair(l: Built, r: Built, left: Int, right: Int): Option[Built] =
       val key = widestKey(left, right)
       if key < 0 then None
-      else if rows(left) < rows(right) then joined(r, l, right, left, key)
+      else if rowsOf(left) < rowsOf(right) then joined(r, l, right, left, key)
       else joined(l, r, left, right, key)
 
     private def joined(l: Built, r: Built, left: Int, right: Int, key: Int): Option[Built] =
