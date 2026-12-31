@@ -167,58 +167,19 @@ final class TestHavingOrderByAggregates1055 extends AnyFlatSpec with SqlQueryChe
     )
   }
 
-  it should "refuse ORDER BY on an aggregate that is not selected" in {
-    refused(
-      "select g from sales group by g order by sum(v) desc, g",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
-      input,
-    )
-    refused(
-      "select g from sales group by g order by count(*) desc, g",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
-      input,
-    )
-    refused(
-      "select g from sales group by g order by avg(v) desc, g",
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
-      input,
-    )
-    refused(
-      "select g from sales group by g having count(*) >= 2 order by sum(v) desc, g",
-      "ORDER BY is not supported",
-      input,
-    )
+  it should "agree with DuckDB on ORDER BY over unselected aggregates" in {
+    duckPaths("select g from sales group by g order by sum(v) desc, g", input)
+    duckPaths("select g from sales group by g order by count(*) desc, g", input)
+    duckPaths("select g from sales group by g order by avg(v) desc, g", input)
+    duckPaths("select g from sales group by g having count(*) >= 2 order by sum(v) desc, g", input)
   }
 
-  it should "refuse HAVING shapes lead-owned SqlGroup does not yet bind" in {
-    refused(
-      "select g from sales group by g having count(*) > count(v) order by g",
-      "that function is not supported",
-      input,
-    )
-    refused(
-      "select g from sales group by g having avg(v) > 10 order by g",
-      "that function is not supported",
-      input,
-    )
-    refused(
-      "select g from sales group by g having sum(v + w) > 20 order by g",
-      "that function is not supported",
-      input,
-    )
-    refused(
-      "select g from sales group by g having sum(v * 2) > 30 order by g",
-      "that function is not supported",
-      input,
-    )
-    refused(
-      "select g from sales group by g having count(distinct v) > 1 order by g",
-      "that function is not supported",
-      input,
-    )
-    refused(
-      "select g from sales group by g having count(distinct w) > 2 order by g",
-      "that function is not supported",
-      input,
-    )
+  it should "agree with DuckDB on HAVING shapes" in {
+    duckPaths("select g from sales group by g having count(*) > count(v) order by g", input)
+    duckPaths("select g from sales group by g having avg(v) > 10 order by g", input)
+    duckPaths("select g from sales group by g having sum(v + w) > 20 order by g", input)
+    duckPaths("select g from sales group by g having sum(v * 2) > 30 order by g", input)
+    duckPaths("select g from sales group by g having count(distinct v) > 1 order by g", input)
+    duckPaths("select g from sales group by g having count(distinct w) > 2 order by g", input)
   }
+

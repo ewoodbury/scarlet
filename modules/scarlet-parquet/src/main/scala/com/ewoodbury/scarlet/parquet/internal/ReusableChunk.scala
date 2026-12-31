@@ -439,6 +439,8 @@ private[parquet] final class ReusableChunk(
         b
       else java.util.Arrays.copyOf(present, n)
     val input: WideInput = field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 =>
         WideInput.ownedInts(field.name, java.util.Arrays.copyOf(ints, n), bits, allPresent)
       case ColumnKind.Int64 =>

@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
-import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1103: `||` and `CONCAT` over strings, NULLs, integers, doubles and dates, and the
@@ -172,17 +171,9 @@ final class TestStringConcatNulls1103 extends AnyFlatSpec with SqlBatch with Sql
     refused("select k, concat() as c from t order by k", "that function is not supported", tables)
   }
 
-  "a concatenation in WHERE" should "still error, pending DuckDB parity" in {
-    // DuckDB returns (1, 'ab-1') and (5, 'ab-1'). Scarlet throws
-    // IllegalArgumentException: ab-1 is not a date, instead of comparing the joined text.
-    intercept[IllegalArgumentException] {
-      Sql.run(
-        "select k, s || '-' || n from t where s || '-' || n = 'ab-1' order by k",
-        tables,
-      ) match
-        case QueryResult.Rows(result) => val _ = result.collect()
-        case _ => fail("expected rows")
-    }
+  "a concatenation in WHERE" should "compare the joined text with a string literal" in {
+    // DuckDB returns (1, 'ab-1') and (5, 'ab-1'); the joined text is now bound as text.
+    agree("select k, s || '-' || n from t where s || '-' || n = 'ab-1' order by k")
   }
 
   "GROUP BY over a concatenation" should "be refused by name" in {

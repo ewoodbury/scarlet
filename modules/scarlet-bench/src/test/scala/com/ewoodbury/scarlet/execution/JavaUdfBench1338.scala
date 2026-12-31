@@ -12,7 +12,7 @@ import org.duckdb.{
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.Cell
-import com.ewoodbury.scarlet.javaapi.{ScarletEngine, Table}
+import com.ewoodbury.scarlet.javaapi.{Cursor, ScarletEngine, Table}
 import com.ewoodbury.scarlet.javaapi.sql.{Engine, SqlFunction, SqlFunctions, TableFunctions}
 import com.ewoodbury.scarlet.sql.*
 
@@ -27,10 +27,13 @@ import com.ewoodbury.scarlet.sql.*
  * }}}
  *
  * `rows` is a comma list (default `1000000,10000000`), `warmup` defaults to 2 and `rounds` to 5.
- * Reported times are the median of the timed rounds after warm-up. DuckDB inputs come from
- * `range(n)` in both the built-in and Java-UDF queries, so no file load is measured. Spark 4.0 is
- * not installed on this host; `modules/scarlet-bench/spark-udf-1338.sh` is the standalone harness
- * for it.
+ * Reported times are the median of the timed rounds after warm-up. Every Scarlet case is measured
+ * twice: once draining columnar batches (`_batches`) and once collecting rows (`_rows`), and the
+ * correctness check requires both modes to return the same counts and values. DuckDB JDBC exposes
+ * only row-at-a-time `ResultSet` consumption, so its cases report a single mode. DuckDB inputs
+ * come from `range(n)` in both the built-in and Java-UDF queries, so no file load is measured.
+ * Spark 4.0 is not installed on this host; `modules/scarlet-bench/spark-udf-1338.sh` is the
+ * standalone harness for it.
  *
  * The bench lives in Test scope next to the other bench code: `scarlet-bench`'s Compile
  * configuration has no Scarlet dependencies, and adding them would need a `build.sbt` edit that
@@ -89,8 +92,14 @@ object JavaUdfBench1338:
     val engine = Engine.create(functions)
     try
       def measure(label: String, sql: String): Unit =
-        val med = median(warmup, rounds)(countRows(engine.sql(sql, tables)))
-        println(s"UDF1338 rows=$size $label ms=${f(med)} rowsPerSec=${f(size * 1000.0 / med)}")
+        val batches = median(warmup, rounds)(countSqlBatches(engine.sql(sql, tables)))
+        println(
+          s"UDF1338 rows=$size ${label}_batches ms=${f(batches)} rowsPerSec=${f(size * 1000.0 / batches)}",
+        )
+        val rows = median(warmup, rounds)(engine.sql(sql, tables).rows().length)
+        println(
+          s"UDF1338 rows=$size ${label}_rows ms=${f(rows)} rowsPerSec=${f(size * 1000.0 / rows)}",
+        )
       measure("sql_builtin_risk", s"select $riskBuiltin from t")
       measure("sql_udf_risk", "select risk(amount, discount) from t")
       measure("sql_builtin_riskCountry", s"select $riskCountryBuiltin from t")
@@ -105,21 +114,35 @@ object JavaUdfBench1338:
           Column.utf8("country", countries),
         ),
       )
-      def measureDataset(label: String, action: => Int): Unit =
-        val med = median(warmup, rounds)(action)
-        println(s"UDF1338 rows=$size $label ms=${f(med)} rowsPerSec=${f(size * 1000.0 / med)}")
+      def measureDataset(label: String, batches: => Int, rows: => Int): Unit =
+        val batchMed = median(warmup, rounds)(batches)
+        println(
+          s"UDF1338 rows=$size ${label}_batches ms=${f(batchMed)} rowsPerSec=${f(size * 1000.0 / batchMed)}",
+        )
+        val rowMed = median(warmup, rounds)(rows)
+        println(
+          s"UDF1338 rows=$size ${label}_rows ms=${f(rowMed)} rowsPerSec=${f(size * 1000.0 / rowMed)}",
+        )
       measureDataset(
         "dataset_withFunctionColumn_risk",
+        countDatasetBatches(
+          dataset.withFunctionColumn("score", function("risk"), "amount", "discount"),
+        ),
         dataset.withFunctionColumn("score", function("risk"), "amount", "discount").collect().size,
       )
       measureDataset(
         "dataset_filterFunction_positive",
+        countDatasetBatches(dataset.filterFunction(function("positive"), "amount")),
         dataset.filterFunction(function("positive"), "amount").collect().size,
       )
       val collector = ScarletEngine.create()
       try
         measureDataset(
           "table_withColumn_risk",
+          countTableBatches(
+            collector,
+            TableFunctions.withColumn(table, "score", function("risk"), "amount", "discount"),
+          ),
           collector
             .collect(
               TableFunctions.withColumn(table, "score", function("risk"), "amount", "discount"),
@@ -128,6 +151,10 @@ object JavaUdfBench1338:
         )
         measureDataset(
           "table_filter_positive",
+          countTableBatches(
+            collector,
+            TableFunctions.filter(table, function("positive"), "amount"),
+          ),
           collector.collect(TableFunctions.filter(table, function("positive"), "amount")).length,
         )
       finally collector.close()
@@ -140,6 +167,10 @@ object JavaUdfBench1338:
       try
         val amount = "(i % 1000) * 1.37"
         val discount = "(i % 97) / 100.0"
+        println(
+          "UDF1338 duckdb consumption=JDBC ResultSet (row-at-a-time); DuckDB JDBC has no batch " +
+            "cursor, so no batch/row split is reported",
+        )
         def scalar(name: String, compute: (Double, Double) => Double): Unit =
           val _ = DuckDBFunctions
             .scalarFunction()
@@ -248,6 +279,25 @@ object JavaUdfBench1338:
       val kept = engine.sql("select amount from t where positive(amount)", tables).rows().length
       val expectedKept = amounts.count(_ > 0.0)
       require(kept == expectedKept, s"positive kept $kept, expected $expectedKept")
+      // The batch and row modes of the same SQL must agree on counts and values.
+      val batchRows = cursorRows(
+        engine
+          .sql(
+            "select amount, discount, risk(amount, discount), riskCountry(amount, country) from t order by amount",
+            tables,
+          )
+          .openCursor(),
+      )
+      require(
+        rows.length == batchRows.length,
+        s"SQL batch and row modes disagree on row count: ${batchRows.length} vs ${rows.length}",
+      )
+      rows.zip(batchRows).zipWithIndex.foreach { case ((rowMode, batchMode), index) =>
+        require(
+          sameValues(rowMode.values(), batchMode.values()),
+          s"SQL batch and row modes disagree at $index",
+        )
+      }
       val dataset = Dataset.fromColumns(
         Vector(Column.float64("amount", amounts), Column.float64("discount", discounts)),
       )
@@ -266,6 +316,45 @@ object JavaUdfBench1338:
       }
       val filtered = dataset.filterFunction(function("positive"), "amount").collect().size
       require(filtered == expectedKept, s"filterFunction kept $filtered, expected $expectedKept")
+      // The batch and row modes of the same Dataset must agree on counts and score values.
+      val batchScores = batchDoubles(
+        dataset.withFunctionColumn("score", function("risk"), "amount", "discount"),
+        2,
+      )
+      require(
+        scored.length == batchScores.length,
+        s"Dataset batch and row modes disagree on row count: ${batchScores.length} vs ${scored.length}",
+      )
+      scored.zip(batchScores).zipWithIndex.foreach { case ((row, score), index) =>
+        row.cells.lastOption match
+          case Some(Cell.Float64(value)) =>
+            require(
+              score.exists(close(value, _)),
+              s"Dataset batch and row modes disagree on score at $index",
+            )
+          case Some(Cell.Null) =>
+            require(score.isEmpty, s"Dataset batch and row modes disagree on null score at $index")
+          case other =>
+            throw new AssertionError(s"expected Float64 or null score, got $other")
+      }
+      // The batch and row modes of the same Java Table must agree on counts and values.
+      val collector = ScarletEngine.create()
+      try
+        val withScore =
+          TableFunctions.withColumn(table, "score", function("risk"), "amount", "discount")
+        val tableRows = collector.collect(withScore)
+        val tableBatch = cursorRows(collector.openCursor(withScore))
+        require(
+          tableRows.length == tableBatch.length,
+          s"Table batch and row modes disagree on row count: ${tableBatch.length} vs ${tableRows.length}",
+        )
+        tableRows.zip(tableBatch).zipWithIndex.foreach { case ((rowMode, batchMode), index) =>
+          require(
+            sameValues(rowMode.values(), batchMode.values()),
+            s"Table batch and row modes disagree at $index",
+          )
+        }
+      finally collector.close()
       println("UDF1338 correctness ok")
     finally engine.close()
 
@@ -291,13 +380,69 @@ object JavaUdfBench1338:
       name,
     )
 
-  private def countRows(result: com.ewoodbury.scarlet.javaapi.sql.QueryResult): Int =
+  /** Counts rows by draining the SQL result's columnar batches, then closes the cursor. */
+  private def countSqlBatches(result: com.ewoodbury.scarlet.javaapi.sql.QueryResult): Int =
     val cursor = result.openCursor()
+    try countRows(cursor)
+    finally cursor.close()
+
+  /** Counts rows by draining the Java engine's columnar batches for `table`. */
+  private def countTableBatches(collector: ScarletEngine, table: Table): Int =
+    val cursor = collector.openCursor(table)
+    try countRows(cursor)
+    finally cursor.close()
+
+  /** Counts rows by draining `dataset`'s columnar batches. */
+  private def countDatasetBatches(dataset: Dataset[com.ewoodbury.scarlet.core.Row]): Int =
+    val cursor = dataset.openColumns()
     try
       var total = 0
-      while cursor.hasNext() do total += cursor.next().rowCount()
+      while cursor.hasNext do total += cursor.next().rowCount
       total
     finally cursor.close()
+
+  private def countRows(cursor: Cursor): Int =
+    var total = 0
+    while cursor.hasNext() do total += cursor.next().rowCount()
+    total
+
+  /** Drains a cursor into rows, in batch order, then closes it. */
+  private def cursorRows(cursor: Cursor): Array[com.ewoodbury.scarlet.javaapi.Row] =
+    val rows = new java.util.ArrayList[com.ewoodbury.scarlet.javaapi.Row]()
+    try
+      while cursor.hasNext() do
+        val batch = cursor.next()
+        var index = 0
+        while index < batch.rowCount() do
+          rows.add(batch.row(index))
+          index += 1
+    finally cursor.close()
+    rows.toArray(new Array[com.ewoodbury.scarlet.javaapi.Row](0))
+
+  /** The doubles at `ordinal` from a batch-mode run, `None` where the row is absent. */
+  private def batchDoubles(
+      dataset: Dataset[com.ewoodbury.scarlet.core.Row],
+      ordinal: Int,
+  ): Vector[Option[Double]] =
+    val cursor = dataset.openColumns()
+    try
+      var out: Vector[Option[Double]] = Vector.empty
+      while cursor.hasNext do
+        val batch = cursor.next()
+        val values = batch.doubles(ordinal)
+        val present = batch.presence(ordinal)
+        var index = 0
+        while index < batch.rowCount do
+          out = out :+ (if present(index) then Some(values(index)) else None)
+          index += 1
+      out
+    finally cursor.close()
+
+  private def sameValues(left: Array[Object], right: Array[Object]): Boolean =
+    left.length == right.length && left.zip(right).forall {
+      case (a: java.lang.Double, b: java.lang.Double) => close(a.doubleValue(), b.doubleValue())
+      case (a, b) => a == b
+    }
 
   private def median[T](warmup: Int, rounds: Int)(action: => T): Double =
     (0 until warmup).foreach(_ => action)

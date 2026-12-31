@@ -103,6 +103,14 @@ private[sql] object SqlRel:
     WideFields.remember(built, fields :+ ColumnField(name, kind))
     DatasetPlans(Plan.RelOp(built, sources))
 
+  /** Every column of each row beside each element of its list `column`, as column `name`. */
+  def unnest(rows: Dataset[Row], column: Int, name: String, outer: Boolean): Dataset[Row] =
+    val fields = SqlConvert.fieldsOf(rows)
+    val keep = fields.indices.toVector
+    val opened =
+      wrap(DatasetPlans.plan(rows))(rel => Rel.Unnest(rel, column, keep, outer))
+    project(opened, fields.map(_.name).zipWithIndex.map(_.swap) :+ (fields.size -> name))
+
   def group(rows: Dataset[Row], keys: Vector[Int], measures: Vector[Measure]): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)
     if keys.distinct.size != keys.size then

@@ -1,18 +1,27 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import com.ewoodbury.scarlet.core.internal.ScarletFailure
-
 /**
- * Refuses `//` as an operator before JSqlParser reads it as a line comment and silently drops the
- * rest of the line. Skips single-quoted strings (including doubled quotes), double-quoted and
- * backtick-quoted identifiers, `--` line comments and `/* */` block comments.
+ * Writes `//` as `DIV`, which JSqlParser reads as whole-number division. It would take `//` for a
+ * line comment and silently drop the rest of the line. Skips single-quoted strings (including
+ * doubled quotes), double-quoted and backtick-quoted identifiers, `--` line comments and block
+ * comments.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[sql] object SqlDoubleSlash:
 
   private val None = '\u0000'
 
-  def check(text: String): Unit =
+  def rewrite(text: String): String =
+    val found = places(text)
+    if found.isEmpty then text
+    else
+      val starts = 0 +: found.map(_ + 2)
+      val ends = found :+ text.length
+      starts.zip(ends).map((from, until) => text.substring(from, until)).mkString(" DIV ")
+
+  /** Where each operator starts, in order. */
+  private def places(text: String): Vector[Int] =
+    var found = Vector.empty[Int]
     val length = text.length
     var at = 0
     var quote = None
@@ -49,5 +58,7 @@ private[sql] object SqlDoubleSlash:
         blockDepth = 1
         at += 2
       else if c == '/' && next == '/' then
-        throw ScarletFailure.unsupported("the // operator is not supported")
+        found = found :+ at
+        at += 2
       else at += 1
+    found

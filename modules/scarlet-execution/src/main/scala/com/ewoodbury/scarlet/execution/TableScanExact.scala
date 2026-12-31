@@ -77,6 +77,7 @@ private[execution] object TableScanExact:
       case found: Rel.Limit => single(found.input)(below => found.copy(input = below))
       case found: Rel.Distinct => single(found.input)(below => found.copy(input = below))
       case found: Rel.Window => single(found.input)(below => found.copy(input = below))
+      case found: Rel.Unnest => single(found.input)(below => found.copy(input = below))
       case found: Rel.Join =>
         pair(found.left, found.right)((l, r) => found.copy(left = l, right = r))
       case found: Rel.Union =>

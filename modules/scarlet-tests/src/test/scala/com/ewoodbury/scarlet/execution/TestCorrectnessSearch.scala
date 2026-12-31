@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.tailrec
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -7,17 +9,36 @@ import com.ewoodbury.scarlet.core.Cell
 
 /**
  * Fixed seeds for CI. Eight small cases and four projects on tables past 131,072 rows, plus two
- * short join cases, two short subquery cases and two set-operation cases. Any wrong answer, kind or name mismatch, non-allowlisted refusal, Scarlet
- * error, or DuckDB error fails.
+ * short join cases, two short subquery cases, two set-operation cases, two window cases and two
+ * `types` cases. Any wrong answer, kind or name mismatch, non-allowlisted refusal, Scarlet error,
+ * or DuckDB error fails.
  */
 class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
 
   "generated seeds" should "match DuckDB on the fixed list" in {
     val bad =
-      CorrectnessGen.ciSeeds.map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
+      (CorrectnessGen.ciSeeds ++ windowCiSeeds)
+        .map(CorrectnessSearch.runSeed)
+        .filter(CorrectnessSearch.isFailure)
     bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
       Vector.empty[String]
   }
+
+  /** Two windows of at most 1,024 rows. Preview only; the rows themselves are not built. */
+  private def windowCiSeeds: Vector[Long] =
+    @tailrec
+    def collect(seed: Long, found: Vector[Long]): Vector[Long] =
+      if found.length == 2 then found
+      else if seed > 4000L then
+        throw new IllegalStateException(
+          s"window ci seeds stopped at $seed with ${found.length}",
+        )
+      else
+        val seen = CorrectnessGen.preview(seed)
+        val next =
+          if seen.shape == "window" && seen.rows <= 1024 then found :+ seed else found
+        collect(seed + 1L, next)
+    collect(1L, Vector.empty)
 
   "subquery seeds" should "match DuckDB on two short subquery cases" in {
     // First two seeds at or below 1,024 rows whose shape is a subquery (assignment 1276).
@@ -165,6 +186,38 @@ class TestCorrectnessSearch extends AnyFlatSpec with Matchers:
       sql = "select a, b from t order by a limit 2",
     )
     limitKeyStatus shouldBe CorrectnessSearch.Status.Wrong
+  }
+
+  "star seeds" should "match DuckDB on two short select-star cases" in {
+    // First two seeds at or below 1,024 rows whose shape is star (assignment 1423).
+    @scala.annotation.tailrec
+    def collect(seed: Long, found: Vector[Long]): Vector[Long] =
+      if found.length >= 2 then found
+      else if seed > 5000L then
+        throw new IllegalStateException(s"star ci seeds stopped at $seed with $found")
+      else
+        val seen = CorrectnessGen.preview(seed)
+        if seen.shape == "star" && seen.rows <= 1024 then collect(seed + 1L, found :+ seed)
+        else collect(seed + 1L, found)
+    val bad =
+      collect(1L, Vector.empty[Long]).map(CorrectnessSearch.runSeed).filter(CorrectnessSearch.isFailure)
+    bad.map(result => s"${result.seed} ${result.status} ${result.sql} ${result.detail}") shouldBe
+      Vector.empty[String]
+  }
+
+  "sweep summary" should "count by shape and status and skip recorded seeds" in {
+    val lines = Vector(
+      "1\tfilter\tAgreed\t10\t3\tfalse\t",
+      "2\tstar\tWrong\t10\t4\tfalse\tbad",
+      "3\tfilter\tAgreed\t10\t5\tfalse\t",
+    )
+    CorrectnessSweep.summarize(lines) shouldBe Vector(
+      ("filter", "Agreed", 2),
+      ("star", "Wrong", 1),
+    )
+    CorrectnessSweep.readDone(
+      java.nio.file.Paths.get("/tmp/opencode/does-not-exist-1423.tsv"),
+    ) shouldBe Set.empty[Long]
   }
 
   "order seeds" should "match DuckDB on the fixed list" in {

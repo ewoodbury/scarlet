@@ -4,7 +4,12 @@ import scala.collection.mutable
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, WideColumns}
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  Partition,
+  UnsupportedColumn,
+  WideColumns,
+}
 
 /**
  * Spills a gathered wide sort whose input does not fit in the query budget.
@@ -320,6 +325,9 @@ private[execution] object WideOrderSpill:
 
   private def schemaOf(fields: Vector[ColumnField]): Vector[LogicalType] =
     fields.map {
+      case ColumnField(_, ColumnKind.Unsupported(reason)) =>
+        UnsupportedColumn.refuse(reason)
+      case ColumnField(_, kind: ColumnKind.Nested) => LogicalType.Nested(kind)
       case ColumnField(_, ColumnKind.Int32) => LogicalType.Int32
       case ColumnField(_, ColumnKind.Int64) => LogicalType.Int64
       case ColumnField(_, ColumnKind.Float64) => LogicalType.Float64

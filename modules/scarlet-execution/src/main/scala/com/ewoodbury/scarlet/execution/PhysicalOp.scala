@@ -256,6 +256,15 @@ private[scarlet] enum PhysicalOp:
    */
   case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
 
+  /** One row for each element of a list column, as in [[Rel.Unnest]]. */
+  case WideUnnest(
+      child: PhysicalOp,
+      column: Int,
+      keep: Vector[Int],
+      outer: Boolean,
+      fields: Vector[ColumnField],
+  )
+
 private[scarlet] object PhysicalOp:
 
   /**

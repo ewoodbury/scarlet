@@ -117,7 +117,7 @@ private[scarlet] final class SpillStore private (
     writing {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
-        val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
+        SpillLayout.check(tag, SpillLayout.Version)
       }
       val records = published.get
       checkFileCap(records)
@@ -267,7 +267,7 @@ private[scarlet] final class SpillStore private (
     writing {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       tags.foreach { tag =>
-        val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
+        SpillLayout.check(tag, SpillLayout.Version)
       }
       val (temporary, destination) = temporaryPaths()
       val channel =
@@ -692,6 +692,13 @@ private[columnar] object SpillLayout:
    */
   val PackedTextTag: Int = 14
 
+  /**
+   * A struct, list or map. Each batch says which: validity, then 0 for a struct with the count and
+   * the names of its fields, 1 for a list or 2 for a map with `length + 1` offsets. The tag and
+   * the payload of each child follow.
+   */
+  val NestedTag: Int = 15
+
   /** Offset, length, row count, and the CRC32 of that batch. */
   val FooterEntryBytes: Int = 24
 
@@ -720,6 +727,7 @@ private[columnar] object SpillLayout:
     case LogicalType.Time => TimeTag
     case LogicalType.Binary => BinaryTag
     case LogicalType.Uuid => UuidTag
+    case LogicalType.Nested(_) => NestedTag
 
   /**
    * Column type of `tag` in a file of `version`. Float and bool tags need version 3. A decimal tag
@@ -747,6 +755,16 @@ private[columnar] object SpillLayout:
         case BinaryTag if version >= BinaryVersion => LogicalType.Binary
         case UuidTag if version >= BinaryVersion => LogicalType.Uuid
         case other => throw new IllegalArgumentException(s"unknown spill column tag $other")
+
+  /** Fails when a file of `version` cannot have a column of `tag`. */
+  def check(tag: Int, version: Int): Unit =
+    if tag != NestedTag || version < BinaryVersion then
+      val _ = logicalType(tag, version)
+
+  /** Whether a column of `tag` can hold values of `held`. */
+  def holds(tag: Int, held: LogicalType): Boolean = held match
+    case LogicalType.Nested(_) => tag == NestedTag
+    case _ => tag != NestedTag && logicalType(tag, Version) == held
 
   def accepts(version: Int): Boolean =
     version == 2 || version == FloatVersion || version == DecimalVersion ||

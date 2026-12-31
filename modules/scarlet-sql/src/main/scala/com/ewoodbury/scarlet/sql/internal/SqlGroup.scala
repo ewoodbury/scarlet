@@ -30,8 +30,6 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
       omitted: Set[Int] = Set.empty,
   ): SqlConvert.Prepared =
-    val fallback = SqlGroupedSelect.prepare(plain, keyOrdinals, keyExprs, frame, omitted)
-    if fallback.isDefined then return fallback.get
     val items = SqlConvert.itemsOf(plain)
     val classified = classify(items, keyOrdinals, keyExprs, frame)
     // A constant key hashes the same value for every group, so it need not ride the grouping
@@ -243,7 +241,14 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Count => (frame, None)
     case SqlConvert.Aggregate.Present(expr) =>
       val (next, ordinal) = place(expr, frame)
-      (next, Some(ordinal))
+      SqlConvert.kindAt(next, ordinal) match
+        case _: ColumnKind.Nested =>
+          // The groups count numbers, so a 1 stands for each struct, list or map.
+          val (flagged, absent) = next.bind(ColumnExpr.IsNull(ordinal))
+          val (counted, one) = flagged.bind(ColumnExpr.Lit(ColumnLiteral.Int32(1)))
+          val (marked, mark) = counted.bind(ColumnExpr.Case(absent, None, Some(one)))
+          (marked, Some(mark))
+        case _ => (next, Some(ordinal))
     case SqlConvert.Aggregate.Of(_, expr) =>
       val (next, ordinal) = place(expr, frame)
       (next, Some(ordinal))
@@ -284,7 +289,7 @@ private[sql] object SqlGroup:
         ()
       case ColumnKind.Utf8 =>
         throw ScarletFailure.unsupported("sum of a string is not supported")
-      case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"sum of ${other.label} is not supported")
 
   private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -292,7 +297,7 @@ private[sql] object SqlGroup:
           ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
           ColumnKind.Time =>
         ()
-      case other => throw ScarletFailure.unsupported(s"$which of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"$which of ${other.label} is not supported")
 
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -300,7 +305,8 @@ private[sql] object SqlGroup:
           ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
           ColumnKind.Uuid =>
         ()
-      case other => throw ScarletFailure.unsupported(s"distinct of $other is not supported")
+      case other =>
+        throw ScarletFailure.unsupported(s"distinct of ${other.label} is not supported")
 
   private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -308,7 +314,7 @@ private[sql] object SqlGroup:
           ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
           ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         ()
-      case other => throw ScarletFailure.unsupported(s"count of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"count of ${other.label} is not supported")
 
   private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
 
@@ -784,6 +790,8 @@ private[sql] object SqlGroup:
       at.keys
         .collectFirst { case (label, ordinal) if label.equalsIgnoreCase(name) => ordinal }
         .orElse(aggregateColumn(name, post, at))
+        // The select may give the key another name.
+        .orElse(SqlFrom.owned(pre, column).flatMap(at.places.get))
 
   private def aggregateColumn(name: String, post: SqlConvert.Frame, at: AggAt): Option[Int] =
     val fields = SqlConvert.schema(post)

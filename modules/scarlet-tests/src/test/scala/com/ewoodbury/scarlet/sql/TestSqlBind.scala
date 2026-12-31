@@ -181,6 +181,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Intersect(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Except(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Window(input, _, _, _, _) => filterOverCompute(input)
+    case Rel.Unnest(input, _, _, _) => filterOverCompute(input)
     case Rel.FilterOpaque(input, _, _) => filterOverCompute(input)
     case Rel.Scan(_, _) => false
     case Rel.ElemScan(_) => false
@@ -203,6 +204,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Intersect(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Except(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Window(input, _, _, _, _) => hasUnreadInnerPair(input)
+    case Rel.Unnest(input, _, _, _) => hasUnreadInnerPair(input)
     case Rel.FilterOpaque(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Scan(_, _) => false
     case Rel.ElemScan(_) => false

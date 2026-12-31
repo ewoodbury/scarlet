@@ -7,14 +7,14 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1139: NULL propagation through scalar functions — one argument at a time,
- * arithmetic, string, date and conditional functions, then those results in `WHERE`, `GROUP
- * BY` and aggregates. Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and
- * off, the row path, and the DuckDB oracle).
+ * Assignment 1139: NULL propagation through scalar functions — one argument at a time, arithmetic,
+ * string, date and conditional functions, then those results in `WHERE`, `GROUP BY` and
+ * aggregates. Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row
+ * path, and the DuckDB oracle).
  *
  * Fixture: id 1: xi=10, xl=100, s='ab', d=2.5, dt=2024-01-15; id 2: xi=NULL, xl=200, s='cd',
- * d=3.5, dt=2024-02-15; id 3: xi=30, xl=NULL, s=NULL, d=NULL, dt=NULL; id 4: xi=0, xl=0,
- * s='', d=0.0, dt=2023-12-31.
+ * d=3.5, dt=2024-02-15; id 3: xi=30, xl=NULL, s=NULL, d=NULL, dt=NULL; id 4: xi=0, xl=0, s='',
+ * d=0.0, dt=2023-12-31.
  */
 final class TestNullPropagationFunctions1139 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -87,7 +87,7 @@ final class TestNullPropagationFunctions1139 extends AnyFlatSpec with SqlBatch w
 
   "integer division of a null" should "propagate null" in {
     byId(
-      "select id, xi / 2 from t order by id",
+      "select id, xi // 2 from t order by id",
       List(
         Vector(Cell.Int32(1), Cell.Int32(5)),
         Vector(Cell.Int32(2), Cell.Null),

@@ -19,8 +19,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * VARCHAR, DATE, TIMESTAMP with NULLs), on the optimize-on, optimize-off, and row paths — each
  * with a fresh stub, since a JDBC source is scanned once — against the DuckDB oracle over a
  * WideInput twin of the same rows. Unmapped SQL types are refused by name when the source is
- * built. Filtering directly on a boolean column is refused by name, as in the other suites; those
- * pins record DuckDB's expected rows.
+ * built. Filtering directly on a boolean column agrees with DuckDB (assignment 1431).
  */
 final class TestJdbcReaderTypeMapping1058 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -341,21 +340,19 @@ final class TestJdbcReaderTypeMapping1058 extends AnyFlatSpec with SqlBatch with
     agreeJdbc("select i from t order by i", List.empty, Array.empty)
   }
 
-  "a filter on a boolean column" should "be refused by name" in {
+  "a filter on a boolean column" should "agree with DuckDB" in {
     // DuckDB: (10, 100), (Null, 400) for the kept rows.
-    refused(
+    agreeJdbc(
       "select small, i from t where flag order by i",
-      "a column is not supported",
-      jdbcTables(rows),
+      List(Vector(Cell.Int32(10), Cell.Int32(100)), Vector(Cell.Null, Cell.Int32(400))),
     )
   }
 
-  "an equality filter on a boolean column" should "be refused by name" in {
+  "an equality filter on a boolean column" should "agree with DuckDB" in {
     // DuckDB: (20).
-    refused(
+    agreeJdbc(
       "select small from t where flag = false order by small",
-      "that SQL syntax is not supported",
-      jdbcTables(rows),
+      List(Vector(Cell.Int32(20))),
     )
   }
 

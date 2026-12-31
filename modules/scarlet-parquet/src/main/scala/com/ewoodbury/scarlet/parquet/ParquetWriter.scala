@@ -10,7 +10,13 @@ import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, Plan, WideFields}
+import com.ewoodbury.scarlet.core.internal.{
+  Decimal38,
+  DecimalRules,
+  Plan,
+  UnsupportedColumn,
+  WideFields,
+}
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.parquet.internal.*
 
@@ -37,7 +43,8 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated
  * TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
  * FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first eight big-endian
- * bytes are the msb and the last eight the lsb). Time columns are refused by name in this stage.
+ * bytes are the msb and the last eight the lsb). A struct, list or map is written as the
+ * specification describes. Time columns are refused by name in this stage.
  */
 object ParquetWriter:
 
@@ -101,15 +108,14 @@ object ParquetWriter:
         rowGroups: ArrayBuffer[ParquetMeta.RowGroupMeta],
     ): Unit =
       if groupRows.nonEmpty then
-        val chunks = schema.zipWithIndex.map { (field, column) =>
+        val chunks = LeafWrite.leavesOf(schema).map { leaf =>
           writeColumnChunk(
             counting,
             () => counting.position,
             groupRows.toVector,
-            field,
-            column,
+            leaf,
             compression,
-          )._2
+          )
         }
         val _ = rowGroups.addOne(ParquetMeta.RowGroupMeta(groupRows.length.toLong, chunks))
         groupRows.clear()
@@ -129,7 +135,9 @@ object ParquetWriter:
         row.cells.length == schema.length,
         s"a row has ${row.cells.length} cells, the schema has ${schema.length}",
       )
-      row.cells.zip(schema).foreach { (cell, field) => checkCell(field, cell) }
+      row.cells.zip(schema).foreach { (cell, field) =>
+        LeafWrite.check(field.name, field.kind, cell)(checkCell)
+      }
       val _ = groupRows.addOne(row)
       total += 1
       if groupRows.length == rowGroupRows then flushGroup(groupRows, schema, rowGroups)
@@ -197,10 +205,10 @@ object ParquetWriter:
       out: OutputStream,
       position: () => Long,
       groupRows: Vector[Row],
-      field: ColumnField,
-      column: Int,
+      leaf: LeafWrite,
       compression: ParquetCompression,
-  ): (String, ParquetMeta.ColumnChunkMeta) =
+  ): ParquetMeta.ColumnChunkMeta =
+    val field = leaf.field
     val where = s"column '${field.name}'"
     val split = groupRows.length > PlainPageRows
     val slices = if split then groupRows.grouped(PlainPageRows).toVector else Vector(groupRows)
@@ -209,13 +217,15 @@ object ParquetWriter:
     var dictionaryOffset = Option.empty[Long]
     var dataPageOffset = 0L
     var nullCount = 0
+    var valueCount = 0L
     var chunkMin = Option.empty[Array[Byte]]
     var chunkMax = Option.empty[Array[Byte]]
     val locations = ArrayBuffer.empty[ParquetMeta.PageLocation]
     val pageStats = ArrayBuffer.empty[ParquetMeta.PageStats]
     var firstRow = 0L
     slices.zipWithIndex.foreach { (slice, sliceIndex) =>
-      val encoded = encodeSlice(where, slice, field, column, allowDictionary = !split)
+      val encoded = encodeSlice(where, slice, leaf, allowDictionary = !split)
+      valueCount += encoded.count
       nullCount += encoded.nullCount
       chunkMin = combineBound(field.kind, chunkMin, encoded.minBytes, wantMin = true)
       chunkMax = combineBound(field.kind, chunkMax, encoded.maxBytes, wantMin = false)
@@ -235,11 +245,11 @@ object ParquetWriter:
         }
       val encoding =
         if dictionary.isDefined then ParquetFormat.RleDictionary else ParquetFormat.Plain
-      val uncompressedBody = pageBody(encoded.levels, valueBytes)
+      val uncompressedBody = pageBody(leaf, encoded, valueBytes)
       val compressedBody =
         ParquetCompressionCodecs.compress(compression.codecId, uncompressedBody, where)
       val header =
-        dataPageHeader(slice.length, uncompressedBody.length, compressedBody.length, encoding)
+        dataPageHeader(encoded.count, uncompressedBody.length, compressedBody.length, encoding)
       val offset = position()
       if sliceIndex == 0 then dataPageOffset = offset
       out.write(header)
@@ -250,7 +260,7 @@ object ParquetWriter:
       val _ = locations.addOne(
         ParquetMeta.PageLocation(offset, pageBytes, firstRow),
       )
-      val nullPage = encoded.nullCount == slice.length
+      val nullPage = encoded.nullCount == encoded.count
       val minRaw =
         if nullPage then Array.empty[Byte] else encoded.minBytes.getOrElse(Array.empty[Byte])
       val maxRaw =
@@ -266,36 +276,35 @@ object ParquetWriter:
     out.write(columnBytes)
     val offsetAt = position()
     out.write(offsetBytes)
-    (
-      field.name,
-      ParquetMeta.ColumnChunkMeta(
-        physicalOf(field.kind),
-        compression.codecId,
-        groupRows.length.toLong,
-        uncompressedTotal,
-        compressedTotal,
-        dataPageOffset,
-        dictionaryOffset,
-        Some(ParquetMeta.ChunkStatistics(Some(nullCount.toLong), chunkMin, chunkMax)),
-        Some(
-          ParquetMeta.PageIndexLocation(
-            columnAt,
-            columnBytes.length,
-            offsetAt,
-            offsetBytes.length,
-          ),
+    ParquetMeta.ColumnChunkMeta(
+      physicalOf(field.kind),
+      compression.codecId,
+      valueCount,
+      uncompressedTotal,
+      compressedTotal,
+      dataPageOffset,
+      dictionaryOffset,
+      Some(ParquetMeta.ChunkStatistics(Some(nullCount.toLong), chunkMin, chunkMax)),
+      Some(
+        ParquetMeta.PageIndexLocation(
+          columnAt,
+          columnBytes.length,
+          offsetAt,
+          offsetBytes.length,
         ),
       ),
     )
 
   private final case class EncodedSlice(
-      levels: Array[Int],
+      definitions: Array[Int],
+      repetitions: Array[Int],
       plain: Array[Byte],
       minBytes: Option[Array[Byte]],
       maxBytes: Option[Array[Byte]],
       nullCount: Int,
       offered: Option[(Array[Byte], Array[Int])],
-  )
+  ):
+    def count: Int = definitions.length
 
   /** The PLAIN values, bounds, and optional dictionary offer for one page of rows. */
   @SuppressWarnings(
@@ -303,20 +312,27 @@ object ParquetWriter:
   )
   private def encodeSlice(
       where: String,
-      groupRows: Vector[Row],
-      field: ColumnField,
-      column: Int,
+      rows: Vector[Row],
+      leaf: LeafWrite,
       allowDictionary: Boolean,
   ): EncodedSlice =
-    val levels = new Array[Int](groupRows.length)
+    val field = leaf.field
+    val shredded = if leaf.flat then None else Some(leaf.shred(rows))
+    val cells = shredded.fold(rows.map(row => row.cells.lift(leaf.column).getOrElse(Cell.Null)))(
+      _.cells,
+    )
+    // 1 for a value and 0 for a null, which are the levels of a leaf outside of any group.
+    val levels = new Array[Int](cells.length)
     val valueOut = ByteArrayOutputStream()
     var minBytes = Option.empty[Array[Byte]]
     var maxBytes = Option.empty[Array[Byte]]
     var offered = Option.empty[(Array[Byte], Array[Int])]
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 | ColumnKind.Date =>
         val expected = if field.kind == ColumnKind.Date then "Date" else "Int32"
-        val values = gather(where, expected, groupRows, column, levels) {
+        val values = gather(where, expected, cells, levels) {
           case Cell.Int32(value) => value
           case Cell.Date(value) => value
         }
@@ -327,7 +343,7 @@ object ParquetWriter:
         offered = intOffer(values)
       case ColumnKind.Int64 | ColumnKind.Timestamp =>
         val expected = if field.kind == ColumnKind.Timestamp then "Timestamp" else "Int64"
-        val values = gather(where, expected, groupRows, column, levels) {
+        val values = gather(where, expected, cells, levels) {
           case Cell.Int64(value) => value
           case Cell.Timestamp(value) => value
         }
@@ -337,22 +353,22 @@ object ParquetWriter:
         maxBytes = bounds._2
         offered = longOffer(values)
       case ColumnKind.Float64 =>
-        val values = gather(where, "Float64", groupRows, column, levels) {
-          case Cell.Float64(value) => value
+        val values = gather(where, "Float64", cells, levels) { case Cell.Float64(value) =>
+          value
         }
         PlainCodecs.double(valueOut, values)
       case ColumnKind.Float32 =>
-        val values = gather(where, "Float32", groupRows, column, levels) {
-          case Cell.Float32(value) => value
+        val values = gather(where, "Float32", cells, levels) { case Cell.Float32(value) =>
+          value
         }
         PlainCodecs.float(valueOut, values)
       case ColumnKind.Bool =>
-        val values = gather(where, "Bool", groupRows, column, levels) { case Cell.Bool(value) =>
+        val values = gather(where, "Bool", cells, levels) { case Cell.Bool(value) =>
           value
         }
         PlainCodecs.bool(valueOut, values)
       case ColumnKind.Utf8 =>
-        val values = gather(where, "Utf8", groupRows, column, levels) { case Cell.Utf8(value) =>
+        val values = gather(where, "Utf8", cells, levels) { case Cell.Utf8(value) =>
           value
         }
         val encoded = values.map(_.getBytes(StandardCharsets.UTF_8))
@@ -364,8 +380,8 @@ object ParquetWriter:
       case ColumnKind.Time =>
         throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
       case ColumnKind.Binary =>
-        val values = gather(where, "Binary", groupRows, column, levels) {
-          case Cell.Binary(value) => value
+        val values = gather(where, "Binary", cells, levels) { case Cell.Binary(value) =>
+          value
         }
         val raw = values.map(_.toArray)
         PlainCodecs.byteArray(valueOut, raw)
@@ -374,7 +390,7 @@ object ParquetWriter:
         maxBytes = bounds._2
         offered = byteArrayOffer(raw)
       case ColumnKind.Uuid =>
-        val values = gather(where, "Uuid", groupRows, column, levels) { case Cell.Uuid(msb, lsb) =>
+        val values = gather(where, "Uuid", cells, levels) { case Cell.Uuid(msb, lsb) =>
           (msb, lsb)
         }
         values.foreach { (msb, lsb) =>
@@ -386,7 +402,7 @@ object ParquetWriter:
         maxBytes = bounds._2
       case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
         // The signed 128-bit value, most-significant byte first, without bounds.
-        val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
+        val values = gather(where, s"Decimal($precision)", cells, levels) {
           case Cell.Decimal(found, _, value) if found == precision => (value >> 63, value)
           case Cell.WideDecimal(found, _, value) if found == precision =>
             (Decimal38.highOf(value), value.longValue)
@@ -396,7 +412,7 @@ object ParquetWriter:
           PlainCodecs.fixed(valueOut, low, 8)
         }
       case ColumnKind.Decimal(precision, _) =>
-        val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
+        val values = gather(where, s"Decimal($precision)", cells, levels) {
           case Cell.Decimal(found, _, value) if found == precision => value
         }
         val physical = ParquetFormat.decimalPhysical(precision)
@@ -415,7 +431,8 @@ object ParquetWriter:
 
     if !allowDictionary then offered = None
     EncodedSlice(
-      levels,
+      shredded.fold(levels)(_.definitions),
+      shredded.fold(Array.empty[Int])(_.repetitions),
       valueOut.toByteArray,
       minBytes,
       maxBytes,
@@ -427,14 +444,23 @@ object ParquetWriter:
    * Data page v1 length-prefixes the definition-level section: a four-byte little-endian byte
    * count, then the RLE/bit-packed hybrid runs. The bit width is not stored in the file; both
    * readers derive it from the schema's maximum definition level, which is one for a flat optional
-   * leaf. DuckDB and the Parquet specification agree on this layout. Dictionary data pages put a
-   * one-byte index width and the RLE indices in the value section.
+   * leaf. A leaf below a list has its repetition levels first, in the same form. DuckDB and the
+   * Parquet specification agree on this layout. Dictionary data pages put a one-byte index width
+   * and the RLE indices in the value section.
    */
-  private def pageBody(levels: Array[Int], values: Array[Byte]): Array[Byte] =
-    val levelsBytes = Rle.encode(levels, 1)
+  private def pageBody(
+      leaf: LeafWrite,
+      encoded: EncodedSlice,
+      values: Array[Byte],
+  ): Array[Byte] =
     val body = ByteArrayOutputStream()
-    PlainCodecs.writeLittleEndianInt(body, levelsBytes.length)
-    body.write(levelsBytes)
+    def levels(found: Array[Int], max: Int): Unit =
+      if max > 0 then
+        val bytes = Rle.encode(found, Rle.widthFor(max + 1))
+        PlainCodecs.writeLittleEndianInt(body, bytes.length)
+        body.write(bytes)
+    levels(encoded.repetitions, leaf.maxRepetition)
+    levels(encoded.definitions, leaf.maxDefinition)
     body.write(values)
     body.toByteArray
 
@@ -481,48 +507,19 @@ object ParquetWriter:
       numRows: Long,
       rowGroups: Vector[ParquetMeta.RowGroupMeta],
   ): Array[Byte] =
+    val leaves = LeafWrite.leavesOf(schema)
     val metaOut = ByteArrayOutputStream()
     val meta = ThriftStruct(metaOut)
     meta.intField(1, 1L) // version
-    meta.listHeader(2, schema.length + 1, Thrift.StructType)
+    meta.listHeader(2, elementsOf(schema.map(_.kind)) + 1, Thrift.StructType)
     meta.listStruct { root =>
       root.textField(4, "schema")
       root.intField(5, schema.length.toLong)
     }
-    schema.foreach { field =>
-      meta.listStruct { element =>
-        element.intField(1, physicalOf(field.kind).toLong)
-        element.intField(3, ParquetFormat.RepetitionOptional.toLong)
-        element.textField(4, field.name)
-        field.kind match
-          case ColumnKind.Utf8 =>
-            element.intField(6, ParquetFormat.ConvertedUtf8.toLong)
-            element.unionField(10, ParquetFormat.LogicalString)(_ => ())
-          case ColumnKind.Decimal(precision, scale) =>
-            if precision > DecimalRules.MaxPrecision then element.intField(2, 16)
-            element.intField(6, ParquetFormat.ConvertedDecimal.toLong)
-            element.intField(7, scale.toLong)
-            element.intField(8, precision.toLong)
-            element.unionField(10, ParquetFormat.LogicalDecimal) { decimal =>
-              decimal.intField(1, scale.toLong)
-              decimal.intField(2, precision.toLong)
-            }
-          case ColumnKind.Date =>
-            element.intField(6, ParquetFormat.ConvertedDate.toLong)
-          case ColumnKind.Timestamp =>
-            element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
-          case ColumnKind.Uuid =>
-            // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
-            // bytes are the most-significant long, the last eight the least-significant, both
-            // big-endian.
-            element.intField(2, 16)
-            element.unionField(10, ParquetFormat.LogicalUuid)(_ => ())
-          case _ => ()
-      }
-    }
+    schema.foreach(field => writeElement(meta, field.name, field.kind))
     meta.longField(3, numRows)
     meta.listHeader(4, rowGroups.length, Thrift.StructType)
-    val nameArray = schema.map(_.name).toArray
+    val paths = leaves.map(_.path).toArray
     rowGroups.foreach { group =>
       val groupBytes =
         group.chunks.foldLeft(0L)((acc, chunk) => acc + chunk.totalUncompressedSize)
@@ -539,8 +536,8 @@ object ParquetWriter:
               metaData.intElement(ParquetFormat.Plain.toLong)
               metaData.intElement(ParquetFormat.Rle.toLong)
               if dictionary then metaData.intElement(ParquetFormat.RleDictionary.toLong)
-              metaData.listHeader(3, 1, Thrift.Binary)
-              metaData.stringElement(nameArray(column))
+              metaData.listHeader(3, paths(column).length, Thrift.Binary)
+              paths(column).foreach(metaData.stringElement)
               metaData.intField(4, chunk.codec.toLong)
               metaData.longField(5, chunk.numValues)
               metaData.longField(6, chunk.totalUncompressedSize)
@@ -568,9 +565,9 @@ object ParquetWriter:
       }
     }
     meta.textField(6, "scarlet-parquet")
-    val orderCount = schema.length + 1
-    meta.listHeader(7, orderCount, Thrift.StructType)
-    (0 until orderCount).foreach { _ =>
+    // One for each leaf and none for the root, or PyArrow refuses the file.
+    meta.listHeader(7, leaves.length, Thrift.StructType)
+    leaves.foreach { _ =>
       meta.listStruct { order =>
         order.structField(1)(_ => ())
       }
@@ -578,25 +575,98 @@ object ParquetWriter:
     meta.stop()
     meta.bytes
 
+  private def elementsOf(kinds: Vector[ColumnKind]): Int = kinds.foldLeft(0) { (sum, kind) =>
+    sum + (kind match
+      case ColumnKind.Struct(fields) => 1 + elementsOf(fields.map(_.kind))
+      case ColumnKind.List(element) => 2 + elementsOf(Vector(element))
+      case ColumnKind.Map(key, value) => 2 + elementsOf(Vector(key, value))
+      case _ => 1)
+  }
+
+  /** The schema elements of one column. [[LeafWrite]] has the same names and levels. */
+  private def writeElement(
+      meta: ThriftStruct,
+      name: String,
+      kind: ColumnKind,
+      repetition: Int = ParquetFormat.RepetitionOptional,
+  ): Unit =
+    def group(name: String, repetition: Int, children: Int)(annotate: ThriftStruct => Unit): Unit =
+      meta.listStruct { element =>
+        element.intField(3, repetition.toLong)
+        element.textField(4, name)
+        element.intField(5, children.toLong)
+        annotate(element)
+      }
+    kind match
+      case ColumnKind.Struct(fields) =>
+        group(name, repetition, fields.length)(_ => ())
+        fields.foreach(field => writeElement(meta, field.name, field.kind))
+      case ColumnKind.List(held) =>
+        group(name, repetition, 1) { element =>
+          element.intField(6, ParquetFormat.ConvertedList.toLong)
+          element.unionField(10, ParquetFormat.LogicalList)(_ => ())
+        }
+        group("list", ParquetFormat.RepetitionRepeated, 1)(_ => ())
+        writeElement(meta, "element", held)
+      case ColumnKind.Map(key, value) =>
+        group(name, repetition, 1) { element =>
+          element.intField(6, ParquetFormat.ConvertedMap.toLong)
+          element.unionField(10, ParquetFormat.LogicalMap)(_ => ())
+        }
+        group("key_value", ParquetFormat.RepetitionRepeated, 2)(_ => ())
+        writeElement(meta, "key", key, ParquetFormat.RepetitionRequired)
+        writeElement(meta, "value", value)
+      case leaf =>
+        meta.listStruct { element =>
+          element.intField(1, physicalOf(leaf).toLong)
+          element.intField(3, repetition.toLong)
+          element.textField(4, name)
+          annotateLeaf(element, leaf)
+        }
+
+  private def annotateLeaf(element: ThriftStruct, kind: ColumnKind): Unit = kind match
+    case ColumnKind.Utf8 =>
+      element.intField(6, ParquetFormat.ConvertedUtf8.toLong)
+      element.unionField(10, ParquetFormat.LogicalString)(_ => ())
+    case ColumnKind.Decimal(precision, scale) =>
+      if precision > DecimalRules.MaxPrecision then element.intField(2, 16)
+      element.intField(6, ParquetFormat.ConvertedDecimal.toLong)
+      element.intField(7, scale.toLong)
+      element.intField(8, precision.toLong)
+      element.unionField(10, ParquetFormat.LogicalDecimal) { decimal =>
+        decimal.intField(1, scale.toLong)
+        decimal.intField(2, precision.toLong)
+      }
+    case ColumnKind.Date =>
+      element.intField(6, ParquetFormat.ConvertedDate.toLong)
+    case ColumnKind.Timestamp =>
+      element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
+      // Without this, readers take the value for an instant in UTC. It has no zone.
+      element.unionField(10, ParquetFormat.LogicalTimestamp) { timestamp =>
+        timestamp.boolField(1, value = false)
+        timestamp.unionField(2, ParquetFormat.TimeUnitMicros)(_ => ())
+      }
+    case ColumnKind.Uuid =>
+      // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
+      // bytes are the most-significant long, the last eight the least-significant, both
+      // big-endian.
+      element.intField(2, 16)
+      element.unionField(10, ParquetFormat.LogicalUuid)(_ => ())
+    case _ => ()
+
   /**
-   * Walks the group's rows: present cells fill `levels` and the gathered values, null cells mark
-   * the level absent, anything else refuses by name.
+   * Walks the cells of a page: present cells fill `levels` and the gathered values, null cells
+   * mark the level absent, anything else refuses by name.
    */
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def gather[A: ClassTag](
       where: String,
       expected: String,
-      rows: Vector[Row],
-      column: Int,
+      cells: Vector[Cell],
       levels: Array[Int],
   )(pick: PartialFunction[Cell, A]): Array[A] =
     val values = ArrayBuffer.empty[A]
-    rows.zipWithIndex.foreach { (row, index) =>
-      val cell = row.cells
-        .lift(column)
-        .getOrElse(
-          throw new IllegalArgumentException(s"$where: row has no column $column"),
-        )
+    cells.iterator.zipWithIndex.foreach { (cell, index) =>
       pick.lift(cell) match
         case Some(value) =>
           levels(index) = 1
@@ -771,6 +841,8 @@ object ParquetWriter:
     if tooWide || entries.isEmpty then None else Some((entries.toArray, indices))
 
   private def physicalOf(kind: ColumnKind): Int = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
     case ColumnKind.Int32 => ParquetFormat.TypeInt32
     case ColumnKind.Int64 => ParquetFormat.TypeInt64
     case ColumnKind.Float64 => ParquetFormat.TypeDouble

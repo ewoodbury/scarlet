@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.core.internal
 
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Schema already stored on a wide plan, when every partition agrees.
@@ -118,6 +118,22 @@ private[scarlet] object WideFields:
       case Rel.Except(left, right, _) => sameRel(left, right)
       case Rel.Window(input, _, _, calls, _) =>
         knownRel(input).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
+      case Rel.Unnest(input, column, keep, _) =>
+        knownRel(input).flatMap(unnested(_, column, keep))
+
+  /** The kept columns and the element, or `None` when `column` is not a list. */
+  def unnested(
+      fields: Vector[ColumnField],
+      column: Int,
+      keep: Vector[Int],
+  ): Option[Vector[ColumnField]] =
+    fields.lift(column).map(_.kind) match
+      case Some(ColumnKind.List(element)) if keep.forall(fields.isDefinedAt) =>
+        Some(keep.flatMap(fields.lift(_)) :+ ColumnField(UnnestName, element))
+      case _ => None
+
+  /** What the element is called when the query does not name it. */
+  val UnnestName: String = "unnest"
 
   private def sameRel(left: Rel, right: Rel): Option[Vector[ColumnField]] =
     (knownRel(left), knownRel(right)) match

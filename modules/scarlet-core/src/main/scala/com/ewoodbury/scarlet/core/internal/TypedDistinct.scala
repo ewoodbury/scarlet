@@ -88,6 +88,7 @@ private[scarlet] object TypedDistinct:
       case Rel.Sort(input, _, None) => lowerableWide(input)
       case Rel.Distinct(input) => lowerableWide(input)
       case Rel.Window(input, _, _, _, _) => lowerableWide(input)
+      case Rel.Unnest(input, _, _, _) => lowerableWide(input)
       case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
       case Rel.Intersect(left, right, _) => lowerableWide(left) && lowerableWide(right)
       case Rel.Except(left, right, _) => lowerableWide(left) && lowerableWide(right)

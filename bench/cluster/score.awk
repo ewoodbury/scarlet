@@ -66,7 +66,7 @@ function build_expect(   i, q) {
       if (query_wanted(q)) add_exp("TPC-H", q)
     }
   }
-  if (part == "all" || part == "click" || part == "click-10m") {
+  if (part == "all" || part == "click" || part == "click-10m" || part == "click-100m") {
     for (i = 0; i <= 42; i++) {
       q = sprintf("Q%02d", i)
       if (query_wanted(q)) add_exp("ClickBench", q)
@@ -139,7 +139,7 @@ function seen_pass(k, p) {
 }
 
 function is_bad_status(st) {
-  return st ~ /^(mismatch|unsupported)/
+  return st ~ /^(mismatch|unsupported|refused)/
 }
 
 function all_numeric(k,   i, n, p) {
@@ -172,33 +172,19 @@ function head_regressed(k,   sh, sb) {
   return 0
 }
 
+function is_sf10_q1(k,   name) {
+  split(k, name, SUBSEP)
+  return part == "tpch-sf10" && name[1] == "TPC-H" && name[2] == "Q1"
+}
+
 function all_unsupported(k,   i, n, p, st) {
+  if (is_sf10_q1(k)) return 0
   n = pass_count()
   for (i = 1; i <= n; i++) {
     p = pass_name(i)
     if (!seen_pass(k, p)) return 0
     st = status[k SUBSEP p]
     if (st !~ /^unsupported/) return 0
-    if ((k SUBSEP p) in numeric) return 0
-  }
-  return 1
-}
-
-function is_sf10_q1(k,   name) {
-  split(k, name, SUBSEP)
-  return part == "tpch-sf10" && name[1] == "TPC-H" && name[2] == "Q1"
-}
-
-function is_expected_refusal(st) {
-  return st ~ /^refused decimal value does not fit precision 18/
-}
-
-function all_expected_refused(k,   i, n, p) {
-  n = pass_count()
-  for (i = 1; i <= n; i++) {
-    p = pass_name(i)
-    if (!seen_pass(k, p)) return 0
-    if (!is_expected_refusal(status[k SUBSEP p])) return 0
     if ((k SUBSEP p) in numeric) return 0
   }
   return 1
@@ -286,20 +272,6 @@ BEGIN {
       emit("missing", k)
       split(k, name, SUBSEP)
       fail("missing " name[1] " " name[2])
-      continue
-    }
-    if (is_sf10_q1(k)) {
-      # Only the expected decimal-overflow refusal passes, as refused and
-      # untimed. Any other Q1 outcome at SF10, including an unexpected
-      # refusal reason, fails.
-      if (all_expected_refused(k)) {
-        refused_n++
-        emit("refused", k)
-        continue
-      }
-      mismatch++
-      emit("mismatch", k)
-      fail("unexpected TPC-H Q1 at tpch-sf10")
       continue
     }
     if (head_regressed(k)) {

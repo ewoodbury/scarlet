@@ -98,7 +98,7 @@ final class TestAliasShadowing1151 extends AnyFlatSpec with SqlBatch with SqlQue
   "GROUP BY by an aliased expression" should "stay refused: DuckDB returns (10,2),(20,2),(30,1)" in {
     refused(
       "select v as w, count(*) from t group by w order by w",
-      "a grouped select lists the keys",
+      "must be in the GROUP BY or inside an aggregate",
       input,
     )
   }

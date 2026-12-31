@@ -4,6 +4,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
   Division,
+  IntegerDivision,
   Multiplication,
   Subtraction,
 }
@@ -347,6 +348,8 @@ private[sql] object SqlBetween:
         columnBound(mul.getLeftExpression) || columnBound(mul.getRightExpression)
       case div: Division =>
         columnBound(div.getLeftExpression) || columnBound(div.getRightExpression)
+      case div: IntegerDivision =>
+        columnBound(div.getLeftExpression) || columnBound(div.getRightExpression)
       case _ => false
 
   /** Number literals and arithmetic of those literals. A column or a subquery is not one. */
@@ -363,6 +366,8 @@ private[sql] object SqlBetween:
       case mul: Multiplication =>
         arithmetic(mul.getLeftExpression) && arithmetic(mul.getRightExpression)
       case div: Division =>
+        arithmetic(div.getLeftExpression) && arithmetic(div.getRightExpression)
+      case div: IntegerDivision =>
         arithmetic(div.getLeftExpression) && arithmetic(div.getRightExpression)
       case _ => false
 

@@ -324,17 +324,11 @@ final class TestNestedDerivedTables1079 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "an ungrouped global aggregate in a derived table" should "be refused by name" in {
-    // DuckDB: (240).
-    refused(
-      "select tot from (select sum(v) as tot from t) q",
-      "a parenthesized query is not supported",
-      tables,
-    )
+  "an ungrouped global aggregate in a derived table" should "agree with DuckDB" in {
+    duckPaths("select tot from (select sum(v) as tot from t) q order by tot", tables)
   }
 
   "a derived table without an alias" should "be refused by name" in {
-    // DuckDB: (1, 10), (1, 20), (2, 30), (2, Null), (3, 50), (3, 60), (Null, 70).
     refused(
       "select k, v from (select k, v from t)",
       "a parenthesized query is not supported",

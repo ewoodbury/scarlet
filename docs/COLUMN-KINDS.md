@@ -8,8 +8,13 @@ since 140; `TIME`, `BINARY`, and `UUID` are not kinds yet.
 
 `ColumnKind` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:21-23`)
 is `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`, `Date`, `Timestamp`, and
-`Decimal(precision, scale)`. A wide row is an ordered list of named columns. There is no nested
-row and no array column (`:6-8`). Kernels address columns by ordinal.
+`Decimal(precision, scale)`. A wide row is an ordered list of named columns. Kernels address
+columns by ordinal.
+
+`Struct(fields)`, `List(element)` and `Map(key, value)` hold other kinds. Their cells are
+`Cell.Struct(row)`, `Cell.List(values)` and `Cell.Map(entries)`. They come from Parquet files, and
+operators that do not take them refuse them by name; see `IO-FORMATS.md`. `Unsupported(reason)` is
+a column of a file that Scarlet cannot read. A query that uses it fails with the reason.
 
 `ColumnField(name, kind)` rejects an empty name with `column name must not be empty` (`:25-29`).
 A decimal field calls `DecimalRules.check` (`:28`).

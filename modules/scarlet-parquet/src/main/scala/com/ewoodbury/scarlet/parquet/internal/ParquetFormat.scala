@@ -31,6 +31,16 @@ private[parquet] object ParquetFormat:
   final val DeltaLengthByteArray: Int = 6
   final val DeltaByteArray: Int = 7
   final val RleDictionary: Int = 8
+  final val ByteStreamSplit: Int = 9
+
+  /** The Parquet Encoding name, for clear refusals. */
+  def encodingName(encoding: Int): String = encoding match
+    case DeltaBinaryPacked => "DELTA_BINARY_PACKED"
+    case DeltaLengthByteArray => "DELTA_LENGTH_BYTE_ARRAY"
+    case DeltaByteArray => "DELTA_BYTE_ARRAY"
+    case ByteStreamSplit => "BYTE_STREAM_SPLIT"
+    case Rle => "RLE"
+    case other => s"encoding $other"
 
   // Compression codecs this module reads and writes.
   final val Uncompressed: Int = 0
@@ -58,6 +68,8 @@ private[parquet] object ParquetFormat:
 
   // Converted types this module maps.
   final val ConvertedUtf8: Int = 0
+  final val ConvertedMap: Int = 1
+  final val ConvertedList: Int = 3
   final val ConvertedEnum: Int = 4
   final val ConvertedDecimal: Int = 5
 
@@ -68,9 +80,10 @@ private[parquet] object ParquetFormat:
   final val ConvertedInt32: Int = 17
   final val ConvertedInt64: Int = 18
 
-  // Repetition levels; this module writes flat schemas, so only these two appear.
+  // How often a schema element may appear.
   final val RepetitionRequired: Int = 0
   final val RepetitionOptional: Int = 1
+  final val RepetitionRepeated: Int = 2
 
   // Converted types for the temporal kinds this module maps: DATE rides INT32 days and TIMESTAMP
   // rides INT64 micros, MILLIS an exact x1000 away from the micros the wide kind stores.
@@ -83,11 +96,15 @@ private[parquet] object ParquetFormat:
   // LogicalType union member ids this module maps (field 10 of a SchemaElement). A flat ENUM
   // leaf carries UTF-8 bytes like STRING, so it maps to Utf8 as well.
   final val LogicalString: Int = 1
+  final val LogicalMap: Int = 2
+  final val LogicalList: Int = 3
   final val LogicalEnum: Int = 4
   final val LogicalDecimal: Int = 5
   final val LogicalDate: Int = 6
   final val LogicalTime: Int = 7
   final val LogicalTimestamp: Int = 8
+  // The member of the format's TimeUnit union.
+  final val TimeUnitMicros: Int = 2
   final val LogicalInteger: Int = 10
   final val LogicalUuid: Int = 14
 
@@ -124,10 +141,21 @@ private[parquet] final case class LeafSchema(
     decimalPrecision: Option[Int],
     decimalScale: Option[Int],
     timestampUnit: Option[Int],
+    refused: Option[String] = None,
+    stored: StoredForm = StoredForm.AsIs,
+    shape: Option[NestedShape] = None,
 ):
 
-  /** The wide kind this leaf carries, or a refusal naming the leaf and the reason. */
+  /** The wide kind this leaf carries. A leaf that cannot be read has the reason as its kind. */
   lazy val kind: ColumnKind =
+    (shape, refused) match
+      case (Some(nested), _) => nested.kind
+      case (_, Some(reason)) => ColumnKind.Unsupported(reason)
+      case _ =>
+        try mapped
+        catch case error: IllegalArgumentException => ColumnKind.Unsupported(error.getMessage)
+
+  private def mapped: ColumnKind =
     (physical, converted, logical) match
       case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) | (_, _, Some(LogicalTime)) =>
         throw refusal(s"column '$name' is a TIME, which this reader does not map")

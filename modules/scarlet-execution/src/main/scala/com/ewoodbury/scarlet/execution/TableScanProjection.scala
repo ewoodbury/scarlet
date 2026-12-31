@@ -115,6 +115,9 @@ private[execution] object TableScanProjection:
               val callColumns = calls.flatMap(call => windowColumns(call.fn)).toSet
               Some(direct ++ callColumns ++ partitions ++ keys.map(_.ordinal))
           columnsNeededLeaves(input, needed)
+    case Rel.Unnest(input, column, keep, _) =>
+      val kept = output.fold(keep.toSet)(_.flatMap(keep.lift(_)))
+      columnsNeededLeaves(input, Some(kept + column))
     case join: Rel.Join =>
       joinColumns(join, output)
     case _ => allLeaves(rel)
@@ -198,6 +201,8 @@ private[execution] object TableScanProjection:
     }
 
   private def widthRank(kind: ColumnKind): Int = kind match
+    // Last, so that a scan which only counts rows never picks it.
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => 4
     case ColumnKind.Bool => 0
     case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Float32 => 1
     case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Float64 |
@@ -215,6 +220,7 @@ private[execution] object TableScanProjection:
     case Rel.Limit(input, _, _) => Some(input)
     case Rel.Distinct(input) => Some(input)
     case Rel.Window(input, _, _, _, _) => Some(input)
+    case Rel.Unnest(input, _, _, _) => Some(input)
     case _ => None
 
   private[execution] def scanCount(rel: Rel): Int = rel match

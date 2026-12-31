@@ -96,6 +96,7 @@ private[execution] object KindTable:
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
     case WideLimit(child, _, _) => child.kind
+    case WideUnnest(child, _, _, _, _) => child.kind
     case WideJoin(_, _, _, _, _, _) | WideGroup(_, _, _, _, _, _) | WideGroupList(_, _, _) =>
       PhysicalOp.Kind.Columns
 
@@ -283,7 +284,7 @@ private[execution] object KindTable:
     case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideJoin |
         _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
         _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideSetOp |
-        _: PhysicalOp.WideWindow =>
+        _: PhysicalOp.WideWindow | _: PhysicalOp.WideUnnest =>
       Output.Opaque("wide row")
 
   private def columns(kind: PhysicalOp.Kind): Output =
@@ -303,7 +304,7 @@ private[execution] object KindTable:
     case LogicalType.Decimal(_, _) =>
       throw new IllegalArgumentException("decimal is not a physical column")
     case LogicalType.Date | LogicalType.Timestamp | LogicalType.Time | LogicalType.Binary |
-        LogicalType.Uuid =>
+        LogicalType.Uuid | LogicalType.Nested(_) =>
       throw new IllegalArgumentException(s"$tpe is not a physical column")
 
   private def triples(op: PhysicalOp): Boolean = op.kind match

@@ -35,7 +35,7 @@ class TestExternalUserEngineOptions extends AnyFunSuite with Matchers:
           Sql.run("select k, sum(v) as total from t group by k order by k", Map("t" -> table)),
         ) match
           case QueryResult.Rows(result) =>
-            result.collect().toVector.map { row =>
+            engine.collect(result).toVector.map { row =>
               row.cells.toList match
                 case List(Cell.Int32(key), Cell.Int64(total)) => (key, total)
                 case other => fail(s"unexpected row $other")

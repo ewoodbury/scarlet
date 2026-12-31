@@ -118,6 +118,8 @@ private[scarlet] object ChunkGather:
       validated = true
       if coded.isEmpty then chunk.materialize()
       field.kind match
+        case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+        case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
         case ColumnKind.Int32 | ColumnKind.Date =>
           if ints.length < room then ints = new Array[Int](room)
         case ColumnKind.Utf8 =>
@@ -148,6 +150,8 @@ private[scarlet] object ChunkGather:
           allPresent = false
       else if !allPresent then java.util.Arrays.fill(present, at, at + rows, true)
       field.kind match
+        case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+        case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
         case ColumnKind.Int32 | ColumnKind.Date =>
           copyInts(chunk.ints, sel, from, rows, ints, at)
         case ColumnKind.Utf8 =>
@@ -222,6 +226,8 @@ private[scarlet] object ChunkGather:
         else java.util.Arrays.copyOf(present, rows)
       val name = field.name
       field.kind match
+        case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+        case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
         case ColumnKind.Int32 => WideInput.ownedInts(name, cutInts(ints), bits, allPresent)
         case ColumnKind.Date => WideInput.ownedNullableDates(name, cutInts(ints), bits, allPresent)
         case ColumnKind.Utf8 =>

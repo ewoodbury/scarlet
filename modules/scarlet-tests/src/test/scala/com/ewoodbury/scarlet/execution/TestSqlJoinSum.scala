@@ -180,6 +180,6 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         1,
       ),
     )
-    value("select sum(t.v / t.d + s.w) from t join s on t.k = s.k", source) shouldBe
+    value("select sum(t.v // t.d + s.w) from t join s on t.k = s.k", source) shouldBe
       (5 + 1 + 4 + 2 + 4 + 3).toString
   }

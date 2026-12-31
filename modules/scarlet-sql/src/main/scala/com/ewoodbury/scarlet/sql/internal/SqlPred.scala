@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
+import net.sf.jsqlparser.schema.Column
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -94,13 +95,25 @@ private[sql] object SqlPred:
       case function: Function if boolFunction(function) =>
         val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case column: Column if boolColumn(column, frame) =>
+        frame.filter(
+          SqlConvert.columnOrdinal(frame, column),
+          ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+        )
       case _: NullValue => dropUnknown(frame)
+      case column: Column =>
+        val (built, ordinal) = boolExpr(column, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
       case other =>
         comparison(other) match
           case Some((op, left, right)) => wideOrBool(op, left, right, frame)
           case None => SqlConvert.unsupported(other)
+
+  /** A plain column of kind `Bool`, as in `where flag`. */
+  private def boolColumn(column: Column, frame: SqlConvert.Frame): Boolean =
+    SqlConvert.kindAt(frame, SqlConvert.columnOrdinal(frame, column)) == ColumnKind.Bool
 
   private[sql] def comparison(expr: Expression): Option[(CompareOp, Expression, Expression)] =
     SqlConvert.unwrap(expr) match
@@ -290,7 +303,17 @@ private[sql] object SqlPred:
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
+      case column: Column if boolColumn(column, frame) =>
+        (frame, SqlConvert.columnOrdinal(frame, column))
       case _: NullValue => SqlParams.unknownBool(frame)
+      case column: Column =>
+        val ordinal = SqlConvert.columnOrdinal(frame, column)
+        SqlConvert.kindAt(frame, ordinal) match
+          case ColumnKind.Bool => (frame, ordinal)
+          case kind =>
+            throw ScarletFailure.user(
+              s"column $column is ${kind.label}, and a condition needs a Bool",
+            )
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other =>
@@ -302,9 +325,9 @@ private[sql] object SqlPred:
           case None => SqlConvert.unsupported(other)
 
   /**
-   * `boolfn = true`, `= false`, `<> true`, or `<> false` is the boolean function itself or its
-   * negation: a Bool-Bool `Compare` has no kernel, so the literal is folded here. A null function
-   * stays null under `Not`, so the filter drops it either way.
+   * `bool = true`, `= false`, `<> true`, or `<> false`, for a boolean function or a plain Bool
+   * column, is the boolean itself or its negation: a Bool-Bool `Compare` has no kernel, so the
+   * literal is folded here. A null stays null under `Not`, so the filter drops it either way.
    */
   private def boolLiteralCompare(
       op: CompareOp,
@@ -312,20 +335,33 @@ private[sql] object SqlPred:
       right: Expression,
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
-    val (value, function) = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
-      case (value: BooleanValue, function: Function) => (value, function)
-      case (function: Function, value: BooleanValue) => (value, function)
-      case _ => return None
-    if op != CompareOp.Eq && op != CompareOp.Ne then None
-    else if !boolFunction(function) then None
-    else
-      val (built, ordinal) = boolExpr(function, frame)
-      if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
-      else Some(built.bind(ColumnExpr.Not(ordinal)))
+    val picked = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
+      case (value: BooleanValue, other) => Some((value, other))
+      case (other, value: BooleanValue) => Some((value, other))
+      case _ => None
+    picked.flatMap { case (value, bool) =>
+      if op != CompareOp.Eq && op != CompareOp.Ne then None
+      else
+        boolOrdinal(bool, frame).flatMap { case (built, ordinal) =>
+          if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
+          else Some(built.bind(ColumnExpr.Not(ordinal)))
+        }
+    }
+
+  /** A boolean function or a plain Bool column, as a boolean ordinal. */
+  private def boolOrdinal(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    SqlConvert.unwrap(expr) match
+      case function: Function if boolFunction(function) => Some(SqlExpr.side(function, frame))
+      case column: Column if boolColumn(column, frame) =>
+        Some((frame, SqlConvert.columnOrdinal(frame, column)))
+      case _ => None
 
   private def boolFunction(function: Function): Boolean =
     SqlTextCall.boolean(function) || SqlUserCall.mentioned(function) ||
-      SqlRegexp.matches(function)
+      SqlNested.boolean(function) || SqlRegexp.matches(function)
 
   /** `x is not null` and `x notnull` set different fields. */
   private[sql] def notNull(isNull: IsNullExpression): Boolean =
@@ -349,9 +385,53 @@ private[sql] object SqlPred:
   ): (SqlConvert.Frame, Int) =
     if SqlParams.isNull(left) || SqlParams.isNull(right) then SqlParams.unknownBool(frame)
     else
-      val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
-      val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
-      rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
+      computedTextComparison(op, left, right, frame) match
+        case Some(result) => result
+        case None =>
+          val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
+          val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
+          rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
+
+  /**
+   * A string literal beside a computed expression binds as text when the computed side is text.
+   * Binding the computed side first keeps a date-shaped literal from taking the date literal path.
+   * A computed side of any other kind keeps the original frame untouched, so the plain path
+   * rebuilds it.
+   */
+  private def computedTextComparison(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    val sides = (SqlConvert.unwrap(left), SqlConvert.unwrap(right))
+    val picked =
+      sides match
+        case (value: StringValue, other) if computedSide(other, frame) =>
+          Some((value, other, true))
+        case (other, value: StringValue) if computedSide(other, frame) =>
+          Some((value, other, false))
+        case _ => None
+    picked.flatMap { case (value, computed, literalIsLeft) =>
+      val (computedFrame, computedOrdinal) = SqlExpr.side(computed, frame)
+      if SqlConvert.kindAt(computedFrame, computedOrdinal) != ColumnKind.Utf8 then None
+      else
+        val text = value.getValue
+        if text == null then SqlConvert.unsupported(value)
+        val (literalFrame, literalOrdinal) =
+          computedFrame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
+        val (first, second) =
+          if literalIsLeft then (literalOrdinal, computedOrdinal)
+          else (computedOrdinal, literalOrdinal)
+        Some(literalFrame.bind(ColumnExpr.Compare(op, first, second)))
+    }
+
+  /** A peer that is neither a plain column, a string literal, nor a parameter. */
+  private def computedSide(peer: Expression, frame: SqlConvert.Frame): Boolean =
+    SqlConvert.plainColumn(peer, frame).isEmpty &&
+      (SqlConvert.unwrap(peer) match
+        case _: StringValue | _: JdbcParameter => false
+        case _ => true)
 
   /**
    * A string beside a string column stays text, including a date-shaped literal. A canonical uuid

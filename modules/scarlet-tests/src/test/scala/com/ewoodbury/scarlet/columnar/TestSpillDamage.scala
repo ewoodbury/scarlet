@@ -9,6 +9,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * A spill file that changed on disk gives an error or the rows that were written, never others.
@@ -31,8 +32,34 @@ class TestSpillDamage extends AnyFlatSpec with Matchers:
       DictUtf8Column.fromNullable(
         Vector.tabulate(rows)(row => Option.when(row % 3 != 0)(s"t${first + row}")),
       ),
+      nested(first, valid),
     )
     new ColumnBatch(columns.map(_.logicalType), columns, rows)
+
+  /** Lists of a struct with a number, a text and a map, as a part of a larger column. */
+  private def nested(first: Int, valid: Validity): Column =
+    val offsets = Array.tabulate(rows + 1)(row => 2 + row / 5 * 4 + math.min(row % 5, 2) * 2)
+    val count = offsets(rows)
+    val all = Validity.allValid(count)
+    val ints = Int32Column.of(Array.tabulate(count)(first + _), all, count)
+    val texts =
+      DictUtf8Column.fromNullable(Vector.tabulate(count)(at => Option.when(at % 4 != 0)(s"n$at")))
+    val map = NestedColumn.repeated(
+      ColumnKind.Map(ColumnKind.Utf8, ColumnKind.Int32),
+      Array.tabulate(count + 1)(math.min(_, count - 1)),
+      Vector(texts, ints),
+      all,
+      count,
+    )
+    val fields = Vector("a" -> ColumnKind.Int32, "b" -> ColumnKind.Utf8, "c" -> map.kind)
+    val struct: ColumnKind.Struct = new ColumnKind.Struct(fields.map(ColumnField(_, _)))
+    val elements = NestedColumn.struct(
+      struct,
+      Vector(ints, texts, map),
+      Validity.packed(Array.tabulate(count)(_ % 7 != 0)),
+      count,
+    )
+    NestedColumn.repeated(ColumnKind.List(struct), offsets, Vector(elements), valid, rows)
 
   private def cells(batches: Vector[ColumnBatch]): Vector[String] =
     batches.flatMap { batch =>
@@ -50,6 +77,14 @@ class TestSpillDamage extends AnyFlatSpec with Matchers:
     case c: Int32Column => c.values(row).toString
     case c: DateColumn => c.values(row).toString
     case c: DictUtf8Column => c.texts(c.codes(row))
+    case c: NestedColumn =>
+      def text(child: Column, at: Int) = if child.isValid(at) then cell(child, at) else "-"
+      if c.offsets.isEmpty then c.children.map(text(_, row)).mkString("{", " ", "}")
+      else
+        Vector
+          .range(c.offsets(row), c.offsets(row + 1))
+          .map(at => c.children.map(text(_, at)).mkString(":"))
+          .mkString("[", " ", "]")
     case other => fail(s"unexpected ${other.logicalType}")
 
   private def withFile(body: (SpillFile, Array[Byte], Vector[String]) => Unit): Unit =

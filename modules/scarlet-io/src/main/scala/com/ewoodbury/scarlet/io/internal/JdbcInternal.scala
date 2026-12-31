@@ -107,6 +107,8 @@ private[io] object JdbcReaders:
     val field = column.field
     val ordinal = column.ordinal
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 => primitive(new Int32Builder(field), _.getInt(ordinal))
       case ColumnKind.Int64 => primitive(new Int64Builder(field), _.getLong(ordinal))
       case ColumnKind.Float64 =>

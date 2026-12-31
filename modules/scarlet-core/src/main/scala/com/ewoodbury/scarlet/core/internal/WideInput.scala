@@ -72,6 +72,9 @@ private[scarlet] object WideInput:
   private[scarlet] def allNull(field: ColumnField, length: Int): WideInput =
     val present = Array.fill(length)(false)
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested =>
+        of(WideNested.ofCells(field, kind, Vector.fill(length)(Cell.Null)))
       case ColumnKind.Int32 => nullableInts(field.name, Array.ofDim[Int](length), present)
       case ColumnKind.Int64 => nullableLongs(field.name, Array.ofDim[Long](length), present)
       case ColumnKind.Float64 => nullableDoubles(field.name, Array.ofDim[Double](length), present)
@@ -828,6 +831,15 @@ private[scarlet] object WideInput:
     def length: Int = values.length
     private[scarlet] def toColumn: WideColumn =
       new WideBinary(ColumnField(name, ColumnKind.Binary), values, present, fullyPresent)
+
+  /** A column that is built already. */
+  private[scarlet] def of(column: WideColumn): WideInput = new BuiltInput(column)
+
+  private final class BuiltInput(column: WideColumn) extends WideInput:
+    def name: String = column.field.name
+    def length: Int = column.length
+    def fullyPresent: Boolean = false
+    private[scarlet] def toColumn: WideColumn = column
 
   private final class UuidInput(
       val name: String,

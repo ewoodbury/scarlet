@@ -85,58 +85,56 @@ final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQu
   "EXISTS in HAVING" should "be refused by name" in {
     refused(
       "select g, count(*) as c from t group by g having exists (select 1 from r where r.g = t.g) order by g",
-      "EXISTS",
+      "exists needs one outer column",
       input,
     )
     refused(
       "select g, count(*) as c from t group by g having not exists (select 1 from r where r.g = t.g) order by g",
-      "EXISTS",
+      "exists needs one outer column",
       input,
     )
     refused(
       "select g, count(*) as c from t group by g having exists (select 1 from u where u.k > 999) order by g",
-      "EXISTS",
+      "exists needs one outer column",
       input,
     )
     refused(
       "select g, count(*) as c from t group by g having count(*) > 1 and exists (select 1 from r where r.g = t.g) order by g",
-      "EXISTS",
+      "exists needs one outer column",
       input,
     )
     refused(
       "select g, count(*) as c from t group by g having count(*) > 1 or exists (select 1 from r where r.g = t.g) order by g",
-      "EXISTS",
+      "EXISTS is not supported",
       input,
     )
   }
 
-  "IN and NOT IN subqueries in HAVING" should "be refused by name" in {
-    refused(
+
+  "IN and NOT IN subqueries in HAVING" should "agree with DuckDB where supported" in {
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) in (select x from s) order by g",
-      "IN",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) not in (select x from s) order by g",
-      "IN",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) in (select x from s where x is null) order by g",
-      "IN",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having g in (select g from r) order by g",
-      "IN",
       input,
     )
     refused(
       "select g, count(*) as c from t group by g having count(*) in (select x from u where u.w > 150) order by g",
-      "IN",
+      "in needs one key",
       input,
     )
   }
+
 
   "an aggregate over a scalar subquery aggregate in HAVING" should "be refused" in {
     // DuckDB returns (x, 15.0), (y, 40.0); SqlGroup.resolveAgg refuses the nested

@@ -27,7 +27,8 @@ private[execution] object PhysicalOpShape:
     case Filter(child, slot, _) => s"${slot.label}(${child.shape})"
     case Pipeline(child, steps) => s"Pipeline${steps.size}(${child.shape})"
     case _: Project | _: WideDistinct | _: WideWindow | _: Dedupe | _: Exchange | _: MapValue |
-        _: IntLongMapValue | _: MapKey | _: WideGroup | _: WideGroupList | _: WideSort =>
+        _: IntLongMapValue | _: MapKey | _: WideGroup | _: WideGroupList | _: WideSort |
+        _: WideUnnest =>
       render(op, 1, ", ", "unary shape expected one child")
     case Column(child, columnOrdinal) =>
       val label = columnOrdinal match

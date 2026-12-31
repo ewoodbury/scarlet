@@ -103,6 +103,7 @@ private[scarlet] object WideBatch:
     case c: WideTime => c.present
     case c: WideBinary => c.present
     case c: WideUuid => c.present
+    case c: WideNested => c.present
     case c: WideInt128 => c.present
 
   private final class AbsentArrays(length: Int):
@@ -131,6 +132,7 @@ private[scarlet] object WideBatch:
       case c: WideBinary =>
         BinaryColumn.of(shared.offsets, Array.emptyByteArray, validity, c.length)
       case c: WideUuid => UuidColumn.of(c.msbs, c.lssbs, validity, c.length)
+      case c: WideNested => nestedColumn(c, validity)
       case c: WideInt128 => int128Column(c, validity)
 
   def filter(batch: ColumnBatch, ordinal: Int, compare: ColumnCompare): ColumnBatch =
@@ -220,136 +222,204 @@ private[scarlet] object WideBatch:
     if length == 0 then Vector.empty
     else
       val width = fields.size
-      val cells = new Array[Array[Cell]](length)
-      var row = 0
-      while row < length do
-        cells(row) = new Array[Cell](width)
-        row += 1
+      val readersBuilder = Vector.newBuilder[CellReader]
+      readersBuilder.sizeHint(width)
       var col = 0
       while col < width do
-        fillColumn(batch.columns(col), fields(col).kind, col, cells, length)
+        readersBuilder += readerOf(batch.columns(col), fields(col).kind, col, length)
         col += 1
+      val readers = readersBuilder.result()
       val out = Vector.newBuilder[Row]
       out.sizeHint(length)
-      row = 0
+      var row = 0
       while row < length do
-        out += Row(fields, cells(row).toVector)
+        val at = row
+        out += Row(fields, readers.map(_.read(at)))
         row += 1
       out.result()
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
-  private def fillColumn(
+  private val TrueCell: Cell = Cell.Bool(true)
+  private val FalseCell: Cell = Cell.Bool(false)
+
+  private abstract class CellReader:
+    def read(row: Int): Cell
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def readerOf(
       column: Column,
       kind: ColumnKind,
       ordinal: Int,
-      cells: Array[Array[Cell]],
       length: Int,
-  ): Unit =
-    var row = 0
+  ): CellReader =
+    val words = column.validity.words
+    val dense = Validity.countSet(words, length) == length
     (column, kind) match
       case (c: Int32Column, ColumnKind.Int32) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Int32(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Int32(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Int32(values(row)) else Cell.Null
       case (c: Int64Column, ColumnKind.Int64) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Int64(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Int64(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Int64(values(row)) else Cell.Null
       case (c: Float64Column, ColumnKind.Float64) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Float64(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Float64(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Float64(values(row)) else Cell.Null
       case (c: Float32Column, ColumnKind.Float32) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Float32(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Float32(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Float32(values(row)) else Cell.Null
       case (c: BoolColumn, ColumnKind.Bool) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Bool(boolBit(values(row))) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = if boolBit(values(row)) then TrueCell else FalseCell
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then
+                if boolBit(values(row)) then TrueCell else FalseCell
+              else Cell.Null
       case (c: DictUtf8Column, ColumnKind.Utf8) =>
         val texts = c.texts
         val codes = c.codes
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Utf8(texts(codes(row))) else Cell.Null
-          row += 1
+        if texts.length <= length && texts.length <= 65536 then
+          val cached = new Array[Cell](texts.length)
+          if dense then
+            new CellReader:
+              def read(row: Int): Cell =
+                val code = codes(row)
+                val existing = cached(code)
+                if existing ne null then existing
+                else
+                  val created = Cell.Utf8(texts(code))
+                  cached(code) = created
+                  created
+          else
+            new CellReader:
+              def read(row: Int): Cell =
+                if Validity.isSet(words, row) then
+                  val code = codes(row)
+                  val existing = cached(code)
+                  if existing ne null then existing
+                  else
+                    val created = Cell.Utf8(texts(code))
+                    cached(code) = created
+                    created
+                else Cell.Null
+        else if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Utf8(texts(codes(row)))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Utf8(texts(codes(row))) else Cell.Null
       case (c: DecimalColumn, ColumnKind.Decimal(precision, scale))
           if c.precision == precision && c.scale == scale =>
-        val words = c.validity.words
         if c.isWide then
-          while row < length do
-            cells(row)(ordinal) =
-              if Validity.isSet(words, row) then
-                Decimal38.cell(precision, scale, c.highs(row), c.lows(row))
-              else Cell.Null
-            row += 1
+          val highs = c.highs
+          val lows = c.lows
+          if dense then
+            new CellReader:
+              def read(row: Int): Cell = Decimal38.cell(precision, scale, highs(row), lows(row))
+          else
+            new CellReader:
+              def read(row: Int): Cell =
+                if Validity.isSet(words, row) then
+                  Decimal38.cell(precision, scale, highs(row), lows(row))
+                else Cell.Null
         else
           val values = c.values
-          while row < length do
-            cells(row)(ordinal) =
-              if Validity.isSet(words, row) then Cell.Decimal(precision, scale, values(row))
-              else Cell.Null
-            row += 1
+          if dense then
+            new CellReader:
+              def read(row: Int): Cell = Cell.Decimal(precision, scale, values(row))
+          else
+            new CellReader:
+              def read(row: Int): Cell =
+                if Validity.isSet(words, row) then Cell.Decimal(precision, scale, values(row))
+                else Cell.Null
       case (c: DateColumn, ColumnKind.Date) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Date(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Date(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Date(values(row)) else Cell.Null
       case (c: TimestampColumn, ColumnKind.Timestamp) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Timestamp(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Timestamp(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Timestamp(values(row)) else Cell.Null
       case (c: TimeColumn, ColumnKind.Time) =>
         val values = c.values
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Time(values(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Time(values(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Time(values(row)) else Cell.Null
       case (c: BinaryColumn, ColumnKind.Binary) =>
         val offsets = c.offsets
         val bytes = c.bytes
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell =
               Cell.Binary(
                 BinaryBytes.ofStored(
                   java.util.Arrays.copyOfRange(bytes, offsets(row), offsets(row + 1)),
                 ),
               )
-            else Cell.Null
-          row += 1
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then
+                Cell.Binary(
+                  BinaryBytes.ofStored(
+                    java.util.Arrays.copyOfRange(bytes, offsets(row), offsets(row + 1)),
+                  ),
+                )
+              else Cell.Null
       case (c: UuidColumn, ColumnKind.Uuid) =>
         val msbs = c.msbs
         val lssbs = c.lssbs
-        val words = c.validity.words
-        while row < length do
-          cells(row)(ordinal) =
-            if Validity.isSet(words, row) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
-          row += 1
+        if dense then
+          new CellReader:
+            def read(row: Int): Cell = Cell.Uuid(msbs(row), lssbs(row))
+        else
+          new CellReader:
+            def read(row: Int): Cell =
+              if Validity.isSet(words, row) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
+      case (c: NestedColumn, declared: ColumnKind.Nested) if c.kind == declared =>
+        new CellReader:
+          def read(row: Int): Cell = cellOf(c, declared, ordinal, row)
       case _ =>
         throw new IllegalArgumentException(
           s"column $ordinal is ${column.logicalType}, field is $kind",
@@ -388,6 +458,15 @@ private[scarlet] object WideBatch:
     case uuid: WideUuid =>
       UuidColumn.of(uuid.msbs, uuid.lssbs, bits(uuid), uuid.length)
     case wide: WideInt128 => int128Column(wide, bits(wide))
+    case nested: WideNested => nestedColumn(nested, bits(nested))
+
+  private def nestedColumn(column: WideNested, validity: Validity): Column =
+    val children = column.children.map(encodeColumn)
+    column.kind match
+      case kind: ColumnKind.Struct =>
+        NestedColumn.struct(kind, children, validity, column.length)
+      case kind: (ColumnKind.List | ColumnKind.Map) =>
+        NestedColumn.repeated(kind, column.offsets, children, validity, column.length)
 
   /** The stored arrays are shared, so they are copied before the column zeroes absent slots. */
   private def int128Column(column: WideInt128, validity: Validity): Column =
@@ -469,6 +548,7 @@ private[scarlet] object WideBatch:
     case c: WideTime => pack(c.present, c.length)
     case c: WideBinary => pack(c.present, c.length)
     case c: WideUuid => pack(c.present, c.length)
+    case c: WideNested => pack(c.present, c.length)
 
   // Build one validity word per 64 rows from the column's presence flags.
   @tailrec private def hasAnyPresent(
@@ -534,6 +614,7 @@ private[scarlet] object WideBatch:
     case LogicalType.Binary => ColumnKind.Binary
     case LogicalType.Uuid => ColumnKind.Uuid
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)
+    case LogicalType.Nested(kind) => kind
 
   private def sameType(logical: LogicalType, kind: ColumnKind): Boolean =
     (logical, kind) match
@@ -553,6 +634,7 @@ private[scarlet] object WideBatch:
             ColumnKind.Decimal(rightPrecision, rightScale),
           ) =>
         leftPrecision == rightPrecision && leftScale == rightScale
+      case (LogicalType.Nested(held), kind: ColumnKind.Nested) => held == kind
       case _ => false
 
   private[columnar] def cellAt(
@@ -561,15 +643,18 @@ private[scarlet] object WideBatch:
       ordinal: Int,
       row: Int,
   ): Cell =
-    val column = columnAt(batch, ordinal)
+    val kind = fields
+      .lift(ordinal)
+      .map(_.kind)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside ${fields.size} fields"),
+      )
+    cellOf(columnAt(batch, ordinal), kind, ordinal, row)
+
+  /** `ordinal` is the column of the batch, for the message. */
+  private def cellOf(column: Column, kind: ColumnKind, ordinal: Int, row: Int): Cell =
     if (!column.isValid(row)) then Cell.Null
     else
-      val kind = fields
-        .lift(ordinal)
-        .map(_.kind)
-        .getOrElse(
-          throw new IllegalArgumentException(s"column $ordinal outside ${fields.size} fields"),
-        )
       (column, kind) match
         case (int32: Int32Column, ColumnKind.Int32) => Cell.Int32(int32.values(row))
         case (int64: Int64Column, ColumnKind.Int64) => Cell.Int64(int64.values(row))
@@ -590,10 +675,29 @@ private[scarlet] object WideBatch:
         case (binary: BinaryColumn, ColumnKind.Binary) =>
           Cell.Binary(BinaryBytes.ofStored(binary.value(row)))
         case (uuid: UuidColumn, ColumnKind.Uuid) => Cell.Uuid(uuid.msbs(row), uuid.lssbs(row))
+        case (nested: NestedColumn, declared: ColumnKind.Nested) if nested.kind == declared =>
+          nestedCell(nested, ordinal, row)
         case _ =>
           throw new IllegalArgumentException(
             s"column $ordinal is ${column.logicalType}, field is $kind",
           )
+
+  private def nestedCell(column: NestedColumn, ordinal: Int, row: Int): Cell =
+    def values(child: Column, kind: ColumnKind): Vector[Cell] =
+      Vector
+        .range(column.offsets(row), column.offsets(row + 1))
+        .map(cellOf(child, kind, ordinal, _))
+    column.kind match
+      case ColumnKind.Struct(fields) =>
+        val cells = fields
+          .zip(column.children)
+          .map((field, child) => cellOf(child, field.kind, ordinal, row))
+        Cell.Struct(Row(fields, cells))
+      case ColumnKind.List(element) => Cell.List(column.children.flatMap(values(_, element)))
+      case ColumnKind.Map(key, value) =>
+        column.children match
+          case Vector(keys, found) => Cell.Map(values(keys, key).zip(values(found, value)))
+          case other => throw new IllegalStateException(s"a map has ${other.size} children")
 
   private def boolBit(byte: Byte): Boolean = byte match
     case 1 => true
