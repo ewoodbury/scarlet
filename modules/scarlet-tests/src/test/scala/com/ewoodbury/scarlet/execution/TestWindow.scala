@@ -19,7 +19,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
     val windowed = numbered(ids(Array(1, 1, 2)))
     windowed.plan match
       case Plan.RelOp(
-            Rel.Window(Rel.Scan(_, _), Vector(), Vector(SortKey(0, false)), calls, _),
+            Rel.Window(Rel.Scan(_, _), Vector(), Vector(SortKey(0, false, false)), calls, _),
             _,
           ) =>
         calls.map(_.fn) shouldBe Vector(WindowFn.RowNumber)
