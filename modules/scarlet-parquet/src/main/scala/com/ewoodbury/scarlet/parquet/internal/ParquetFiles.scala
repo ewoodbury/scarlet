@@ -40,11 +40,45 @@ private[parquet] final class ParquetFiles(
 
   def open(index: Int): RandomAccessFile = new RandomAccessFile(paths(index).toFile, "r")
 
+  /** The footer of a table of one file, with the state of the file that it was read from. */
+  private val kept = new AtomicReference(Option.empty[(FileState, ParquetMeta.FileMeta)])
+
+  /** The kept footer and its state, when the file is still in that state. */
+  private def unchanged(): Option[(FileState, ParquetMeta.FileMeta)] =
+    kept.get().filter((state, _) => FileState.of(first).contains(state))
+
+  /**
+   * What the footers say, without an open file. A file that did not change since the last query is
+   * not opened.
+   */
+  def footers(): ParquetScan =
+    unchanged() match
+      case Some((_, found)) => new ParquetScan(this, Vector(found), None)
+      case None =>
+        val found = survey()
+        found.close()
+        found
+
+  /**
+   * The footer of the only file, which `file` has open. `before` is its state from before it was
+   * opened, when that state was settled. The file must have the same state now, so `file` is not
+   * another one that was replaced in between.
+   */
+  private def only(before: Option[FileState], file: RandomAccessFile): ParquetMeta.FileMeta =
+    unchanged() match
+      case Some((state, found)) if before.contains(state) => found
+      case _ =>
+        val found = meta(0, file)
+        kept.set(before.filter(FileState.of(first).contains(_)).map(state => (state, found)))
+        found
+
   /** Reads every footer. The caller closes the result. */
   def survey(): ParquetScan =
     if paths.sizeIs == 1 then
+      val now = System.currentTimeMillis()
+      val before = FileState.of(first).filter(_.settled(now))
       val file = open(0)
-      try new ParquetScan(this, Vector(meta(0, file)), Some(file))
+      try new ParquetScan(this, Vector(only(before, file)), Some(file))
       catch
         case NonFatal(error) =>
           file.close()

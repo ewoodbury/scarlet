@@ -35,6 +35,10 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
     JavaApiInteropTest.engineCloseSemantics()
   }
 
+  test("builds engine options from Java and runs engines with 1 and 2 threads") {
+    JavaApiInteropTest.engineOptions()
+  }
+
   test("prepares SQL once and binds later parameters from Java") {
     JavaApiInteropTest.preparedSqlBindsWithoutReparsing()
   }
