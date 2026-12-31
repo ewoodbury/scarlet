@@ -50,22 +50,42 @@ sampler() {
       reaped = f[14] + f[15]
       return 1
     }
-    # The CPU time of the process, of the children it has waited for, and of
-    # those that still exist. A child that is waited for during the reading
-    # moves from one group to the other, so the reading is repeated.
-    function tree(   k, n, ids, id, before, sum, turn) {
+    # The CPU time of the process, of the descendants it has waited for, and
+    # of those that still exist. The watched pid is usually taskset, so the
+    # JVM and any child it starts (the DuckDB peak process) sit two levels
+    # down; a direct-children-only sum left their work looking like
+    # interference. A descendant that is waited for during the reading moves
+    # from one group to the other, so the reading is repeated. The root reaped
+    # time already includes every reaped descendant, so only the root
+    # contributes reaped time; live descendants contribute their own use.
+    function tree(   k, n, ids, id, p, anc, steps, desc, before, sum, turn) {
       alive = 0
       for (turn = 0; turn < 5; turn++) {
         n = 0
-        while ((("ls " proc) | getline id) > 0) if (id ~ /^[0-9]+$/ && id != pid) ids[++n] = id
+        delete uparent; delete uused
+        while ((("ls " proc) | getline id) > 0) if (id ~ /^[0-9]+$/) ids[++n] = id
         close("ls " proc)
         if (!process(pid)) return 0
         before = reaped
-        sum = 0
-        for (k = 1; k <= n; k++) if (process(ids[k]) && parent == pid) sum += used + reaped
+        for (k = 1; k <= n; k++) {
+          p = ids[k]
+          if (process(p)) { uparent[p] = parent; uused[p] = used }
+        }
         if (!process(pid)) return 0
         alive = (state != "Z" && state != "X")
-        sum += used + reaped
+        sum = used + reaped
+        for (k = 1; k <= n; k++) {
+          p = ids[k]
+          if (p == pid || !(p in uused)) continue
+          desc = 0
+          steps = 0
+          anc = uparent[p]
+          for (; steps <= n && (anc in uused); steps++) {
+            if (anc == pid) { desc = 1; break }
+            anc = uparent[anc]
+          }
+          if (desc) sum += uused[p]
+        }
         if (reaped == before) break
       }
       return sum
@@ -171,6 +191,12 @@ if [ -d "$FAKE/$n" ]; then
   else
     rm -rf "$FAKE/proc/78"
   fi
+  if [ -f "$FAKE/$n/grand" ]; then
+    mkdir -p "$FAKE/proc/79"
+    cp "$FAKE/$n/grand" "$FAKE/proc/79/stat"
+  else
+    rm -rf "$FAKE/proc/79"
+  fi
 else
   exit 1
 fi
@@ -178,6 +204,7 @@ STEP
   chmod +x "$tmp/bin/sleep"
   # step <case> <n> <bench busy per cpu> <sibling busy per cpu> <elapsed ticks> [java ticks]
   #      [ticks of children it waited for] [ticks of a live child] [parent of that child]
+  #      [ticks of a live grandchild] [parent of that grandchild]
   step() {
     d="$tmp/$1/$2"
     mkdir -p "$d"
@@ -196,6 +223,9 @@ STEP
     fi
     if [ -n "${8:-}" ]; then
       echo "78 (java y) S ${9:-77} 0 0 0 0 0 0 0 0 0 $8 0 0 0" > "$d/child"
+    fi
+    if [ -n "${10:-}" ]; then
+      echo "79 (java z) S ${11:-78} 0 0 0 0 0 0 0 0 0 ${10} 0 0 0" > "$d/grand"
     fi
   }
   play() {
@@ -252,6 +282,13 @@ STEP
   step stranger 1 75 0 100 0 0 600 1
   play stranger
   expect stranger 0
+  # A grandchild of the JVM uses 8 cores. The watched pid is taskset, so the
+  # JVM is its child and this grandchild is two levels down; it still counts.
+  step grand 0 0 0 0 0
+  step grand 1 100 0 100 0 0 0 77 800 78
+  step grand 2 200 0 200 0 0 0 77 1600 78
+  play grand
+  expect grand 1
   echo "interference selftest ok"
 }
 
