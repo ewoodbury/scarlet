@@ -568,9 +568,9 @@ object ParquetWriter:
       }
     }
     meta.textField(6, "scarlet-parquet")
-    val orderCount = schema.length + 1
-    meta.listHeader(7, orderCount, Thrift.StructType)
-    (0 until orderCount).foreach { _ =>
+    // One for each column and none for the root, or PyArrow refuses the file.
+    meta.listHeader(7, schema.length, Thrift.StructType)
+    schema.foreach { _ =>
       meta.listStruct { order =>
         order.structField(1)(_ => ())
       }
