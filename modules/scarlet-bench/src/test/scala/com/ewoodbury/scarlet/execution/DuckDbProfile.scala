@@ -56,6 +56,8 @@ object DuckDbProfile:
       query: String,
       jfrDir: String,
       dir: Path,
+      firstRun: Boolean = false,
+      firstEngine: String = "scarlet",
   )
 
   final case class NamedSql(name: String, sql: String)
@@ -137,6 +139,8 @@ object DuckDbProfile:
       query = envText("PROFILE_QUERY", ""),
       jfrDir = envText("PROFILE_JFR_DIR", ""),
       dir = dir,
+      firstRun = sys.env.get("PROFILE_FIRST_RUN").exists(_.trim == "1"),
+      firstEngine = envText("PROFILE_FIRST_ENGINE", "scarlet").trim.toLowerCase(Locale.ROOT),
     )
 
   /**
@@ -176,7 +180,7 @@ object DuckDbProfile:
   private def wanted(settings: Settings, name: String): Boolean =
     settings.part == "all" || settings.part == name ||
       (name == "tpch" && settings.part == "tpch-sf10") ||
-      (name == "click" && settings.part == "click-10m")
+      (name == "click" && (settings.part == "click-10m" || settings.part == "click-100m"))
 
   /** `PROFILE_QUERY` is empty or a comma-separated list of query names (`Q7`, `Q05`). */
   private def queryNames(settings: Settings): Set[String] =
@@ -214,9 +218,7 @@ object DuckDbProfile:
     val failures = gateSuiteFailures.get.toList ++ gateRows.get.toList.collect {
       case (suite, name, status)
           if !acceptedStatuses.contains(status) &&
-            !(knownMismatches.contains((suite, name)) && status.startsWith("mismatch")) &&
-            !(settings.part == "tpch-sf10" && suite == "TPC-H" && name == "Q1" &&
-              status.startsWith("refused decimal value does not fit precision 18")) =>
+            !(knownMismatches.contains((suite, name)) && status.startsWith("mismatch")) =>
         s"$suite $name: $status"
     }
     val missing =
@@ -428,6 +430,8 @@ object DuckDbProfile:
     val rowCount = scalar(connection, "SELECT count(*) FROM hits")
     if settings.part == "click-10m" && rowCount != "10000000" then
       throw new IllegalStateException(s"click-10m needs hits10m.parquet with 10000000 rows, found $rowCount")
+    if settings.part == "click-100m" && rowCount != "100000000" then
+      throw new IllegalStateException(s"click-100m needs hits100m.parquet with 100000000 rows, found $rowCount")
     println(
       s"click parquetBytes=${Files.size(path)} rows=$rowCount columns=${hitsSchema.length}",
     )
@@ -497,21 +501,6 @@ object DuckDbProfile:
     case "MobilePhoneModel" => "CASE WHEN row_nr % 2 = 0 THEN '' ELSE 'phone' || (row_nr % 5) END"
     case _ => "'x'"
 
-  /** The one SF10 refusal that is expected: Q1's decimal sums pass 18 digits. */
-  private def expectedRefusal(
-      settings: Settings,
-      name: String,
-      scarlet: Try[Vector[Vector[String]]],
-      duck: Try[Vector[Vector[String]]],
-  ): Option[String] =
-    if settings.part == "tpch-sf10" && name == "Q1" && duck.isSuccess then
-      scarlet match
-        case scala.util.Failure(error)
-            if Option(error.getMessage).contains("decimal value does not fit precision 18") =>
-          Some("refused decimal value does not fit precision 18")
-        case _ => None
-    else None
-
   private def runQueries(
       connection: Connection,
       queries: Vector[NamedSql],
@@ -521,7 +510,7 @@ object DuckDbProfile:
   ): Vector[Timed] =
     val tables = sources.map((name, source) => name -> Dataset.fromSource(source))
     queries.map { query =>
-      System.err.println(s"query ${query.name}")
+      FirstRun.line(connection, query, tables, settings, suite).getOrElse {
       val scarlet = attempt(render(Sql.run(query.sql, tables)))
       val duck = attempt(duckRows(connection, query.sql))
       (scarlet.toOption, duck.toOption) match
@@ -583,11 +572,11 @@ object DuckDbProfile:
               println(show(line))
               line
         case _ =>
-          val status = expectedRefusal(settings, query.name, scarlet, duck)
-            .getOrElse("unsupported " + clip(failureText(scarlet) + " | " + failureText(duck)))
+          val status = "unsupported " + clip(failureText(scarlet) + " | " + failureText(duck))
           val line = Timed(query.name, "", "", "", hypothesis(query.sql), status)
           println(show(line))
           line
+      }
     }
 
   private[execution] val columnsHeader: String = PeakRss.columnsHeader
@@ -600,7 +589,7 @@ object DuckDbProfile:
 
   private[execution] def show(row: Timed): String = PeakRss.show(row)
 
-  private def hypothesis(sql: String): String =
+  private[execution] def hypothesis(sql: String): String =
     val text = sql.toLowerCase(Locale.ROOT)
     if text.contains(" join ") then "join"
     else if text.contains("group by") then "group and aggregate"
@@ -609,7 +598,7 @@ object DuckDbProfile:
     else if text.contains("count(distinct") then "distinct"
     else "scan"
 
-  private def timedStatus(
+  private[execution] def timedStatus(
       sql: String,
       left: Vector[Vector[String]],
       right: Vector[Vector[String]],
@@ -624,7 +613,7 @@ object DuckDbProfile:
   /**
    * Tie-cutoff validation against an ordered, keyed DuckDB reference with LIMIT/OFFSET removed.
    */
-  private def tieLimitStatus(
+  private[execution] def tieLimitStatus(
       connection: Connection,
       sql: String,
       left: Vector[Vector[String]],
@@ -671,28 +660,28 @@ object DuckDbProfile:
       else None
     ProfileCompare.keysAgree(left, right, indexes)
 
-  private def diffText(left: Vector[Vector[String]], right: Vector[Vector[String]]): String =
+  private[execution] def diffText(left: Vector[Vector[String]], right: Vector[Vector[String]]): String =
     s"scarletRows=${left.length} duckRows=${right.length} scarlet=${clip(left.take(2).toString)} " +
       s"duck=${clip(right.take(2).toString)}"
 
   /** `Try` skips fatal errors. One query running out of heap must not end the profile. */
   @scala.annotation.nowarn("id=E235") // Scala 3.10 rejects a bare catch of Throwable.
-  private def attempt[A](body: => A): Try[A] =
+  private[execution] def attempt[A](body: => A): Try[A] =
     try scala.util.Success(body)
     catch case error: Throwable => scala.util.Failure[A](error)
 
-  private def errorText(error: Throwable): String =
+  private[execution] def errorText(error: Throwable): String =
     error.getClass.getSimpleName + ": " + Option(error.getMessage).getOrElse("")
 
-  private def failureText(tried: Try[Vector[Vector[String]]]): String = tried match
+  private[execution] def failureText(tried: Try[Vector[Vector[String]]]): String = tried match
     case scala.util.Success(_) => "ok"
     case scala.util.Failure(error) => errorText(error)
 
-  private def clip(text: String): String =
+  private[execution] def clip(text: String): String =
     val flat = text.replace('\n', ' ').replace('\t', ' ')
     if flat.length <= 180 then flat else flat.take(180)
 
-  private def render(result: QueryResult): Vector[Vector[String]] =
+  private[execution] def render(result: QueryResult): Vector[Vector[String]] =
     val rows = result match
       case QueryResult.Value(value, _) => Vector(Vector(value.fold("null")(_.toString)))
       case QueryResult.Rows(found) =>
@@ -717,7 +706,7 @@ object DuckDbProfile:
     case Cell.Uuid(msb, lsb) => s"$msb:$lsb"
     case _: Cell.Struct | _: Cell.List | _: Cell.Map => sys.error("a nested value")
 
-  private def consume(result: QueryResult): Int = render(result).length
+  private[execution] def consume(result: QueryResult): Int = render(result).length
 
   private def countResult(result: QueryResult): Int = result match
     case QueryResult.Value(_, _) => 1
@@ -731,7 +720,7 @@ object DuckDbProfile:
       finally rs.close()
     finally statement.close()
 
-  private def consumeDuck(connection: Connection, sql: String): Int =
+  private[execution] def consumeDuck(connection: Connection, sql: String): Int =
     duckRows(connection, sql).length
 
   private def scalarText(result: QueryResult): String =
@@ -823,7 +812,7 @@ object DuckDbProfile:
    * collection time as a share of wall time, allocated bytes per round, and GC pause count and
    * maximum pause over the timed rounds.
    */
-  private def measureScarlet(warmup: Int, rounds: Int)(action: () => Unit): ScarletTiming =
+  private[execution] def measureScarlet(warmup: Int, rounds: Int)(action: () => Unit): ScarletTiming =
     val _ = Vector.fill(warmup)(action())
     PeakRss.resetHeapPeak()
     val cpuBefore =
@@ -876,7 +865,7 @@ object DuckDbProfile:
       Files.createDirectories(dir)
       Some(dir.resolve(s"$name.jfr"))
 
-  private def time(warmup: Int, rounds: Int)(action: () => Unit): Double =
+  private[execution] def time(warmup: Int, rounds: Int)(action: () => Unit): Double =
     val _ = Vector.fill(warmup)(action())
     val samples = Vector.fill(rounds) {
       val start = System.nanoTime()
@@ -885,7 +874,7 @@ object DuckDbProfile:
     }
     median(samples)
 
-  private def ms(value: Double): String =
+  private[execution] def ms(value: Double): String =
     val negative = value < 0.0
     val scaled = math.round(math.abs(value) * 1000.0)
     val whole = scaled / 1000L
@@ -915,7 +904,7 @@ object DuckDbProfile:
   private def scalar(connection: Connection, sql: String): String =
     duckRows(connection, sql).flatten.mkString(",")
 
-  private def duckRows(
+  private[execution] def duckRows(
       connection: Connection,
       sql: String,
       maxRows: Int = 100000,
