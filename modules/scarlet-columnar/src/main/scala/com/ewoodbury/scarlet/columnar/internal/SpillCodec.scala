@@ -8,7 +8,8 @@ import java.util.zip.CRC32
 
 import scala.annotation.nowarn
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, Texts, UnsupportedColumn}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, Texts}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 private[columnar] object SpillCodec:
 
@@ -137,7 +138,34 @@ private[columnar] object SpillCodec:
         writeValidity(channel, crc, uuid.validity, uuid.length) +
           writeLongs(channel, crc, uuid.msbs, uuid.length) +
           writeLongs(channel, crc, uuid.lssbs, uuid.length)
-      case nested: NestedColumn => UnsupportedColumn.nestedOnDisk(nested.kind)
+      case nested: NestedColumn =>
+        writeValidity(channel, crc, nested.validity, nested.length) +
+          writeNested(channel, crc, nested)
+
+  /** A batch split off a larger one shares its elements, so only those of its own rows go out. */
+  private def writeNested(channel: FileChannel, crc: CRC32, nested: NestedColumn): Long =
+    def number(value: Int): Long = writeFully(channel, crc, intBytes(value), checksum = true)
+    def children(first: Int, count: Int): Long =
+      nested.children.foldLeft(0L) { (written, child) =>
+        val own =
+          if first == 0 && child.length == count then child
+          else ColumnBatches.childSlice(child, first, count)
+        val tag = own.logicalType match
+          case LogicalType.Utf8Dict => SpillLayout.PackedTextTag
+          case other => SpillLayout.tag(other)
+        written + number(tag) + writeColumn(channel, crc, own, tag)
+      }
+    def repeated(form: Int): Long =
+      val first = nested.offsets(0)
+      val offsets = Array.tabulate(nested.length + 1)(row => nested.offsets(row) - first)
+      number(form) + writeInts(channel, crc, offsets, offsets.length) +
+        children(first, offsets(nested.length))
+    nested.kind match
+      case ColumnKind.Struct(fields) =>
+        number(0) + writeDictionary(channel, crc, fields.map(_.name).toArray) +
+          children(0, nested.length)
+      case ColumnKind.List(_) => repeated(1)
+      case ColumnKind.Map(_, _) => repeated(2)
 
   /** One long per row. A kind of more than 18 digits first says whether the high halves follow. */
   private def writeDecimals(channel: FileChannel, crc: CRC32, decimal: DecimalColumn): Long =
@@ -390,9 +418,7 @@ private[columnar] object SpillCodec:
     require(columnCount >= 0, s"column count must be >= 0, got $columnCount")
     require(bytes.length >= SpillLayout.headerSize(columnCount), "truncated spill file")
     val tags = (0 until columnCount).iterator.map(_ => header.getInt).toVector
-    tags.foreach { tag =>
-      val _ = SpillLayout.logicalType(tag, version)
-    }
+    tags.foreach(SpillLayout.check(_, version))
     val batchCount = header.getInt
     require(batchCount >= 0, s"batch count must be >= 0, got $batchCount")
     require(
@@ -444,11 +470,7 @@ private[columnar] object SpillCodec:
     val cursor = new Cursor(bytes)
     val columns = tags.map(tag => readColumn(cursor, tag, rows))
     require(cursor.remaining == 0, "spill batch length does not match its columns")
-    new ColumnBatch(
-      tags.map(tag => SpillLayout.logicalType(tag, SpillLayout.Version)),
-      columns,
-      rows,
-    )
+    new ColumnBatch(columns.map(_.logicalType), columns, rows)
 
   private def concat(prefix: Array[Byte], rest: Array[Byte]): Array[Byte] =
     val all = new Array[Byte](prefix.length + rest.length)
@@ -475,11 +497,16 @@ private[columnar] object SpillCodec:
   private[columnar] final class Writer(channel: FileChannel, val tags: Vector[Int])
       extends SpillBatchWriter:
 
-    private val schema = tags.map(tag => SpillLayout.logicalType(tag, SpillLayout.Version))
+    private var schema = Option.empty[Vector[LogicalType]]
     private var spans = Vector.empty[BatchSpan]
 
     def write(batch: ColumnBatch): Unit =
-      require(batch.schema == schema, "spill batches must share a schema")
+      val shared = schema.fold {
+        batch.schema.sizeCompare(tags) == 0 &&
+        tags.zip(batch.schema).forall(SpillLayout.holds(_, _))
+      }(_ == batch.schema)
+      require(shared, "spill batches must share a schema")
+      schema = Some(batch.schema.toVector)
       val crc = new CRC32
       val offset = channel.position()
       val written = writeBatch(channel, crc, batch, tags)
@@ -492,7 +519,7 @@ private[columnar] object SpillCodec:
       val crc = new CRC32
       val _ = writeFully(channel, crc, footer, checksum = true)
       val _ = writeFully(channel, crc, intBytes(crc.getValue.toInt), checksum = false)
-      patchHeader(channel, schema.length, spans.length, footerOffset, footer.length)
+      patchHeader(channel, tags.length, spans.length, footerOffset, footer.length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class BatchIterator(
@@ -564,6 +591,7 @@ private[columnar] object SpillCodec:
         BinaryColumn.of(offsets, bytes, validity, rows)
       case SpillLayout.UuidTag =>
         UuidColumn.of(readLongs(cursor, rows), readLongs(cursor, rows), validity, rows)
+      case SpillLayout.NestedTag => readNested(cursor, validity, rows)
       case tag if (tag & 0xff) == SpillLayout.DecimalTag =>
         SpillLayout.logicalType(tag, SpillLayout.Version) match
           case LogicalType.Decimal(precision, scale) =>
@@ -572,6 +600,27 @@ private[columnar] object SpillCodec:
             throw new IllegalArgumentException(s"spill column tag $tag decoded to $other")
       case other =>
         throw new IllegalArgumentException(s"unknown spill column tag $other")
+
+  private def readNested(cursor: Cursor, validity: Validity, rows: Int): Column =
+    def child(count: Int): (Column, ColumnKind) =
+      val column = readColumn(cursor, cursor.getInt, count)
+      (column, WideBatch.kindOfType(column.logicalType))
+    cursor.getInt match
+      case 0 =>
+        val children = readDictionary(cursor).toVector.map(name => (name, child(rows)))
+        val fields = children.map { case (name, (_, kind)) => ColumnField(name, kind) }
+        NestedColumn.struct(ColumnKind.Struct(fields), children.map(_._2._1), validity, rows)
+      case 1 =>
+        val offsets = readOffsets(cursor, rows)
+        val (elements, kind) = child(offsets(rows))
+        NestedColumn.repeated(ColumnKind.List(kind), offsets, Vector(elements), validity, rows)
+      case 2 =>
+        val offsets = readOffsets(cursor, rows)
+        val (keys, key) = child(offsets(rows))
+        val (values, value) = child(offsets(rows))
+        NestedColumn
+          .repeated(ColumnKind.Map(key, value), offsets, Vector(keys, values), validity, rows)
+      case other => throw new IllegalArgumentException(s"unknown spilled nested form $other")
 
   private def readDecimals(
       cursor: Cursor,
