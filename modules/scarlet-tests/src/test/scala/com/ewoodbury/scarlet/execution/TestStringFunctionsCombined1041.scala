@@ -218,11 +218,11 @@ final class TestStringFunctionsCombined1041 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "LIKE on upper" should "be refused by name" in {
+  "LIKE on upper" should "match DuckDB" in {
     // DuckDB returns (2,).
-    refused(
+    agreePaths(
       "select k from a where upper(s) like 'HELLO%' order by k",
-      "a string is not supported",
+      List(Vector(Cell.Int32(2))),
       tables,
     )
   }

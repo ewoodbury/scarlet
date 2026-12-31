@@ -6,6 +6,7 @@ import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, SchemaProjection}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 import com.ewoodbury.scarlet.javaapi.TableSource
 
@@ -32,11 +33,11 @@ private[javaapi] object TableSources:
       val hinted = limit match
         case None => null
         case Some(rows) =>
-          if rows < 0 then throw new IllegalArgumentException(s"limit $rows must not be negative")
+          if rows < 0 then throw ScarletFailure.user(s"limit $rows must not be negative")
           java.lang.Long.valueOf(rows)
       val names = if projection.isEmpty then null else selected.map(_.name).toArray
       val iterator = source.read(names, hinted)
-      if iterator == null then throw new IllegalArgumentException("a table scan must not be null")
+      if iterator == null then throw ScarletFailure.user("a table scan must not be null")
       new BatchCursor(selected, iterator, limit)
 
   /** Rows pulled into one columnar batch before the engine asks for the next. */
@@ -128,10 +129,10 @@ private[javaapi] object TableSources:
       val rows = new java.util.ArrayList[Array[Object]]
       while iterator.hasNext && rows.size() < cap do
         val row = iterator.next()
-        if row == null then throw new IllegalArgumentException("a scanned row must not be null")
+        if row == null then throw ScarletFailure.user("a scanned row must not be null")
         if row.length < fields.length then
           val index = produced.get() + rows.size().toLong
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"row $index has ${row.length} cells, the schema has ${fields.length}",
           )
         val _ = rows.add(row)
@@ -192,14 +193,14 @@ private[javaapi] object TableSources:
           try number.setScale(scale, java.math.RoundingMode.UNNECESSARY)
           catch
             case _: ArithmeticException =>
-              throw new IllegalArgumentException(
+              throw ScarletFailure.user(
                 s"column ${field.name} is decimal($precision, $scale)",
               )
         val unscaled =
           try scaled.longValueExact()
           catch
             case _: ArithmeticException =>
-              throw new IllegalArgumentException(s"column ${field.name} does not fit a long")
+              throw ScarletFailure.user(s"column ${field.name} does not fit a long")
         Cell.Decimal(precision, scale, unscaled)
       case _ => refuse(field, value)
 
@@ -209,7 +210,7 @@ private[javaapi] object TableSources:
       case day: java.time.LocalDate =>
         val epoch = day.toEpochDay
         if epoch < Int.MinValue.toLong || epoch > Int.MaxValue.toLong then
-          throw new IllegalArgumentException(s"column ${field.name} does not fit a date")
+          throw ScarletFailure.user(s"column ${field.name} does not fit a date")
         Cell.Date(epoch.toInt)
       case _ => refuse(field, value)
 
@@ -233,7 +234,7 @@ private[javaapi] object TableSources:
     try Math.addExact(Math.multiplyExact(seconds, 1000000L), nanos / 1000L)
     catch
       case _: ArithmeticException =>
-        throw new IllegalArgumentException("a timestamp does not fit")
+        throw ScarletFailure.user("a timestamp does not fit")
 
   /** `byte[]` erases to `Object`. The class test is the boundary before the cast. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -246,6 +247,6 @@ private[javaapi] object TableSources:
     if cls.isInstance(value) then wrap(cls.cast(value)) else refuse(field, value)
 
   private def refuse(field: ColumnField, value: Object): Nothing =
-    throw new IllegalArgumentException(
+    throw ScarletFailure.user(
       s"column ${field.name} is ${field.kind}, found ${value.getClass.getName}",
     )
