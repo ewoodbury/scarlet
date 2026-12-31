@@ -60,10 +60,9 @@ private[execution] object WideOrderSpill:
       metrics: MetricsSink,
       queryId: String,
   ): Seq[Partition[Row]] =
-    val directory = SpillStore.directory(conf)
     val chunk = math.max(chunkRows(fields.size, conf), 1)
     SpillPublish.using("sort") {
-      SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+      SpillStore.withSpill(conf) { store =>
         var next = 0L
         val runs = Vector.newBuilder[SpillFile]
         inputs.foreach { part =>

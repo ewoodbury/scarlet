@@ -31,8 +31,8 @@ private[scarlet] final class SpillWriter private[columnar] (
     SpillStore.naming(store.directory)(inner.write(batch))
     val size = channel.position()
     val fresh = size - counted
-    counted = size
     store.wrote(fresh)
+    counted = size
     batches += 1
     rows += batch.length
 

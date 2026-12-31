@@ -437,7 +437,7 @@ private[execution] object SpilledJoin:
 
   private[execution] def store(query: QueryContext): SpillStore =
     val conf = query.conf
-    SpillStore.open(SpillStore.directory(conf), conf.spillMaxFiles, conf.spillMaxBytes)
+    SpillStore.open(conf)
 
   /** Ends the files of `parts` and counts them. */
   private[execution] def published(

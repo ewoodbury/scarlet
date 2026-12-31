@@ -126,6 +126,12 @@ private[scarlet] final case class EngineConfig(
      */
     spillMaxBytes: Long = 8L * 1024L * 1024L * 1024L,
     /**
+     * Optional shared byte budget for every spill store of this engine. None keeps the old
+     * per-store `spillMaxBytes` behavior. A public [[com.ewoodbury.scarlet.core.SpillOptions]]
+     * installs one shared budget here.
+     */
+    spillBudget: Option[SpillBudget] = None,
+    /**
      * Fan-in of a spilled sort-merge, a spilled int-pair sort, a spilled long-pair sort, and a
      * spilled string-pair sort. At most this many sorted runs are merged at once. The default is
      *   8. A side, or a sort, with more runs is merged in passes until one run remains, so a pass

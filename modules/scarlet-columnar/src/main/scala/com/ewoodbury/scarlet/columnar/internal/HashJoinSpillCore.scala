@@ -86,7 +86,7 @@ private[scarlet] final class HashJoinSpillCore(
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       val buildPieces = partitionWithin(buildBucket, parentWidth, parts, parallelism)
       val probePieces = partitionWithin(probeBucket, parentWidth, parts, parallelism)
       require(

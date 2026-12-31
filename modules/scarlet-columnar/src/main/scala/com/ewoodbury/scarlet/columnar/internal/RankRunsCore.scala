@@ -278,8 +278,7 @@ private[scarlet] abstract class RankRunsCore[
     require(fanIn >= 2, s"spillFanIn must be >= 2, got $fanIn")
     val batchSize = conf.columnarBatchSize
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    val directory = SpillStore.directory(conf)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       lastDirectory.set(store.directory.toString)
       val runs = writeAll(store, batchSize)
       val merged = reduce(store, runs, fanIn, batchSize)

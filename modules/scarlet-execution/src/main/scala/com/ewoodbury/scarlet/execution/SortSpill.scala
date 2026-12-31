@@ -93,11 +93,7 @@ private[execution] object SortSpill:
     val batchRows =
       math.min(math.max(runRows / conf.spillFanIn, LeastRows), math.max(conf.columnarBatchSize, 1))
     SpillPublish.using("sort") {
-      SpillStore.withSpill(
-        SpillStore.directory(conf),
-        conf.spillMaxFiles,
-        conf.spillMaxBytes,
-      ) { store =>
+      SpillStore.withSpill(conf) { store =>
         val runs = new SortRuns(
           store,
           input.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector),
