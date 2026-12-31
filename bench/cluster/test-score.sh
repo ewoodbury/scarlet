@@ -13,6 +13,12 @@ row() {
   printf '%s\t%s\t%s\t%s\th\t%s\t1\t0\t1\t0\t0\n' "$name" "$ms" "$ms" "$ms" "$status"
 }
 
+# A full ranked row with a processPeakKb value (field 11). Fields 12 and 13
+# are queryHeapKb and duckPeakKb.
+peak_row() {
+  printf '%s\t%s\t%s\t%s\th\t%s\t1\t0\t1\t0\t0\t%s\t0\t0\n' "$1" "$2" "$2" "$2" "$3" "$4"
+}
+
 mismatch_row() {
   printf '%s\t\t\t\tgroup and aggregate\tmismatch different\t\t\t\t\t\n' "$1"
 }
@@ -451,6 +457,54 @@ if [ "$rc" -ne 3 ]; then
   fail "refused row at SF1 exited $rc" "$TMP/sf1refused/decision.txt"
 fi
 echo "a refused row fails at SF1 too"
+
+peak_fixture() {
+  dest=$1
+  base=$2
+  head=$3
+  {
+    echo "RANKED TPC-H"
+    echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status	cores	gcPct	allocMb	gcPauses	maxGcMs	processPeakKb	queryHeapKb	duckPeakKb"
+    peak_row Q1 100.0 match "$base"
+  } > "$dest/base1.log"
+  {
+    echo "RANKED TPC-H"
+    echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status	cores	gcPct	allocMb	gcPauses	maxGcMs	processPeakKb	queryHeapKb	duckPeakKb"
+    peak_row Q1 100.0 match "$head"
+  } > "$dest/head1.log"
+  echo "TPC-H Q1" > "$dest/expect.txt"
+  : > "$dest/crash.txt"
+}
+
+mkdir -p "$TMP/peakhot"
+peak_fixture "$TMP/peakhot" 100000 130000
+rc=$(score "$TMP/peakhot" check tpch "" "$TMP/peakhot/expect.txt" 0)
+if [ "$rc" -ne 3 ]; then
+  fail "peak regression exited $rc" "$TMP/peakhot/decision.txt"
+fi
+if ! grep -q 'peak regression TPC-H Q1 baseline 100000 KiB new 130000 KiB' "$TMP/peakhot/score.err"; then
+  fail "peak regression did not name the query, baseline and new peak" "$TMP/peakhot/score.err"
+fi
+if ! grep -q '^peak-regression' "$TMP/peakhot/decision.txt"; then
+  fail "peak regression was not emitted as a verdict" "$TMP/peakhot/decision.txt"
+fi
+echo "peak regression exits 3 and names query, baseline and new peak"
+
+mkdir -p "$TMP/peakfloor"
+peak_fixture "$TMP/peakfloor" 10000 12000
+rc=$(score "$TMP/peakfloor" check tpch "" "$TMP/peakfloor/expect.txt" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "small-query peak over the floor-free percentage exited $rc" "$TMP/peakfloor/decision.txt"
+fi
+echo "peak under the 16 MiB floor does not fail"
+
+mkdir -p "$TMP/peakok"
+peak_fixture "$TMP/peakok" 100000 105000
+rc=$(score "$TMP/peakok" check tpch "" "$TMP/peakok/expect.txt" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "peak within 10% exited $rc" "$TMP/peakok/decision.txt"
+fi
+echo "peak within 10% passes"
 
 sh "$HERE/interference.sh" selftest
 
