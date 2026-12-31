@@ -53,7 +53,7 @@ not list its keys: an aggregate alone answers for each group.
 select k, count(*) as n from t group by k order by k
 select k, sum(v) as total from t group by k order by k
 select k, count(*) as n from t group by k having count(*) > 1 order by k
-select sum(v) from t group by k
+select sum(v) from t group by k order by 1
 ```
 
 ## Aggregates
@@ -140,8 +140,3 @@ select id from t cross join u
 
 Cross joins are refused: `JOIN is not supported`.
 
-```sql
-select id from t order by v nulls first
-```
-
-`NULLS FIRST` is refused: `ORDER BY is not supported`.
