@@ -188,10 +188,6 @@ final class TestAggregatesOverGroupedDerived1134 extends AnyFlatSpec with SqlQue
       input,
     )
   }
-      "select a.g, a.s, b.c from (select g, sum(v) as s from t group by g) a join (select g, count(*) as c from t group by g) b on a.g = b.g order by a.g",
-      input,
-    )
-  }
 
   it should "refuse MAX over a Float64 average" in {
     refused(
