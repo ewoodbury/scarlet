@@ -20,3 +20,8 @@ ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parque
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$6")
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$7")
 ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal.openCursor$default$8")
+
+# 2079 gave the internal LeafSchema the reason why a column cannot be read and the form of its
+# stored values. Only the footer parser builds it.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.LeafSchema.this")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.ewoodbury.scarlet.parquet.internal.LeafSchema.copy")
