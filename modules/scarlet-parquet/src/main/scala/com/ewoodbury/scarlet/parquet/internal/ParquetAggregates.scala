@@ -107,7 +107,7 @@ private[scarlet] object ParquetAggregates:
     field.kind match
       case ColumnKind.Float32 | ColumnKind.Float64 | ColumnKind.Bool => None
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Decimal(_, _) | ColumnKind.Utf8 =>
+          ColumnKind.Time | ColumnKind.Decimal(_, _) | ColumnKind.Utf8 =>
         val orderKnown = meta.columnOrders.lift(ordinal).contains(true)
         val folded = meta.rowGroups.foldLeft(Option(Option.empty[Cell])) { (acc, group) =>
           acc.flatMap(best => absorb(group, leaf, field, ordinal, orderKnown, least, best))
@@ -150,7 +150,7 @@ private[scarlet] object ParquetAggregates:
         val chosen = if least then minBytes else maxBytes
         chosen.flatMap(utf8).map(Cell.Utf8(_))
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Decimal(_, _) =>
+          ColumnKind.Time | ColumnKind.Decimal(_, _) =>
         val exact = if least then stats.minExact else stats.maxExact
         val bytes = if least then stats.minBytes else stats.maxBytes
         if exact then bytes.flatMap(integerCell(field.kind, _, leaf)) else None
@@ -165,6 +165,8 @@ private[scarlet] object ParquetAggregates:
         case ColumnKind.Timestamp =>
           // Footer bounds are in the leaf's unit; Timestamp stores micros.
           Some(Cell.Timestamp(if leaf.timestampMillis then value * 1000L else value))
+        case ColumnKind.Time =>
+          Some(Cell.Time(if leaf.timeMillis then value * 1000L else value))
         case ColumnKind.Decimal(precision, scale) => Some(Cell.Decimal(precision, scale, value))
         case _ => None
     }

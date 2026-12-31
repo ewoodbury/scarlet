@@ -422,9 +422,11 @@ private[parquet] object ParquetMeta:
         val kind = b & 0x0f
         val id = reader.fieldId(b)
         val integer = kind == Thrift.I16 || kind == Thrift.I32 || kind == Thrift.I64
-        if member == ParquetFormat.LogicalTimestamp && id == 1 && integer then
-          unit = Some(reader.zigZagInt())
-        else if member == ParquetFormat.LogicalTimestamp && id == 2 && kind == Thrift.StructType
+        if (member == ParquetFormat.LogicalTimestamp || member == ParquetFormat.LogicalTime) &&
+          id == 1 && integer
+        then unit = Some(reader.zigZagInt())
+        else if (member == ParquetFormat.LogicalTimestamp ||
+            member == ParquetFormat.LogicalTime) && id == 2 && kind == Thrift.StructType
         then unit = parseTimeUnit(reader)
         else if member == ParquetFormat.LogicalInteger && id == 1 && kind == Thrift.ByteType then
           bits = Some(reader.unsignedByte())

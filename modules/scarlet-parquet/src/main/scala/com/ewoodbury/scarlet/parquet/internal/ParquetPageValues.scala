@@ -206,6 +206,14 @@ private[parquet] object ParquetPageValues:
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
         )
+      case (
+            ParquetFormat.TypeInt32 | ParquetFormat.TypeInt64,
+            Dictionary.Ints(values, _),
+            typed: TimeBuffer,
+          ) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
       case (ParquetFormat.TypeDouble, Dictionary.Doubles(values), typed: Float64Buffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
@@ -306,6 +314,8 @@ private[parquet] object ParquetPageValues:
               forPlain(buffer, levels, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt),
               )
+          case typed: TimeBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(4)))
           case _ => addInt(where, buffer, 0)
       case ParquetFormat.TypeInt64 =>
         buffer match
@@ -316,6 +326,8 @@ private[parquet] object ParquetPageValues:
             if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
             else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: TimestampBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+          case typed: TimeBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case _ => addLong(where, buffer, 0L)
       case ParquetFormat.TypeDouble =>

@@ -128,7 +128,8 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
           if longs.length < room then longs = new Array[Long](room)
           if highs.length < room then highs = new Array[Long](room)
-        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
+        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Decimal(_, _) =>
           if longs.length < room then longs = new Array[Long](room)
         case ColumnKind.Float64 =>
           if doubles.length < room then doubles = new Array[Double](room)
@@ -140,8 +141,6 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Uuid =>
           if longs.length < room then longs = new Array[Long](room)
           if lows.length < room then lows = new Array[Long](room)
-        case ColumnKind.Time =>
-          throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
 
     def append(chunk: ReusableChunk, sel: Array[Int], from: Int, rows: Int, at: Int): Unit =
       if coded.isEmpty then chunk.materialize()
@@ -167,7 +166,8 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
           copyLongs(chunk.highs, sel, from, rows, highs, at)
           copyLongs(chunk.longs, sel, from, rows, longs, at)
-        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Decimal(_, _) =>
+        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Decimal(_, _) =>
           copyLongs(chunk.longs, sel, from, rows, longs, at)
         case ColumnKind.Float64 => copyDoubles(chunk.doubles, sel, from, rows, doubles, at)
         case ColumnKind.Float32 => copyFloats(chunk.floats, sel, from, rows, floats, at)
@@ -176,7 +176,6 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Uuid =>
           copyLongs(chunk.msbs, sel, from, rows, longs, at)
           copyLongs(chunk.lssbs, sel, from, rows, lows, at)
-        case ColumnKind.Time => ()
 
     private def opened(room: Int): TextGather = gather match
       case Some(found) if gatherRoom >= room => found
@@ -257,6 +256,8 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Int64 => WideInput.ownedLongs(name, cutLongs(longs), bits, allPresent)
         case ColumnKind.Timestamp =>
           WideInput.ownedNullableTimestamps(name, cutLongs(longs), bits, allPresent)
+        case ColumnKind.Time =>
+          WideInput.ownedNullableTimes(name, cutLongs(longs), bits)
         case ColumnKind.Decimal(p, s) =>
           if p > DecimalRules.MaxPrecision then
             val wideBits =
@@ -288,8 +289,6 @@ private[scarlet] object ChunkGather:
           WideInput.ownedNullableBinaries(name, values, bits, allPresent)
         case ColumnKind.Uuid =>
           WideInput.ownedNullableUuids(name, cutLongs(longs), cutLongs(lows), bits, allPresent)
-        case ColumnKind.Time =>
-          throw new IllegalArgumentException(s"column '$name': TIME is not supported")
 
     /** The reader of the last full batch is finished with it, or keeps its arrays. */
     def done(again: Boolean): Unit =
