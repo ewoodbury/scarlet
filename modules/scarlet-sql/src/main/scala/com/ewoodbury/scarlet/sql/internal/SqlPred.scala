@@ -193,10 +193,16 @@ private[sql] object SqlPred:
       right: Expression,
       frame: SqlConvert.Frame,
   ): SqlConvert.Frame =
-    wideCompare(op, left, right, frame).getOrElse {
-      val (built, ordinal) = compareBool(op, left, right, frame)
-      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    }
+    wideCompare(op, left, right, frame)
+      .orElse(
+        boolLiteralCompare(op, left, right, frame).map((built, ordinal) =>
+          built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))),
+        ),
+      )
+      .getOrElse {
+        val (built, ordinal) = compareBool(op, left, right, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      }
 
   private def wideCompare(
       op: CompareOp,
@@ -280,11 +286,37 @@ private[sql] object SqlPred:
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other =>
         comparison(other) match
-          case Some((op, left, right)) => compareBool(op, left, right, frame)
+          case Some((op, left, right)) =>
+            boolLiteralCompare(op, left, right, frame).getOrElse(
+              compareBool(op, left, right, frame),
+            )
           case None => SqlConvert.unsupported(other)
 
+  /**
+   * `boolfn = true`, `= false`, `<> true`, or `<> false` is the boolean function itself or its
+   * negation: a Bool-Bool `Compare` has no kernel, so the literal is folded here. A null function
+   * stays null under `Not`, so the filter drops it either way.
+   */
+  private def boolLiteralCompare(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    val (value, function) = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
+      case (value: BooleanValue, function: Function) => (value, function)
+      case (function: Function, value: BooleanValue) => (value, function)
+      case _ => return None
+    if op != CompareOp.Eq && op != CompareOp.Ne then None
+    else if !boolFunction(function) then None
+    else
+      val (built, ordinal) = boolExpr(function, frame)
+      if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
+      else Some(built.bind(ColumnExpr.Not(ordinal)))
+
   private def boolFunction(function: Function): Boolean =
-    SqlTextCall.boolean(function) || SqlUserCall.mentioned(function)
+    SqlTextCall.boolean(function) || SqlUserCall.mentioned(function) ||
+      SqlRegexp.matches(function)
 
   /** `x is not null` and `x notnull` set different fields. */
   private[sql] def notNull(isNull: IsNullExpression): Boolean =

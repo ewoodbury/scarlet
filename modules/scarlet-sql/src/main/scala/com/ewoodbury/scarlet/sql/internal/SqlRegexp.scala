@@ -18,6 +18,10 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
  */
 private[sql] object SqlRegexp:
 
+  /** Only `regexp_matches` is a boolean expression; the other names are claimed to refuse. */
+  def matches(function: Function): Boolean =
+    SqlString.named(function.getName, "regexp_matches")
+
   def mentioned(function: Function): Boolean =
     val name = function.getName
     name != null &&
