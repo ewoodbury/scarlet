@@ -27,6 +27,7 @@ private[parquet] object ParquetBufferWrites:
       case typed: Int64Buffer => typed.add(value)
       case typed: DecimalBuffer => typed.add(value)
       case typed: TimestampBuffer => typed.add(value)
+      case typed: TimeBuffer => typed.add(value)
       case _ => mismatch(where, buffer, "INT64")
 
   def addDouble(where: String, buffer: ColumnBuffer, value: Double): Unit = buffer match
@@ -64,7 +65,9 @@ private[parquet] object ParquetBufferWrites:
   ): Unit =
     (leaf.physical, dict) match
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values, _)) =>
-        addInt(where, buffer, values(index).toInt)
+        buffer match
+          case typed: TimeBuffer => typed.add(values(index))
+          case _ => addInt(where, buffer, values(index).toInt)
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values, _)) =>
         addLong(where, buffer, values(index))
       case (ParquetFormat.TypeDouble, Dictionary.Doubles(values)) =>
@@ -84,6 +87,13 @@ private[parquet] object ParquetBufferWrites:
         buffer match
           case _: BinaryBuffer => addBinary(where, buffer, BinaryBytes(values(index)))
           case typed: Utf8Buffer => typed.add(values(index), 0, values(index).length)
+          case _ =>
+            throw new IllegalArgumentException(
+              s"$where: the dictionary kind does not match the leaf's physical type",
+            )
+      case (ParquetFormat.TypeFixed, Dictionary.Wides(highs, lows)) =>
+        buffer match
+          case typed: WideDecimalBuffer => typed.add(highs(index), lows(index))
           case _ =>
             throw new IllegalArgumentException(
               s"$where: the dictionary kind does not match the leaf's physical type",

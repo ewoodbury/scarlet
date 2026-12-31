@@ -77,6 +77,7 @@ abstract class NestedAgainstDuckDb extends AnyFunSuite with Matchers with Before
     case Cell.Bool(v) => text(v)
     case Cell.Utf8(v) => text(v)
     case Cell.Decimal(_, scale, v) => text(java.math.BigDecimal.valueOf(v, scale))
+    case Cell.WideDecimal(_, scale, v) => text(new java.math.BigDecimal(v, scale))
     case Cell.Date(days) => java.time.LocalDate.ofEpochDay(days.toLong).toString
     case Cell.Timestamp(micros) =>
       java.time.LocalDateTime

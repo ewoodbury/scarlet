@@ -4,18 +4,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.internal.Texts
-import com.ewoodbury.scarlet.core.{
-  ColumnField,
-  ColumnKind,
-  ScarletUnsupportedFailure,
-  ScarletUserFailure,
-}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, ScarletUserFailure}
 import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
  * Typed errors for corrupt Parquet column buffers (assignment 1295): out-of-range dictionary
- * indexes, a MILLIS timestamp whose x1000 leaves the micros range, and a TIME column. Each
- * assertion pins the exact exception class and message.
+ * indexes and a MILLIS timestamp whose x1000 leaves the micros range, plus the TIME buffer's
+ * millis scaling. Each assertion pins the exact exception class and message.
  */
 class TestParquetColumnBufferErrors1295 extends AnyFlatSpec with Matchers:
 
@@ -88,20 +83,22 @@ class TestParquetColumnBufferErrors1295 extends AnyFlatSpec with Matchers:
     buffer.rows shouldBe 2
   }
 
-  "ColumnBuffer.of" should "refuse a TIME column as unsupported" in {
+  "ColumnBuffer.of" should "map a TIME column to a TimeBuffer that scales millis" in {
     val leaf =
       LeafSchema(
         "t",
         physical = 1,
         optional = false,
         typeLength = None,
-        converted = None,
+        converted = Some(ParquetFormat.ConvertedTimeMillis),
         logical = None,
         decimalPrecision = None,
         decimalScale = None,
         timestampUnit = None,
       )
-    val error = caughtBy(ColumnBuffer.of(ColumnField("t", ColumnKind.Time), leaf))
-    error.getClass shouldBe classOf[ScarletUnsupportedFailure]
-    error.getMessage shouldBe "column 't' is a TIME, which this reader does not map"
+    ColumnBuffer.of(ColumnField("t", ColumnKind.Time), leaf) match
+      case typed: TimeBuffer =>
+        typed.add(1234L)
+        typed.input.toColumn.cell(0) shouldBe Cell.Time(1_234_000L)
+      case other => fail(s"expected a TimeBuffer, got $other")
   }

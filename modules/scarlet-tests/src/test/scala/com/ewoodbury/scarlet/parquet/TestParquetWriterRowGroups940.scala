@@ -9,9 +9,10 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -84,17 +85,18 @@ class TestParquetWriterRowGroups940 extends AnyFlatSpec with Matchers with Befor
   }
 
   "the path form" should "leave no final file when a row fails" in {
-    val withTime = DatasetPlans.ofColumns(
+    val bad = Dataset.from(
       Vector(
-        WideInput.ints("id", Array(1, 2)),
-        WideInput.times("t", Array(3600000000L, 7200000000L)),
+        Row(
+          Vector(ColumnField("id", ColumnKind.Int32)),
+          Vector(com.ewoodbury.scarlet.core.Cell.Utf8("not an int")),
+        ),
       ),
-      1,
     )
     val dir = Files.createTempDirectory("parquet-row-groups-940")
     val path = dir.resolve("bad.parquet")
-    val thrown = the[IllegalArgumentException] thrownBy ParquetWriter.write(withTime, path)
-    thrown.getMessage should include("TIME")
+    val thrown = the[IllegalArgumentException] thrownBy ParquetWriter.write(bad, path)
+    thrown.getMessage should include("expected Int32")
     Files.exists(path) shouldBe false
     leftoverFiles(dir) shouldBe List[String]()
   }

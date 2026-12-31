@@ -22,6 +22,13 @@ private[scarlet] trait ExecutionService {
   def executePartitions[A](plan: Plan[A]): Seq[Partition[A]]
 
   /**
+   * Executes a wide row plan and gives each row to `use`, in the order of [[execute]], on the
+   * calling thread. The rows are made a few at a time, so that a result can be written out that
+   * would not fit in memory. A failure can come after some rows were given.
+   */
+  def executeEach(plan: Plan[Row])(use: Row => Unit): Unit = execute(plan).foreach(use)
+
+  /**
    * Executes a wide row plan into one `WideInput` per output column, without decoding rows. `None`
    * when the plan does not lower to the column executor or a batch shape is unsupported, so the
    * caller can fall back to the row path. Row order follows the executor's output.

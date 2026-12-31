@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{MemoryScope, WideArrays}
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation, WideArrays}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.*
 import com.ewoodbury.scarlet.support.CountingMemory
@@ -96,6 +96,32 @@ class TestDecodeBytes extends AnyFlatSpec with Matchers:
         memory.used shouldBe 0L
       }
       val _ = decode(path, new CountingMemory(whole.most))
+    }
+  }
+
+  "a buffer of times or wide decimals" should "reserve its arrays as it grows" in {
+    def leaf(physical: Int, length: Option[Int]): LeafSchema =
+      LeafSchema("c", physical, true, length, None, None, None, None, None)
+    Vector[(ColumnKind, LeafSchema)](
+      ColumnKind.Time -> leaf(ParquetFormat.TypeInt64, None),
+      ColumnKind.Decimal(38, 4) -> leaf(ParquetFormat.TypeFixed, Some(16)),
+    ).foreach { (kind, form) =>
+      val memory = new CountingMemory()
+      val held = new Reservation(Some(memory))
+      val buffer = ColumnBuffer.of(ColumnField("c", kind), form, 16, held)
+      (0 until rows).foreach { row =>
+        buffer match
+          case times: TimeBuffer => times.addMicros(row.toLong)
+          case wides: WideDecimalBuffer => wides.add(row.toLong, row.toLong)
+          case other => fail(s"$kind has ${other.getClass}")
+      }
+      val made = WideArrays.bytes(Vector(buffer.input))
+      withClue(s"$kind: ") {
+        // The arrays double, so they are at most twice as long as the column.
+        held.bytes should (be >= made and be <= made * 2L)
+      }
+      held.close()
+      memory.used shouldBe 0L
     }
   }
 

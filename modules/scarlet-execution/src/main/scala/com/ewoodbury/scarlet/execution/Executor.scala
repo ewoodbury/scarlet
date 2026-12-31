@@ -365,6 +365,39 @@ private[execution] object Executor:
     }
 
   /**
+   * Runs a wide physical tree and gives its columns to `use`, in the order of [[run]]. A result
+   * that is made row by row from a streamed scan is given as it is read, and is never all in
+   * memory. Any other result is complete first.
+   */
+  def each(op: PhysicalOp, query: QueryContext)(
+      use: WideColumnExchange.ColumnSlice => Unit,
+  ): Option[Unit] =
+    compiled(op).map(JoinLiveness.annotate).map(tree => scoped(query)(each(tree, query)(use)))
+
+  private def each(tree: Tree, query: QueryContext)(
+      use: WideColumnExchange.ColumnSlice => Unit,
+  ): Unit =
+    val streamed = tree match
+      case Tree.Scan(scan) => streamOf(scan.partitions).map((_, Vector.empty[Piece]))
+      case Tree.Chain(Tree.Scan(scan), pieces) if pieces.forall {
+            case _: Piece.Narrow | _: Piece.Unnest => true
+            case _ => false
+          } =>
+        streamOf(scan.partitions).map((_, pieces))
+      case _ => None
+    (streamed, tree) match
+      case (Some((stream, pieces)), _) =>
+        ExecutorBounded.eachSlice(stream, pieces, query)(use)
+      case (None, Tree.Union(left, right)) =>
+        each(left, query)(use)
+        each(right, query)(use)
+      case _ =>
+        val finished = eval(tree, query)
+        query.memory.holding(ExecutorBounded.batchesOf(finished)) {
+          finished.foreach(part => WideColumnExchange.slicesOf(part).foreach(use))
+        }
+
+  /**
    * Tag shuffle writes with the active job, or bind and release this query's job when the caller
    * has no scope (direct tests).
    */

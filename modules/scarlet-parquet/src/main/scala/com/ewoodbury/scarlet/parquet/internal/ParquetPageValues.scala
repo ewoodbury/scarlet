@@ -166,6 +166,16 @@ private[parquet] object ParquetPageValues:
             typed.add(values(index).toInt),
           )
       case (
+            ParquetFormat.TypeFixed,
+            Dictionary.Wides(highs, lows),
+            typed: WideDecimalBuffer,
+          ) =>
+        if allPresent then typed.addIndexedWides(highs, lows, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(highs(index), lows(index)),
+          )
+      case (
             ParquetFormat.TypeInt32 | ParquetFormat.TypeInt64 | ParquetFormat.TypeFixed,
             Dictionary.Ints(values, decimalValid),
             typed: DecimalBuffer,
@@ -190,6 +200,14 @@ private[parquet] object ParquetPageValues:
             ParquetFormat.TypeInt64 | ParquetFormat.TypeFixed,
             Dictionary.Ints(values, _),
             typed: TimestampBuffer,
+          ) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (
+            ParquetFormat.TypeInt32 | ParquetFormat.TypeInt64,
+            Dictionary.Ints(values, _),
+            typed: TimeBuffer,
           ) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
@@ -294,6 +312,8 @@ private[parquet] object ParquetPageValues:
               forPlain(buffer, levels, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt),
               )
+          case typed: TimeBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(4)))
           case _ => addInt(where, buffer, 0)
       case ParquetFormat.TypeInt64 =>
         buffer match
@@ -304,6 +324,8 @@ private[parquet] object ParquetPageValues:
             if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
             else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: TimestampBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+          case typed: TimeBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case _ => addLong(where, buffer, 0L)
       case ParquetFormat.TypeDouble =>
@@ -359,6 +381,10 @@ private[parquet] object ParquetPageValues:
           case typed: DecimalBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(
               typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
+            )
+          case typed: WideDecimalBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.addFixed(cursor, byteLength),
             )
           case typed: TimestampBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(

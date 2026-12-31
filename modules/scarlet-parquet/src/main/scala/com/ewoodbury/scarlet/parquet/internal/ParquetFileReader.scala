@@ -4,7 +4,7 @@ import java.io.RandomAccessFile
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.{ColumnPart, MemoryScope, Reservation, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
@@ -195,8 +195,10 @@ private[parquet] final class ParquetFileReader(
   /** The statistics bound of an integer-like column; other kinds and short byte runs give none. */
   private def boundOf(leaf: LeafSchema, bytes: Array[Byte]): Option[Long] =
     ParquetMeta.statLong(leaf.physical, bytes).map { value =>
-      // Bounds are in the leaf's unit; Timestamp statistics compare against micros.
-      if leaf.kind == ColumnKind.Timestamp && leaf.timestampMillis then value * 1000L else value
+      // Bounds are in the leaf's unit; Timestamp and Time statistics compare against micros.
+      if leaf.kind == ColumnKind.Timestamp && leaf.timestampMillis then value * 1000L
+      else if leaf.kind == ColumnKind.Time && leaf.timeMillis then value * 1000L
+      else value
     }
 
   private var cachedPagesGroup: Int = -1
@@ -680,10 +682,22 @@ private[parquet] final class ParquetFileReader(
             at += 1
           Dictionary.Uuids(msbs, lssbs)
         else
-          val values = new Array[Long](entries)
-          var at = 0
-          PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
-          Dictionary.Ints(values, decimalFits(values))
+          leaf.kind match
+            case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
+              val highs = new Array[Long](entries)
+              val lows = new Array[Long](entries)
+              var at = 0
+              while at < entries do
+                val (high, low) = PlainCodecs.readFixed128(cursor, byteLength)
+                highs(at) = high
+                lows(at) = low
+                at += 1
+              Dictionary.Wides(highs, lows)
+            case _ =>
+              val values = new Array[Long](entries)
+              var at = 0
+              PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
+              Dictionary.Ints(values, decimalFits(values))
       case other =>
         throw new IllegalArgumentException(
           s"$where: dictionary entries of physical type $other are not supported",

@@ -351,6 +351,8 @@ private[parquet] object ParquetChunkDecode:
           Some(ParquetPredicateEval.intRange(chunk.ints, has, all, range.low, range.high))
         case ColumnKind.Int64 | ColumnKind.Timestamp =>
           Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
+        case ColumnKind.Time =>
+          Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
         case ColumnKind.Decimal(_, _) if chunk.decimalValidated =>
           Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
         case _ => None
@@ -471,6 +473,8 @@ private[parquet] object ParquetChunkDecode:
           evalLongDict(values, compares, false) { case Cell.Int64(c) => c }
         case (ColumnKind.Timestamp, Dictionary.Ints(values, _)) =>
           evalLongDict(values, compares, leaf.timestampMillis) { case Cell.Timestamp(c) => c }
+        case (ColumnKind.Time, Dictionary.Ints(values, _)) =>
+          evalLongDict(values, compares, leaf.timeMillis) { case Cell.Time(c) => c }
         case (ColumnKind.Decimal(_, valueScale), Dictionary.Ints(values, _)) =>
           evalDecimalDict(values, valueScale, compares)
         case (ColumnKind.Float64, Dictionary.Doubles(values)) =>
@@ -726,6 +730,14 @@ private[parquet] object ParquetChunkDecode:
           mask(i) = bloom.has(values(i))
           i += 1
         Some(mask)
+      case (ColumnKind.Time, Dictionary.Ints(values, _)) =>
+        val scale = if leaf.timeMillis then 1000L else 1L
+        val mask = new Array[Boolean](values.length)
+        var i = 0
+        while i < values.length do
+          mask(i) = bloom.has(values(i) * scale)
+          i += 1
+        Some(mask)
       case (ColumnKind.Utf8, Dictionary.Strings(entries)) =>
         val values = entries.all
         val mask = new Array[Boolean](values.length)
@@ -757,7 +769,7 @@ private[parquet] object ParquetChunkDecode:
             out(kept) = r
             kept += (if !pres(r) || bloom.has(vals(r).toLong) then 1 else 0)
             i += 1
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val vals = chunk.longs
         if all then kept = bloom.selectLongs(vals, sel, selCount, out)
         else

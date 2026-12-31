@@ -48,6 +48,7 @@ private[parquet] final class ReusableChunk(
 
   var ints: Array[Int] = Array.emptyIntArray
   var longs: Array[Long] = Array.emptyLongArray
+  var highs: Array[Long] = Array.emptyLongArray
   var doubles: Array[Double] = Array.emptyDoubleArray
   var floats: Array[Float] = Array.emptyFloatArray
   var bools: Array[Boolean] = Array.emptyBooleanArray
@@ -161,6 +162,10 @@ private[parquet] final class ReusableChunk(
     if longs.length < capacity then longs = new Array[Long](capacity)
     longs
 
+  def ensureHighs(): Array[Long] =
+    if highs.length < capacity then highs = new Array[Long](capacity)
+    highs
+
   def ensureDoubles(): Array[Double] =
     if doubles.length < capacity then doubles = new Array[Double](capacity)
     doubles
@@ -265,6 +270,28 @@ private[parquet] final class ReusableChunk(
           out(row) = values(from(row))
           i += 1
         codesOnly = false
+      case (ColumnKind.Decimal(p, _), Some(Dictionary.Wides(highs, lows)))
+          if p > DecimalRules.MaxPrecision =>
+        val highOut = ensureHighs()
+        val lowOut = ensureLongs()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          val code = from(row)
+          highOut(row) = highs(code)
+          lowOut(row) = lows(code)
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Time, Some(Dictionary.Ints(values, _))) =>
+        val out = ensureLongs()
+        val millis = leaf.timeMillis
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          val raw = values(from(row))
+          out(row) = if millis then scaleTimeMillis(raw) else raw
+          i += 1
+        codesOnly = false
       case (ColumnKind.Float64, Some(Dictionary.Doubles(values))) =>
         val out = ensureDoubles()
         var i = 0
@@ -294,6 +321,21 @@ private[parquet] final class ReusableChunk(
         val out = ensureLongs()
         if chunkAllPresent then pickLongs(values, srcCodes, out, dstOffset, dstOffset + count)
         else pickPresentLongs(values, srcCodes, out, dstOffset, dstOffset + count)
+      case (ColumnKind.Decimal(p, _), Dictionary.Wides(highs, lows))
+          if p > DecimalRules.MaxPrecision =>
+        val highOut = ensureHighs()
+        val lowOut = ensureLongs()
+        var i = 0
+        while i < count do
+          val at = dstOffset + i
+          if chunkAllPresent || pres(at) then
+            val code = srcCodes(at)
+            highOut(at) = highs(code)
+            lowOut(at) = lows(code)
+          else
+            highOut(at) = 0L
+            lowOut(at) = 0L
+          i += 1
       case (ColumnKind.Timestamp, Dictionary.Ints(values, _)) =>
         val out = ensureLongs()
         val millis = leaf.timestampMillis
@@ -303,6 +345,17 @@ private[parquet] final class ReusableChunk(
           if chunkAllPresent || pres(at) then
             val raw = values(srcCodes(at))
             out(at) = if millis then scaleMillis(raw) else raw
+          else out(at) = 0L
+          i += 1
+      case (ColumnKind.Time, Dictionary.Ints(values, _)) =>
+        val out = ensureLongs()
+        val millis = leaf.timeMillis
+        var i = 0
+        while i < count do
+          val at = dstOffset + i
+          if chunkAllPresent || pres(at) then
+            val raw = values(srcCodes(at))
+            out(at) = if millis then scaleTimeMillis(raw) else raw
           else out(at) = 0L
           i += 1
       case (ColumnKind.Float64, Dictionary.Doubles(values)) =>
@@ -428,6 +481,8 @@ private[parquet] final class ReusableChunk(
       )
     else value * 1000L
 
+  private def scaleTimeMillis(value: Long): Long = value * 1000L
+
   /** Builds a WideColumn over the active `0 until length` slice (used only for fallback eval). */
   def toWideColumn: WideColumn =
     materialize()
@@ -460,10 +515,20 @@ private[parquet] final class ReusableChunk(
           allPresent,
         )
       case ColumnKind.Decimal(p, s) =>
-        val vals = java.util.Arrays.copyOf(longs, n)
-        if decimalValidated then
-          WideInput.trustedNullableDecimals(field.name, p, s, vals, bits, allPresent)
-        else WideInput.ownedDecimals(field.name, p, s, vals, bits, allPresent)
+        if p > DecimalRules.MaxPrecision then
+          WideInput.ownedWideDecimals(
+            field.name,
+            p,
+            s,
+            java.util.Arrays.copyOf(highs, n),
+            java.util.Arrays.copyOf(longs, n),
+            bits,
+          )
+        else
+          val vals = java.util.Arrays.copyOf(longs, n)
+          if decimalValidated then
+            WideInput.trustedNullableDecimals(field.name, p, s, vals, bits, allPresent)
+          else WideInput.ownedDecimals(field.name, p, s, vals, bits, allPresent)
       case ColumnKind.Date =>
         WideInput.ownedNullableDates(
           field.name,
@@ -494,7 +559,11 @@ private[parquet] final class ReusableChunk(
           allPresent,
         )
       case ColumnKind.Time =>
-        throw new IllegalArgumentException(s"column '${field.name}': TIME is not supported")
+        WideInput.ownedNullableTimes(
+          field.name,
+          java.util.Arrays.copyOf(longs, n),
+          bits,
+        )
     input.toColumn
 
   /** Appends `sel(0 until selCount)` from this chunk into `target`. */
@@ -530,6 +599,21 @@ private[parquet] final class ReusableChunk(
             val v = values(srcCodes(r))
             if valid then typed.addValidated(v) else typed.add(v)
           else typed.addAbsent()
+          i += 1
+      case (Dictionary.Wides(highs, lows), typed: WideDecimalBuffer) =>
+        var i = 0
+        while i < selCount do
+          val r = sel(i)
+          if all || pres(r) then
+            val c = srcCodes(r)
+            typed.add(highs(c), lows(c))
+          else typed.addAbsent()
+          i += 1
+      case (Dictionary.Ints(values, _), typed: TimeBuffer) =>
+        var i = 0
+        while i < selCount do
+          val r = sel(i)
+          if all || pres(r) then typed.add(values(srcCodes(r))) else typed.addAbsent()
           i += 1
       case (Dictionary.Ints(values, _), typed: LongValueBuffer) =>
         var i = 0
@@ -607,6 +691,14 @@ private[parquet] final class ReusableChunk(
           val r = sel(i)
           if all || pres(r) then typed.add(src(r)) else typed.addAbsent()
           i += 1
+      case typed: WideDecimalBuffer =>
+        val srcHighs = highs
+        val srcLows = longs
+        var i = 0
+        while i < selCount do
+          val r = sel(i)
+          if all || pres(r) then typed.add(srcHighs(r), srcLows(r)) else typed.addAbsent()
+          i += 1
       case typed: DecimalBuffer =>
         val src = longs
         val valid = decimalValidated
@@ -618,6 +710,13 @@ private[parquet] final class ReusableChunk(
           i += 1
       case typed: TimestampBuffer =>
         // Values in `longs` are already scaled to micros during chunk decode.
+        val src = longs
+        var i = 0
+        while i < selCount do
+          val r = sel(i)
+          if all || pres(r) then typed.addMicros(src(r)) else typed.addAbsent()
+          i += 1
+      case typed: TimeBuffer =>
         val src = longs
         var i = 0
         while i < selCount do
