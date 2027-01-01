@@ -825,18 +825,21 @@ private[execution] object Executor:
                 Piece.Narrow(steps) +: Piece.Sort(
                   Vector(SortKey(value, true, false), SortKey(key, false, false)),
                 ) +:
-                Piece.Limit(count, 0) +: after,
-              ) if after.size <= 1 =>
+                Piece.Limit(count, skip) +: after,
+              )
+              if after.size <= 1 && count >= 0 && skip >= 0 &&
+                count.toLong + skip < Int.MaxValue =>
             val select = after.headOption.map {
               case Piece.Narrow(Vector(Step.Project(spec))) => Some(spec)
               case _ => None
             }
             if select.contains(None) then None
             else
+              // Keep the top `count + skip` pairs, then drop the first `skip`.
               RunColumns
-                .foldTop(scan, steps, key, value, count, select.flatten, query)
-                .map(
-                  (3 + after.size, _),
+                .foldTop(scan, steps, key, value, count + skip, select.flatten, query)
+                .map(parts =>
+                  (3 + after.size, Seq(ExecutorBounded.limitSlices(parts, count, skip))),
                 )
           case _ =>
             StreamedJoin

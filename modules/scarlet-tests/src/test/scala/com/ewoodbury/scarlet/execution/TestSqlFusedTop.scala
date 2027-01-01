@@ -60,9 +60,21 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
     run(s"select k, v, w from t where $filter order by v desc, k limit 20", dense)
     fused(s"select k, v from t where $filter order by v, k limit 20", dense) shouldBe false
     run(s"select k, v from t where $filter order by v, k limit 20", dense)
-    fused(s"select k, v from t where $filter order by v desc, k limit 20 offset 3", dense) shouldBe
-      false
-    run(s"select k, v from t where $filter order by v desc, k limit 20 offset 3", dense)
+  }
+
+  it should "fold an offset by keeping the top n + m and dropping the first m" in {
+    val sql = s"select k, v from t where $filter order by v desc, k limit 20 offset 3"
+    fused(sql, dense) shouldBe true
+    val top = run(sql, dense)
+    top.size shouldBe 20
+    val expected = keys.indices
+      .filter(row => keys(row) % 3 != 0 && values(row) >= 0)
+      .map(row => (values(row), keys(row)))
+      .sortBy((value, key) => (-value, key))
+      .slice(3, 23)
+      .map((value, key) => Vector(Cell.Int32(key), Cell.Int32(value)))
+      .toList
+    top shouldBe expected
   }
 
   /** Whether the columnar run built a fused take heap (a null still falls back after it). */
