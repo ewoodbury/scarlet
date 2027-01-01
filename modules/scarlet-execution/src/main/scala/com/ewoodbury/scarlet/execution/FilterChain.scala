@@ -97,38 +97,10 @@ private[execution] object FilterChain:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Option[Vector[Selected]] =
-    // A slot filter above a key map keeps a null the index decoder rejects. Collect interprets
-    // the map, writes both columns, and decodes with [[MapIntKey.keepsNull]]. A slot filter
-    // above a string-pair project publishes both columns when the caller interprets it.
-    // `countByKey` of one such slot is handled before this decline. The index would hash the
-    // project output instead of those batches, so a count that reaches here uses
-    // [[StringHashCount.byKey]]. An int-pair project under a value sort is the same decline:
-    // the index would name scan rows under the project. Interpret publishes the projected pairs,
-    /* and [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders those batches. A null value
-     * orders as */
-    // zero and stays null. One key or value filter immediately above that project is not this
-    // decline. The child under the slot is the project, so the index names those projected
-    /* rows, and [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders them. A second slot is
-     * not */
-    // that filter.
-    // One [[PhysicalOp.MapKey]] on a scan or filter stack, and one key or value filter
-    // immediately above that map, decline here. [[MapIntKey.inTree]] is that map. A stack of
-    // two or more key or value slots above the same map is not the decline: [[selectIndexed]]
-    // names the mapped rows. Interpret publishes the one-map pairs.
-    // Two or more key or value slots above one string [[PhysicalOp.MapValue]] are the same
-    // exception to [[StringPairSlot.filterCoversProject]]. [[selectIndexed]] names those mapped
-    // rows. One slot above that map, and a filter over the project with no such stack, stay
-    // declined and use [[com.ewoodbury.scarlet.columnar.internal.StringHashCount.byKey]] or
-    // [[com.ewoodbury.scarlet.columnar.internal.StringHashReduce.byKey]].
-    // [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders a value sort.
-    /* [[com.ewoodbury.scarlet.columnar.internal.RankSplit]] orders a key sort. A null input key
-     * stays null */
-    // and is not passed to the function. One int
-    // `mapValues` on a scan or a filter stack is the same decline: the index would name scan rows
-    // under the map. Interpret publishes the mapped pairs. A null value stays null, is not passed
-    // to `mapValues`, and orders as zero. A slot above that project or that map is not
-    // [[PlanSort.pairProjectOnScan]] or [[PlanSort.pairMapValueOnScan]].
-    // An int-long filter is not an int-pair index. Collect decodes the widened batches.
+    // Decline the indexed path when an index would name the wrong rows: a widened int-long
+    // filter, a map under one slot, a string project, or a pair project or map over a scan.
+    // [[declinesIndexed]] lists the declines; a stack of two or more slots above a map is
+    // handled by [[selectIndexed]] instead.
     if (IntLongParents.widened(op) || declinesIndexed(op)) then None
     else selectIndexed(op, selectedPartition, preserveAbsence, ordinals)
 
