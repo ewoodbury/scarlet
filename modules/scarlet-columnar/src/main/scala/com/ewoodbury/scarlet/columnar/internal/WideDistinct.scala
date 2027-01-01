@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
@@ -22,46 +23,54 @@ import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] object WideDistinct:
 
+  /**
+   * Sets start at 64 slots and double as they fill, reserving each new size with the query's
+   * memory account before allocating it, so a wide or repeated input pays only for the distinct
+   * values it actually holds. The reservation is given back when the count returns.
+   */
   def count(batches: Seq[ColumnBatch], ordinal: Int, kind: ColumnKind): Long =
-    kind match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Time =>
-        val seen = new LongSet(totalRows(batches))
-        batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
-        seen.count
-      case ColumnKind.Utf8 =>
-        val seen = new IntSet(totalRows(batches))
-        val intern = new DictIntern
-        batches.foreach(batch => addTexts(seen, intern, batch, ordinal))
-        seen.count
-      case ColumnKind.Binary =>
-        val intern = new BinaryIntern
-        batches.foreach { batch =>
-          val column = binaryColumn(batch, ordinal)
-          var row = 0
-          while row < column.length do
-            if column.isValid(row) then
-              val _ = intern.idOf(column, row)
-            row += 1
-        }
-        intern.count
-      case ColumnKind.Uuid =>
-        val intern = new UuidIntern
-        batches.foreach { batch =>
-          val column = uuidColumn(batch, ordinal)
-          var row = 0
-          while row < column.length do
-            if column.isValid(row) then
-              val _ = intern.idOf(column, row)
-            row += 1
-        }
-        intern.count
-      case other =>
-        throw new IllegalArgumentException(s"distinct of $other is not supported")
-
-  /** Capacity hint above the row total, capped at 2^30 so the set size stays positive. */
-  private def totalRows(batches: Seq[ColumnBatch]): Int =
-    DistinctKernel.capacityHintForTotal(batches.foldLeft(0L)(_ + _.length))
+    val room = new Reservation(MemoryScope.current)
+    try
+      kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time =>
+          val seen = new LongSet(64, room)
+          batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
+          seen.count
+        case ColumnKind.Utf8 =>
+          // The ids and the texts grow apart, and each sets what it takes itself.
+          val words = new Reservation(MemoryScope.current)
+          try
+            val seen = new IntSet(64, room)
+            val intern = new DictIntern(words)
+            batches.foreach(batch => addTexts(seen, intern, batch, ordinal))
+            seen.count
+          finally words.close()
+        case ColumnKind.Binary =>
+          val intern = new BinaryIntern(room)
+          batches.foreach { batch =>
+            val column = binaryColumn(batch, ordinal)
+            var row = 0
+            while row < column.length do
+              if column.isValid(row) then
+                val _ = intern.idOf(column, row)
+              row += 1
+          }
+          intern.count
+        case ColumnKind.Uuid =>
+          val intern = new UuidIntern(room)
+          batches.foreach { batch =>
+            val column = uuidColumn(batch, ordinal)
+            var row = 0
+            while row < column.length do
+              if column.isValid(row) then
+                val _ = intern.idOf(column, row)
+              row += 1
+          }
+          intern.count
+        case other =>
+          throw new IllegalArgumentException(s"distinct of $other is not supported")
+    finally room.close()
 
   /**
    * Appends the distinct count of `distinct` onto a finished group batch. Keys in that batch are
@@ -136,13 +145,16 @@ private[scarlet] object WideDistinct:
       ordinal: Int,
       kind: ColumnKind,
   ): Long =
-    kind match
-      case ColumnKind.Float64 | ColumnKind.Float32 =>
-        val seen = new LongSet(4)
-        batches.foreach(batch => addFloats(seen, batch, ordinal, kind))
-        seen.count
-      case other =>
-        throw new IllegalArgumentException(s"distinct of $other is not supported")
+    val room = new Reservation(MemoryScope.current)
+    try
+      kind match
+        case ColumnKind.Float64 | ColumnKind.Float32 =>
+          val seen = new LongSet(4, room)
+          batches.foreach(batch => addFloats(seen, batch, ordinal, kind))
+          seen.count
+        case other =>
+          throw new IllegalArgumentException(s"distinct of $other is not supported")
+    finally room.close()
 
   private def addFloats(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
     val column = WideGroup.columnAt(batch, ordinal)

@@ -53,15 +53,23 @@ private[sql] object SqlIn:
         val (listed, found) = orEqual(placed, ordinal, values, hadNull)
         if in.isNot then listed.bind(ColumnExpr.Not(found)) else (listed, found)
       case select: ParenthesedSelect =>
-        val rows = SqlShared.rowsOnly(select.getSelect, placed.tables, select) {
-          select.getSelect match
-            case plain: PlainSelect =>
-              SqlConvert.convert(plain, placed.tables, SqlConvert.explaining.value, asRows = true)
-            case set: SetOperationList =>
-              SqlUnion(set, placed.tables, SqlConvert.explaining.value)
-            case other => SqlConvert.unsupported(other)
-        }
-        SqlExists.inBool(placed, rows, ordinal, in.isNot)
+        SqlSubquery.membershipBool(select, placed, ordinal, in.isNot) match
+          case Some(result) => result
+          case None =>
+            val rows = SqlShared.rowsOnly(select.getSelect, placed.tables, select) {
+              select.getSelect match
+                case plain: PlainSelect =>
+                  SqlConvert.convert(
+                    plain,
+                    placed.tables,
+                    SqlConvert.explaining.value,
+                    asRows = true,
+                  )
+                case set: SetOperationList =>
+                  SqlUnion(set, placed.tables, SqlConvert.explaining.value)
+                case other => SqlConvert.unsupported(other)
+            }
+            SqlExists.inBool(placed, rows, ordinal, in.isNot)
       case other => SqlConvert.unsupported(other)
     rest match
       case Some(more) =>

@@ -529,7 +529,8 @@ object NarrowPlan:
           val plain =
             if kind == D then
               java.lang.Double.doubleToRawLongBits(DecimalRules.toDouble(bits, scale))
-            else DecimalRules.toLong(bits, scale)
+            else if kind == I then DecimalRules.roundToInt(bits, scale).toLong
+            else DecimalRules.roundToLong(bits, scale)
           add(Reg.Lit(kind, plain))
         case Reg.Lit(from, bits) => add(Reg.Lit(kind, convert(from, kind, bits)))
         case found =>

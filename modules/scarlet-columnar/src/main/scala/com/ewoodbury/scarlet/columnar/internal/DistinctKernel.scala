@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, Reservation}
+
 /**
  * Whole-row dedupe for a single int, long, double, or string column.
  *
@@ -275,10 +277,11 @@ private[scarlet] object DistinctKernel:
       }
 
   /** Open-addressed int set. A parallel `used` word keeps every int value legal, including 0. */
-  private[columnar] final class IntSet(rows: Int):
+  private[columnar] final class IntSet(rows: Int, room: Reservation = new Reservation(None)):
     private var keys = new Array[Int](ColumnHash.nextPowerOfTwo(math.max(4, rows)))
     private var used = new Array[Boolean](keys.length)
     private var size = 0
+    room.set(bytesOf(keys.length))
 
     def count: Long = size.toLong
 
@@ -293,11 +296,15 @@ private[scarlet] object DistinctKernel:
       size += 1
       true
 
+    private def bytesOf(length: Int): Long =
+      HeapArrays.bytes(length, 4) + HeapArrays.bytes(length, 1)
+
     private def grow(): Unit =
       if keys.length >= maxSetCapacity then
         throw new IllegalStateException("distinct set cannot grow past 2^30 slots")
       val oldKeys = keys
       val oldUsed = used
+      room.set(bytesOf(oldKeys.length * 2))
       keys = new Array[Int](oldKeys.length * 2)
       used = new Array[Boolean](keys.length)
       var index = 0
@@ -310,11 +317,12 @@ private[scarlet] object DistinctKernel:
         index += 1
 
   /** Open-addressing long set; [[WideDistinct]] counts with it too. */
-  private[columnar] final class LongSet(rows: Int):
+  private[columnar] final class LongSet(rows: Int, room: Reservation = new Reservation(None)):
     private var keys = new Array[Long](ColumnHash.nextPowerOfTwo(math.max(4, rows)))
     private var size = 0
     private var threshold = keys.length * 3 / 4
     private var hasZero = false
+    room.set(HeapArrays.bytes(keys.length, 8))
 
     def count: Long = size.toLong
 
@@ -348,6 +356,7 @@ private[scarlet] object DistinctKernel:
       if keys.length >= maxSetCapacity then
         throw new IllegalStateException("distinct set cannot grow past 2^30 slots")
       val oldKeys = keys
+      room.set(HeapArrays.bytes(oldKeys.length * 2, 8))
       keys = new Array[Long](oldKeys.length * 2)
       threshold = keys.length * 3 / 4
       val mask = keys.length - 1
@@ -366,13 +375,20 @@ private[scarlet] object DistinctKernel:
    * `id - 1`. The probe, empty-slot walk, and rehash live here; only the stored value and its
    * equality test differ between subclasses.
    */
-  private[columnar] abstract class InternTable:
+  private[columnar] abstract class InternTable(room: Reservation = new Reservation(None)):
     protected var cap = 16
     protected var size = 0
     protected var slots = new Array[Int](cap)
     protected var hashes = new Array[Int](cap)
 
     def count: Long = size.toLong
+
+    /** Bytes of the slot and hash arrays at `cap`, plus the subclass payload at that cap. */
+    protected def bytesOf(atCap: Int): Long =
+      HeapArrays.bytes(atCap, 4) * 2L + payloadBytes(atCap)
+
+    /** Bytes of the subclass payload arrays at `cap`. */
+    protected def payloadBytes(atCap: Int): Long = 0L
 
     protected inline def findWithHash(hash: Int, inline matches: Int => Boolean): Int =
       var slot = ColumnHash.mixHash(hash) & (cap - 1)
@@ -394,6 +410,7 @@ private[scarlet] object DistinctKernel:
       size += 1
 
     protected def grow(): Unit =
+      room.set(bytesOf(cap * 2))
       cap *= 2
       slots = new Array[Int](cap)
       growPayload()
@@ -413,11 +430,16 @@ private[scarlet] object DistinctKernel:
    * arena, so a grouped distinct count stores only an int id per group and allocates nothing per
    * row.
    */
-  private[columnar] final class BinaryIntern extends InternTable:
+  private[columnar] final class BinaryIntern(room: Reservation = new Reservation(None))
+      extends InternTable(room):
     private var starts = new Array[Int](cap)
     private var lengths = new Array[Int](cap)
     private var bytes = new Array[Byte](64)
     private var usedBytes = 0
+    room.set(bytesOf(cap))
+
+    protected override def payloadBytes(atCap: Int): Long =
+      HeapArrays.bytes(atCap, 4) * 2L + HeapArrays.bytes(bytes.length, 1)
 
     def idOf(column: BinaryColumn, row: Int): Int =
       val start = column.offsets(row)
@@ -481,12 +503,17 @@ private[scarlet] object DistinctKernel:
     private def growBytes(needed: Int): Unit =
       var next = math.max(64, bytes.length * 2)
       while next < needed do next *= 2
+      room.add(HeapArrays.bytes(next, 1) - HeapArrays.bytes(bytes.length, 1))
       bytes = java.util.Arrays.copyOf(bytes, next)
 
   /** Canonical ids for UUID values; equal pairs of longs share one id. Id 0 is a null slot. */
-  private[columnar] final class UuidIntern extends InternTable:
+  private[columnar] final class UuidIntern(room: Reservation = new Reservation(None))
+      extends InternTable(room):
     private var msbs = new Array[Long](cap)
     private var lssbs = new Array[Long](cap)
+    room.set(bytesOf(cap))
+
+    protected override def payloadBytes(atCap: Int): Long = HeapArrays.bytes(atCap, 8) * 2L
 
     def idOf(column: UuidColumn, row: Int): Int = idOf(column.msbs(row), column.lssbs(row))
 

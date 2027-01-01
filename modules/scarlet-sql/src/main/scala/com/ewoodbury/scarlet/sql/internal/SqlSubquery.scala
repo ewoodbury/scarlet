@@ -42,6 +42,44 @@ private[sql] object SqlSubquery:
       joinedMembership(peeked, frame, outerColumn, isNot)
     else membershipBody(select, frame, outerColumn, isNot)
 
+  /**
+   * Correlated `IN` and `NOT IN` as a boolean column, or [[None]] when the subquery does not see
+   * the outer row and the caller should read it as an uncorrelated subquery. A subquery that sees
+   * the outer row but is not one equi-link on a plain select refuses, as the filter path does.
+   */
+  def membershipBool(
+      select: ParenthesedSelect,
+      frame: SqlConvert.Frame,
+      outerColumn: Int,
+      isNot: Boolean,
+  ): Option[(SqlConvert.Frame, Int)] =
+    select.getSelect match
+      case plain: PlainSelect if reachesOuter(plain, frame) =>
+        val parsed = body(select)
+        val inner = open(parsed, frame)
+        val (keyed, selected) = selectedColumn(parsed, frame, inner)
+        requireKey(frame, outerColumn, keyed, selected)
+        val (links, local) = splitWhere(parsed.getWhere, frame, inner)
+        links match
+          case Vector((outerKey, innerKey)) =>
+            if parsed.getGroupBy != null || parsed.getHaving != null then
+              throw ScarletFailure.user(oneKey)
+            val filtered = applyLocal(keyed, local)
+            Some(
+              SqlCorrelate.membershipBool(
+                frame,
+                filtered,
+                outerColumn,
+                selected,
+                outerKey,
+                innerKey,
+                isNot,
+              ),
+            )
+          case Vector() => throw ScarletFailure.user(oneKey)
+          case _ => throw ScarletFailure.user(oneKey)
+      case _ => None
+
   private def membershipBody(
       select: ParenthesedSelect,
       frame: SqlConvert.Frame,

@@ -85,6 +85,70 @@ private[sql] object SqlCorrelate:
       frame.copy(rows = open.except(unknown, all = true))
     else frame.copy(rows = hits)
 
+  /**
+   * Correlated `IN` and `NOT IN` as a boolean column, one row per outer row. The filtered inner
+   * rows are grouped by the correlation key once for the row count and the present count, and once
+   * by `(correlation, selected)` pairs for the match. Both summaries left-join onto the outer
+   * rows: a pair joins only when both keys match, and a pair is unique on both, so the second join
+   * still emits one row per outer row. The value is true on a match, unknown when the linked set
+   * is non-empty and the outer value is null or the set holds a null, and false otherwise;
+   * `NOT IN` negates it, keeping unknown unknown.
+   */
+  def membershipBool(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      outerColumn: Int,
+      selected: Int,
+      outerKey: Int,
+      innerKey: Int,
+      isNot: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    SqlFrom.requireJoinKey(
+      SqlConvert.kindAt(frame, outerKey),
+      SqlConvert.kindAt(filtered, innerKey),
+    )
+    SqlFrom.requireJoinKey(
+      SqlConvert.kindAt(frame, outerColumn),
+      SqlConvert.kindAt(filtered, selected),
+    )
+    (SqlConvert.kindAt(frame, outerColumn), SqlConvert.kindAt(filtered, selected)) match
+      case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => ()
+      case (left, right @ ColumnKind.Decimal(_, _)) => unmixed(left, right)
+      case (left @ ColumnKind.Decimal(_, _), right) => unmixed(left, right)
+      case _ => ()
+    val width = SqlConvert.schema(frame).size
+    val stats =
+      filtered.rows
+        .groupColumns(Vector(innerKey), Vector(Measure.Present(selected)))
+        .projectColumns(Vector((0, "link"), (1, "inCount"), (2, "inPresent")))
+    val withStats = SqlRel.leftJoin(frame.rows, stats, Vector(outerKey), Vector(0))
+    val countAt = width
+    val presentAt = width + 1
+    val base = frame.copy(rows = withStats)
+    val (counted, countNull) = base.bind(ColumnExpr.IsNull(countAt))
+    val (first, hasAny) = counted.bind(ColumnExpr.Not(countNull))
+    val (second, poison) = first.bind(ColumnExpr.Compare(CompareOp.Gt, countAt, presentAt))
+    val (third, matched) =
+      if innerKey == selected then
+        // Every linked value is the outer key itself.
+        val (compared, same) = second.bind(ColumnExpr.Compare(CompareOp.Eq, outerKey, outerColumn))
+        compared.bind(ColumnExpr.And(hasAny, same))
+      else
+        val links = Vector((outerKey, innerKey), (outerColumn, selected))
+        SqlExists.matched(second, filtered.rows, links)
+    val (fourth, xNull) = third.bind(ColumnExpr.IsNull(outerColumn))
+    val (fifth, unknown) = SqlParams.unknownBool(fourth)
+    val (poisoned, undecidedSide) = fifth.bind(ColumnExpr.Or(xNull, poison))
+    val (sixth, undecided) = poisoned.bind(ColumnExpr.And(hasAny, undecidedSide))
+    val (seventh, maybe) = sixth.bind(ColumnExpr.And(undecided, unknown))
+    val (eighth, flag) = seventh.bind(ColumnExpr.Or(matched, maybe))
+    if isNot then eighth.bind(ColumnExpr.Not(flag)) else (eighth, flag)
+
+  private def unmixed(left: ColumnKind, right: ColumnKind): Unit =
+    throw ScarletFailure.unsupported(
+      s"IN of ${left.label} and ${right.label} in a linked subquery is not supported",
+    )
+
   /** Distinct `(correlation, selected)` pairs. One column is grouped once and projected twice. */
   private def pairRows(
       rows: Dataset[Row],

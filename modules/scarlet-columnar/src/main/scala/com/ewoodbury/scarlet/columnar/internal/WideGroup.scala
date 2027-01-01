@@ -264,7 +264,7 @@ private[scarlet] object WideGroup:
       case Measure.Min(at) => Some((columns.indexOf(at), 2))
       case Measure.Max(at) => Some((columns.indexOf(at), 3))
       case Measure.Present(at) => Some((columns.indexOf(at), 4))
-      case Measure.Distinct(_) => None
+      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => None
     }
     def groups(ordinal: Int) =
       kindAt(ordinal).exists {
@@ -381,7 +381,9 @@ private[scarlet] object WideGroup:
     case Measure.Sum(_) => 1
     case Measure.Min(_) => 2
     case Measure.Max(_) => 3
-    case Measure.Present(_) | Measure.Distinct(_) => 4
+    case Measure.Present(_) | Measure.Distinct(_) | Measure.StdDev(_, _) |
+        Measure.Variance(_, _) =>
+      4
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an

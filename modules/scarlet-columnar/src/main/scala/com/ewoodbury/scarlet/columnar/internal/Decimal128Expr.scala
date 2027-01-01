@@ -332,11 +332,32 @@ private[columnar] object Decimal128Expr:
       var row = 0
       while row < length do
         if live.isValid(row) then
-          out(row) = Decimal38
-            .asLong(decimalAt(decimal, row).toBigInteger)
-            .getOrElse(unfit(decimalAt(decimal, row).toPlainString, "a long"))
+          out(row) =
+            try
+              decimalAt(decimal, row)
+                .setScale(0, RoundingMode.HALF_UP)
+                .unscaledValue
+                .longValueExact()
+            catch
+              case _: ArithmeticException => unfit(decimalAt(decimal, row).toPlainString, "INT64")
         row += 1
       Int64Column.of(out, Validity.pack(length, live.isValid), length)
+    case (decimal: DecimalColumn, ColumnKind.Int32) =>
+      val out = new Array[Int](length)
+      val live = decimal.validity
+      var row = 0
+      while row < length do
+        if live.isValid(row) then
+          out(row) =
+            try
+              decimalAt(decimal, row)
+                .setScale(0, RoundingMode.HALF_UP)
+                .unscaledValue
+                .intValueExact()
+            catch
+              case _: ArithmeticException => unfit(decimalAt(decimal, row).toPlainString, "INT32")
+        row += 1
+      Int32Column.of(out, Validity.pack(length, live.isValid), length)
     case (decimal: DecimalColumn, ColumnKind.Utf8) => texts(decimal, length)
     case (_, ColumnKind.Decimal(precision, scale)) =>
       Decimal128.build(precision, scale, length) { row =>
