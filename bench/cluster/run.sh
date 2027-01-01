@@ -501,6 +501,13 @@ write_java_args() {
   cp_text=$(cat "$ROOT/cache/builds/$1/classpath.txt")
   # The pod holds 24 GiB. Full ClickBench at 100M rows uses 16G so DuckDB and
   # Scarlet do not fight over the heap; every other part keeps 8G.
+  # JVM flags (1582, sparklet/investigations/jvm-gc-sizing.md): G1 with a 1 GiB
+  # metaspace cap is the measured baseline. On TPC-H SF1 and SF10 the live heap
+  # stays under 300 MiB, and no G1 tuning (Xmn, MaxNewSize, G1NewSizePercent,
+  # SoftMaxHeapSize, string deduplication) beat the defaults within noise, so
+  # none is set here. Size the heap for the working set, not the live minimum:
+  # a 1 GiB cap bought no time and Serial GC cost four to five times more
+  # pause time than G1.
   if [ "$PART" = "click-100m" ]; then heap=16G; else heap=8G; fi
   {
     echo "-Xms$heap"

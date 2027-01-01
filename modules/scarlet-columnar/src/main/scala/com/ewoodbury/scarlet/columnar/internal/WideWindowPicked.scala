@@ -171,6 +171,18 @@ private[scarlet] object WideWindowPicked:
         copyBinary(binary, picked, binaryDefault(default))
       case uuid: UuidColumn =>
         copyUuid(uuid, picked, uuidDefault(default))
+      case dates: DateColumn =>
+        copyInts(dates.values, dates.isValid, picked, dateDefault(default), DateColumn.of)
+      case stamps: TimestampColumn =>
+        copyLongs(
+          stamps.values,
+          stamps.isValid,
+          picked,
+          timestampDefault(default),
+          TimestampColumn.of,
+        )
+      case times: TimeColumn =>
+        copyLongs(times.values, times.isValid, picked, timeDefault(default), TimeColumn.of)
       case other =>
         throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
@@ -189,6 +201,69 @@ private[scarlet] object WideWindowPicked:
 
   private def longDefault(default: Option[ColumnLiteral]): Option[Long] =
     scalarDefault(default, "long") { case ColumnLiteral.Int64(value) => value }
+
+  private def dateDefault(default: Option[ColumnLiteral]): Option[Int] =
+    scalarDefault(default, "date") { case ColumnLiteral.Date(value) => value }
+
+  private def timestampDefault(default: Option[ColumnLiteral]): Option[Long] =
+    scalarDefault(default, "timestamp") { case ColumnLiteral.Timestamp(value) => value }
+
+  private def timeDefault(default: Option[ColumnLiteral]): Option[Long] =
+    scalarDefault(default, "time") { case ColumnLiteral.Time(value) => value }
+
+  /** Copies picked int slots, filling a missing pick from `fallback`. */
+  private def copyInts(
+      valuesIn: Array[Int],
+      valid: Int => Boolean,
+      picked: Array[Int],
+      fallback: Option[Int],
+      build: (Array[Int], Validity, Int) => Column,
+  ): Column =
+    val length = picked.length
+    val values = new Array[Int](length)
+    val present = new Array[Boolean](length)
+    var row = 0
+    while row < length do
+      val from = picked(row)
+      if from >= 0 then
+        if valid(from) then
+          values(row) = valuesIn(from)
+          present(row) = true
+      else
+        fallback match
+          case Some(value) =>
+            values(row) = value
+            present(row) = true
+          case None => ()
+      row += 1
+    build(values, Validity.packed(present), length)
+
+  /** Copies picked long slots, filling a missing pick from `fallback`. */
+  private def copyLongs(
+      valuesIn: Array[Long],
+      valid: Int => Boolean,
+      picked: Array[Int],
+      fallback: Option[Long],
+      build: (Array[Long], Validity, Int) => Column,
+  ): Column =
+    val length = picked.length
+    val values = new Array[Long](length)
+    val present = new Array[Boolean](length)
+    var row = 0
+    while row < length do
+      val from = picked(row)
+      if from >= 0 then
+        if valid(from) then
+          values(row) = valuesIn(from)
+          present(row) = true
+      else
+        fallback match
+          case Some(value) =>
+            values(row) = value
+            present(row) = true
+          case None => ()
+      row += 1
+    build(values, Validity.packed(present), length)
 
   private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] =
     scalarDefault(default, "double") { case ColumnLiteral.Float64(value) => value }

@@ -35,6 +35,23 @@ limit fails the query with `MemoryLimitExceededException`. Materializing a resul
 with `collect()` goes through the same memory account, so a large `collect()` near
 the limit can be refused the same way.
 
+## JVM flags
+
+Scarlet sets no JVM flags itself. The launchers that ship with the bench
+(`bench/cluster/run.sh`, `bench/cluster/memory-run.sh`) use G1
+(`-XX:+UseG1GC`) and `-XX:MaxMetaspaceSize=1g`, with a heap sized to the
+data. Box-local measurements on TPC-H SF1 and SF10 (1582,
+`sparklet/investigations/jvm-gc-sizing.md`) found the live heap stays
+under 300 MiB, so RSS is dominated by the JVM baseline and eden
+reservation, and no G1 tuning — `Xmn`, `MaxNewSize`,
+`G1NewSizePercent`, `SoftMaxHeapSize`, string deduplication, a smaller
+code cache, or `TieredStopAtLevel=1` — beat those defaults within noise.
+A 1 GiB heap cap bought no time, and Serial GC cost four to five times
+more pause time than G1, so size the heap for the working set and let
+the memory pool (half the heap by default) do the bounding. Embedding
+applications choose their own collector and heap; the only Scarlet-side
+knob is `-Dscarlet.memory.limit` above.
+
 ## Turning spill off
 
 Spill is on by default, with and without an engine. A query writes to disk only when memory is
