@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /**
- * A fractional token is a scaled long. An integer literal stays an integer. An exponent and a 19th
- * digit are refused. A decimal quotient rounds half away from zero. A decimal average divides the
+ * A fractional token is a scaled long. An integer literal stays an integer. An exponent is
+ * refused; a 19th digit becomes a wide decimal. A decimal quotient rounds half away from zero. A decimal average divides the
  * exact sum by the present count as a float and is null when nothing was present. A decimal min or
  * max keeps the source precision and scale and is null when nothing was present. The two paths
  * agree.
@@ -61,11 +61,12 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     failed.getMessage should include("exponent")
   }
 
-  "a 19-digit literal" should "stay refused" in {
-    val failed = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select 1.234567890123456789 as v from t", one())
-    }
-    failed.getMessage should include("precision")
+  "a 19-digit literal" should "be a wide decimal past 18 digits" in {
+    val (columnar, plain, shape) = both("select 1.234567890123456789 as v from t", one())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe
+      List(Vector(Cell.WideDecimal(19, 18, new BigInteger("1234567890123456789"))))
   }
 
   "a decimal product" should "store eighteen digits when the precisions sum past 18" in {
