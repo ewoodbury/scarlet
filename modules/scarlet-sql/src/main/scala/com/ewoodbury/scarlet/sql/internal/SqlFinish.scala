@@ -5,6 +5,7 @@ import java.util.Locale
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.relational.ExpressionList
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
@@ -16,34 +17,36 @@ import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.sql.{QueryResult, SqlParam}
 
 /**
- * Order, then project, then limit. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a
- * FETCH together with LIMIT are refused. Sort still sees columns the select list drops. An ORDER
- * BY expression that is not a column, an alias, or a listed aggregate is computed on the input,
- * then dropped by the later project. A bare integer literal is a 1-based select-list position.
- * SELECT DISTINCT projects first, keeps the first copy of each projected row, then orders those
- * columns, then projects away any computed sort key, then limits. DISTINCT ON names the node. A
- * second key may descend, and a tie keeps input order. Three or more keys use the wide sort list,
- * which lowers onto Executor. A float or a decimal key uses that list too. A scalar names the node
- * that asked for a tail, including DISTINCT.
+ * Order, then project, then limit. QUALIFY filters above the window, before order and limit, and
+ * DISTINCT ON is the same filter on a `row_number()`. FETCH FIRST / NEXT n ROW[S] ONLY is a limit;
+ * WITH TIES and a FETCH together with LIMIT are refused. Sort still sees columns the select list
+ * drops. An ORDER BY expression that is not a column, an alias, or a listed aggregate is computed
+ * on the input, then dropped by the later project. A bare integer literal is a 1-based select-list
+ * position. SELECT DISTINCT projects first, keeps the first copy of each projected row, then
+ * orders those columns, then projects away any computed sort key, then limits. DISTINCT ON names
+ * the node. A second key may descend, and a tie keeps input order. Three or more keys use the wide
+ * sort list, which lowers onto Executor. A float or a decimal key uses that list too. A scalar
+ * names the node that asked for a tail, including DISTINCT.
  */
 private[sql] object SqlFinish:
 
   def finish(plain: PlainSelect, prepared: SqlConvert.Prepared): QueryResult =
-    if plain.getQualify() != null then SqlConvert.unsupported(plain.getQualify())
     prepared match
       case SqlConvert.Prepared.Value(result) =>
         if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+        if plain.getQualify() != null then SqlConvert.unsupported(plain.getQualify())
         if hasTail(plain) then valueRows(plain, result)
         else result
       case SqlConvert.Prepared.Rows(rows, spec, origin) =>
+        val filtered = qualifyFilter(plain, rows, spec, origin)
         if isSelectDistinct(plain) then
-          val projected = project(rows, spec)
+          val projected = project(filtered, spec)
           val unique = projected.distinct()
           val kept = outputSpec(unique, plain.getDistinct)
           val ordered = order(Tail(plain, kept, origin, Some(spec)), unique)
           QueryResult.Rows(limit(plain, project(ordered, kept)))
         else
-          val ordered = order(Tail(plain, spec, origin, None), rows)
+          val ordered = order(Tail(plain, spec, origin, None), filtered)
           QueryResult.Rows(limit(plain, project(ordered, spec)))
 
   private def hasTail(plain: PlainSelect): Boolean =
@@ -101,8 +104,169 @@ private[sql] object SqlFinish:
     if node == null then false
     else
       val on = node.getOnSelectItems
-      if on != null && !on.isEmpty then SqlConvert.unsupported(node)
+      if on != null && !on.isEmpty then false
       else true
+
+  /** The `DISTINCT ON` expressions, when the select names them. */
+  private def distinctOn(plain: PlainSelect): Option[Vector[Expression]] =
+    Option(plain.getDistinct).flatMap { node =>
+      Option(node.getOnSelectItems)
+        .filter(_.size > 0)
+        .map(_.asScala.toVector.map(SqlConvert.expressionOf))
+    }
+
+  /**
+   * `QUALIFY` filters above the window and below `ORDER BY` and `LIMIT`. It may read a window call
+   * directly, an alias of the select list, or a named `WINDOW`. `DISTINCT ON` is the same question
+   * in other words: keep the first row of each `ON` group in the `ORDER BY` order, which is
+   * `row_number() OVER (PARTITION BY ...)` filtered to one, the same plan as `QUALIFY`.
+   */
+  private def qualifyFilter(
+      plain: PlainSelect,
+      rows: Dataset[Row],
+      spec: Vector[(Int, String)],
+      origin: SqlConvert.Origin,
+  ): Dataset[Row] =
+    if plain.getQualify() != null then
+      val qualify = plain.getQualify()
+      if !hasWindow(qualify, plain, rows, origin) then SqlConvert.unsupported(qualify)
+      SqlPred.predicate(qualify, qualifyFrame(plain, rows, spec, origin, Some(qualify))).rows
+    else
+      distinctOn(plain).fold(rows) { onExprs =>
+        distinctOnFilter(plain, rows, spec, origin, onExprs)
+      }
+
+  private def distinctOnFilter(
+      plain: PlainSelect,
+      rows: Dataset[Row],
+      spec: Vector[(Int, String)],
+      origin: SqlConvert.Origin,
+      onExprs: Vector[Expression],
+  ): Dataset[Row] =
+    val elements =
+      Option(plain.getOrderByElements).fold(Vector.empty[OrderByElement])(_.asScala.toVector)
+    if elements.size < onExprs.size then SqlConvert.unsupported(plain.getDistinct)
+    val prefix = elements.take(onExprs.size)
+    val rest = elements.drop(onExprs.size)
+    prefix.zip(onExprs).foreach { case (element, onExpr) =>
+      if !element.isAsc || !sameExpr(element.getExpression, onExpr) then
+        SqlConvert.unsupported(plain.getDistinct)
+    }
+    val analytic = new AnalyticExpression()
+    analytic.setName("row_number")
+    analytic.setType(AnalyticType.OVER)
+    analytic.setPartitionExpressionList(new ExpressionList[Expression](onExprs.asJava))
+    if rest.nonEmpty then
+      analytic.setOrderByElements(new java.util.ArrayList[OrderByElement](rest.asJava))
+    val (bound, ordinal) = SqlWindow.bind(analytic, qualifyFrame(plain, rows, spec, origin, None))
+    bound.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Int64(1L))).rows
+
+  private def sameExpr(left: Expression, right: Expression): Boolean =
+    left != null && right != null && String.valueOf(left).equalsIgnoreCase(String.valueOf(right))
+
+  /**
+   * The rows of the prepared select, with a select alias copied under its name when `expr` reads
+   * it.
+   */
+  private def qualifyFrame(
+      plain: PlainSelect,
+      rows: Dataset[Row],
+      spec: Vector[(Int, String)],
+      origin: SqlConvert.Origin,
+      expr: Option[Expression],
+  ): SqlConvert.Frame =
+    val fields = SqlConvert.fieldsOf(rows)
+    val base = origin.frame.copy(rows = rows, windowed = true, next = fields.size)
+    expr.fold(base) { wanted =>
+      val names = SqlNestedReads
+        .in(Vector(wanted))
+        .columns
+        .filter(column => column.getTable == null)
+        .flatMap(column => Option(column.getColumnName))
+        .toSet
+      SqlConvert.itemsOf(plain).foldLeft(base) { case (current, item) =>
+        SqlGroup.aliasOf(item).fold(current) { alias =>
+          val taken = SqlConvert.fieldsOf(current.rows).exists(_.name.equalsIgnoreCase(alias))
+          if taken || !names.exists(_.equalsIgnoreCase(alias)) then current
+          else
+            spec.indexWhere(_._2.equalsIgnoreCase(alias)) match
+              case -1 => current
+              case index =>
+                spec.lift(index) match
+                  case None => current
+                  case Some((ordinal, _)) =>
+                    val (flagged, absent) = current.bind(ColumnExpr.IsNull(ordinal))
+                    val bound = flagged.bind(ColumnExpr.Case(absent, None, Some(ordinal)), alias)
+                    bound.groups.fold(bound) { groups =>
+                      val at = SqlConvert.fieldsOf(bound.rows).size - 1
+                      bound.copy(groups =
+                        Some(
+                          groups.copy(aliases =
+                            groups.aliases + (alias.toLowerCase(Locale.ROOT) -> at),
+                          ),
+                        ),
+                      )
+                    }
+        }
+      }
+    }
+
+  /**
+   * Whether `expr` reads a window call, directly, through a select-list alias, or as a column a
+   * query below computed, as in a CTE that selects a `row_number()` under a name.
+   */
+  private def hasWindow(
+      expr: Expression,
+      plain: PlainSelect,
+      rows: Dataset[Row],
+      origin: SqlConvert.Origin,
+  ): Boolean =
+    val scan = new QualifyScan
+    val _ = expr.accept(scan, ())
+    if scan.windows then true
+    else
+      val inputNames = origin.frame.input.map(_.name.toLowerCase(Locale.ROOT)).toSet
+      val preparedNames = SqlConvert.fieldsOf(rows).map(_.name.toLowerCase(Locale.ROOT)).toSet
+      SqlNestedReads.in(Vector(expr)).columns.exists { column =>
+        if column.getTable != null then false
+        else
+          Option(column.getColumnName).fold(false) { raw =>
+            val name = raw.toLowerCase(Locale.ROOT)
+            (preparedNames.contains(name) && !inputNames.contains(name)) ||
+            SqlConvert.itemsOf(plain).exists { item =>
+              SqlGroup.aliasOf(item).exists(alias => alias.equalsIgnoreCase(raw)) &&
+              windowed(SqlConvert.expressionOf(item))
+            }
+          }
+      }
+
+  private def windowed(expr: Expression): Boolean =
+    val scan = new QualifyScan
+    val _ = expr.accept(scan, ())
+    scan.windows
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private final class QualifyScan extends ExpressionVisitorAdapter[Unit]:
+    var windows: Boolean = false
+
+    override def visit[S](analytic: AnalyticExpression, context: S): Unit =
+      windows = true
+      enter(
+        Vector(
+          analytic.getExpression,
+          analytic.getFilterExpression,
+          analytic.getOffset,
+          analytic.getDefaultValue,
+        ) ++
+          Option(analytic.getPartitionExpressionList).toVector.flatMap(_.asScala) ++
+          Option(analytic.getOrderByElements).toVector.flatMap(_.asScala).map(_.getExpression) ++
+          Option(analytic.getWindowDefinition).toVector.flatMap(SqlNested.windowed),
+      )
+
+    private def enter(exprs: Vector[Expression]): Unit =
+      exprs.filter(_ != null).foreach { expr =>
+        val _ = expr.accept(this, ())
+      }
 
   private def outputSpec(
       rows: Dataset[Row],

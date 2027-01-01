@@ -37,13 +37,52 @@ private[sql] object SqlSubstring:
     try SqlParse.load(statement)
     catch
       case failed: net.sf.jsqlparser.JSQLParserException =>
-        rewriteForOnly(statement) match
+        rewriteForOnly(statement).orElse(rewriteWindowQualify(statement)) match
           case Some(rewritten) =>
             try SqlParse.load(rewritten)
             catch
-              case retry: net.sf.jsqlparser.JSQLParserException =>
-                throw ScarletFailure.unsupported("substring without FROM is not supported", retry)
+              case _: net.sf.jsqlparser.JSQLParserException =>
+                throw ScarletFailure.user(failed.getMessage, failed)
           case None => throw ScarletFailure.user(failed.getMessage, failed)
+
+  /**
+   * DuckDB writes `WINDOW` before `QUALIFY`; the parser needs `QUALIFY` first. Swap the two
+   * top-level clauses when the first parse fails, so the named window still binds.
+   */
+  private def rewriteWindowQualify(statement: String): Option[String] =
+    val depths = statement.indices.foldLeft((0, Vector(0))) { case ((depth, seen), index) =>
+      val next = statement.charAt(index) match
+        case '(' => depth + 1
+        case ')' if depth > 0 => depth - 1
+        case _ => depth
+      (next, seen :+ next)
+    }
+    val depthAt = depths._2.toArray
+    def top(word: String): Option[Int] =
+      ((("""(?i)\b""" + word + """\b""").r))
+        .findFirstMatchIn(statement)
+        .filter(m => depthAt(m.start) == 0)
+        .map(_.start)
+    (top("window"), top("qualify")) match
+      case (Some(windowAt), Some(qualifyAt)) if windowAt < qualifyAt =>
+        val tailStart = topAfter(statement, qualifyAt, depthAt)
+        Some(
+          statement.substring(0, windowAt) +
+            statement.substring(qualifyAt, tailStart) +
+            statement.substring(windowAt, qualifyAt) +
+            statement.substring(tailStart),
+        )
+      case _ => None
+
+  private def topAfter(statement: String, from: Int, depthAt: Array[Int]): Int =
+    val next = Vector("order", "limit", "offset", "fetch", ";").flatMap { word =>
+      ((("""(?i)\b""" + word + """\b""").r))
+        .findAllMatchIn(statement)
+        .toList
+        .filter(m => m.start > from && depthAt(m.start) == 0)
+        .map(_.start)
+    }
+    next.minOption.getOrElse(statement.length)
 
   /**
    * `substring(s FOR n)` means `substring(s FROM 1 FOR n)` in DuckDB, but the parser needs a FROM.

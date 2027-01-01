@@ -912,13 +912,26 @@ private[sql] object SqlConvert:
     frame.groups match
       case None => inputOrdinal(frame, column)
       case Some(groups) =>
-        groups
-          .key(inputOrdinal(groups.input, column))
-          .getOrElse(
-            throw ScarletFailure.user(
-              s"column $column must be in the GROUP BY or inside an aggregate",
-            ),
-          )
+        if column.getTable == null then
+          groups
+            .alias(column.getColumnName)
+            .getOrElse(
+              groups
+                .key(inputOrdinal(groups.input, column))
+                .getOrElse(
+                  throw ScarletFailure.user(
+                    s"column $column must be in the GROUP BY or inside an aggregate",
+                  ),
+                ),
+            )
+        else
+          groups
+            .key(inputOrdinal(groups.input, column))
+            .getOrElse(
+              throw ScarletFailure.user(
+                s"column $column must be in the GROUP BY or inside an aggregate",
+              ),
+            )
 
   private def inputOrdinal(frame: Frame, column: Column): Int =
     val found = placeOf(frame, column)
