@@ -38,4 +38,3 @@ private[execution] object WideKeys:
         values match
           case Vector(single) => Some(single)
           case many => Some(many)
-
