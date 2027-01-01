@@ -45,6 +45,26 @@ class TestMinValueModulo1578 extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(0), Cell.Int32(-1), Cell.Int32(1)).map(Vector(_)).toList
   }
 
+  "k % v under a CASE with a long divisor" should "skip the zero-divisor rows" in {
+    val dividends = Array(Long.MinValue, -5L, 0L, 5L, 7L)
+    val divisors = Array(-1L, 2L, 0L, 0L, 3L)
+    val source = table(2)(WideInput.longs("k", dividends), WideInput.longs("v", divisors))
+    val expected = Vector(
+      Vector(Cell.Int64(0L)),
+      Vector(Cell.Int64(-1L)),
+      Vector(Cell.Int64(-1L)),
+      Vector(Cell.Int64(-1L)),
+      Vector(Cell.Int64(1L)),
+    ).toList
+    List(true, false).foreach { columnar =>
+      rows(
+        "select case when v = 0 then -1 else k % v end as r from t",
+        source,
+        columnar,
+      ) shouldBe expected
+    }
+  }
+
   "division by -1" should "still refuse MinValue on both paths" in {
     val intSource = table(2)(
       WideInput.ints("k", Array(Int.MinValue)),
