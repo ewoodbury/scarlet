@@ -10,7 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideColumns, WideInput}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, SpillBudget, WideColumns, WideInput}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql, SqlParam}
 
@@ -54,6 +54,21 @@ class TestJoinSpill1606 extends AnyFlatSpec with Matchers with BeforeAndAfterAll
         walked.forEach(path => { val _ = paths.addOne(path) })
         paths.reverse.foreach(path => { val _ = Files.deleteIfExists(path) })
       finally walked.close()
+
+  private def padded(
+      key: String,
+      value: String,
+      pad: String,
+      rows: Int,
+      extra: Int,
+  ): Vector[WideInput] =
+    columns(key, value, rows) ++ Vector.tabulate(extra) { at =>
+      WideInput.nullableLongs(
+        s"$pad$at",
+        Array.tabulate(rows)(_.toLong),
+        Array.tabulate(rows)(_ => true),
+      )
+    }
 
   private def columns(key: String, value: String, rows: Int): Vector[WideInput] =
     Vector(
@@ -115,6 +130,21 @@ class TestJoinSpill1606 extends AnyFlatSpec with Matchers with BeforeAndAfterAll
     counted(input, held) shouldBe duck
     PairJoin.resetRunsForTest()
     counted(input, tiny) shouldBe duck
+    PairJoin.runsForTest._1 should be > 0
+  }
+
+  "a residual count" should "drop an unread wide column when the spill cap cannot hold it" in {
+    val rows = 2000
+    val extra = 200
+    val input = Map(
+      "l" -> written("wide-l", padded("l_k", "l_long", "l_pad", rows, extra), 1000),
+      "r" -> written("wide-r", padded("r_k", "r_long", "r_pad", rows, extra), 1000),
+    )
+    val duck = parquetCount(dir.resolve("wide-l.parquet"), dir.resolve("wide-r.parquet"))
+    val cap = 1L << 20
+    val tight = tiny.copy(spillMaxBytes = cap, spillBudget = Some(new SpillBudget(cap)))
+    PairJoin.resetRunsForTest()
+    counted(input, tight) shouldBe duck
     PairJoin.runsForTest._1 should be > 0
   }
 
