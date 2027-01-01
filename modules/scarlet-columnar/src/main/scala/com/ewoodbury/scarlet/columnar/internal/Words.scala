@@ -146,12 +146,16 @@ private[columnar] final class Words(
   private def refOf(texts: Texts, at: Int): Long =
     if !(from eq texts) then
       from = texts
+      room.add(HeapArrays.bytes(if texts.picked then texts.leaves.length else 1, 4))
       places = new Array[Int](if texts.picked then texts.leaves.length else 1)
       ascii = ascii && texts.ascii
     val ref = if texts.picked then texts.refs(at) else at.toLong
     val leaf = (ref >>> 32).toInt
     if places(leaf) == 0 then
-      if leafCount == leaves.length then leaves = Arrays.copyOf(leaves, leafCount * 2)
+      if leafCount == leaves.length then
+        room.add(HeapArrays.bytes(leafCount, HeapArrays.Reference))
+        leaves = Arrays.copyOf(leaves, leafCount * 2)
+        room.add(-HeapArrays.bytes(leafCount, HeapArrays.Reference))
       leaves(leafCount) = if texts.picked then texts.leaves(leaf) else texts
       leafCount += 1
       places(leaf) = leafCount
@@ -169,6 +173,7 @@ private[columnar] final class Words(
     size - 1
 
   private def toStrings(): Unit =
+    room.add(HeapArrays.bytes(math.max(hashes.length, 1), HeapArrays.Reference))
     val out = new Array[String](math.max(hashes.length, 1))
     System.arraycopy(held.all, 0, out, 0, size)
     strings = out

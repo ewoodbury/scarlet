@@ -177,6 +177,12 @@ private[scarlet] enum ColumnExpr:
   case HasElement(input: Int, value: Int)
 
   /**
+   * An exact sum divided once by a count. The result is the double closest to that quotient. A
+   * decimal sum cast to double and then divided rounds a second time.
+   */
+  case Mean(sum: Int, count: Int)
+
+  /**
    * One call to a registered user function over `args`. `mask`, when set, names a bool column:
    * only rows whose mask cell is present and true call the function; the other output cells are
    * null. A primitive null argument also produces null without a call. An object null argument
@@ -263,7 +269,26 @@ private[scarlet] object ColumnExpr:
     case Lookup(i, key) => Lookup(at(i), at(key))
     case Size(i) => Size(at(i))
     case HasElement(i, value) => HasElement(at(i), at(value))
+    case Mean(sum, count) => Mean(at(sum), at(count))
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
+
+  /** A decimal sum can be divided once. An integer sum already divides as a double. */
+  private def meanSum(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested | ColumnKind.Int32 | ColumnKind.Int64 |
+        ColumnKind.Float32 | ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Utf8 |
+        ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+        ColumnKind.Uuid =>
+      false
+
+  /** The count beside a decimal average is a present-count, an int or a long. */
+  private def meanCount(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case ColumnKind.Unsupported(_) | _: ColumnKind.Nested | ColumnKind.Float32 |
+        ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+        ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+        ColumnKind.Uuid =>
+      false
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -443,6 +468,12 @@ private[scarlet] object ColumnExpr:
         wanted <- field(fields, value)
         if comparable(element, wanted.kind)
       yield ColumnKind.Bool
+    case ColumnExpr.Mean(sum, count) =>
+      for
+        left <- field(fields, sum)
+        right <- field(fields, count)
+        if meanSum(left.kind) && meanCount(right.kind)
+      yield ColumnKind.Float64
     case ColumnExpr.UserCall(function, args, mask) =>
       val argumentsFit =
         args.length == function.arguments.length &&

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.GroupByKey
 import com.ewoodbury.scarlet.core.internal.Partition
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
+import com.ewoodbury.scarlet.core.{CancellationToken, MemoryLimitExceededException, QueryOptions}
 
 /**
  * Represents a stage: a sequence of narrow transformations that can be executed together. Each
@@ -43,7 +43,21 @@ private[scarlet] object Stage {
 
   /** A stage that transforms the partition's iterator and re-wraps it without materializing. */
   private def fromIterator[A, B](f: Iterator[A] => Iterator[B]): Stage[A, B] =
-    SingleOpStage { p => Partition(IterUtil.iterableOf(f(p.data.iterator))) }
+    SingleOpStage { p => Partition(IterUtil.iterableOf(f(watched(p.data.iterator)))) }
+
+  /**
+   * The same rows, with the query's token checked before each one. A function that is slow on
+   * every row then stops at the next row, not at the end of the partition. A query without a token
+   * or a timeout gets its iterator back.
+   */
+  private[execution] def watched[A](rows: Iterator[A]): Iterator[A] =
+    QueryOptions.current.cancellation.fold(rows)(new Watched(rows, _))
+
+  private final class Watched[A](rows: Iterator[A], token: CancellationToken) extends Iterator[A]:
+    def hasNext: Boolean = rows.hasNext
+    def next(): A =
+      token.throwIfCancelled()
+      rows.next()
 
   // Factory methods for common operations
   def map[A, B](f: A => B): Stage[A, B] = fromIterator(_.map(f))

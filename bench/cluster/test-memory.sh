@@ -166,6 +166,11 @@ rows=$(sed -n "s/.*TO '\\([^']*\\)'.*/\\1/p" "$init" | head -1)
 sleep 0.2
 printf '"1"\n' > "$rows"
 echo "Run Time (s): real 0.010 user 0.001 sys 0.001"
+if [ "${BENCH_WARM:-0}" = 1 ]; then
+  for real in 0.050 0.040 0.030 0.020; do
+    echo "Run Time (s): real $real user 7.000 sys 9.000"
+  done
+fi
 EOF
 cat > "$TMP/bin/spark-submit" <<'EOF'
 #!/bin/sh
@@ -288,6 +293,12 @@ if grep -q 'SELECT 1' "$OUT/Q6.cmd"; then fail "duck command still runs SELECT 1
 run_case duck-default BENCH_ENGINE=duckdb BENCH_MEMORY=2Gi BENCH_SETTINGS=default PROFILE_QUERY=Q6
 [ "$rc" = 0 ] || fail "duck-default exited $rc"
 if grep -q '^SET memory_limit' "$OUT/Q6.duck.sql"; then fail "default duck set memory_limit"; fi
+
+run_case duck-warm BENCH_ENGINE=duckdb BENCH_MEMORY=2Gi BENCH_SETTINGS=default \
+  BENCH_WARM=1 PROFILE_QUERY=Q6
+[ "$rc" = 0 ] || fail "duck-warm exited $rc: $(cat "$T/log")"
+grep -q '^median_last3=0.030$' "$OUT/Q6.warm" \
+  || fail "duck warm time is not the elapsed time: $(cat "$OUT/Q6.warm")"
 if grep -q '^SET preserve_insertion_order' "$OUT/Q6.duck.sql"; then fail "default duck set insertion order"; fi
 grep -q "current_setting('memory_limit')" "$OUT/Q6.duck.sql" || fail "default duck did not record memory_limit"
 grep -q 'SET threads = 8;' "$OUT/Q6.duck.sql" || fail "default duck threads"
