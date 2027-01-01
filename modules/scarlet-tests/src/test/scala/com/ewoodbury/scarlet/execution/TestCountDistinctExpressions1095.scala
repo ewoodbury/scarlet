@@ -71,9 +71,13 @@ final class TestCountDistinctExpressions1095 extends AnyFlatSpec with SqlBatch w
 
   "an arithmetic distinct count" should "count the computed values" in {
     scalarLong("select count(distinct k + 1) from t", 4L)
-    // Scarlet integer-divides `v / 10` (distinct 1, 2, 0, 1, 10, 0, 5, 3 = 6); DuckDB divides
-    // as a float (1.0, 2.0, 0.5, 1.5, 10.0, 0.7, 5.0, 3.0 = 8). Pinned pending, DuckDB expects 8.
-    pending
+    // `/` divides as a float, but `distinct` over a Float64 expression is not supported yet
+    // (DuckDB counts 8 distinct quotients). Pinned refusal until Float64 distinct lands.
+    refused(
+      "select count(distinct v / 10) from t",
+      "distinct of Float64 is not supported",
+      tables,
+    )
   }
 
   "a case distinct count" should "count the computed flags" in {
