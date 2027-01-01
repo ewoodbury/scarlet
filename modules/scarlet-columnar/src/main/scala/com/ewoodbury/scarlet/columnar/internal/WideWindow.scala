@@ -691,6 +691,7 @@ private[scarlet] object WideWindow:
     else if !leftPresent then 0
     else
       val compared = column match
+        case bools: BoolColumn => java.lang.Byte.compare(bools.values(left), bools.values(right))
         case ints: Int32Column => Integer.compare(ints.values(left), ints.values(right))
         case dates: DateColumn => Integer.compare(dates.values(left), dates.values(right))
         case longs: Int64Column => java.lang.Long.compare(longs.values(left), longs.values(right))
