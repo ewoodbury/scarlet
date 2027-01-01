@@ -11,7 +11,6 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, GroupShape, Plan, Rel, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
-import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Group by two int or long columns. A null in either key is dropped. The plan is not `GroupByKey`.
@@ -186,7 +185,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     an[IllegalArgumentException] should be thrownBy table.groupColumns(0, 0, 0)
   }
 
-  "a float key" should "stay off the wide group" in {
+  "a Float32 key" should "group through the wide group like a row fold" in {
     val table = DatasetPlans
       .ofColumns(
         Vector(
@@ -197,8 +196,25 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
         1,
       )
       .groupColumns(0, 1, 2)
-    PhysicalPlanner.lower(table.plan).shouldBeEmpty
-    an[IllegalArgumentException] should be thrownBy table.collect()
+    PhysicalPlanner.lower(table.plan).isDefined shouldBe true
+    both(table) shouldBe Vector(
+      Vector(
+        Cell.Int32(1),
+        Cell.Float32(1.0f),
+        Cell.Int64(1),
+        Cell.Int64(3),
+        Cell.Int32(3),
+        Cell.Int32(3),
+      ),
+      Vector(
+        Cell.Int32(2),
+        Cell.Float32(2.0f),
+        Cell.Int64(1),
+        Cell.Int64(4),
+        Cell.Int32(4),
+        Cell.Int32(4),
+      ),
+    )
   }
 
   private def ints(
