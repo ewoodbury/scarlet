@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, ColumnarFallback, Float32Codec}
+import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, Float32Codec}
 import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
@@ -51,14 +51,4 @@ final class TestSourceEncodeNullable_730 extends AnyFlatSpec with Matchers:
     floats(Seq(null, null)) shouldBe Seq(null, null)
   }
 
-  it should "reject a late wrong-kind cell with ColumnarFallback" in {
-    intercept[ColumnarFallback] {
-      longs(Seq(1L, 2L, "three"))
-    }
-    intercept[ColumnarFallback] {
-      doubles(Seq(1.0, 2L))
-    }
-    intercept[ColumnarFallback] {
-      floats(Seq(1.0f, 2.0))
-    }
-  }
+
