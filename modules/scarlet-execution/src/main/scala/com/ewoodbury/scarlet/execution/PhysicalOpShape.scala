@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import PhysicalOp.*
 
 /**
- * Shape string of a [[PhysicalOp]]. Kept beside the enum so [[PhysicalOp]] stays under the
- * 1200-line cap.
+ * Shape string of a [[PhysicalOp]]. Kept beside the enum, so the shape rendering does not grow the
+ * enum file.
  */
 private[execution] object PhysicalOpShape:
 
