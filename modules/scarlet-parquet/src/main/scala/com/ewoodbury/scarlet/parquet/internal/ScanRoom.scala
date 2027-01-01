@@ -40,11 +40,18 @@ private[parquet] object ScanRoom:
    */
   private val LeastElse = 2L << 20
 
-  def of(meta: ParquetMeta.FileMeta, columns: Vector[Int], wanted: Int): ScanRoom =
+  /** `whole` is for workers that decode all of a row group before they hand any of it over. */
+  def of(
+      meta: ParquetMeta.FileMeta,
+      columns: Vector[Int],
+      wanted: Int,
+      whole: Boolean = false,
+  ): ScanRoom =
     val scope = MemoryScope.current
     val each =
       if scope.isEmpty then 1L
-      else meta.rowGroups.iterator.map(group => bytes(group, columns)).foldLeft(1L)(math.max)
+      else
+        meta.rowGroups.iterator.map(group => bytes(group, columns, whole)).foldLeft(1L)(math.max)
     val fitting = scope.fold(wanted.toLong) { memory =>
       // Few pages do no harm while something else holds the memory, unless they take most of what
       // is left.
@@ -57,15 +64,21 @@ private[parquet] object ScanRoom:
   private def goodPart(memory: MemoryScope): Long = memory.limit / 8L
 
   /** What a reader of `columns` holds of one row group at a time. */
-  private def bytes(group: ParquetMeta.RowGroupMeta, columns: Vector[Int]): Long =
+  private def bytes(
+      group: ParquetMeta.RowGroupMeta,
+      columns: Vector[Int],
+      whole: Boolean,
+  ): Long =
     val chunks = columns.flatMap(group.chunks.lift(_))
     // One page is also held as it is stored, while it is decompressed.
     val stored = chunks.iterator.map(_.totalCompressedSize).foldLeft(0L)(math.max)
-    PageSpares.working(chunks.size) + math.min(stored, PageBytes) + chunks.iterator.map { chunk =>
-      val coded = chunk.dictionaryPageOffset
-        .filter(at => at > 0L && at < chunk.dataPageOffset)
-        .fold(0L)(chunk.dataPageOffset - _)
-      val growth = chunk.totalUncompressedSize.toDouble / math.max(chunk.totalCompressedSize, 1L)
-      val dictionary = math.min((coded * growth).toLong, chunk.totalUncompressedSize)
-      dictionary + math.min(chunk.totalUncompressedSize - dictionary, PageBytes)
+    val decoded = if whole then chunks.iterator.map(_.totalUncompressedSize).sum else 0L
+    PageSpares.working(chunks.size) + decoded + math.min(stored, PageBytes) + chunks.iterator.map {
+      chunk =>
+        val coded = chunk.dictionaryPageOffset
+          .filter(at => at > 0L && at < chunk.dataPageOffset)
+          .fold(0L)(chunk.dataPageOffset - _)
+        val growth = chunk.totalUncompressedSize.toDouble / math.max(chunk.totalCompressedSize, 1L)
+        val dictionary = math.min((coded * growth).toLong, chunk.totalUncompressedSize)
+        dictionary + math.min(chunk.totalUncompressedSize - dictionary, PageBytes)
     }.sum

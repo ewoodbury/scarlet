@@ -482,10 +482,9 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       tables,
     )._1 shouldBe
       List(
-        // A literal CAST to DATE folds through SqlDate, which yields the legacy Int32 day.
-        Vector(Cell.Int32(1), Cell.Int32(18263)),
-        Vector(Cell.Int32(2), Cell.Int32(18263)),
-        Vector(Cell.Int32(3), Cell.Int32(18263)),
+        Vector(Cell.Int32(1), Cell.Date(18263)),
+        Vector(Cell.Int32(2), Cell.Date(18263)),
+        Vector(Cell.Int32(3), Cell.Date(18263)),
       )
     refusedAtCollect(
       "select k, cast(bad as date) as d from castTable order by k",
@@ -504,18 +503,18 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       tables,
     )._1 shouldBe
       List(
-        Vector(Cell.Int32(1), Cell.Int32(18263)),
-        Vector(Cell.Int32(2), Cell.Int32(18263)),
-        Vector(Cell.Int32(3), Cell.Int32(18263)),
+        Vector(Cell.Int32(1), Cell.Date(18263)),
+        Vector(Cell.Int32(2), Cell.Date(18263)),
+        Vector(Cell.Int32(3), Cell.Date(18263)),
       )
     samePaths(
       "select k, '1970-01-01T00:00:00.000005' as x from legacy order by k",
       tables,
     )._1 shouldBe
       List(
-        Vector(Cell.Int32(1), Cell.Timestamp(5L)),
-        Vector(Cell.Int32(2), Cell.Timestamp(5L)),
-        Vector(Cell.Int32(3), Cell.Timestamp(5L)),
+        Vector(Cell.Int32(1), Cell.Utf8("1970-01-01T00:00:00.000005")),
+        Vector(Cell.Int32(2), Cell.Utf8("1970-01-01T00:00:00.000005")),
+        Vector(Cell.Int32(3), Cell.Utf8("1970-01-01T00:00:00.000005")),
       )
   }
 

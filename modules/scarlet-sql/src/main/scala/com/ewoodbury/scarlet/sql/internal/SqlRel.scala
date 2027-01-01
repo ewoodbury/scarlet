@@ -96,6 +96,15 @@ private[sql] object SqlRel:
     val fields = WideFields.known(plan).getOrElse {
       throw ScarletFailure.user("a computed column needs known input columns")
     }
+    val kinds = Expr.columns(Expr.of(expr)).toVector.sorted.flatMap(fields.lift).map(_.kind)
+    val nested = kinds.exists {
+      case _: ColumnKind.Nested => true
+      case _ => false
+    }
+    if !nested && ColumnExpr.resultKind(expr, fields).isEmpty then
+      throw ScarletFailure.unsupported(
+        s"${expr.productPrefix} does not apply to ${kinds.mkString(" and ")}",
+      )
     val kind = ColumnExpr.checked(expr, fields, name)
     val kept = fields.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
     val (rel, sources) = WideRel.of(plan)

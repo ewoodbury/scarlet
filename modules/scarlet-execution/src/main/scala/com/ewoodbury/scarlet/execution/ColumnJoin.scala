@@ -146,7 +146,11 @@ private[execution] object ColumnJoin:
     // The build side is the right input. Reserve its retained estimate for the call, so a
     /* `memoryLimitBytes` limit fails with MemoryLimitExceededException instead of unbounded
      * growth. */
-    query.memory.withReservation(buildEstimate(rightBatches, rightFields.lift(rightKey))) {
+    val estimate =
+      buildEstimate(rightBatches, rightFields.lift(rightKey), others.nonEmpty) + copied(
+        rightBatches,
+      )
+    query.memory.withReservation(estimate) {
       val buckets = bucketsOf(leftBatches, rightBatches, query)
       if broadcast then
         if outer then
@@ -199,11 +203,21 @@ private[execution] object ColumnJoin:
         )
     }
 
+  /** What the build side takes once more, as one batch, when it comes in several. */
+  private def copied(batches: Seq[ColumnBatch]): Long =
+    val filled = batches.filter(_.length > 0)
+    if filled.sizeIs < 2 then 0L else HeldBytes.ofRows(filled.iterator)
+
   /** Retained build-table estimate for the right input, priced by its key kind. */
-  private def buildEstimate(batches: Seq[ColumnBatch], keyField: Option[ColumnField]): Long =
+  private def buildEstimate(
+      batches: Seq[ColumnBatch],
+      keyField: Option[ColumnField],
+      paired: Boolean,
+  ): Long =
     val rows = batches.iterator.map(_.length).sum
     keyField.fold(rows.toLong * 32L + 1024L) { field =>
       field.kind match
+        case kind if paired => JoinProbe.indexBytes(kind, paired, rows)
         case ColumnKind.Int32 => HashJoin.retainedBuildBytes(rows)
         case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
             ColumnKind.Decimal(_, _) =>

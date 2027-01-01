@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, WideFields}
 
 /**
  * Loads wide tables into an in-memory DuckDB and runs the same SQL. Integer columns named in
- * `dates` are stored as dates so a `date` literal still compares. This is a test oracle, not a
- * production backend.
+ * `dates` are stored as dates so a `date` literal still compares, and then a date in the result is
+ * a day count too. This is a test oracle, not a production backend.
  */
 @SuppressWarnings(
   Array(
@@ -44,7 +44,7 @@ private[execution] object DuckConformance:
       val statement = connection.createStatement()
       try
         val results = statement.executeQuery(sql)
-        try read(results)
+        try read(results, dates.isEmpty)
         finally results.close()
       finally statement.close()
     finally connection.close()
@@ -147,7 +147,7 @@ private[execution] object DuckConformance:
         ColumnKind.Map(_, _) =>
       throw new IllegalArgumentException(s"$kind is not supported")
 
-  private def read(results: ResultSet): List[Vector[Cell]] =
+  private def read(results: ResultSet, typed: Boolean): List[Vector[Cell]] =
     val meta = results.getMetaData
     val width = meta.getColumnCount
     val rows = Vector.newBuilder[Vector[Cell]]
@@ -155,7 +155,7 @@ private[execution] object DuckConformance:
       val cells = Vector.newBuilder[Cell]
       var ordinal = 1
       while (ordinal <= width) {
-        cells += cellOf(results, meta, ordinal)
+        cells += cellOf(results, meta, ordinal, typed)
         ordinal += 1
       }
       rows += cells.result()
@@ -166,6 +166,7 @@ private[execution] object DuckConformance:
       results: ResultSet,
       meta: java.sql.ResultSetMetaData,
       ordinal: Int,
+      typed: Boolean,
   ): Cell =
     val raw = results.getObject(ordinal)
     if (raw == null || results.wasNull) then Cell.Null
@@ -182,7 +183,12 @@ private[execution] object DuckConformance:
         case java.sql.Types.DECIMAL | java.sql.Types.NUMERIC =>
           decimalCell(results.getBigDecimal(ordinal))
         case java.sql.Types.DATE =>
-          Cell.Int32(results.getDate(ordinal).toLocalDate.toEpochDay.toInt)
+          // `getDate` counts days before 1582 in the Julian calendar.
+          val day = raw match
+            case value: java.time.LocalDate => value.toEpochDay.toInt
+            case other =>
+              throw new IllegalArgumentException(s"unsupported duckdb date ${other.getClass}")
+          if typed then Cell.Date(day) else Cell.Int32(day)
         case java.sql.Types.TIMESTAMP | java.sql.Types.TIMESTAMP_WITH_TIMEZONE =>
           timestampCell(raw)
         case java.sql.Types.TIME | java.sql.Types.TIME_WITH_TIMEZONE =>

@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1006: `GROUPING SETS`, `ROLLUP` and `CUBE` combinations, compared against DuckDB
@@ -78,10 +77,6 @@ final class TestGroupingSetsCombined1006 extends AnyFlatSpec with SqlBatch with 
       "regions12" -> regions12,
       "empty_sales" -> emptySales,
     )
-
-  private def refused(sql: String, message: String): Unit =
-    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables))
-    thrown.getMessage should include(message)
 
   "ROLLUP with COUNT and SUM" should "match DuckDB" in {
     agreePaths(
@@ -258,25 +253,43 @@ final class TestGroupingSetsCombined1006 extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "an INNER JOIN over a ROLLUP" should "be refused by name" in {
-    refused(
-      "select s.g, r.label, count(*) from sales s join regions r on r.rg = s.rg " +
-        "group by rollup(s.g, r.label)",
-      "grouping sets over a join are not supported",
-    )
+  "grouping sets over a join" should "agree with DuckDB" in {
+    Vector(
+      "select s.g, r.label, count(*) as c from sales s join regions r on r.rg = s.rg " +
+        "group by rollup(s.g, r.label) order by s.g nulls last, r.label nulls last, c",
+      "select s.g, r.label, count(*) as c from sales s left join regions12 r on r.rg = s.rg " +
+        "group by rollup(s.g, r.label) order by s.g nulls last, r.label nulls last, c",
+      "select s.g, count(*) as c from sales s, regions r where r.rg = s.rg group by rollup(s.g) " +
+        "order by s.g nulls last, c",
+      "select r.label, s.g, count(*) as c from sales s, regions r where r.rg = s.rg " +
+        "group by cube(r.label, s.g) having count(*) > 1 " +
+        "order by r.label nulls last, s.g nulls last, c",
+      "select s.g, r.label, count(*) as c from sales s join regions r on r.rg = s.rg " +
+        "group by grouping sets ((s.g), (r.label), ()) " +
+        "order by s.g nulls last, r.label nulls last, c",
+    ).foreach(sql => withClue(sql)(duckPaths(sql, tables)))
   }
 
-  "a LEFT JOIN over a ROLLUP" should "be refused by name" in {
-    refused(
-      "select s.g, r.label, count(*) from sales s left join regions12 r on r.rg = s.rg " +
-        "group by rollup(s.g, r.label)",
-      "grouping sets over a join are not supported",
-    )
+  "grouping sets over both keys of an inner join" should "be refused by name" in {
+    // Both keys are one column after the join, and a set that has only one of them needs two.
+    Vector("rollup(s.g, s.rg, r.rg)", "cube(s.rg, r.rg)", "grouping sets ((s.rg), (r.rg))")
+      .foreach { sets =>
+        val thrown = the[IllegalArgumentException] thrownBy com.ewoodbury.scarlet.sql.Sql.run(
+          s"select s.rg, r.rg as other, count(*) as c from sales s join regions r on r.rg = s.rg group by $sets",
+          tables,
+        )
+        thrown.getMessage should include("both keys of an inner join")
+      }
   }
 
-  "a comma join over a ROLLUP" should "be refused by name" in {
-    refused(
-      "select s.g, count(*) from sales s, regions r where r.rg = s.rg group by rollup(s.g)",
-      "grouping sets over a join are not supported",
+  "GROUPING inside expressions over a joined ROLLUP" should "agree with DuckDB" in {
+    duckPaths(
+      "select s.g, r.label, count(*) as c, grouping(s.g) + grouping(r.label) as level, " +
+        "rank() over (partition by grouping(s.g) + grouping(r.label), " +
+        "case when grouping(r.label) = 0 then s.g end order by count(*) desc, r.label) as place " +
+        "from sales s join regions r on r.rg = s.rg group by rollup(s.g, r.label) " +
+        "order by level desc, case when grouping(s.g) + grouping(r.label) = 0 then s.g end " +
+        "nulls last, place, s.g nulls last, r.label nulls last",
+      tables,
     )
   }

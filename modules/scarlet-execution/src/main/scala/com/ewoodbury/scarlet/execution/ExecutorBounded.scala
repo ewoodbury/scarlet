@@ -371,7 +371,11 @@ private[execution] object ExecutorBounded:
             tableOf(part).foreach(held.add)
             part
           }.toVector
-          inPiecesBatch(parts, query)(f)
+          // A table keeps its encoded form, which goes with it when this is done.
+          inPiecesBatch(parts, query) { (slice, from, until) =>
+            held.add(slice.batch)
+            f(slice, from, until)
+          }
         }
       case _ => inPiecesBatch(inputs, query)(f)
 

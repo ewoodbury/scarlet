@@ -156,15 +156,15 @@ private[sql] object SqlBetween:
   ): (SqlConvert.Frame, Int) =
     temporalBound(expr, ordinal, frame).getOrElse(SqlExpr.side(expr, frame))
 
-  /** A date or timestamp literal beside a temporal column stays in that kind. */
+  /** A date or timestamp literal beside a temporal or integer column takes that kind. */
   private def temporalBound(
       expr: Expression,
       ordinal: Int,
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
     SqlConvert.kindAt(frame, ordinal) match
-      case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time)
-          if SqlDate.binds(expr) =>
+      case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Int32 |
+          ColumnKind.Int64) if SqlDate.binds(expr) =>
         SqlExpr
           .typedLiteral(SqlConvert.unwrap(expr), kind)
           .map(literal => frame.bind(ColumnExpr.Lit(literal)))

@@ -640,7 +640,7 @@ private[parquet] final class ReusableChunk(
           if all || pres(r) then typed.add(values(srcCodes(r))) else typed.addAbsent()
           i += 1
       case (Dictionary.Strings(entries), typed: Utf8Buffer) =>
-        val values = entries.all
+        val values = entries.texts
         var i = 0
         while i < selCount do
           val r = sel(i)
@@ -658,7 +658,9 @@ private[parquet] final class ReusableChunk(
         var i = 0
         while i < selCount do
           val r = sel(i)
-          if all || pres(r) then typed.add(new String(values(srcCodes(r)), StandardCharsets.UTF_8))
+          if all || pres(r) then
+            val text = values(srcCodes(r))
+            typed.add(text, 0, text.length)
           else typed.addAbsent()
           i += 1
       case (Dictionary.Uuids(dm, dl), typed: UuidBuffer) =>
@@ -753,7 +755,7 @@ private[parquet] final class ReusableChunk(
         val src = strings
         dictionary match
           case Some(Dictionary.Strings(entries)) if codes.length >= length =>
-            val dictVals = entries.all
+            val dictVals = entries.texts
             val srcCodes = codes
             var i = 0
             while i < selCount do

@@ -44,27 +44,37 @@ final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
     agreePaths(
       "select id, date '2024-02-29' + k from n order by id",
       List(
-        Vector(Cell.Int32(1), Cell.Int32(19783)),
-        Vector(Cell.Int32(2), Cell.Int32(19784)),
-        Vector(Cell.Int32(3), Cell.Int32(19782)),
+        Vector(Cell.Int32(1), Cell.Date(19783)),
+        Vector(Cell.Int32(2), Cell.Date(19784)),
+        Vector(Cell.Int32(3), Cell.Date(19782)),
       ),
       input,
     )
   }
 
-  it should "refuse date-column arithmetic by integer days" in {
-    refused("select id, d + 1 from t order by id", "does not apply to", input)
-    refused("select id, d - 1 from t order by id", "does not apply to", input)
-    refused("select id, d + 2 from t order by id", "does not apply to", input)
-    refused("select id from t where d + 1 > d order by id", "does not apply to", input)
-    refused("select id, d + 0 from t order by id", "does not apply to", input)
-    refused(
+  "a date column plus or minus whole days" should "agree with DuckDB" in {
+    Vector(
+      "select id, d + 1 as r from t order by id",
+      "select id, 1 + d as r from t order by id",
+      "select id, d - 1 as r from t order by id",
+      "select id, d + 0 as r from t order by id",
+      "select id, d - 800000 as r from t order by id",
+      "select id, d + id as r from t order by id",
+      "select id from t where d + 1 > d order by id",
       "select id from t where d + 1 >= date '2024-03-02' order by id",
-      "does not apply to",
-      input,
-    )
-    refused("select id, d - e from t order by id", "does not apply to", input)
-    refused("select id, e - d from t order by id", "does not apply to", input)
+      "select id from t where cast(d as date) < cast('2024-03-02' as date) order by id",
+      "select id from t where cast(d as date) >= '2024-03-01' order by id",
+    ).foreach(sql => withClue(sql)(duckPaths(sql, input)))
+  }
+
+  "a date minus a date" should "be the days between them, as in DuckDB" in {
+    duckPaths("select id, d - e as r from t order by id", input)
+    duckPaths("select id, e - d as r from t order by id", input)
+    duckPaths("select id, d - date '1960-02-29' as r from t order by id", input)
+    duckPaths("select id, date '2024-06-01' - d as r from t order by id", input)
+  }
+
+  "a group by a moved date, and a negative date" should "be refused by name" in {
     refused(
       "select d + 1, count(*) from t group by d + 1 order by 1",
       "group key Date is not supported",
@@ -73,7 +83,7 @@ final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
     refused("select id, -d from t order by id", "a column is not supported", input)
   }
 
-  it should "refuse INTERVAL expressions" in {
+  "a date column" should "refuse INTERVAL expressions" in {
     refused(
       "select id, d + interval 1 day from t order by id",
       "an interval is not supported",

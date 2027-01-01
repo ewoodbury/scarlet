@@ -301,11 +301,10 @@ private[parquet] object ParquetScalarCompare:
                 case _ => Unknown,
             )
       case (ColumnKind.Utf8, found: WideUtf8, Cell.Utf8(constant)) =>
-        val values = found.values
         val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            presentResult(present, row, textByte(op, values(row), constant))
+            presentResult(present, row, textByte(op, found.text(row), constant))
       case (
             ColumnKind.Decimal(_, valueScale),
             found: WideInt64,
@@ -415,7 +414,7 @@ private[parquet] object ParquetScalarCompare:
             case TableCompareOp.Ne => Some(value != constant)
             case _ => None
         case (ColumnKind.Utf8, found: WideUtf8, Cell.Utf8(constant)) =>
-          textCompare(op, found.values(row), constant)
+          textCompare(op, found.text(row), constant)
         case (
               ColumnKind.Decimal(_, valueScale),
               found: WideInt64,

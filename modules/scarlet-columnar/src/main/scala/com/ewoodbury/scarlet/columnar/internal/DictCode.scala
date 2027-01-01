@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{TextRule, Texts, Utf8Codes}
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, Reservation, TextRule, Texts, Utf8Codes}
 
 /**
  * Resolves a [[DictUtf8Column]] dictionary once. Callers intern or look up; the row loop then
@@ -56,14 +56,16 @@ private[columnar] object DictCode:
       present: Array[Boolean],
       length: Int,
       fullyPresent: Boolean,
+      held: Reservation = new Reservation(None),
   ): DictUtf8Column =
     require(values.length == length, s"values length ${values.length} does not match $length")
     require(
       fullyPresent || present.length == length,
       s"presence length ${present.length} does not match $length",
     )
+    held.add(HeapArrays.bytes(length, 4))
     val codes = new Array[Int](length)
-    val words = DictUtf8Column.Words.withExpected(length)
+    val words = DictUtf8Column.Words.withExpected(length, held)
     // A dictionary-decoded column repeats one String instance per value across rows; this small
     // identity table resolves those references without hashing or comparing the text again.
     val cacheMask = 127
@@ -87,6 +89,8 @@ private[columnar] object DictCode:
             cachedCount += 1
             codes(row) = code
       row += 1
+    // The entries and their hashes are copied out.
+    held.add(words.count * (HeapArrays.Reference + 4L))
     words.column(
       codes,
       if fullyPresent then Validity.allValid(length) else Validity.packed(present),
@@ -127,13 +131,15 @@ private[columnar] object DictCode:
    * [[encode]] for rows that already carry dictionary codes. The result is the same column: codes
    * follow first appearance, the dictionary holds only referenced values without repeats, and an
    * absent row is code zero. Each referenced entry is hashed once instead of once per row, and
-   * `view.codes` is shared when it already has that form.
+   * `view.codes` is shared when it already has that form. `held` gets the bytes of the arrays that
+   * are made on the way, here as in [[encode]], and the caller closes it once it holds the column.
    */
   def recode(
       view: Utf8Codes,
       present: Array[Boolean],
       length: Int,
       fullyPresent: Boolean,
+      held: Reservation = new Reservation(None),
   ): DictUtf8Column =
     val source = view.codes
     val dictionary = view.texts
@@ -143,9 +149,10 @@ private[columnar] object DictCode:
       s"presence length ${present.length} does not match $length",
     )
     // The output code plus one for each input code; zero marks an entry no row has used yet.
+    held.add(HeapArrays.bytes(dictionary.length, 4))
     val mapped = new Array[Int](dictionary.length)
     val hashes = view.hashes.values
-    val words = DictUtf8Column.Words.withExpected(math.min(dictionary.length, length))
+    val words = DictUtf8Column.Words.withExpected(math.min(dictionary.length, length), held)
     var codes = source
     var row = 0
     while row < length do
@@ -158,9 +165,12 @@ private[columnar] object DictCode:
           mapped(from) = found
         code = found - 1
       if code != codes(row) then
-        if codes eq source then codes = source.clone()
+        if codes eq source then
+          held.add(HeapArrays.bytes(length, 4))
+          codes = source.clone()
         codes(row) = code
       row += 1
+    held.add(words.count * 12L)
     words.column(
       codes,
       if fullyPresent then Validity.allValid(length) else Validity.packed(present),

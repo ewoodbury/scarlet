@@ -40,7 +40,7 @@ final class TestMinMaxNonNumeric1109 extends AnyFlatSpec with SqlQueryCheck:
 
   private val input: Map[String, Dataset[Row]] = Map("t" -> t)
 
-  /** Date results: Scarlet yields `Cell.Date` day counts, DuckDB yields Int32 day counts. */
+  /** Pins the days of both engines. */
   private def dateAgree(
       sql: String,
       scarletRows: List[Vector[Cell]],
@@ -51,7 +51,8 @@ final class TestMinMaxNonNumeric1109 extends AnyFlatSpec with SqlQueryCheck:
     val duckRows = DuckConformance
       .query(sql, input)
       .map(_.map {
-        case Cell.Int32(day) => day
+        case Cell.Date(day) => day
+        case Cell.Int32(key) => key
         case Cell.Null => Int.MinValue
         case other => fail(s"unexpected DuckDB cell $other")
       })

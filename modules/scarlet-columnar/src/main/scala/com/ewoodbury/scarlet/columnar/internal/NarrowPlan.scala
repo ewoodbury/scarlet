@@ -177,7 +177,6 @@ object NarrowPlan:
     private def planStep(step: Step): Boolean = step match
       case Step.Project(spec) =>
         val next = renamed(fields, spec)
-        require(spec.map(_._1).distinct.size == spec.size, "project ordinals must be unique")
         require(spec.nonEmpty, "project needs a column")
         fields = next
         slots = spec.map((ordinal, _) => slots(ordinal))

@@ -61,8 +61,6 @@ private[scarlet] final class WideColumns private (
     val names = spec.map(_._2)
     require(names.forall(_.nonEmpty), "column name must not be empty")
     require(names.distinct.size == names.size, "column names must be unique")
-    val ordinals = spec.map(_._1)
-    require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
     new WideColumns(spec.map { (ordinal, name) => at(ordinal).renamed(name) })
 
   private def at(ordinal: Int): WideColumn =
@@ -256,33 +254,80 @@ private[scarlet] object Utf8Codes:
    */
   def indexes(entries: Int, rows: Int): Boolean = entries <= math.max(1024L, rows.toLong * 16)
 
-/** `textBytes` is what the strings take that a scan made for this column, and zero for others. */
+/**
+ * A text column has a string for each row in `given`, or only the codes of `coded`, and then
+ * `given` has another length. Such a column makes its strings when somebody asks for [[values]].
+ *
+ * `textBytes` is what the strings take that a scan made for this column, and zero for others.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
-    private[scarlet] val values: Array[String],
+    given0: Array[String],
     private[scarlet] val present: Array[Boolean],
     private[scarlet] val fullyPresent: Boolean,
     private[scarlet] val coded: Option[Utf8Codes] = None,
     private[scarlet] val textBytes: Long = 0L,
 ) extends WideColumn:
-  def length: Int = coded.fold(values.length)(_.codes.length)
+  val length: Int = coded.fold(given0.length)(_.codes.length)
+
+  @volatile private var made: Array[String] = if given0.length == length then given0 else null
+
+  /** The strings that are here already. Empty when there are none. */
+  private[scarlet] def held: Array[String] =
+    val found = made
+    if found eq null then Array.empty[String] else found
+
+  /** The string of each row, and an empty one for a null. Nobody writes the array. */
+  private[scarlet] def values: Array[String] =
+    val found = made
+    if found ne null then found
+    else
+      synchronized {
+        if made eq null then made = coded.fold(given0)(strings)
+        made
+      }
+
+  private def strings(view: Utf8Codes): Array[String] =
+    // Rows with one code share one string, unless the dictionary is far longer than the column.
+    val shared = Utf8Codes.indexes(view.texts.length, length)
+    val out = new Array[String](length)
+    var row = 0
+    while row < length do
+      out(row) =
+        if !present(row) then ""
+        else if shared then view.texts(view.codes(row))
+        else view.texts.fresh(view.codes(row))
+      row += 1
+    out
+
+  /** The string of a present row, which is not kept when it has to be made. */
+  private[scarlet] def text(row: Int): String =
+    val found = made
+    if found ne null then found(row)
+    else coded.fold(values(row))(view => view.texts.fresh(view.codes(row)))
+
   def isPresent(row: Int): Boolean = present(row)
-  def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
+  def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(text(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded, textBytes)
+    new WideUtf8(field.copy(name = name), held, present, fullyPresent, coded, textBytes)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[String](count)
+    val source = made
     val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
+    val (out, all) =
+      if source eq null then
+        (Array.empty[String], ColumnCopy.gatherFlags(present, rows, count, bits))
+      else
+        val copied = new Array[String](count)
+        (copied, ColumnCopy.gatherOr(source, present, rows, count, copied, bits, ""))
     val kept = coded match
       case Some(view) =>
         val codes = new Array[Int](count)
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
         Some(new Utf8Codes(codes, view.texts, view.hashes))
       case None => None
-    val text =
-      if values.length == 0 then 0L else (textBytes.toDouble / values.length * count).toLong
+    val text = if length == 0 then 0L else (textBytes.toDouble / length * count).toLong
     new WideUtf8(field, out, bits, all, kept, text)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
@@ -565,6 +610,23 @@ private object ColumnCopy:
       out(index) = codes(rows(index))
       index += 1
     }
+
+  /** Whether every row is present. */
+  def gatherFlags(
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      bits: Array[Boolean],
+  ): Boolean =
+    var index = 0
+    var all = true
+    while (index < count) {
+      val bit = present(rows(index))
+      bits(index) = bit
+      all &= bit
+      index += 1
+    }
+    all
 
   /** Writes `empty` for an absent row. Reference columns use this so the slot is never null. */
   inline def gatherOr[A](

@@ -40,9 +40,12 @@ object ParquetReaderInternal:
         ColumnBuffer.of(schemaArray(index), leaves(index), expectedRows = totalRows),
       )
       val reader = new ParquetFileReader(path, file, meta)
-      (0 until reader.groupCount).foreach { group =>
-        if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
-      }
+      try
+        (0 until reader.groupCount).foreach { group =>
+          if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
+          reader.building.close()
+        }
+      finally reader.close()
       DatasetPlans.ofColumns(buffers.map(_.input), numPartitions)
     finally file.close()
 

@@ -390,12 +390,12 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )._1 shouldBe List(Vector(Cell.Int32(1)))
   }
 
-  "a bare time string" should "fold to a time constant" in {
+  "a bare time string" should "stay text" in {
     samePaths("select k2, '01:02:03' as x from pairs order by k2", tables)._1 shouldBe
       List(
-        Vector(Cell.Int32(1), Cell.Time(3_723_000_000L)),
-        Vector(Cell.Int32(2), Cell.Time(3_723_000_000L)),
-        Vector(Cell.Int32(3), Cell.Time(3_723_000_000L)),
+        Vector(Cell.Int32(1), Cell.Utf8("01:02:03")),
+        Vector(Cell.Int32(2), Cell.Utf8("01:02:03")),
+        Vector(Cell.Int32(3), Cell.Utf8("01:02:03")),
       )
   }
 

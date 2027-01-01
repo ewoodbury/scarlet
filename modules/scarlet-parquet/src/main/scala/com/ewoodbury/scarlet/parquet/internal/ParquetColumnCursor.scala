@@ -90,10 +90,7 @@ private[parquet] final class ParquetColumnCursor(
         case ParquetFormat.DictionaryPage =>
           dictionary = reader
             .loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
-            .orElse {
-              val raw = reader.readDecompressedPage(chunk.codec, pageStart, header, where)
-              Some(reader.readDictionary(where, leaf, raw, header.numValues))
-            }
+            .orElse(Some(reader.dictionaryAt(chunk.codec, pageStart, header, leaf, where)))
         case ParquetFormat.DataPage | ParquetFormat.DataPageV2 =>
           initDataPage(pageStart, header)
           remainingInChunk -= header.numValues
@@ -943,7 +940,7 @@ private[parquet] final class ParquetColumnCursor(
         while row < count do
           val next = nextText(p)
           if si < selCount && row == sel(si) then
-            typed.add(new String(page, p + 4, next - p - 4, StandardCharsets.UTF_8))
+            typed.add(page, p + 4, next)
             si += 1
           p = next
           row += 1
@@ -1046,7 +1043,7 @@ private[parquet] final class ParquetColumnCursor(
           i += 1
         true
       case (Dictionary.Strings(entries), typed: Utf8Buffer) =>
-        val values = entries.all
+        val values = entries.texts
         var i = 0
         while i < selCount do
           val c = sc(sel(i))
@@ -1065,7 +1062,7 @@ private[parquet] final class ParquetColumnCursor(
             throw new IllegalArgumentException(
               s"$where: dictionary index $c is outside the $dictSize-entry dictionary",
             )
-          typed.add(new String(values(c), StandardCharsets.UTF_8))
+          typed.add(values(c), 0, values(c).length)
           i += 1
         true
       case (Dictionary.Texts(values), typed: BinaryBuffer) =>

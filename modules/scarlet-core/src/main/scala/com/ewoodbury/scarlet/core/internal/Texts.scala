@@ -88,6 +88,20 @@ private[scarlet] final class Texts private (
     if picked then leaf(code).copyTo(refs(code).toInt, target, at)
     else System.arraycopy(bytes, starts(code), target, at, size(code))
 
+  /** Adds entry `code` to `gather`, and gives its code there. */
+  def addTo(gather: TextGather, code: Int): Int =
+    if picked then leaf(code).addTo(gather, refs(code).toInt)
+    else if bytes eq null then gather.add(made(code))
+    else gather.add(bytes, starts(code), end(code))
+
+  /** The string of the entry, which is not kept when it has to be made. */
+  def fresh(code: Int): String =
+    val held = made
+    val known = if held eq null then null else held(code)
+    if (known ne null) || !encoded then known
+    else if picked then leaf(code).text(refs(code).toInt)
+    else text(code)
+
   /** The bytes and where each entry starts in them, of entries that are [[packed]]. */
   def stored: (Array[Byte], Array[Int]) = (bytes, starts)
 

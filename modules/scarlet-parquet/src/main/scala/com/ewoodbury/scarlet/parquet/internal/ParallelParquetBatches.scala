@@ -219,7 +219,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
             val byLimit = math.max(1L, max / (2L * perGroup)).toInt
             math.min(workers, byLimit)
           case None => workers
-        room.set(Some(ScanRoom.of(meta, columns, wanted)))
+        room.set(Some(ScanRoom.of(meta, columns, wanted, whole = true)))
         groupCount.set(scan.groupCount)
         groupRows.set(meta.rowGroups.map(_.numRows).toArray)
       finally scan.close()

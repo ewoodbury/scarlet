@@ -25,6 +25,9 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
 
   private val owned = new ConcurrentLinkedDeque[AutoCloseable]
   private val workers = math.max(query.conf.threadPoolSize, 1)
+  // What the filters take that the keys of one side made for the scan of another.
+  private val filterBytes = new Reservation(Some(query.memory))
+  owned.addFirst(() => filterBytes.close())
 
   def close(): Unit =
     QueryContext.firstFailure(
@@ -79,9 +82,11 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
           case JoinSide.Held(parts, room) =>
             // The group on the right needs the spill budget now.
             room.pin()
-            JoinFilters.intoRight(target, parts, join.leftKey)
+            JoinFilters.intoRight(target, parts, join.leftKey, filterBytes)
           case files: JoinSide.Filed =>
-            withKeys(files, join.leftKey, fields)(JoinFilters.intoRight(target, _, 0))
+            withKeys(files, join.leftKey, fields)(
+              JoinFilters.intoRight(target, _, 0, filterBytes),
+            )
         val (right, rightFields) = rightSide(join, wantedBy(left))
         (left, right) match
           case (JoinSide.Held(rows, leftRoom), JoinSide.Held(found, rightRoom)) =>
@@ -108,12 +113,12 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
           case JoinSide.Held(found, room) =>
             val filter =
               if !filters then identity[Seq[Partition[ColumnSlice]]]
-              else JoinFilters.intoLeft(join, found, join.rightKey, query)
+              else JoinFilters.intoLeft(join, found, join.rightKey, query, filterBytes)
             probed(join, open(join.left), found, room, filter)
           case files: JoinSide.Filed =>
             if filters then
               withKeys(files, join.rightKey, rightFields) { keys =>
-                val _ = JoinFilters.intoLeft(join, keys, 0, query)
+                val _ = JoinFilters.intoLeft(join, keys, 0, query, filterBytes)
               }
             val flow = open(join.left)
             val wanted = if join.outer then None else wantedBy(right)

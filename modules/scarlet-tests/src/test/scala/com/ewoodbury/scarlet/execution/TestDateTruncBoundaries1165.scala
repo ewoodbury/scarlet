@@ -182,9 +182,11 @@ final class TestDateTruncBoundaries1165 extends AnyFlatSpec with SqlBatch with S
       "a string is not supported",
       tables,
     )
-    refusedAtCollect(
+  }
+
+  "date_trunc to a minute beside a timestamp literal" should "agree with DuckDB" in {
+    duckPaths(
       "select k from t where date_trunc('minute', ts) = timestamp '2024-02-29 23:59:00' order by k",
-      "does not apply",
       tables,
     )
   }

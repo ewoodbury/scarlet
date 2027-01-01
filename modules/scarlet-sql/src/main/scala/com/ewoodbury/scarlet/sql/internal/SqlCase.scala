@@ -6,7 +6,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DecimalRules}
 
 /**
  * A searched or simple case: one or more WHEN arms, each with a THEN, and an ELSE.
@@ -148,15 +148,10 @@ private[sql] object SqlCase:
   ): (SqlConvert.Frame, Option[Int]) =
     val text = value.getValue
     if text == null then SqlConvert.unsupported(value)
-    val literal =
-      if text.length == 10 || DateRule.parseEpoch(text).isDefined ||
-        DateRule.parseTime(text).isDefined
-      then SqlDate.constant(value).getOrElse(SqlConvert.unsupported(value))
-      else ColumnLiteral.Utf8(text)
-    val (next, ordinal) = frame.bind(ColumnExpr.Lit(literal))
+    val (next, ordinal) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
     (next, Some(ordinal))
 
-  /** A string literal as text, or as a date or time when the token is one. */
+  /** A string literal as text. */
   private[sql] def bindText(
       value: StringValue,
       frame: SqlConvert.Frame,

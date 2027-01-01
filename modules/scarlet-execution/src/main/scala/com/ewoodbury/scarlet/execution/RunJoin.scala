@@ -4,7 +4,7 @@ import scala.annotation.unused
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.Plan
+import com.ewoodbury.scarlet.core.internal.{Plan, Reservation}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import Executor.Columns
@@ -667,10 +667,7 @@ private[execution] object RunJoin:
       kind: ColumnKind,
   ): Vector[ColumnBatch] =
     if probe.isEmpty || build.isEmpty then probe
-    else
-      RuntimeFilter.build(build, 0, kind) match
-        case Some(found) => probe.map(batch => found.filterBatch(batch, 0))
-        case None => probe
+    else withFilter(build, kind)(probe)(found => probe.map(found.filterBatch(_, 0)))
 
   private def filterArmedProbe(
       probe: Armed,
@@ -679,11 +676,18 @@ private[execution] object RunJoin:
   ): Armed =
     if probe.batches.isEmpty || build.isEmpty then probe
     else
-      RuntimeFilter.build(build, 0, kind) match
-        case Some(found) =>
-          val batches = probe.batches.map(batch => found.filterBatch(batch, 0))
-          val input = probe.input match
-            case JoinInput.Dense(_) => JoinInput.Dense(batches)
-            case other => other
-          Armed(input, batches, probe.slice)
-        case None => probe
+      withFilter(build, kind)(probe) { found =>
+        val batches = probe.batches.map(batch => found.filterBatch(batch, 0))
+        val input = probe.input match
+          case JoinInput.Dense(_) => JoinInput.Dense(batches)
+          case other => other
+        Armed(input, batches, probe.slice)
+      }
+
+  /** Gives `filtered` of the filter that `build` makes, which is reserved until then. */
+  private def withFilter[A](build: Vector[ColumnBatch], kind: ColumnKind)(plain: => A)(
+      filtered: RuntimeFilter.JoinFilter => A,
+  ): A =
+    val held = new Reservation(Some(PhysicalPlanner.activeQueryContext.memory))
+    try RuntimeFilter.build(build, 0, kind, held = held).fold(plain)(filtered)
+    finally held.close()
