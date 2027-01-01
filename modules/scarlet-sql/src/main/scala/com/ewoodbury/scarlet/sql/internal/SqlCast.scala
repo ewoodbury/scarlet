@@ -28,12 +28,12 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * decimal, date, timestamp, and time: digits, `true`/`false`, identity, the decimal's scale, the
  * I/O text forms, and null stays null. Float to varchar stays refused, because DuckDB prints it
  * differently. A string casts to boolean: `true`, `false`, `t`, `f`, `1`, `0`, `yes`, `no` in any
- * case; anything else fails. `BINARY`, `BYTEA`, and `UUID` targets are the identity for a column of
- * that kind only: a string literal or another kind is refused, and no cast from text to binary or
- * uuid runs. A sized varchar or a conversion the kernel does not run names the node. A `decimal`
- * target must name precision and scale, at most 18 digits. A `NULL` operand is a typed null of the
- * target kind, for every target `kindOf` recognizes; a target it does not recognize, such as a
- * sized varchar, stays refused.
+ * case; anything else fails. `BINARY`, `BYTEA`, and `UUID` targets are the identity for a column
+ * of that kind only: a string literal or another kind is refused, and no cast from text to binary
+ * or uuid runs. A sized varchar or a conversion the kernel does not run names the node. A
+ * `decimal` target must name precision and scale, at most 18 digits. A `NULL` operand is a typed
+ * null of the target kind, for every target `kindOf` recognizes; a target it does not recognize,
+ * such as a sized varchar, stays refused.
  *
  * `TRY_CAST` is the same cast, except a value that does not parse or does not fit becomes a typed
  * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
