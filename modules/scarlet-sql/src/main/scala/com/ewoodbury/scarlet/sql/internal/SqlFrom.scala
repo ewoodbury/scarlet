@@ -181,10 +181,17 @@ private[sql] object SqlFrom:
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
-    val onParts = conjuncts(onOf(join))
+    val rawOnParts = conjuncts(onOf(join)).map(SqlJoinConstants.simplify)
+    val falseOn = rawOnParts.exists(SqlJoinConstants.isFalse)
+    val onParts = rawOnParts.filterNot(SqlJoinConstants.isTrue)
+    if outer(join) && (falseOn || onParts.isEmpty) then
+      return (
+        SqlJoinConstants.join(chain, join, rightName, right, rightAliased, rightFields, !falseOn),
+        pending,
+      )
     val spans = onParts.exists(linksTables(_, chain, rightName, rightFields))
     if !outer(join) && !spans then
-      return (unkeyed(chain, join, tables, rightItem, onParts ::: pushed), pending)
+      return (unkeyed(chain, join, tables, rightItem, rawOnParts ::: pushed), pending)
     val place = (column: Column) => placed(column, chain, rightName, rightFields)
     if outer(join) && !spans then
       SqlComputedKey.outerOnly(
@@ -199,7 +206,7 @@ private[sql] object SqlFrom:
       ) match
         case Some(linked) => return (linked, pending)
         case None => ()
-    val on = splitOn(join, chain, rightName, rightFields)
+    val on = splitOn(join, chain, rightName, rightFields, onParts)
     val (taken, still) =
       if outer(join) then (Nil, pending)
       else here(pending, chain, rightName, rightFields, place)
@@ -478,8 +485,8 @@ private[sql] object SqlFrom:
       chain: Chain,
       rightName: String,
       rightFields: Vector[ColumnField],
+      parts: List[Expression],
   ): On =
-    val parts = conjuncts(onOf(join))
     val (links, rest) = parts.partition(linksTables(_, chain, rightName, rightFields))
     val equations = links.flatMap(equationOf)
     val chosen = equations
@@ -501,8 +508,7 @@ private[sql] object SqlFrom:
     else
       val (filters, crossing) =
         rest.partition(part => sideOf(part, chain, rightName, rightFields).isDefined)
-      if crossing.exists(part => SqlCommaLink.columnsIn(part).isEmpty || SqlSubquery.nested(part))
-      then SqlConvert.unsupported(join)
+      if crossing.exists(SqlJoinConstants.badCrossing) then SqlConvert.unsupported(join)
       On(chosen, Nil, filters, others ::: crossing)
 
   /**
