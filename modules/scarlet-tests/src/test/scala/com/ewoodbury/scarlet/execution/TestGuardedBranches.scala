@@ -5,8 +5,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** A branch of a CASE fails only for the rows that take it. */
