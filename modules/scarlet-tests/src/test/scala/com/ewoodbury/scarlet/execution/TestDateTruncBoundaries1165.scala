@@ -194,12 +194,12 @@ final class TestDateTruncBoundaries1165 extends AnyFlatSpec with SqlBatch with S
   "joins on truncated dates" should "be refused by name" in {
     refusedAtCollect(
       "select t.k from t join other on date_trunc('day', t.ts) = other.ots order by t.k",
-      "that SQL syntax is not supported",
+      "a string is not supported",
       tables,
     )
     refusedAtCollect(
       "select t.k from t join other on date_trunc('month', t.d) = other.od order by t.k",
-      "that SQL syntax is not supported",
+      "a string is not supported",
       tables,
     )
   }

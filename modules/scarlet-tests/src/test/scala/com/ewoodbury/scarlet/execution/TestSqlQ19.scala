@@ -13,17 +13,14 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * TPC-H 19 sums three brand branches. The part equality sits in every arm of the OR, so the comma
  * join uses it and the arms stay the filter. A truck shipment stays out. The revenue is 57.
  */
-class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
+class TestSqlQ19 extends AnyFlatSpec with Matchers with SqlQueryCheck with TpchQuerySuite:
 
   "query 19" should "sum the three delivered branches" in {
     value(sql) shouldBe 57L
   }
 
-  "a split or" should "still refuse a comma join" in {
-    val failed = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(split, tables)
-    }
-    failed.getMessage should include("JOIN")
+  "an or whose arms share no equality" should "agree with DuckDB" in {
+    duckValue(split, tables)
   }
 
   "a Q19-shaped disjunction" should "match the row path with null decimals and strings" in {
