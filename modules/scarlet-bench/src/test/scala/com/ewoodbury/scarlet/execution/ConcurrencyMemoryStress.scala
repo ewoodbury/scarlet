@@ -22,7 +22,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * C4 concurrency + memory-pressure stress harness (reusable for nightly stress job / assignment
- * 1437).
+ * 1437). Run it with `make stress-c4`; the Makefile target sets the JVM heap and the
+ * `scarlet.memory.limit` pool share, and passes --workload, --concurrency, --rounds, --seed,
+ * --tpch-dir and --hits-path. It is a `main`, not a suite, and `scarlet-bench` sets
+ * `Test / test := {}`, so it stays out of the default test run and the PR gates.
  *
  * Launches `concurrency` (default 50) mixed TPC-H SF1 + ClickBench 1M queries simultaneously on
  * one Scarlet engine under constrained JVM heaps (e.g. -Xmx1g, -Xmx2g) with spill off (default),
@@ -556,13 +559,18 @@ object ConcurrencyMemoryStress:
           else ProfileCompare.rowsAgree(rows, expected, ordered = q.ordered)
         if ok then TaskOutcome(slot, q.id, kind, "MATCH", ms, s"${rows.size} rows")
         else
+          val firstDiff = rows.zip(expected).indexWhere((got, exp) => got != exp)
+          val atDiff =
+            if firstDiff >= 0 then
+              s" firstDiff@$firstDiff got=${rows.lift(firstDiff)} exp=${expected.lift(firstDiff)}"
+            else ""
           TaskOutcome(
             slot,
             q.id,
             kind,
             "FAIL_WRONG",
             ms,
-            s"rows=${rows.size} expected=${expected.size} got=${rows.take(2)} exp=${expected.take(2)}",
+            s"rows=${rows.size} expected=${expected.size}$atDiff got=${rows.take(2)} exp=${expected.take(2)}",
           )
     catch
       case err: Throwable =>
@@ -791,6 +799,10 @@ object ConcurrencyMemoryStress:
     case Cell.Time(micros) => micros.toString
     case Cell.Binary(_) => "binary"
     case Cell.Uuid(msb, lsb) => s"$msb:$lsb"
+    case Cell.Struct(row) => row.cells.map(cellText).mkString("{", ", ", "}")
+    case Cell.List(values) => values.map(cellText).mkString("[", ", ", "]")
+    case Cell.Map(entries) =>
+      entries.map((key, held) => s"${cellText(key)}=${cellText(held)}").mkString("{", ", ", "}")
 
   private def liveNonJvmThreads(): Set[String] =
     Thread.getAllStackTraces.keySet().asScala.map(_.getName).toSet
