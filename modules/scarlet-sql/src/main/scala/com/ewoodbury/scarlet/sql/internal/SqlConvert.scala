@@ -332,13 +332,19 @@ private[sql] object SqlConvert:
   private def starSpec(frame: Frame): Vector[(Int, String)] =
     uniqueNames(identitySpec(frame.input))
 
-  /** A repeated output name takes the next free `name2`, `name3`, like a second avg. */
-  private[sql] def uniqueNames(spec: Vector[(Int, String)]): Vector[(Int, String)] =
+  /**
+   * A repeated generated output name takes the next free `name2`, `name3`, like a second avg. An
+   * explicit alias keeps its written name even when repeated, as DuckDB does.
+   */
+  private[sql] def uniqueNames(
+      spec: Vector[(Int, String)],
+      explicit: Set[Int] = Set.empty,
+  ): Vector[(Int, String)] =
     val names = spec.map(_._2).toSet
     spec.foldLeft(Vector.empty[(Int, String)]) { case (done, (ordinal, name)) =>
       val used = done.map(_._2).toSet
       val free =
-        if !used.contains(name) then name
+        if !used.contains(name) || explicit.contains(ordinal) then name
         else Iterator.from(2).map(n => s"$name$n").filterNot(c => used(c) || names(c)).next()
       done :+ (ordinal, free)
     }
@@ -475,16 +481,18 @@ private[sql] object SqlConvert:
     // A plain star expands in place over the input schema, before any computed column is
     // appended, so `select id + 1 as next, * from t` keeps the written order.
     val input = frame.input.zipWithIndex
-    val start = (frame.copy(windowed = true), Vector.empty[(Int, String)])
-    val (built, spec) = items.foldLeft(start) { case ((current, spec), item) =>
+    val start = (frame.copy(windowed = true), Vector.empty[(Int, String)], Set.empty[Int])
+    val (built, spec, explicit) = items.foldLeft(start) { case ((current, spec, explicit), item) =>
       unwrap(expressionOf(item)) match
         case star: AllColumns if !star.isInstanceOf[AllTableColumns] && plainStar(star) =>
-          input.foldLeft((current, spec)) { case ((builtFrame, done), (field, ordinal)) =>
-            val (ready, at) =
-              if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
-              else (builtFrame, ordinal)
-            (ready, done :+ (at, field.name))
+          val expanded = input.foldLeft((current, spec, explicit)) {
+            case ((builtFrame, done, explicit), (field, ordinal)) =>
+              val (ready, at) =
+                if done.exists(_._1 == ordinal) then copied(builtFrame, ordinal)
+                else (builtFrame, ordinal)
+              (ready, done :+ (at, field.name), explicit)
           }
+          expanded
         case bare =>
           val (next, ordinal) = bare match
             // Of no kind yet, so an int as in DuckDB. A union gives it the kind of its other side.
@@ -493,9 +501,10 @@ private[sql] object SqlConvert:
           val name = outputName(item, next, ordinal)
           val (ready, at) =
             if spec.exists(_._1 == ordinal) then copied(next, ordinal) else (next, ordinal)
-          (ready, spec :+ (at, name))
+          val nextExplicit = if SqlGroup.aliasOf(item).isDefined then explicit + at else explicit
+          (ready, spec :+ (at, name), nextExplicit)
     }
-    (built, uniqueNames(spec))
+    (built, uniqueNames(spec, explicit))
 
   private[sql] def aggregate(item: SelectItem[?]): Option[Aggregate] =
     unwrap(expressionOf(item)) match
@@ -883,10 +892,16 @@ private[sql] object SqlConvert:
       case Prepared.Rows(rows, spec, origin: Origin.Grouped) if items.sizeIs == spec.size =>
         val named = items.zip(spec).map { case (item, (ordinal, name)) =>
           val alias = SqlGroup.aliasOf(item)
-          (ordinal, alias.getOrElse(writtenName(expressionOf(item), name, frame)))
+          (ordinal, alias.getOrElse(writtenName(expressionOf(item), name, frame)), alias.isDefined)
         }
-        if named.map(_._2) == spec.map(_._2).toList then prepared
-        else Prepared.Rows(rows, uniqueNames(named.toVector), origin)
+        if named.map((_, name, _) => name) == spec.map(_._2).toList then prepared
+        else
+          val explicit = named.collect { case (ordinal, _, true) => ordinal }.toSet
+          Prepared.Rows(
+            rows,
+            uniqueNames(named.map((ordinal, name, _) => (ordinal, name)).toVector, explicit),
+            origin,
+          )
       case _ => prepared
 
   private def kindName(frame: Frame, ordinal: Int): String =

@@ -36,11 +36,12 @@ class TestColumnarActionOutput extends AnyFunSuite with Matchers:
     empty.collect().toVector shouldBe Vector.empty[Row]
   }
 
-  test("repeated SQL result names keep their disambiguated schema") {
+  test("repeated explicit aliases keep their name in the columnar schema") {
     val input = Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2))))
     val result = rows(input, "select id as x, id as x from t")
     val batches = result.collectColumns()
-    batches.flatMap(_.fields.map(_.name)).distinct shouldBe Vector("x", "x2")
+    // DuckDB keeps the repeated explicit alias; only generated names take name2, name3.
+    batches.flatMap(_.fields.map(_.name)) shouldBe Vector("x", "x")
     batches.map(_.rowCount).sum shouldBe 2L
   }
 
