@@ -165,22 +165,92 @@ private[execution] object StreamedSort:
       val taken = new ArrayBuffer[ColumnSlice]
       val cost = new SortSpill.Cost(keys)
       var full = false
+      var forced = false
       cut = false
+      // Reserves `slice`, cutting it when the reservation races other accounted bytes.
+      def reserve(slice: ColumnSlice): ColumnSlice =
+        var current = slice
+        var guard = 0
+        var done = false
+        while !done do
+          guard += 1
+          val bytes = sortCost(current.batch)
+          if own.fits(bytes) then done = true
+          else if current.batch.length <= 1 || guard > 30 then
+            own.set(bytes)
+            forced = true
+            done = true
+          else
+            try
+              own.set(bytes)
+              forced = true
+              done = true
+            catch
+              case _: MemoryLimitExceededException =>
+                val rows = math.max(current.batch.length / 2, 1)
+                val (prefix, rest) = ColumnBatches.cut(current.batch, rows)
+                // The tail waits, uncounted, until this prefix's reservation is released.
+                waiting.prepend(ColumnSlice(current.fields, rest))
+                current = ColumnSlice(current.fields, prefix)
+        current
+
       while !full && !cut && more() do
-        val slice = waiting.removeHead()
-        cost.add(slice.batch)
+        val pulled = waiting.removeHead()
         val first = taken.isEmpty
         // The cost has the batch in it. One that is taken in any case is not counted twice.
-        if first then ahead.drop(slice.batch)
-        if first && !own.fits(cost.bytes) then own.set(cost.bytes)
+        val slice =
+          if first then
+            ahead.drop(pulled.batch)
+            reserve(bounded(pulled))
+          else pulled
+        cost.add(slice.batch)
         if first || fits(cost.bytes) then
           taken += slice
           if !first then ahead.drop(slice.batch)
-          cut = waiting.isEmpty && query.memory.free < reading
+          // Decoding the next group peaks above the bytes it keeps: its arrays grow by doubling.
+          // Past the spill budget the reservation stays until this piece is written, so another
+          // group is not decoded beside it.
+          val room = reading + reading / 2L
+          val tight = reading > 0L && query.memory.free < room
+          cut = waiting.isEmpty && (forced || tight)
         else
           waiting.prepend(slice)
           full = true
       taken.toVector
+
+    /** What sorting `batch` reserves: the rows, twice, and the order beside them. */
+    private def sortCost(batch: ColumnBatch): Long =
+      val sorting = new SortSpill.Cost(keys)
+      sorting.add(batch)
+      sorting.bytes
+
+    /**
+     * `slice` when sorting it fits under the query limit. A larger batch is cut until a prefix
+     * does, and the other rows stay queued. One row that still does not fit is left whole, so
+     * reserving it raises the limit.
+     */
+    private def bounded(slice: ColumnSlice): ColumnSlice =
+      query.memory.memoryLimitBytes match
+        case Some(limit) if slice.batch.length > 1 && over(slice.batch, limit) =>
+          var rows = slice.batch.length
+          var chosen = Option.empty[ColumnBatch]
+          var guard = 0
+          while chosen.isEmpty && rows > 1 && guard < 30 do
+            guard += 1
+            rows = math.max(rows / 2, 1)
+            if rows < slice.batch.length then
+              val (prefix, rest) = ColumnBatches.cut(slice.batch, rows)
+              // Queue the tail uncounted. Counting it beside the prefix passes the limit.
+              if !over(prefix, limit) then
+                waiting.prepend(ColumnSlice(slice.fields, rest))
+                chosen = Some(prefix)
+          chosen.fold(slice)(batch => ColumnSlice(slice.fields, batch))
+        case _ => slice
+
+    /** Whether sorting `batch` would pass `limit` on top of what is reserved now. */
+    private def over(batch: ColumnBatch, limit: Long): Boolean =
+      val used = query.memory.usedBytes
+      used >= limit || sortCost(batch) > limit - used
 
     /** Too little for a file goes on past the spill budget, but not past a limit. */
     private def fits(bytes: Long): Boolean =

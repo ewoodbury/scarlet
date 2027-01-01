@@ -6,6 +6,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  DictUtf8Column,
+  Float64Column,
+  Int32Column,
+  Int64Column,
+}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{WideColumns, WideInput}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
@@ -100,6 +107,48 @@ class TestStreamedSort extends AnyFlatSpec with SpillCheck:
     }
   }
 
+  it should "split a row group whose sort does not fit the query limit" in {
+    // One batch of integers decodes in well under this. Sorting the whole batch reserves more,
+    // so an uncut first piece throws and a cut one does not.
+    val limit = 1L << 18
+    val n = 8000
+    val columns = Vector(
+      WideInput.ints("id", Array.tabulate(n)(identity)),
+      WideInput.ints("k", Array.tabulate(n)(i => i * 3)),
+      WideInput.doubles("x", Array.tabulate(n)(_.toDouble)),
+    )
+    val path = dir.resolve("tight.parquet")
+    ParquetWriter.write(DatasetPlans.ofColumns(columns, 1), path, rowGroupRows = n)
+    val tight =
+      Map("t" -> Dataset.fromSource(ParquetReader.source(path, WideColumns(columns).fields)))
+    val options = QueryOptions(memoryLimitBytes = Some(limit))
+    val ordered = "select id, k, x from t order by k, id limit 20"
+    try
+      withClue(s"$ordered: ") {
+        val wanted = inMemory(ordered, tight)
+        inQuery(ordered, tight, options, spilling(1L << 16)) { (query, run) =>
+          run().iterator.flatMap(rowsOf).toVector shouldBe wanted
+          query.memory.highWaterBytes should be <= limit
+        }
+      }
+    finally
+      val _ = Files.deleteIfExists(path)
+  }
+
   "a streamed sort that stops early" should "leave no files" in {
     leavesNothing("select id, k, w, x from t order by w, id", table)
   }
+
+  private def rowsOf(batch: ColumnBatch): Vector[Vector[Cell]] =
+    Vector.tabulate(batch.length) { row =>
+      batch.columns.map { column =>
+        if !column.isValid(row) then Cell.Null
+        else
+          column match
+            case values: Int32Column => Cell.Int32(values.values(row))
+            case values: Int64Column => Cell.Int64(values.values(row))
+            case values: Float64Column => Cell.Float64(values.values(row))
+            case values: DictUtf8Column => Cell.Utf8(values.texts(values.codes(row)))
+            case other => fail(s"unexpected ${other.logicalType}")
+      }.toVector
+    }

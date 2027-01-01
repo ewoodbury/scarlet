@@ -150,6 +150,31 @@ private[scarlet] object ColumnBatches:
     if (batch.length <= batchSize) then Vector(batch)
     else cuts(batch.length, batchSize).map { case (start, length) => copy(batch, start, length) }
 
+  /**
+   * The first `rows` and the rows after them. Each part keeps only the strings its own rows use,
+   * so sorting either one does not reserve a dictionary the other part still shared.
+   */
+  private[scarlet] def cut(batch: ColumnBatch, rows: Int): (ColumnBatch, ColumnBatch) =
+    require(
+      rows > 0 && rows < batch.length,
+      s"cut $rows is outside batch length ${batch.length}",
+    )
+    (
+      ownStrings(copy(batch, 0, rows)),
+      ownStrings(copy(batch, rows, batch.length - rows)),
+    )
+
+  /** A batch whose string columns keep only the entries its rows use. */
+  private def ownStrings(batch: ColumnBatch): ColumnBatch =
+    new ColumnBatch(
+      batch.schema,
+      batch.columns.map {
+        case utf8: DictUtf8Column => utf8.fitted(batch.length)
+        case other => other
+      },
+      batch.length,
+    )
+
   private[scarlet] def sliceAll(
       batches: Vector[ColumnBatch],
       batchSize: Int,
