@@ -116,16 +116,31 @@ private[scarlet] object WideWindowPicked:
         BoolColumn.of(values, Validity.packed(present), length)
       case texts: DictUtf8Column =>
         val fallback = utf8Default(default)
-        val values = new Array[String](length)
-        var row = 0
-        while row < length do
-          val from = picked(row)
-          if from >= 0 then
-            if texts.isValid(from) then values(row) = texts.texts(texts.codes(from))
-          else fallback.foreach { value => values(row) = value }
-          row += 1
-        // Null slots are absent, as in BatchCodec.
-        DictUtf8Column.fromIterable(values)
+        if fallback.isEmpty then
+          // The same dictionary, so no text is copied.
+          val codes = new Array[Int](length)
+          val present = new Array[Boolean](length)
+          var row = 0
+          while row < length do
+            val from = picked(row)
+            if from >= 0 && texts.isValid(from) then
+              codes(row) = texts.codes(from)
+              present(row) = true
+            row += 1
+          texts.withCodes(codes, Validity.packed(present), length)
+        else
+          TextRows.of(length) { rows =>
+            val source = rows.source(texts.texts)
+            var row = 0
+            while row < length do
+              val from = picked(row)
+              if from >= 0 then { if texts.isValid(from) then source.add(row, texts.codes(from)) }
+              else
+                fallback.foreach { value =>
+                  val _ = rows.add(row, value)
+                }
+              row += 1
+          }
       case decimals: DecimalColumn if Decimal128Expr.long(decimals) =>
         Decimal128.shift(decimals, picked, default, length)
       case decimals: DecimalColumn =>

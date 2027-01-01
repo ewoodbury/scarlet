@@ -6,7 +6,7 @@ import java.util.concurrent.ExecutorService
 import com.ewoodbury.scarlet.api.ScarletEngine as Engine
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.Row as CoreRow
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, EngineOptionsAccess}
+import com.ewoodbury.scarlet.core.internal.EngineOptionsAccess
 import com.ewoodbury.scarlet.javaapi.internal.{
   EngineOptionsHandles,
   QueryOptionsHandles,
@@ -104,11 +104,13 @@ object ScarletEngine:
     new ScarletEngine(engine)
 
   /**
-   * Creates an engine over the default conf (four worker threads, 8192-row batches); it owns its
-   * row scheduler and morsel pool.
+   * Creates an engine over the default conf (four worker threads, 8192-row batches, spilling on
+   * with the default disk cap); it owns its row scheduler and morsel pool.
    */
   def create(): ScarletEngine =
-    new ScarletEngine(ScarletEngineAccess(EngineConfig()))
+    new ScarletEngine(
+      ScarletEngineAccess(EngineOptionsAccess.config(com.ewoodbury.scarlet.core.EngineOptions())),
+    )
 
   /** Creates an engine with `options`; it owns its pools. */
   def create(options: EngineOptions): ScarletEngine =
@@ -120,4 +122,9 @@ object ScarletEngine:
    * running when the engine closes. The engine still owns its morsel pool.
    */
   def create(executor: ExecutorService): ScarletEngine =
-    new ScarletEngine(ScarletEngineAccess(EngineConfig(), executor))
+    new ScarletEngine(
+      ScarletEngineAccess(
+        EngineOptionsAccess.config(com.ewoodbury.scarlet.core.EngineOptions()),
+        executor,
+      ),
+    )

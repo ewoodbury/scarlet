@@ -218,17 +218,18 @@ private[scarlet] object WideCase:
   ): DictUtf8Column =
     val thenColumn = textArm(batch, thenArm)
     val elseColumn = textArm(batch, elseArm)
-    val values = new Array[String](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          values(row) = column.texts(column.codes(row))
-        case _ => ()
-      row += 1
-    // Null slots are absent, as in BatchCodec.
-    DictUtf8Column.fromIterable(values)
+    TextRows.of(length) { rows =>
+      // Each arm looks up an entry of its dictionary once, however many rows have it.
+      def arm(column: Option[DictUtf8Column]): Option[(DictUtf8Column, rows.Source)] =
+        column.map(found => (found, rows.source(found.texts)))
+      val (thenRows, elseRows) = (arm(thenColumn), arm(elseColumn))
+      var row = 0
+      while row < length do
+        picked(choice(row), thenRows, elseRows) match
+          case Some((column, source)) if column.isValid(row) => source.add(row, column.codes(row))
+          case _ => ()
+        row += 1
+    }
 
   private def decimals(
       batch: ColumnBatch,

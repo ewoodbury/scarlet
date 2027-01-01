@@ -94,12 +94,12 @@ private[scarlet] object WideTryCast:
   ): Column =
     to match
       case ColumnKind.Int32 =>
-        val values = new Array[Int](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Int](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
+        while (entry < texts.texts.length) {
           try
-            values(entry) = WideTryCastSources.intOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.intOf(texts.texts(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -115,12 +115,12 @@ private[scarlet] object WideTryCast:
         }
         Int32Column.of(out, Validity.packed(present), length)
       case ColumnKind.Int64 =>
-        val values = new Array[Long](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Long](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
+        while (entry < texts.texts.length) {
           try
-            values(entry) = WideTryCastSources.longOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.longOf(texts.texts(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -136,12 +136,12 @@ private[scarlet] object WideTryCast:
         }
         Int64Column.of(out, Validity.packed(present), length)
       case ColumnKind.Float32 =>
-        val values = new Array[Float](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Float](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
+        while (entry < texts.texts.length) {
           try
-            values(entry) = WideTryCastSources.floatOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.floatOf(texts.texts(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -157,12 +157,12 @@ private[scarlet] object WideTryCast:
         }
         Float32Column.of(out, Validity.packed(present), length)
       case ColumnKind.Float64 =>
-        val values = new Array[Double](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Double](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
+        while (entry < texts.texts.length) {
           try
-            values(entry) = WideTryCastSources.doubleOf(texts.dictionary(entry))
+            values(entry) = WideTryCastSources.doubleOf(texts.texts(entry))
             ok(entry) = true
           catch case _: IllegalArgumentException => ()
           entry += 1
@@ -178,11 +178,11 @@ private[scarlet] object WideTryCast:
         }
         Float64Column.of(out, Validity.packed(present), length)
       case ColumnKind.Decimal(precision, scale) =>
-        val values = new Array[Long](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Long](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
-          val body = WideTryCastSources.trimmed(texts.dictionary(entry))
+        while (entry < texts.texts.length) {
+          val body = WideTryCastSources.trimmed(texts.texts(entry))
           WideNumberText.decimalOf(body) match
             case Some(value) =>
               try
@@ -206,17 +206,17 @@ private[scarlet] object WideTryCast:
         val values = new Array[String](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then values(row) = texts.dictionary(texts.codes(row))
+          if (live(row)) then values(row) = texts.texts(texts.codes(row))
           row += 1
         }
         // Null slots are absent, as in `cast`. DictUtf8Column.fromIterable takes null entries.
         DictUtf8Column.fromIterable(values)
       case ColumnKind.Date =>
-        val values = new Array[Int](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Int](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
-          DateRule.parseDateText(texts.dictionary(entry)) match
+        while (entry < texts.texts.length) {
+          DateRule.parseDateText(texts.texts(entry)) match
             case Some(days) =>
               values(entry) = days
               ok(entry) = true
@@ -234,11 +234,11 @@ private[scarlet] object WideTryCast:
         }
         DateColumn.of(out, Validity.packed(present), length)
       case ColumnKind.Timestamp =>
-        val values = new Array[Long](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Long](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
-          val text = texts.dictionary(entry)
+        while (entry < texts.texts.length) {
+          val text = texts.texts(entry)
           DateRule.parseMicros(text) match
             case Some(micros) =>
               values(entry) = micros
@@ -262,11 +262,11 @@ private[scarlet] object WideTryCast:
         }
         TimestampColumn.of(out, Validity.packed(present), length)
       case ColumnKind.Time =>
-        val values = new Array[Long](texts.dictionary.length)
-        val ok = new Array[Boolean](texts.dictionary.length)
+        val values = new Array[Long](texts.texts.length)
+        val ok = new Array[Boolean](texts.texts.length)
         var entry = 0
-        while (entry < texts.dictionary.length) {
-          DateRule.parseTime(texts.dictionary(entry)) match
+        while (entry < texts.texts.length) {
+          DateRule.parseTime(texts.texts(entry)) match
             case Some(micros) =>
               values(entry) = micros
               ok(entry) = true

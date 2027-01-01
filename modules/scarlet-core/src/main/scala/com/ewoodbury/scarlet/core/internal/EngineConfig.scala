@@ -54,25 +54,26 @@ private[scarlet] final case class EngineConfig(
      * string `reduceByKey` bucket, an int, long, or string `countByKey` bucket, an inner broadcast
      * build, an int shuffle-hash build bucket, a long shuffle-hash build bucket, a string
      * shuffle-hash build bucket, a sort-merge partition, an int-pair sort, a long-pair sort, or a
-     * string-pair sort whose estimate exceeds `spillBudgetBytes` is spilled. Off by default, so
-     * each stays in memory. Outer hash and broadcast joins do not read this flag. An int outer
-     * sort-merge does and writes runs. A long outer sort-merge reads the flag and throws when the
-     * present-key estimate is over the budget, and it writes nothing. A long inner sort-merge does
-     * the same. A string inner sort-merge reads the flag and throws when the present-key estimate,
-     * including the dictionary, is over the budget, and it writes nothing. A spilled int, long, or
-     * string `reduceByKey` bucket may change first-seen output order; compare it as a map. An int,
-     * long, or string `countByKey` with this flag off still throws `ClosedKernelRefusal` before a
-     * table. The long estimate charges 8-byte keys. The string estimate charges dictionary bytes.
-     * With the flag on, an over-budget post-exchange bucket spills. A count table that still does
-     * not fit throws `ClosedKernelRefusal`. An int, long, or string `groupByKey` bucket over the
-     * budget spills when this flag is on: the post-exchange bucket is sliced in input order and
-     * grouped one morsel at a time. Spill off keeps the in-memory groups and writes nothing. A
-     * morsel whose group table does not fit throws `ClosedKernelRefusal`. The appended groups are
-     * not bounded by the budget. A wide-batch exchange over the budget spills when this flag is
-     * on. An int key uses the int build estimate and a long key uses the long build estimate.
-     * Float, bool, and float32 columns stay in memory. Spill off writes no wide-exchange file.
+     * string-pair sort whose estimate exceeds `spillBudgetBytes` is spilled. On by default, so
+     * each spills instead of staying in memory. Outer hash and broadcast joins do not read this
+     * flag. An int outer sort-merge does and writes runs. A long outer sort-merge reads the flag
+     * and throws when the present-key estimate is over the budget, and it writes nothing. A long
+     * inner sort-merge does the same. A string inner sort-merge reads the flag and throws when the
+     * present-key estimate, including the dictionary, is over the budget, and it writes nothing. A
+     * spilled int, long, or string `reduceByKey` bucket may change first-seen output order;
+     * compare it as a map. An int, long, or string `countByKey` with this flag off still throws
+     * `ClosedKernelRefusal` before a table. The long estimate charges 8-byte keys. The string
+     * estimate charges dictionary bytes. With the flag on, an over-budget post-exchange bucket
+     * spills. A count table that still does not fit throws `ClosedKernelRefusal`. An int, long, or
+     * string `groupByKey` bucket over the budget spills when this flag is on: the post-exchange
+     * bucket is sliced in input order and grouped one morsel at a time. Spill off keeps the
+     * in-memory groups and writes nothing. A morsel whose group table does not fit throws
+     * `ClosedKernelRefusal`. The appended groups are not bounded by the budget. A wide-batch
+     * exchange over the budget spills when this flag is on. An int key uses the int build estimate
+     * and a long key uses the long build estimate. Float, bool, and float32 columns stay in
+     * memory. Spill off writes no wide-exchange file.
      */
-    spillEnabled: Boolean = false,
+    spillEnabled: Boolean = true,
     /**
      * Byte budget for one grouped-sum bucket, one int `reduceByKey` bucket, one long `reduceByKey`
      * bucket, one string `reduceByKey` bucket, one int, long, or string `countByKey` bucket, one
@@ -195,8 +196,14 @@ private[scarlet] object EngineConfig {
   /** `SCARLET_TRACE_LOWERING=1` is the only value that turns the trace on. */
   private[core] def traceEnabled(value: Option[String]): Boolean = value.contains("1")
 
-  @volatile private var current: EngineConfig =
-    EngineConfig(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))
+  // What a query without an engine runs with: the public defaults, so that it shares one disk cap
+  // and writes only when memory is short. Lazy, so that a bad system property fails the query.
+  private[scarlet] lazy val processDefault: EngineConfig =
+    EngineOptionsAccess
+      .config(com.ewoodbury.scarlet.core.EngineOptions())
+      .copy(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))
+
+  @volatile private var current: Option[EngineConfig] = None
 
   // A thread-scoped engine override. A ScarletEngine action installs the engine's conf here so
   // the direct EngineConfig.get reads across the modules see it on the calling thread;
@@ -209,11 +216,12 @@ private[scarlet] object EngineConfig {
    * Returns the active configuration: this thread's engine override when one is set, else the
    * process conf.
    */
-  def get: EngineConfig = Option(threadLocal.get()).getOrElse(current)
+  def get: EngineConfig =
+    Option(threadLocal.get()).orElse(current).getOrElse(processDefault)
 
   /** Overrides the active configuration at runtime. */
   private[scarlet] def set(conf: EngineConfig): Unit = {
-    current = conf
+    current = Some(conf)
   }
 
   /**

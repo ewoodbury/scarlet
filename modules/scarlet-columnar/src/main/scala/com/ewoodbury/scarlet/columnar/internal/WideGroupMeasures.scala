@@ -453,8 +453,8 @@ private[columnar] final class Measures(
 
   /**
    * The first pass inserts every key so a later grow cannot move a slot whose winning string was
-   * already stored. Each group compares only the extremes it asked for, against the string itself;
-   * the dictionary is never ranked.
+   * already stored. Each group compares only the extremes it asked for, by the entries of the
+   * dictionary, and only the text that wins a batch becomes a string.
    */
   /**
    * `TextRule.compare` stays behind a non-inline call: an inline expansion would materialize the
@@ -468,15 +468,15 @@ private[columnar] final class Measures(
     val column = WideGroupText.textColumn(batch, ordinal)
     val words = column.validity.words
     val codes = column.codes
-    val dictionary = column.dictionary
+    val texts = column.texts
     val rows = batch.length
     var row = 0
     while (row < rows) {
       val _ = slotAt(row)
       row += 1
     }
-    val minHeld = new Array[String](cap)
-    val maxHeld = new Array[String](cap)
+    val minHeld = new Array[Int](if wantMin then cap else 0)
+    val maxHeld = new Array[Int](if wantMax then cap else 0)
     val held = new Array[Boolean](cap)
     val hadBefore = seen.clone()
     row = 0
@@ -485,15 +485,15 @@ private[columnar] final class Measures(
       if (slot >= 0) then
         counts(slot) += 1L
         if (Validity.isSet(words, row)) then
-          val text = dictionary(codes(row))
+          val text = codes(row)
           if (!held(slot)) then
             held(slot) = true
             seen(slot) = true
             if (wantMin) then minHeld(slot) = text
             if (wantMax) then maxHeld(slot) = text
           else
-            if (wantMin && textCompare(text, minHeld(slot)) < 0) then minHeld(slot) = text
-            if (wantMax && textCompare(text, maxHeld(slot)) > 0) then maxHeld(slot) = text
+            if (wantMin && texts.compare(text, minHeld(slot)) < 0) then minHeld(slot) = text
+            if (wantMax && texts.compare(text, maxHeld(slot)) > 0) then maxHeld(slot) = text
           if (keepPresent) then presents(slot) += 1L
       row += 1
     }
@@ -502,15 +502,11 @@ private[columnar] final class Measures(
       if (held(slot)) then
         // A later batch only refines the extreme kept from earlier batches.
         if (wantMin) then
-          textMin(slot) =
-            if (!hadBefore(slot) || textCompare(minHeld(slot), textMin(slot)) < 0) then
-              minHeld(slot)
-            else textMin(slot)
+          val text = texts(minHeld(slot))
+          if (!hadBefore(slot) || textCompare(text, textMin(slot)) < 0) then textMin(slot) = text
         if (wantMax) then
-          textMax(slot) =
-            if (!hadBefore(slot) || textCompare(maxHeld(slot), textMax(slot)) > 0) then
-              maxHeld(slot)
-            else textMax(slot)
+          val text = texts(maxHeld(slot))
+          if (!hadBefore(slot) || textCompare(text, textMax(slot)) > 0) then textMax(slot) = text
       slot += 1
     }
 
@@ -780,13 +776,14 @@ private[columnar] final class Measures(
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax
-        val out = new Array[String](rows)
-        var row = 0
-        while (row < rows) {
-          if (validity.isValid(row)) then out(row) = source(row)
-          row += 1
+        TextRows.of(rows) { out =>
+          var row = 0
+          while (row < rows) {
+            if (validity.isValid(row)) then
+              val _ = out.add(row, source(row))
+            row += 1
+          }
         }
-        DictUtf8Column.fromIterable(out)
 
   private def presentColumn(slots: Array[Int]): Column =
     // Bound to a local first: a loop expanded in argument position leaves a non-empty operand
@@ -836,13 +833,14 @@ private[columnar] final class Measures(
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax
-        val out = new Array[String](rows)
-        var row = 0
-        while (row < rows) {
-          if (validity.isValid(row)) then out(row) = source(slots(row))
-          row += 1
+        TextRows.of(rows) { out =>
+          var row = 0
+          while (row < rows) {
+            if (validity.isValid(row)) then
+              val _ = out.add(row, source(slots(row)))
+            row += 1
+          }
         }
-        DictUtf8Column.fromIterable(out)
 
 private[columnar] object Measures:
 

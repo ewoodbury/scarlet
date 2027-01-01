@@ -59,7 +59,13 @@ private[sql] object SqlCoalesce:
         val (leftFrame, leftOrd) = coalesceArg(head, frame)
         val (flagged, isNullAt) = leftFrame.bind(ColumnExpr.IsNull(leftOrd))
         val (presentFrame, presentAt) = flagged.bind(ColumnExpr.Not(isNullAt))
-        val (rightFrame, rightOrd) = coalesceOf(rest, presentFrame, node)
+        // Only the rows whose first argument is null compute the others.
+        val outer = frame.userMask
+        val (maskedFrame, mask) = outer match
+          case None => (presentFrame, isNullAt)
+          case Some(previous) => presentFrame.bind(ColumnExpr.And(previous, isNullAt))
+        val (restFrame, rightOrd) = coalesceOf(rest, maskedFrame.copy(userMask = Some(mask)), node)
+        val rightFrame = restFrame.copy(userMask = outer)
         val (aligned0, thenAt, elseAt) = SqlCase.align(rightFrame, Some(leftOrd), Some(rightOrd))
         val (aligned, widenedThen, widenedElse) = widenPair(aligned0, thenAt, elseAt)
         if !SqlCase.sameKind(aligned, widenedThen, aligned, widenedElse) then

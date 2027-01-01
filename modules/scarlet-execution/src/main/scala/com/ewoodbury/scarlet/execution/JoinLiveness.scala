@@ -141,8 +141,8 @@ private[execution] object JoinLiveness:
 
   /**
    * `join` with the pairs of columns, one from each input, that the first steps above it keep only
-   * when they are equal. An outer join keeps rows that such a filter has yet to see, so it has
-   * only the pairs it came with.
+   * when they are equal, added to the pairs the plan already named. An outer join keeps rows that
+   * such a filter has yet to see, so it has only the pairs it came with.
    */
   private def paired(join: Tree.Join, pieces: Vector[Piece]): Tree.Join =
     val found = for
@@ -167,7 +167,8 @@ private[execution] object JoinLiveness:
           val right = output - width
           (left, if right >= join.rightKey then right + 1 else right)
         }
-    join.copy(sides = join.sides.copy(others = found.getOrElse(join.sides.others)))
+    val discovered = found.getOrElse(Vector.empty[(Int, Int)])
+    join.copy(sides = join.sides.copy(others = (join.sides.others ++ discovered).distinct))
 
   /**
    * The columns that are equal, one left of `width` and one right of it, wherever the computed

@@ -573,7 +573,7 @@ private[scarlet] object WideDecimal:
         fillDecimal(
           length,
           source.isValid,
-          row => unscaledText(source.dictionary(source.codes(row)), precision, scale),
+          row => unscaledText(source.texts(source.codes(row)), precision, scale),
           precision,
           scale,
         )

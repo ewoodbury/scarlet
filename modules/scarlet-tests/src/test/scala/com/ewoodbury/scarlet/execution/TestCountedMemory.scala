@@ -90,7 +90,11 @@ class TestCountedMemory extends AnyFlatSpec with Matchers with BeforeAndAfterAll
   }
 
   it should "be counted once while they wait for a sort" in {
-    scanned("SELECT id, url, v FROM t ORDER BY v DESC, id") shouldBe decoded +- decoded / 10
+    // 1435: spill is on by default, and the streamed sort then reserves the sorted copy too,
+    // so pin spill off here: this test counts the scan batches themselves.
+    EngineConfig.set(original.copy(spillEnabled = false))
+    try scanned("SELECT id, url, v FROM t ORDER BY v DESC, id") shouldBe decoded +- decoded / 10
+    finally EngineConfig.set(original)
   }
 
   it should "go once they are read when nothing else reads them" in {

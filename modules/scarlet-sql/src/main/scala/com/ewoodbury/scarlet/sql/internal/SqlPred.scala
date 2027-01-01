@@ -252,11 +252,13 @@ private[sql] object SqlPred:
     SqlConvert.unwrap(expr) match
       case and: AndExpression =>
         val (leftFrame, left) = boolExpr(and.getLeftExpression, frame)
-        val (rightFrame, right) = boolExpr(and.getRightExpression, leftFrame)
+        val (rightFrame, right) =
+          SqlGuard.second(and.getRightExpression, leftFrame, left, skip = false)(boolExpr)
         rightFrame.bind(ColumnExpr.And(left, right))
       case or: OrExpression =>
         val (leftFrame, left) = boolExpr(or.getLeftExpression, frame)
-        val (rightFrame, right) = boolExpr(or.getRightExpression, leftFrame)
+        val (rightFrame, right) =
+          SqlGuard.second(or.getRightExpression, leftFrame, left, skip = true)(boolExpr)
         rightFrame.bind(ColumnExpr.Or(left, right))
       case not: NotExpression =>
         SqlConvert.unwrap(not.getExpression) match
