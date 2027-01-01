@@ -4,6 +4,7 @@ import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.ColumnKind
 import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.internal.{HeapArrays, MemoryScope, Reservation}
 
 @SuppressWarnings(
   Array(
@@ -127,6 +128,19 @@ private[scarlet] object DirectScatter:
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     require(parts > 0, s"parts must be positive, got $parts")
     require(batches.nonEmpty, "directPublish needs at least one batch")
+    val held = new Reservation(MemoryScope.current)
+    try runHeld(held, batches, parts, parallelism, rowsOf, destOf)
+    finally held.close()
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def runHeld(
+      held: Reservation,
+      batches: Vector[ColumnBatch],
+      parts: Int,
+      parallelism: Int,
+      rowsOf: Int => Array[Int],
+      destOf: (Int, ColumnBatch) => (Array[Int], Array[Int]),
+  ): Vector[ColumnBatch] =
     val assigned =
       MorselScheduler
         .map(batches, parallelism)((index, batch) => destOf(index, batch))
@@ -144,10 +158,20 @@ private[scarlet] object DirectScatter:
       }
       d += 1
     }
-    val layout =
-      Layout(assigned.map(_._1), starts, Array.tabulate(assigned.length)(rowsOf), totals)
+    // The `dest` and `counts` arrays `destOf` made, plus the `starts` clones above. An empty
+    // scatter estimates zero: its `dest` arrays are empty and its `starts` are all zero.
+    if totals.sum > 0 then
+      held.add(
+        assigned.iterator
+          .map(pair => HeapArrays.bytes(pair._1.length, 4) + HeapArrays.bytes(pair._2.length, 4))
+          .sum +
+          HeapArrays.bytes(assigned.length * parts, 4),
+      )
+    // The `rows` arrays belong to the caller (`Selected`), already accounted upstream.
+    val rows = Array.tabulate(assigned.length)(rowsOf)
+    val layout = Layout(assigned.map(_._1), starts, rows, totals)
     val schema = batches(0).schema
-    val fills = Vector.tabulate(schema.size)(ordinal => fillOf(batches, layout, ordinal))
+    val fills = Vector.tabulate(schema.size)(ordinal => fillOf(held, batches, layout, ordinal))
     val width = if totals.sum < SerialRows then 1 else parallelism
     val copies = fills.flatMap(fill => Vector.tabulate(fill.pieces)(piece => (fill, piece)))
     val _ = MorselScheduler.mapSteps(copies, width) { case (_, (fill, piece)) => fill.copy(piece) }
@@ -160,48 +184,67 @@ private[scarlet] object DirectScatter:
       case a: A => a
       case other => throw new IllegalArgumentException(s"unexpected column $other")
 
-  private def fillOf(batches: Vector[ColumnBatch], layout: Layout, ordinal: Int): Fill =
+  /** Reserves one output array per part, before any of them is made. */
+  private def reserveOutputs(held: Reservation, layout: Layout, width: Int): Unit =
+    held.add(layout.totals.iterator.map(total => HeapArrays.bytes(total, width)).sum)
+
+  private def fillOf(
+      held: Reservation,
+      batches: Vector[ColumnBatch],
+      layout: Layout,
+      ordinal: Int,
+  ): Fill =
     val sources = batches.map(_.columns(ordinal)).toArray
     sources(0) match
       case _: Int32Column =>
         val columns = sources.map(columnAt[Int32Column](_))
-        new IntFill(layout, columns, columns.map(_.values), absences(columns.map(_.absence)))(
-          (values, validity, length, absence) =>
-            absence match
-              case Some(bits) => Int32Column.withAbsence(values, validity, bits, length)
-              case None => Int32Column.of(values, validity, length),
+        new IntFill(
+          held,
+          layout,
+          columns,
+          columns.map(_.values),
+          absences(columns.map(_.absence)),
+        )((values, validity, length, absence) =>
+          absence match
+            case Some(bits) => Int32Column.withAbsence(values, validity, bits, length)
+            case None => Int32Column.of(values, validity, length),
         )
       case _: Int64Column =>
         val columns = sources.map(columnAt[Int64Column](_))
-        new LongFill(layout, columns, columns.map(_.values), absences(columns.map(_.absence)))(
-          (values, validity, length, absence) =>
-            absence match
-              case Some(bits) => Int64Column.withAbsence(values, validity, bits, length)
-              case None => Int64Column.of(values, validity, length),
+        new LongFill(
+          held,
+          layout,
+          columns,
+          columns.map(_.values),
+          absences(columns.map(_.absence)),
+        )((values, validity, length, absence) =>
+          absence match
+            case Some(bits) => Int64Column.withAbsence(values, validity, bits, length)
+            case None => Int64Column.of(values, validity, length),
         )
       case _: Float64Column =>
         val columns = sources.map(columnAt[Float64Column](_))
-        new DoubleFill(layout, columns, columns.map(_.values))
+        new DoubleFill(held, layout, columns, columns.map(_.values))
       case _: Float32Column =>
         val columns = sources.map(columnAt[Float32Column](_))
-        new FloatFill(layout, columns, columns.map(_.values))
+        new FloatFill(held, layout, columns, columns.map(_.values))
       case _: BoolColumn =>
         val columns = sources.map(columnAt[BoolColumn](_))
-        new ByteFill(layout, columns, columns.map(_.values))
+        new ByteFill(held, layout, columns, columns.map(_.values))
       case _: DateColumn =>
         val columns = sources.map(columnAt[DateColumn](_))
-        new IntFill(layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          DateColumn.of(values, validity, length),
+        new IntFill(held, layout, columns, columns.map(_.values), None)(
+          (values, validity, length, _) => DateColumn.of(values, validity, length),
         )
       case _: TimestampColumn =>
         val columns = sources.map(columnAt[TimestampColumn](_))
-        new LongFill(layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          TimestampColumn.of(values, validity, length),
+        new LongFill(held, layout, columns, columns.map(_.values), None)(
+          (values, validity, length, _) => TimestampColumn.of(values, validity, length),
         )
       case _: TimeColumn =>
         val columns = sources.map(columnAt[TimeColumn](_))
-        new LongFill(layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          TimeColumn.of(values, validity, length),
+        new LongFill(held, layout, columns, columns.map(_.values), None)(
+          (values, validity, length, _) => TimeColumn.of(values, validity, length),
         )
       case first: DecimalColumn =>
         val columns = sources.map(columnAt[DecimalColumn](_))
@@ -209,15 +252,16 @@ private[scarlet] object DirectScatter:
           columns.forall(c => c.precision == first.precision && c.scale == first.scale),
           "cannot scatter decimals with different precision or scale",
         )
-        if Decimal128.anyWide(columns) then new WideDecimalFill(layout, columns, first)
+        if Decimal128.anyWide(columns) then new WideDecimalFill(held, layout, columns, first)
         else
-          new LongFill(layout, columns, columns.map(_.values), None)(
+          new LongFill(held, layout, columns, columns.map(_.values), None)(
             (values, validity, length, _) =>
               DecimalColumn.trusted(first.precision, first.scale, values, validity, length),
           )
-      case _: DictUtf8Column => new TextFill(layout, sources.map(columnAt[DictUtf8Column](_)))
-      case _: BinaryColumn => new BinaryFill(layout, sources.map(columnAt[BinaryColumn](_)))
-      case _: UuidColumn => new UuidFill(layout, sources.map(columnAt[UuidColumn](_)))
+      case _: DictUtf8Column =>
+        new TextFill(held, layout, sources.map(columnAt[DictUtf8Column](_)))
+      case _: BinaryColumn => new BinaryFill(held, layout, sources.map(columnAt[BinaryColumn](_)))
+      case _: UuidColumn => new UuidFill(held, layout, sources.map(columnAt[UuidColumn](_)))
       case nested: NestedColumn =>
         new NestedFill(layout, sources.map(columnAt[NestedColumn](_)), nested.kind)
 
@@ -260,7 +304,7 @@ private[scarlet] object DirectScatter:
    * One bitmap scattered in two steps, because two batches can share an output word. [[copy]]
    * fills words private to the batch, and [[merge]] ORs a part's words together.
    */
-  private final class Bits(layout: Layout, sources: Array[Array[Long]]):
+  private final class Bits(held: Reservation, layout: Layout, sources: Array[Array[Long]]):
     private val pieces =
       Array.fill(layout.batches, layout.totals.length)(Array.emptyLongArray)
 
@@ -278,6 +322,7 @@ private[scarlet] object DirectScatter:
         var p = 0
         while (p < parts) {
           base(p) = starts(p) & ~63
+          held.add(HeapArrays.bytes(((ends(p) - base(p) + 63) >>> 6), 8))
           words(p) = Validity.allocate(ends(p) - base(p))
           p += 1
         }
@@ -310,24 +355,26 @@ private[scarlet] object DirectScatter:
       Validity.fromWords(merged, total)
 
   /** The validity of a scattered column. No bitmap is copied when every row is present. */
-  private final class Present(layout: Layout, columns: Array[? <: Column]):
+  private final class Present(held: Reservation, layout: Layout, columns: Array[? <: Column]):
     private val bits =
       if columns.forall(c => Validity.livePresent(c.validity, c.length)) then None
-      else Some(new Bits(layout, columns.map(_.validity.words)))
+      else Some(new Bits(held, layout, columns.map(_.validity.words)))
     def copy(batch: Int): Unit = bits.foreach(_.copy(batch))
     def merge(part: Int): Validity =
       bits.fold(Validity.allValid(layout.totals(part)))(_.merge(part))
 
   private final class IntFill(
+      held: Reservation,
       layout: Layout,
       columns: Array[? <: Column],
       values: Array[Array[Int]],
       absent: Option[Array[Array[Long]]],
   )(build: (Array[Int], Validity, Int, Option[Validity]) => Column)
       extends Fill:
+    reserveOutputs(held, layout, 4)
     private val outputs = layout.totals.map(new Array[Int](_))
-    private val present = new Present(layout, columns)
-    private val absence = absent.map(new Bits(layout, _))
+    private val present = new Present(held, layout, columns)
+    private val absence = absent.map(new Bits(held, layout, _))
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, values(batch), outputs)
@@ -337,15 +384,17 @@ private[scarlet] object DirectScatter:
       build(outputs(part), present.merge(part), layout.totals(part), absence.map(_.merge(part)))
 
   private final class LongFill(
+      held: Reservation,
       layout: Layout,
       columns: Array[? <: Column],
       values: Array[Array[Long]],
       absent: Option[Array[Array[Long]]],
   )(build: (Array[Long], Validity, Int, Option[Validity]) => Column)
       extends Fill:
+    reserveOutputs(held, layout, 8)
     private val outputs = layout.totals.map(new Array[Long](_))
-    private val present = new Present(layout, columns)
-    private val absence = absent.map(new Bits(layout, _))
+    private val present = new Present(held, layout, columns)
+    private val absence = absent.map(new Bits(held, layout, _))
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, values(batch), outputs)
@@ -355,12 +404,14 @@ private[scarlet] object DirectScatter:
       build(outputs(part), present.merge(part), layout.totals(part), absence.map(_.merge(part)))
 
   private final class DoubleFill(
+      held: Reservation,
       layout: Layout,
       columns: Array[Float64Column],
       values: Array[Array[Double]],
   ) extends Fill:
+    reserveOutputs(held, layout, 8)
     private val outputs = layout.totals.map(new Array[Double](_))
-    private val present = new Present(layout, columns)
+    private val present = new Present(held, layout, columns)
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, values(batch), outputs)
@@ -369,12 +420,14 @@ private[scarlet] object DirectScatter:
       Float64Column.of(outputs(part), present.merge(part), layout.totals(part))
 
   private final class FloatFill(
+      held: Reservation,
       layout: Layout,
       columns: Array[Float32Column],
       values: Array[Array[Float]],
   ) extends Fill:
+    reserveOutputs(held, layout, 4)
     private val outputs = layout.totals.map(new Array[Float](_))
-    private val present = new Present(layout, columns)
+    private val present = new Present(held, layout, columns)
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, values(batch), outputs)
@@ -383,12 +436,14 @@ private[scarlet] object DirectScatter:
       Float32Column.of(outputs(part), present.merge(part), layout.totals(part))
 
   private final class ByteFill(
+      held: Reservation,
       layout: Layout,
       columns: Array[BoolColumn],
       values: Array[Array[Byte]],
   ) extends Fill:
+    reserveOutputs(held, layout, 1)
     private val outputs = layout.totals.map(new Array[Byte](_))
-    private val present = new Present(layout, columns)
+    private val present = new Present(held, layout, columns)
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, values(batch), outputs)
@@ -396,10 +451,13 @@ private[scarlet] object DirectScatter:
     def column(part: Int): Column =
       BoolColumn.of(outputs(part), present.merge(part), layout.totals(part))
 
-  private final class UuidFill(layout: Layout, columns: Array[UuidColumn]) extends Fill:
+  private final class UuidFill(held: Reservation, layout: Layout, columns: Array[UuidColumn])
+      extends Fill:
+    reserveOutputs(held, layout, 8)
+    reserveOutputs(held, layout, 8)
     private val msbs = layout.totals.map(new Array[Long](_))
     private val lssbs = layout.totals.map(new Array[Long](_))
-    private val present = new Present(layout, columns)
+    private val present = new Present(held, layout, columns)
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, columns(batch).msbs, msbs)
@@ -434,13 +492,16 @@ private[scarlet] object DirectScatter:
       out
 
   private final class WideDecimalFill(
+      held: Reservation,
       layout: Layout,
       columns: Array[DecimalColumn],
       first: DecimalColumn,
   ) extends Fill:
+    reserveOutputs(held, layout, 8)
+    reserveOutputs(held, layout, 8)
     private val highs = layout.totals.map(new Array[Long](_))
     private val lows = layout.totals.map(new Array[Long](_))
-    private val present = new Present(layout, columns)
+    private val present = new Present(held, layout, columns)
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, Decimal128.highsOf(columns(batch)), highs)
@@ -461,15 +522,14 @@ private[scarlet] object DirectScatter:
    * then recodes its own rows, batch by batch, so its dictionary is in first-seen order and holds
    * only strings the part uses.
    */
-  private final class TextFill(layout: Layout, columns: Array[DictUtf8Column]) extends Fill:
+  private final class TextFill(held: Reservation, layout: Layout, columns: Array[DictUtf8Column])
+      extends Fill:
     private val head = columns(0).texts
     private val shared =
       columns.forall(column => ColumnBatches.sameDictionary(column.texts, head))
-    // The most strings a part can hold, when no two batches share any.
-    private val entries =
-      columns.iterator.map(_.texts.length.toLong).sum.min(Int.MaxValue.toLong).toInt
+    reserveOutputs(held, layout, 4)
     private val outputs = layout.totals.map(new Array[Int](_))
-    private val present = new Present(layout, columns)
+    private val present = new Present(held, layout, columns)
     def pieces: Int = layout.batches
     def copy(batch: Int): Unit =
       scatter(layout, batch, columns(batch).codes, outputs)
@@ -486,43 +546,55 @@ private[scarlet] object DirectScatter:
       val codes = outputs(part)
       val bits = validity.words
       val longest = columns.iterator.map(_.texts.length).max
-      val words = DictUtf8Column.Words.withExpected(math.min(codes.length, entries))
-      val remap = new Array[Int](longest)
-      var mapped = columns(0).texts
-      var b = 0
-      while (b < layout.batches) {
-        val from = layout.starts(b)(part)
-        val until =
-          if b + 1 < layout.batches then layout.starts(b + 1)(part) else layout.totals(part)
-        if (from < until) then
-          val dictionary = columns(b).texts
-          val hashes = columns(b).hashesFor(until - from)
-          if !(dictionary eq mapped) then
-            java.util.Arrays.fill(remap, 0, dictionary.length, 0)
-            mapped = dictionary
-          var at = from
-          while (at < until) {
-            if (Validity.isSet(bits, at)) then
-              val code = codes(at)
-              var found = remap(code)
-              if (found == 0) then
-                found = words.intern(
-                  dictionary,
-                  code,
-                  DictUtf8Column.hashAt(hashes, dictionary, code),
-                ) + 1
-                remap(code) = found
-              codes(at) = found - 1
-            else codes(at) = 0
-            at += 1
-          }
-        b += 1
-      }
-      words
+      // Start small and grow: a part pays only for the distinct strings it actually holds.
+      val words = new DictUtf8Column.Words(16, 16, held)
+      // The `remap` array is scratch for this part only, so it is given back when recode returns.
+      val remapBytes = HeapArrays.bytes(longest, 4)
+      held.add(remapBytes)
+      try
+        val remap = new Array[Int](longest)
+        var mapped = columns(0).texts
+        var b = 0
+        while (b < layout.batches) {
+          val from = layout.starts(b)(part)
+          val until =
+            if b + 1 < layout.batches then layout.starts(b + 1)(part) else layout.totals(part)
+          if (from < until) then
+            val dictionary = columns(b).texts
+            val hashes = columns(b).hashesFor(until - from)
+            if !(dictionary eq mapped) then
+              java.util.Arrays.fill(remap, 0, dictionary.length, 0)
+              mapped = dictionary
+            var at = from
+            while (at < until) {
+              if (Validity.isSet(bits, at)) then
+                val code = codes(at)
+                var found = remap(code)
+                if (found == 0) then
+                  found = words.intern(
+                    dictionary,
+                    code,
+                    DictUtf8Column.hashAt(hashes, dictionary, code),
+                  ) + 1
+                  remap(code) = found
+                codes(at) = found - 1
+              else codes(at) = 0
+              at += 1
+            }
+          b += 1
+        }
+        words
+      finally held.add(-remapBytes)
 
   /** Variable-width bytes. One piece: the byte offsets of a batch depend on those before it. */
-  private final class BinaryFill(layout: Layout, columns: Array[BinaryColumn]) extends Fill:
+  private final class BinaryFill(held: Reservation, layout: Layout, columns: Array[BinaryColumn])
+      extends Fill:
     private val totals = layout.totals
+    held.add(
+      totals.iterator
+        .map(total => HeapArrays.bytes(total + 1, 4) + HeapArrays.bytes(((total + 63) >>> 6), 8))
+        .sum,
+    )
     private val offsets = totals.map(total => new Array[Int](total + 1))
     private val bytes = new Array[Array[Byte]](totals.length)
     private val words = totals.map(Validity.allocate)
@@ -550,6 +622,7 @@ private[scarlet] object DirectScatter:
       }
       var p = 0
       while (p < totals.length) {
+        held.add(HeapArrays.bytes(byteTotals(p), 1))
         bytes(p) = new Array[Byte](byteTotals(p))
         p += 1
       }
