@@ -50,6 +50,26 @@ private[sql] object SqlRel:
         }
       case _ => throw new IllegalArgumentException("a join needs pairs of keys")
 
+  /** Inner join on one pair of keys or more. The first right key is not in the result. */
+  def joinMore(
+      left: Dataset[Row],
+      right: Dataset[Row],
+      leftKeys: Vector[Int],
+      rightKeys: Vector[Int],
+  ): Dataset[Row] =
+    (leftKeys, rightKeys) match
+      case (l +: leftMore, r +: rightMore) if leftMore.size == rightMore.size =>
+        alike(left, right, l, r) { (leftRows, rightRows, first, last) =>
+          DatasetPlans(
+            WideRel.join(DatasetPlans.plan(leftRows), DatasetPlans.plan(rightRows)) {
+              (leftRel, rightRel) =>
+                val (own, other) = (JoinKey(first, leftMore), JoinKey(last, rightMore))
+                Rel.Join(leftRel, rightRel, own, other, None, outer = false)
+            },
+          )
+        }
+      case _ => throw new IllegalArgumentException("a join needs pairs of keys")
+
   /**
    * Joins on keys that are stored alike. An int beside a long is cast to a long, and an int or a
    * long beside a decimal to a decimal. The cast key is not in the result, and the columns keep

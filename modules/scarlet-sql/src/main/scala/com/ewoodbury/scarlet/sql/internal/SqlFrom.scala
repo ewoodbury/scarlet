@@ -181,10 +181,27 @@ private[sql] object SqlFrom:
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
-    if !outer(join) && !conjuncts(onOf(join)).exists(linksTables(_, chain, rightName, rightFields))
-    then
-      return (unkeyed(chain, join, tables, rightItem, conjuncts(onOf(join)) ::: pushed), pending)
+    val onParts = conjuncts(onOf(join))
+    val spans = onParts.exists(linksTables(_, chain, rightName, rightFields))
+    if !outer(join) && !spans then
+      return (unkeyed(chain, join, tables, rightItem, onParts ::: pushed), pending)
+    val place = (column: Column) => placed(column, chain, rightName, rightFields)
+    if outer(join) && !spans then
+      SqlComputedKey.outerOnly(
+        chain,
+        join,
+        rightName,
+        right,
+        rightAliased,
+        rightFields,
+        onParts,
+        place,
+      ) match
+        case Some(linked) => return (linked, pending)
+        case None => ()
     val on = splitOn(join, chain, rightName, rightFields)
+    val (taken, still) =
+      if outer(join) then (Nil, pending) else SqlComputedKey.partition(pending, place)
     val linked = linkOn(
       chain,
       join,
@@ -192,9 +209,9 @@ private[sql] object SqlFrom:
       right,
       rightAliased,
       rightFields,
-      on.copy(filters = on.filters ::: pushed),
+      on.copy(filters = on.filters ::: pushed, above = on.above ::: taken),
     )
-    (linked, pending)
+    (linked, still)
 
   /**
    * An inner join whose ON clause has no equality of two columns. It is the join of a comma list
@@ -313,6 +330,8 @@ private[sql] object SqlFrom:
                   .flatMap(equationOf)
                   .getOrElse(SqlConvert.unsupported(join))
                 (equation, pending.patch(chosen._2, Nil, 1), right, rightFields)
+            val place = (column: Column) => placed(column, chain, rightName, fields)
+            val (taken, rest) = SqlComputedKey.partition(kept, place)
             (
               linkOn(
                 chain,
@@ -321,9 +340,9 @@ private[sql] object SqlFrom:
                 rows,
                 rightAliased,
                 fields,
-                On(equation, Nil, pushed, Nil),
+                On(equation, Nil, pushed, taken),
               ),
-              kept,
+              rest,
             )
 
   private def linkOn(
@@ -340,59 +359,25 @@ private[sql] object SqlFrom:
     val leftFields = SqlConvert.fieldsOf(chain.frame.rows)
     val leftKind = leftFields.lift(leftKey).map(_.kind).getOrElse(SqlConvert.unsupported(equation))
     val rightField = rightFields.lift(rightKey).getOrElse(SqlConvert.unsupported(equation))
-    val rightKind = rightField.kind
-    requireJoinKey(leftKind, rightKind)
-    val outer = this.outer(join)
-    val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, join)
-    // An inner join gives one key for both, unless they are of two kinds.
-    val computed = leftFields.lift(leftKey).exists(SqlNestedFrom.hidden) ||
-      SqlNestedFrom.hidden(rightField)
-    val copied = turned(join) || computed || (outer || leftKind != rightKind) &&
-      chain.reads.rightKey(rightName, rightField.name, join)
-    val joined =
-      if !outer && copied then SqlOuterJoin.inner(leftFrame.rows, rightRows, leftKey, rightKey)
-      else if !outer then SqlRel.join(leftFrame.rows, rightRows, leftKey, rightKey)
-      else
-        val pairs =
-          (leftKey, rightKey) +: more.toVector.map(equiKeys(_, chain, rightName, rightFields))
-        if pairs.sizeIs > 1 && !pairs.forall(together(leftFields, rightFields)) then
-          SqlConvert.unsupported(join)
-        val (leftKeys, rightKeys) = pairs.unzip
-        if join.isFull then SqlOuterJoin.full(leftFrame.rows, rightRows, leftKeys, rightKeys)
-        else if join.isRight then
-          SqlOuterJoin.right(leftFrame.rows, rightRows, leftKeys, rightKeys)
-        else if copied then SqlOuterJoin.left(leftFrame.rows, rightRows, leftKeys, rightKeys)
-        else SqlRel.leftJoin(leftFrame.rows, rightRows, leftKeys, rightKeys)
-    val width = leftFields.size
-    val rightWidth = if copied then rightFields.size else rightFields.size - 1
-    val rightOrdinals = Vector.range(width, width + rightWidth)
-    val survived =
-      if outer || copied then leftFrame.keptKeys
-      else leftFrame.keptKeys :+ (rightName, rightField.name, leftKey)
-    val sides = notedSides(chain, rightName, rightFields, filters) :+ Side(
+    requireJoinKey(leftKind, rightField.kind)
+    SqlComputedKey.linked(
+      chain,
+      join,
       rightName,
-      rightOrdinals,
+      right,
       rightAliased,
-      filtered = filters.exists { part =>
-        sideOf(part, chain, rightName, rightFields).contains(false)
-      },
+      rightFields,
+      more,
+      filters,
+      above,
+      leftKey,
+      rightKey,
+      leftKind,
+      rightField,
+      column => placed(column, chain, rightName, rightFields),
+      eq => equiKeys(eq, chain, rightName, rightFields),
+      together(leftFields, rightFields),
     )
-    val linked = Chain(
-      SqlConvert.Frame(
-        joined,
-        leftFrame.next,
-        leftFrame.names + rightName,
-        leftFrame.tables,
-        sides.map(side => (side.name, side.ordinals)),
-        survived,
-      ),
-      sides,
-      chain.reads,
-    )
-    if above.isEmpty then linked
-    else
-      val kept = SqlPred.keep(linked.scoped, above)
-      linked.copy(frame = linked.frame.copy(rows = kept.rows))
 
   private def together(left: Vector[ColumnField], right: Vector[ColumnField])(
       pair: (Int, Int),
@@ -507,7 +492,7 @@ private[sql] object SqlFrom:
    * Filter each one-sided conjunct before the join. The schema stays the same width, so the key
    * ordinals still address the same columns.
    */
-  private def narrow(
+  private[sql] def narrow(
       chain: Chain,
       right: Dataset[Row],
       rightName: String,
@@ -568,7 +553,7 @@ private[sql] object SqlFrom:
       case None => 0
 
   /** Inputs whose columns a pushed left filter names, so a later key can prefer them. */
-  private def notedSides(
+  private[sql] def notedSides(
       chain: Chain,
       rightName: String,
       rightFields: Vector[ColumnField],
@@ -647,7 +632,7 @@ private[sql] object SqlFrom:
       if places.exists(_.isEmpty) then None else uniform(places.flatten.map(_._1))
 
   /** Some(true) is the left input. Some(false) is the right input. */
-  private def sideOf(
+  private[sql] def sideOf(
       expr: Expression,
       chain: Chain,
       rightName: String,
