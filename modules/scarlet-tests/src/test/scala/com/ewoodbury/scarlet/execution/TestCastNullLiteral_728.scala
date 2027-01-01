@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Differential tests against DuckDB for `CAST(NULL AS t)` (assignment 728). `SqlCast` used to
  * reject a NULL operand for every target but unsized varchar; now a NULL operand is a typed null
- * of the target kind for every target `SqlCast.kindOf` recognizes. Sized varchar and boolean
- * targets are still refused: `kindOf` does not recognize them, so a NULL operand does not make an
+ * of the target kind for every target `SqlCast.kindOf` recognizes. Sized varchar targets are
+ * still refused: `kindOf` does not recognize them, so a NULL operand does not make an
  * unsupported target look supported.
  */
 final class TestCastNullLiteral_728 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -70,7 +70,6 @@ final class TestCastNullLiteral_728 extends AnyFlatSpec with SqlBatch with SqlQu
 
   "CAST(NULL AS t) for an unrecognized target" should "still be refused by Scarlet" in {
     scarletRefuses("SELECT id, CAST(NULL AS VARCHAR(10)) AS r FROM t ORDER BY id", t)
-    scarletRefuses("SELECT id, CAST(NULL AS BOOLEAN) AS r FROM t ORDER BY id", t)
     scarletRefuses("SELECT id, CAST(NULL AS INTERVAL) AS r FROM t ORDER BY id", t)
   }
 
