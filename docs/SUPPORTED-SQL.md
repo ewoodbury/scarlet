@@ -133,15 +133,24 @@ select id, row_number() over (order by v) as r from t
 
 ## ORDER BY and LIMIT
 
-Order by a column, with `LIMIT` and `OFFSET`. `NULLS LAST` is the default null
-placement for both directions. `NULLS FIRST` puts nulls before present values:
+Order by a column or any scalar expression, with `LIMIT` and `OFFSET`. `NULLS LAST`
+is the default null placement for both directions. `NULLS FIRST` puts nulls before
+present values:
 
 ```sql
 select id from t order by v desc limit 2
 select id from t order by v desc nulls last limit 2
 select id from t order by v nulls first
 select id from t order by id offset 2 limit 2
+select id from t order by length(s), id
+select id, v as w from t order by w % 7, id
+select k, count(*) as n from t group by k order by n + 1, k
+select k, max(s) as ms from t group by k order by length(ms), k
 ```
+
+The sort expression may read selected columns, columns the select list drops,
+select aliases, group keys, and aggregates. A computed sort column is hidden from
+the result.
 
 ## Nested columns
 
