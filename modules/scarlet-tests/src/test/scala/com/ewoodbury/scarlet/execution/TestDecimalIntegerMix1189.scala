@@ -286,12 +286,7 @@ final class TestDecimalIntegerMix1189 extends AnyFlatSpec with SqlBatch with Sql
         Vector(Cell.Int32(8), Cell.Utf8("small")),
       ),
     )
-    // DuckDB coalesces with 1.5 (NULL row becomes 1.50); Scarlet refuses the decimal literal.
-    refusedAtCollect(
-      "select k, coalesce(dec, 1.5) from t order by k",
-      "that function is not supported",
-      tables,
-    )
+    val _ = duckPaths("select k, coalesce(dec, 1.5) from t order by k", tables)
   }
 
   "decimal arithmetic over an empty input" should "return no rows" in {

@@ -39,6 +39,9 @@ private[sql] object SqlIn:
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
+    left match
+      case pair: ExpressionList[?] if pair.size > 1 => SqlConvert.unsupported(in)
+      case _ => ()
     val (placed, ordinal) = SqlExpr.side(left, frame)
     val right = in.getRightExpression
     if right == null then SqlConvert.unsupported(in)
