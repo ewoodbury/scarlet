@@ -111,6 +111,11 @@ private[sql] object SqlCorrelate:
       SqlConvert.kindAt(frame, outerColumn),
       SqlConvert.kindAt(filtered, selected),
     )
+    (SqlConvert.kindAt(frame, outerColumn), SqlConvert.kindAt(filtered, selected)) match
+      case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => ()
+      case (left, right @ ColumnKind.Decimal(_, _)) => unmixed(left, right)
+      case (left @ ColumnKind.Decimal(_, _), right) => unmixed(left, right)
+      case _ => ()
     val width = SqlConvert.schema(frame).size
     val stats =
       filtered.rows
@@ -124,21 +129,13 @@ private[sql] object SqlCorrelate:
     val (first, hasAny) = counted.bind(ColumnExpr.Not(countNull))
     val (second, poison) = first.bind(ColumnExpr.Compare(CompareOp.Gt, countAt, presentAt))
     val (third, matched) =
-      if innerKey == selected then (second, hasAny)
+      if innerKey == selected then
+        // Every linked value is the outer key itself.
+        val (compared, same) = second.bind(ColumnExpr.Compare(CompareOp.Eq, outerKey, outerColumn))
+        compared.bind(ColumnExpr.And(hasAny, same))
       else
-        val pairs = alignedPairs(filtered.rows, innerKey, selected, frame, outerColumn)
-        val joined =
-          SqlRel.leftJoin(
-            second.rows,
-            pairs,
-            Vector(outerKey, outerColumn),
-            Vector(0, 1),
-          )
-        val (withPair, pairNull) =
-          second
-            .copy(rows = joined)
-            .bind(ColumnExpr.IsNull(SqlConvert.fieldsOf(joined).size - 1))
-        withPair.bind(ColumnExpr.Not(pairNull))
+        val links = Vector((outerKey, innerKey), (outerColumn, selected))
+        SqlExists.matched(second, filtered.rows, links)
     val (fourth, xNull) = third.bind(ColumnExpr.IsNull(outerColumn))
     val (fifth, unknown) = SqlParams.unknownBool(fourth)
     val (poisoned, undecidedSide) = fifth.bind(ColumnExpr.Or(xNull, poison))
@@ -147,20 +144,10 @@ private[sql] object SqlCorrelate:
     val (eighth, flag) = seventh.bind(ColumnExpr.Or(matched, maybe))
     if isNot then eighth.bind(ColumnExpr.Not(flag)) else (eighth, flag)
 
-  /** Distinct `(correlation, selected)` pairs, with the selected column cast to the outer kind. */
-  private def alignedPairs(
-      rows: Dataset[Row],
-      innerKey: Int,
-      selected: Int,
-      frame: SqlConvert.Frame,
-      outerColumn: Int,
-  ): Dataset[Row] =
-    val pairs = pairRows(rows, innerKey, selected)
-    val kind = SqlConvert.kindAt(frame, outerColumn)
-    if SqlConvert.fieldsOf(pairs).lift(1).exists(_.kind != kind) then
-      val casted = SqlRel.compute(pairs, ColumnExpr.Cast(1, kind), "n#cast")
-      casted.projectColumns(Vector((0, "k"), (2, "n")))
-    else pairs
+  private def unmixed(left: ColumnKind, right: ColumnKind): Unit =
+    throw ScarletFailure.unsupported(
+      s"IN of ${left.label} and ${right.label} in a linked subquery is not supported",
+    )
 
   /** Distinct `(correlation, selected)` pairs. One column is grouped once and projected twice. */
   private def pairRows(

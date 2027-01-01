@@ -74,6 +74,18 @@ final class TestWideDistinctGrows extends AnyFlatSpec with Matchers:
     refuse(1024)(WideDistinct.count(Seq(batch), 0, ColumnKind.Utf8))
   }
 
+  it should "count the ids and the texts together" in {
+    val texts = (0 until 5000).map(index => Option(s"text $index")).toArray
+    val memory = account(Long.MaxValue)
+    // Two dictionaries, so that the texts are copied into one of their own.
+    val batches = texts.grouped(2500).map(part => BatchColumns.single(plainStrings(part))).toVector
+    MemoryScope.using(Some(memory))(WideDistinct.count(batches, 0, ColumnKind.Utf8)) shouldBe
+      5000L
+    val ids = HeapArrays.bytes(8192, 4) + HeapArrays.bytes(8192, 1)
+    val words = HeapArrays.bytes(8192, 4) + texts.iterator.flatten.map(_.length.toLong).sum
+    memory.highWaterBytes should be >= ids + words
+  }
+
   "binary count" should "reserve intern growth and the byte arena" in {
     val batches = Vector(
       BatchColumns.single(binaryColumn((0 until 3000).map(index => Some(Array((index & 0xff).toByte, ((index >>> 8) & 0xff).toByte, (index % 7).toByte))).toVector)),

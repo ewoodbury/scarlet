@@ -17,9 +17,8 @@ private[execution] object WideDistinctCount:
       kind match
         // The group runs in the scan and on every worker. Its keys are the distinct values.
         // The staged group batches are held, so their arrays count while the keys are read.
-        // Texts stay on the direct path: the group table for long texts is not counted.
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp
-            if grouped(op, ordinal).isDefined =>
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+            ColumnKind.Timestamp if grouped(op, ordinal).isDefined =>
           grouped(op, ordinal).map { group =>
             val batches = Executor.batches(group, query)
             query.memory.holding(batches.iterator) { batches.iterator.map(presentKeys).sum }

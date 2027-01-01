@@ -38,10 +38,14 @@ private[scarlet] object WideDistinct:
           batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
           seen.count
         case ColumnKind.Utf8 =>
-          val seen = new IntSet(64, room)
-          val intern = new DictIntern(room)
-          batches.foreach(batch => addTexts(seen, intern, batch, ordinal))
-          seen.count
+          // The ids and the texts grow apart, and each sets what it takes itself.
+          val words = new Reservation(MemoryScope.current)
+          try
+            val seen = new IntSet(64, room)
+            val intern = new DictIntern(words)
+            batches.foreach(batch => addTexts(seen, intern, batch, ordinal))
+            seen.count
+          finally words.close()
         case ColumnKind.Binary =>
           val intern = new BinaryIntern(room)
           batches.foreach { batch =>

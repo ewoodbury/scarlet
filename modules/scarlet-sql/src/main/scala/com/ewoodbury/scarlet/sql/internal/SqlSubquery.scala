@@ -64,7 +64,7 @@ private[sql] object SqlSubquery:
           case Vector((outerKey, innerKey)) =>
             if parsed.getGroupBy != null || parsed.getHaving != null then
               throw ScarletFailure.user(oneKey)
-            val filtered = applyLocal(inner, local)
+            val filtered = applyLocal(keyed, local)
             Some(
               SqlCorrelate.membershipBool(
                 frame,
