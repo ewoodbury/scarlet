@@ -77,13 +77,15 @@ class TestSqlCoalesceStringIfnull792 extends AnyFlatSpec with Matchers:
   }
 
   "coalesce" should "still refuse a string literal beside a non-string argument" in {
-    intercept[ScarletUnsupportedFailure] {
+    val thrown = intercept[ScarletUnsupportedFailure] {
       collect("select k, coalesce(i, 'none') from w order by k")
     }
+    thrown.getMessage shouldBe "that function is not supported"
   }
 
   "ifnull" should "refuse wrong arity" in {
-    intercept[ScarletUnsupportedFailure] {
+    val thrown = intercept[ScarletUnsupportedFailure] {
       collect("select k, ifnull(i, 0, 1) from w order by k")
     }
+    thrown.getMessage shouldBe "that function is not supported"
   }
