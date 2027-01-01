@@ -27,6 +27,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * `count(distinct)`. Every failure must end, name the spill folder and a fix, leave no spill file
  * or memory reservation, and leave the engine usable for the next query.
  */
+@scala.annotation.nowarn("id=E235") // Tests intentionally capture Throwable from worker threads.
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",
@@ -462,9 +463,11 @@ final class TestSpillFailures1583 extends AnyFlatSpec with Matchers with BeforeA
         val plan = dataset(engine, sql, slowSmall)
         val done = new AtomicBoolean(false)
         val closed = new AtomicBoolean(false)
+        val watching = new CountDownLatch(1)
         val rows = new AtomicReference[Option[List[Vector[Cell]]]](None)
         val error = new AtomicReference[Option[Throwable]](None)
         val watcher = new Thread(() =>
+          watching.countDown()
           while !done.get() && artifactsUnder(dir).isEmpty do Thread.onSpinWait()
           if artifactsUnder(dir).nonEmpty then
             closed.set(true)
@@ -478,6 +481,7 @@ final class TestSpillFailures1583 extends AnyFlatSpec with Matchers with BeforeA
           finally done.set(true),
         )
         watcher.start()
+        watching.await(5L, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
         worker.start()
         worker.join(60000L)
         watcher.join(5000L)

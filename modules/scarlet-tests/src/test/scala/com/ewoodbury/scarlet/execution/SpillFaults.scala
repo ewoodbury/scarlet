@@ -25,6 +25,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * each of the five shapes, and 32 concurrent queries under one shared cap. Uses only public API
  * (`ScarletEngine`, SQL over Parquet) for the workload. Run with `make spill-faults`.
  */
+@scala.annotation.nowarn("id=E235") // Tests intentionally capture Throwable from worker threads.
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",

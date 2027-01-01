@@ -14,6 +14,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * Child JVM entry points for `SpillFaults`: a real second process that spills and is killed, or
  * writes on a full disk, or runs with `-Dscarlet.spill=false`. Only public API calls are used.
  */
+@scala.annotation.nowarn("id=E235") // Tests intentionally capture Throwable from worker threads.
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",
