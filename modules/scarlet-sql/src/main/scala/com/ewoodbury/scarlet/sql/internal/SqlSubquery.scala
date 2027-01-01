@@ -439,7 +439,8 @@ private[sql] object SqlSubquery:
   ): (Vector[(Int, Int)], Vector[Expression]) =
     if where == null then (Vector.empty[(Int, Int)], Vector.empty[Expression])
     else
-      SqlFrom.conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
+      val parts = SqlFrom.linkedConjuncts(where, outer, inner)
+      parts.foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
         case ((found, rest), part) =>
           if nested(part) then
             if reachesOuter(part, outer, inner) then
