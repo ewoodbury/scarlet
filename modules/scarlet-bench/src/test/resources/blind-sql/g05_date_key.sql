@@ -1,0 +1,1 @@
+select l_shipdate, count(*) c, sum(l_tax) t from lineitem group by l_shipdate order by l_shipdate

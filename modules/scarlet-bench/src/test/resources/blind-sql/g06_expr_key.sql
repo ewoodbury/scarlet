@@ -1,0 +1,1 @@
+select l_orderkey % 1000 k, sum(l_quantity) s from lineitem group by l_orderkey % 1000 order by k limit 50

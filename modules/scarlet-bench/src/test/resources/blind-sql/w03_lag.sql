@@ -1,0 +1,1 @@
+select count(*) c from (select l_shipdate - lag(l_shipdate) over (partition by l_orderkey order by l_linenumber) d from lineitem) t where d > 30

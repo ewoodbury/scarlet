@@ -1,0 +1,1 @@
+select extract(year from o_orderdate) y, extract(month from o_orderdate) m, count(*) c from orders group by 1, 2 order by 1, 2

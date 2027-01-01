@@ -1,0 +1,1 @@
+select count(*) c, count(a.k) x, count(b.k) y from (select distinct l_suppkey k from lineitem where l_quantity = 50) a full join (select distinct ps_suppkey k from partsupp where ps_availqty < 100) b on a.k = b.k

@@ -1,0 +1,1 @@
+select count(*) c from (select distinct l_partkey, l_shipmode, l_returnflag from lineitem) t

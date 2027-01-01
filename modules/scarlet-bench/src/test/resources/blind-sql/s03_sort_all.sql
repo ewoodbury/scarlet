@@ -1,0 +1,1 @@
+select o_orderkey, o_totalprice from orders order by o_totalprice, o_orderkey limit 300000

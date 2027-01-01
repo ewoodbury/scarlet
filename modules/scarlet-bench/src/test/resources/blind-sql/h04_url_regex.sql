@@ -1,0 +1,1 @@
+select count(*) c from hits where URL like '%.ru/%' and Title <> ''

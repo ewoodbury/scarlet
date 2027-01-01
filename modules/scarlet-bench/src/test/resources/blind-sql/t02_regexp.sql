@@ -1,0 +1,1 @@
+select count(*) c from orders where regexp_matches(o_comment, '(special|pending).*request')

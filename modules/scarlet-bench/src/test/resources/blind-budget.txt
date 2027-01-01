@@ -1,0 +1,54 @@
+# Blind speed budget: one highest Scarlet/DuckDB ratio per query.
+# A query over its limit is measured again, twice; the job fails only when all
+# three are over. Queries where both engines take under 10 ms are not limited.
+# A fix lowers a limit in the same PR. Raising one needs the lead.
+# Start with 3 times the middle ratio of five CI runs, never below 5.
+f01_wide_select 5.0  # median 0.97
+f02_in_list 11.7  # median 3.89
+f03_or_mix 18.9  # median 6.29
+f04_arith 18.4  # median 6.13
+f05_float 17.4  # median 5.79
+f06_casttext 14.3  # median 4.76
+f07_coalesce 23.1  # median 7.71
+g01_many_groups 11.6  # median 3.87
+g02_four_keys 5.9  # median 1.95
+g03_unique_key 5.0  # median 1.44
+g05_date_key 11.7  # median 3.89
+g08_stddev 116.8  # median 38.93
+g09_rollup 41.8  # median 13.92
+g10_wide_aggs 42.0  # median 14.00
+g11_year 8.9  # median 2.96
+g12_distinct_rows 5.0  # median 1.46
+h01_url_group 5.0  # median 1.15
+h02_many_distinct 6.8  # median 2.27
+h03_title_len 9.9  # median 3.31
+h04_url_regex 5.0  # median 0.71
+h05_top_by_user 24.6  # median 8.21
+h06_window_user 225.6  # median 75.20
+j01_selfjoin 6.1  # median 2.03
+j03_left_nulls 12.0  # median 3.99
+j04_big_big 7.0  # median 2.32
+j05_anti 10.8  # median 3.59
+j06_full_rows 6.4  # median 2.13
+j07_range_join 8.6  # median 2.87
+j08_text_key_group 6.3  # median 2.11
+j09_full_outer 24.1  # median 8.04
+j10_correlated 10.3  # median 3.42
+s01_sort_two 7.3  # median 2.44
+s02_offset 52.6  # median 17.54
+t01_like_middle 5.0  # median 0.72
+t02_regexp 9.9  # median 3.30
+t03_group_substr 6.7  # median 2.24
+t04_group_text_unique 5.0  # median 1.57
+t05_upper_len 18.0  # median 6.00
+t07_replace 8.2  # median 2.74
+t08_minmax_text 23.8  # median 7.93
+t09_order_text 8.6  # median 2.86
+t10_join_text 8.7  # median 2.92
+u01_union_all 10.9  # median 3.63
+u02_intersect 15.3  # median 5.10
+u03_except 24.3  # median 8.11
+w01_rank_topn 280.6  # median 93.52
+w02_running 34.5  # median 11.51
+w04_moving 69.8  # median 23.26
+w05_global_rank 47.4  # median 15.80

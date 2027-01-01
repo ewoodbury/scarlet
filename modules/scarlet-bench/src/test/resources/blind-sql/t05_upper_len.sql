@@ -1,0 +1,1 @@
+select length(upper(c_name)) n, max(lower(c_address)) m from customer group by length(upper(c_name)) order by n

@@ -1,0 +1,1 @@
+select max(a) m from (select avg(l_quantity) over (partition by l_suppkey order by l_orderkey, l_linenumber rows between 6 preceding and current row) a from lineitem) t
