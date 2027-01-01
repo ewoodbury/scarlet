@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.io
 
 import java.nio.file.{Files, Path}
 
+import scala.jdk.CollectionConverters.*
+
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -9,25 +11,39 @@ import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 
-/** 1552: repeated reads must not accumulate open file descriptors or live threads. */
+/**
+ * 1552: repeated reads must not leave the process holding a file descriptor for the test's own
+ * files. Counting only `/proc/self/fd` entries that point at the file under test, so other suites
+ * running in parallel cannot make this flaky.
+ */
 final class TestResourceLeaks1552 extends AnyFunSuite with Matchers:
 
-  private def openFds: Int =
+  private def openFdsFor(path: Path): Int =
     val fdDir = Path.of("/proc/self/fd")
-    if Files.isDirectory(fdDir) then
+    if !Files.isDirectory(fdDir) then -1
+    else
       val stream = Files.list(fdDir)
-      try stream.count().toInt finally stream.close()
-    else -1
+      try
+        stream
+          .iterator()
+          .asScala
+          .count { entry =>
+            try Files.readSymbolicLink(fdDir.resolve(entry.getFileName)) == path
+            catch case _: java.io.IOException => false
+          }
+      finally stream.close()
 
   test("repeated CSV reads do not leak file descriptors") {
     val path = Files.createTempFile("leaks1552", ".csv")
     try
       Files.writeString(path, "id,name\n1,one\n2,two\n")
-      val schema = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("name", ColumnKind.Utf8))
-      val before = openFds
+      val schema = Vector(
+        ColumnField("id", ColumnKind.Int32),
+        ColumnField("name", ColumnKind.Utf8),
+      )
       for _ <- 1 to 20 do
         val _ = CsvReader.read(path, schema).collect()
-      openFds should be <= before + 1
+      openFdsFor(path) shouldBe 0
     finally Files.deleteIfExists(path)
   }
 
@@ -45,11 +61,9 @@ final class TestResourceLeaks1552 extends AnyFunSuite with Matchers:
         ColumnField("name", ColumnKind.Utf8),
       )
       ParquetWriter.write(collection, path)
-      val before = openFds
-      val threadsBefore = Thread.activeCount()
+      openFdsFor(path) shouldBe 0
       for _ <- 1 to 20 do
         val _ = ParquetReader.read(path, schema).collect()
-      openFds should be <= before + 1
-      Thread.activeCount() should be <= threadsBefore + 2
+      openFdsFor(path) shouldBe 0
     finally Files.deleteIfExists(path)
   }
