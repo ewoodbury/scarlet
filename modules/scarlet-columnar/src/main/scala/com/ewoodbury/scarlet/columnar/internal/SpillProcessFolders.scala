@@ -36,7 +36,8 @@ private[columnar] object SpillProcessFolders:
 
   def retain(root: Path): Entry =
     guard.synchronized {
-      val key = root.toAbsolutePath.normalize
+      // One folder on disk is one key, also when it is reached through a link.
+      val key = root.toRealPath()
       val existing = active.get(key)
       if existing != null then
         val _ = existing.users.incrementAndGet()
@@ -52,7 +53,7 @@ private[columnar] object SpillProcessFolders:
     val last = guard.synchronized {
       val left = entry.users.decrementAndGet()
       if left <= 0 then
-        val _ = active.remove(entry.root.toAbsolutePath.normalize, entry)
+        val _ = active.remove(entry.root, entry)
         true
       else false
     }
@@ -61,12 +62,33 @@ private[columnar] object SpillProcessFolders:
   /** Sweeps every other process folder under `root` whose lock can be taken. */
   def sweepFree(root: Path, own: Path): Unit =
     listFiles(root).foreach { path =>
-      if Files.isDirectory(path) && path != own && isProcessFolder(path.getFileName.toString) then
-        sweepOne(path)
+      val name = path.getFileName.toString
+      if Files.isDirectory(path) && name != own.getFileName.toString then
+        if name.startsWith("proc-") && !ofThisProcess(path, name) then sweepOne(path)
+        else if name.startsWith(".creating-") && abandoned(path) then quietly(deleteTree(path))
     }
 
-  private def isProcessFolder(name: String): Boolean =
-    name.startsWith("proc-") || name.startsWith(".creating-")
+  /**
+   * True for a folder that this process made, maybe through another class loader. Its lock must
+   * not even be opened: closing any channel of a file can release the locks of the whole process
+   * on it.
+   */
+  private def ofThisProcess(folder: Path, name: String): Boolean =
+    val pid = ProcessHandle.current().pid
+    name.startsWith(s"proc-$pid-") && !SpillStore.startedAfter(pid, folder)
+
+  /** A folder is renamed right after it is made, so an old one lost its process. */
+  private def abandoned(folder: Path): Boolean =
+    try
+      val age = System.currentTimeMillis() - Files.getLastModifiedTime(folder).toMillis
+      age > AbandonedMillis
+    catch case NonFatal(_) => false
+
+  private val AbandonedMillis = 60L * 60L * 1000L
+
+  private def quietly(body: => Unit): Unit =
+    try body
+    catch case NonFatal(_) => ()
 
   // Clean up the temporary/destination folders even on Error before rethrowing.
   @nowarn("id=E235")
@@ -110,8 +132,11 @@ private[columnar] object SpillProcessFolders:
     catch case NonFatal(_) => ()
     try entry.channel.close()
     catch case NonFatal(_) => ()
-    val _ = Files.deleteIfExists(entry.lockFile)
-    val _ = Files.deleteIfExists(entry.directory)
+      // A query that has its answer must not fail because a file could not be deleted.
+    quietly {
+      val _ = Files.deleteIfExists(entry.lockFile)
+      val _ = Files.deleteIfExists(entry.directory)
+    }
 
   private def sweepOne(folder: Path): Unit =
     val lockFile = folder.resolve(LockName)
@@ -132,8 +157,10 @@ private[columnar] object SpillProcessFolders:
             val _ = Files.deleteIfExists(folder)
           }
         finally channel.close()
-      catch case NonFatal(_) => ()
-    else if folder.getFileName.toString.startsWith(".creating-") then deleteTree(folder)
+      catch
+        case NonFatal(_) => ()
+    // A live folder always has its lock file, so this one was closed and could not be emptied.
+    else quietly(deleteTree(folder))
 
   private def deleteContents(folder: Path, skip: Path): Unit =
     listFiles(folder).foreach { path =>

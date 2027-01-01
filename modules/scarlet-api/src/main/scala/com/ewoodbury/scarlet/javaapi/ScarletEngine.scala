@@ -43,14 +43,13 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
    * deterministic row order. Fails with `IllegalStateException` after [[close]].
    */
   def collect(table: Table): Array[Row] =
-    engine.collect(TableHandles.collection(table)).toArray.map(row => Row.fromCore(row))
+    Row.fromBatches(engine.collectColumns(TableHandles.collection(table)))
 
   /** Like [[collect]], with per-query `options` applied to this action only. */
   def collect(table: Table, options: QueryOptions): Array[Row] =
-    engine
-      .collect(TableHandles.collection(table), QueryOptionsHandles.options(options))
-      .toArray
-      .map(row => Row.fromCore(row))
+    Row.fromBatches(
+      engine.collectColumns(TableHandles.collection(table), QueryOptionsHandles.options(options)),
+    )
 
   /**
    * Action: opens a closeable [[Cursor]] over `table`'s result partitions as columnar [[Batch]]

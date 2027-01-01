@@ -322,13 +322,17 @@ private[scarlet] final class SpillStore private (
       destination: Path,
       tags: Vector[Int],
       size: Long,
+      counted: Long,
   ): SpillFile =
     synchronized {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       val records = published.get
       checkFileCap(records)
       checkByteCap(records, size)
-      reserveShared(size)
+      // The writer already holds `counted` bytes. Giving them back first would let another query
+      // take the room of a file that is written.
+      reserveShared(size - counted)
+      val _ = unpublished.addAndGet(-counted)
       val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
       SpillPublish.note(size)
       new SpillFile(destination, tags, forget)
@@ -543,7 +547,7 @@ private[scarlet] object SpillStore:
    * Whether the process that has `pid` now started after `path` was last written, so that another
    * one with the same pid wrote it. In a container the first process has the same pid every time.
    */
-  private def startedAfter(pid: Long, path: Path): Boolean =
+  private[columnar] def startedAfter(pid: Long, path: Path): Boolean =
     try
       val written = Files.getLastModifiedTime(path).toInstant
       val started = ProcessHandle.of(pid).flatMap(_.info.startInstant)

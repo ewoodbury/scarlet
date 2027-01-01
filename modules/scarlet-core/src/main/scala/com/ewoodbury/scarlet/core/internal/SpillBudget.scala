@@ -63,6 +63,9 @@ private[scarlet] object EngineOptionsAccess:
       case Some(spill) =>
         base.copy(
           spillEnabled = true,
+          // A query writes to disk when memory is short, not at the small size that tests and the
+          // internal default use.
+          spillBudgetBytes = math.max(MemoryLimit.configured / 2L, base.spillBudgetBytes / 64L),
           spillMaxBytes = spill.maxBytes,
           spillDirectory = spill.directory.toString,
           spillBudget = Some(new SpillBudget(spill.maxBytes)),

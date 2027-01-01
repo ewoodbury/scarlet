@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.api
 
+import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.{CountDownLatch, TimeUnit}
@@ -15,7 +16,11 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.groupByKey
 import com.ewoodbury.scarlet.api.internal.{DatasetPlans, ScarletEngineAccess}
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, EngineOptionsAccess, SpillLimitExceededException}
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  EngineOptionsAccess,
+  SpillLimitExceededException,
+}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -72,6 +77,8 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       conf.spillMaxBytes shouldBe 1234L
       conf.spillDirectory shouldBe dir.toString
       conf.spillBudget.map(_.maxBytes) shouldBe Some(1234L)
+      // A query spills when it holds half of the memory pool, which is half of the heap here.
+      conf.spillBudgetBytes shouldBe Runtime.getRuntime.maxMemory / 4L
     finally
       engine.close()
       deleteIfEmpty(dir)
@@ -102,7 +109,7 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
             started.countDown()
             val _ = release.await(30L, TimeUnit.SECONDS)
           finally store.close()
-        catch case NonFatal(thrown) => failure.set(Some(thrown))
+        catch case NonFatal(thrown) => failure.set(Some(thrown)),
       )
     }
     try
@@ -142,11 +149,13 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       threads = 2,
       spill = Some(SpillOptions(maxBytes = 8L, directory = dir)),
     )
-    val conf = EngineOptionsAccess.config(options).copy(
-      spillBudgetBytes = GroupByKeySpill.inputRowBytes(4L),
-      columnarBatchSize = 4,
-      defaultPartitions = 1,
-    )
+    val conf = EngineOptionsAccess
+      .config(options)
+      .copy(
+        spillBudgetBytes = GroupByKeySpill.inputRowBytes(4L),
+        columnarBatchSize = 4,
+        defaultPartitions = 1,
+      )
     val engine = ScarletEngineAccess(conf)
     GroupByKeySpill.resetForTest()
     try
@@ -173,11 +182,13 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       threads = 2,
       spill = Some(SpillOptions(maxBytes = 1L << 20, directory = dir)),
     )
-    val conf = EngineOptionsAccess.config(options).copy(
-      spillBudgetBytes = GroupByKeySpill.inputRowBytes(4L),
-      columnarBatchSize = 4,
-      defaultPartitions = 1,
-    )
+    val conf = EngineOptionsAccess
+      .config(options)
+      .copy(
+        spillBudgetBytes = GroupByKeySpill.inputRowBytes(4L),
+        columnarBatchSize = 4,
+        defaultPartitions = 1,
+      )
     val engine = ScarletEngineAccess(conf)
     GroupByKeySpill.resetForTest()
     try
@@ -195,6 +206,85 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       GroupByKeySpill.resetForTest()
       deleteTree(root)
   }
+
+  "a store" should "leave the folder that another process is making, and take an old one" in {
+    val dir = Files.createTempDirectory("scarlet-engine-creating")
+    try
+      val fresh = Files.createDirectory(dir.resolve(".creating-fresh"))
+      val old = Files.createDirectory(dir.resolve(".creating-old"))
+      val _ = Files.setLastModifiedTime(
+        old,
+        FileTime.fromMillis(System.currentTimeMillis() - 2L * 60L * 60L * 1000L),
+      )
+      SpillStore.open(dir).close()
+      Files.exists(fresh) shouldBe true
+      Files.exists(old) shouldBe false
+    finally deleteTree(dir)
+  }
+
+  it should "close when its folder cannot be emptied, and the next process sweeps that" in {
+    val dir = Files.createTempDirectory("scarlet-engine-leftover")
+    try
+      val store = SpillStore.open(dir)
+      val own = SpillStore.listForTest(dir)
+      own shouldBe Vector.empty[Path]
+      val folder = onlyFolder(dir)
+      val _ = Files.createFile(folder.resolve("left.tmp"))
+      store.close()
+      Files.exists(folder) shouldBe true
+      // The same folder as another process would have left it.
+      val dead = Files.move(folder, dir.resolve("proc-999999999-dead"))
+      SpillStore.open(dir).close()
+      Files.exists(dead) shouldBe false
+    finally deleteTree(dir)
+  }
+
+  it should "use one folder for a directory and a link to it" in {
+    val root = Files.createTempDirectory("scarlet-engine-link")
+    try
+      val dir = Files.createDirectory(root.resolve("real"))
+      val link = Files.createSymbolicLink(root.resolve("link"), dir)
+      val first = SpillStore.open(dir)
+      val second = SpillStore.open(link)
+      val _ = onlyFolder(dir)
+      first.close()
+      val _ = second.write(Vector(intBatch(Seq(1))))
+      second.close()
+      entries(dir) shouldBe 0L
+      val _ = Files.delete(link)
+    finally deleteTree(root)
+  }
+
+  "a writer that finishes at the cap" should "keep its room and give all of it back" in {
+    val dir = Files.createTempDirectory("scarlet-engine-writer-cap")
+    val batch = intBatch(Seq(1, 2, 3))
+    def written(store: SpillStore): Long =
+      val writer = store.openWriter(batch.schema)
+      writer.write(batch)
+      writer.finish().map(_.size).getOrElse(0L)
+    try
+      val probe = SpillStore.open(dir)
+      val size =
+        try written(probe)
+        finally probe.close()
+      val exact = EngineOptionsAccess.config(EngineOptions(spill = Some(SpillOptions(size, dir))))
+      SpillStore.withSpill(exact)(store => written(store) shouldBe size)
+      exact.spillBudget.map(_.usedBytes) shouldBe Some(0L)
+      val tight =
+        EngineOptionsAccess.config(EngineOptions(spill = Some(SpillOptions(size - 1L, dir))))
+      val _ = intercept[SpillLimitExceededException](SpillStore.withSpill(tight)(written))
+      tight.spillBudget.map(_.usedBytes) shouldBe Some(0L)
+      entries(dir) shouldBe 0L
+    finally deleteTree(dir)
+  }
+
+  private def onlyFolder(directory: Path): Path =
+    val stream = Files.list(directory)
+    try
+      val found = stream.toArray.toVector.collect { case path: Path => path }
+      found.size shouldBe 1
+      found.headOption.getOrElse(fail("no process folder"))
+    finally stream.close()
 
   private def intBatch(values: Seq[Int]): ColumnBatch =
     val column = Int32Column.of(values.toArray, Validity.allValid(values.length), values.length)
@@ -214,7 +304,8 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
       case None => own
 
   private def hasResourceFailure(thrown: Throwable): Boolean =
-    thrown.isInstanceOf[ScarletResourceException] || thrown.isInstanceOf[SpillLimitExceededException] ||
+    thrown.isInstanceOf[ScarletResourceException] || thrown
+      .isInstanceOf[SpillLimitExceededException] ||
       Option(thrown.getCause).exists(hasResourceFailure)
 
   private def deleteIfEmpty(directory: Path): Unit =
