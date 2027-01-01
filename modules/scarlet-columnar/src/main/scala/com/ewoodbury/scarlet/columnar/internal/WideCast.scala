@@ -27,25 +27,25 @@ private[scarlet] object WideCast:
         val out = new Array[Double](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then out(row) = castDouble(column, row)
+          if (live.isValid(row)) then out(row) = castDouble(column, row)
           row += 1
         }
-        Float64Column.of(out, Validity.packed(live), length)
+        Float64Column.of(out, live, length)
       case ColumnKind.Float32 =>
         val out = new Array[Float](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then out(row) = castFloat(column, row)
+          if (live.isValid(row)) then out(row) = castFloat(column, row)
           row += 1
         }
-        Float32Column.of(out, Validity.packed(live), length)
+        Float32Column.of(out, live, length)
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
       case ColumnKind.Utf8 =>
         val values = new Array[String](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then values(row) = castText(column, row)
+          if (live.isValid(row)) then values(row) = castText(column, row)
           row += 1
         }
         // Null slots are absent, as in BatchCodec.
@@ -78,10 +78,10 @@ private[scarlet] object WideCast:
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = dayOf(column, row)
+      if (live.isValid(row)) then out(row) = dayOf(column, row)
       row += 1
     }
-    DateColumn.of(out, Validity.packed(live), length)
+    DateColumn.of(out, live, length)
 
   private def dayOf(column: Column, row: Int): Int = column match
     case values: DateColumn => values.values(row)
@@ -104,10 +104,10 @@ private[scarlet] object WideCast:
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = microsOf(column, row)
+      if (live.isValid(row)) then out(row) = microsOf(column, row)
       row += 1
     }
-    TimestampColumn.of(out, Validity.packed(live), length)
+    TimestampColumn.of(out, live, length)
 
   private def microsOf(column: Column, row: Int): Long = column match
     case values: TimestampColumn => values.values(row)
@@ -139,10 +139,10 @@ private[scarlet] object WideCast:
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = timeOf(column, row)
+      if (live.isValid(row)) then out(row) = timeOf(column, row)
       row += 1
     }
-    TimeColumn.of(out, Validity.packed(live), length)
+    TimeColumn.of(out, live, length)
 
   private def timeOf(column: Column, row: Int): Long = column match
     case values: TimeColumn => values.values(row)
@@ -169,10 +169,10 @@ private[scarlet] object WideCast:
     val out = new Array[Byte](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = if (boolOf(column, row)) 1 else 0
+      if (live.isValid(row)) then out(row) = if (boolOf(column, row)) 1 else 0
       row += 1
     }
-    BoolColumn.of(out, Validity.packed(live), length)
+    BoolColumn.of(out, live, length)
 
   private def boolOf(column: Column, row: Int): Boolean = column match
     case values: BoolColumn => values.values(row) != 0
@@ -291,10 +291,10 @@ private[scarlet] object WideCast:
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = intFrom(column, row)
+      if (live.isValid(row)) then out(row) = intFrom(column, row)
       row += 1
     }
-    Int32Column.of(out, Validity.packed(live), length)
+    Int32Column.of(out, live, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def packedLongs(column: Column, length: Int): Column =
@@ -302,10 +302,10 @@ private[scarlet] object WideCast:
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = longFrom(column, row)
+      if (live.isValid(row)) then out(row) = longFrom(column, row)
       row += 1
     }
-    Int64Column.of(out, Validity.packed(live), length)
+    Int64Column.of(out, live, length)
 
   /**
    * An int from any numeric or text source, rounding a float half to even and a decimal half away.
