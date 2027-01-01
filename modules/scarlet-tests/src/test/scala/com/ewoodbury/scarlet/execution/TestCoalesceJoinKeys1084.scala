@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1084: COALESCE and expressions as join keys. Plain column keys agree with DuckDB,
- * including null keys and LEFT joins. So do inner joins on a computed key. A computed key of a
- * LEFT join is refused by name.
+ * including null keys and LEFT joins. An inner or left join on a computed equality agrees with
+ * DuckDB. Null keys still do not match. `IS NOT DISTINCT FROM` stays refused.
  */
 final class TestCoalesceJoinKeys1084 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -50,11 +50,6 @@ final class TestCoalesceJoinKeys1084 extends AnyFlatSpec with SqlQueryCheck:
 
   it should "take computed keys in an inner join" in {
     duckPaths("select l.x, r.v from l join r on coalesce(l.a, l.b) = r.k order by l.x", input)
-    refused(
-      "select l.x, r.v from l left join r on coalesce(l.a, l.b) = r.k order by l.x",
-      "that SQL syntax is not supported",
-      input,
-    )
     duckPaths("select l.x, r.v from l join r on l.b + 0 = r.k order by l.x", input)
     duckPaths("select l.x, r.v from l join r on l.x / 10 = r.k order by l.x", input)
     duckPaths("select l.x, r.v from l join r on cast(l.b as bigint) = r.k order by l.x", input)
@@ -69,6 +64,15 @@ final class TestCoalesceJoinKeys1084 extends AnyFlatSpec with SqlQueryCheck:
     )
     duckPaths(
       "select l.x, r.v from l join r on l.b = r.k + 0 order by l.x",
+      input,
+    )
+  }
+
+  it should "take a computed key in a left join" in {
+    // The equality reads one input per side, so it is a join key. A null key still does not match,
+    // and the unmatched left rows stay, padded.
+    duckPaths(
+      "select l.x, r.v from l left join r on coalesce(l.a, l.b) = r.k order by l.x",
       input,
     )
   }

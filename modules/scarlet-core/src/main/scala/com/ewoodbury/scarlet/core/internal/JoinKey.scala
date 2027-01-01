@@ -6,8 +6,8 @@ import com.ewoodbury.scarlet.core.ColumnKind
  * One wide join key. The ordinal is a column of that side's schema. A null key is dropped.
  *
  * `more` are further key columns, each paired with the one at the same place of the other side. A
- * row matches when all of them are equal. Only a left join has them: an inner join filters its
- * rows instead, which is the same.
+ * row matches when all of them are equal. An inner join also filters its rows afterwards, because
+ * a unique primary key can build an index that ignores the extra.
  */
 private[scarlet] final case class JoinKey(ordinal: Int, more: Vector[Int] = Vector.empty):
   def moved(at: Int => Int): JoinKey = JoinKey(at(ordinal), more.map(at))

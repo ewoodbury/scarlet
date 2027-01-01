@@ -30,23 +30,23 @@ private[scarlet] final class LocalShuffleService extends ShuffleService:
       numPartitions: Int,
       partitioner: Partitioner,
   ): ShuffleData[K, V] =
+    // Estimate before buffering anything, so the limit guards the allocation it bounds.
+    val rows = data.iterator.map(_.data.size.toLong).sum
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      val estimate = rows * 64L
+      if estimate > limit then throw MemoryLimitExceededException(limit, estimate)
+    }
+
     val partitionedData = mutable.Map[PartitionId, mutable.Buffer[(K, V)]]()
     for i <- 0 until math.max(numPartitions, 0) do
       partitionedData(PartitionId(i)) = mutable.Buffer.empty[(K, V)]
 
-    var rows = 0L
     for
       partition <- data
       (key, value) <- partition.data
     do
       val pid = PartitionId(partitioner.partition(key, numPartitions))
       partitionedData(pid) += ((key, value))
-      rows += 1L
-
-    QueryOptions.current.memoryLimitBytes.foreach { limit =>
-      val estimate = rows * 64L
-      if estimate > limit then throw MemoryLimitExceededException(limit, estimate)
-    }
 
     ShuffleData(partitionedData.map { case (id, buf) => (id, buf.toSeq) }.toMap)
 

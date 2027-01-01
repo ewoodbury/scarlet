@@ -529,8 +529,8 @@ private[scarlet] object RuntimeFilter:
     private inline val FewTexts = 256
 
     private def collectUtf8(column: DictUtf8Column, rows: Array[Int]): Int =
-      val dictionary = column.dictionary
-      val keep = Array.tabulate(dictionary.length)(index => keepText(dictionary(index)))
+      val texts = column.texts
+      val keep = Array.tabulate(texts.length)(index => keepText(texts(index)))
       val codes = column.codes
       val words = column.validity.words
       @tailrec def loop(row: Int, written: Int, dropped: Int): Int =

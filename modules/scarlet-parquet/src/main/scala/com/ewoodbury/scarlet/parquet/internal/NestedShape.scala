@@ -101,6 +101,13 @@ private[parquet] object NestedShape:
 
   private val ConvertedMapKeyValue = 2
 
+  /**
+   * The logical member DuckDB writes on a leaf whose type was never given, as for an untyped `[]`
+   * or `MAP {}`. Such a leaf holds no values, so an INT32 or INT64 one reads as the plain integer
+   * kind.
+   */
+  private val LogicalUnknown = 11
+
   /** Deeper columns are refused, so a damaged file cannot use up the stack. */
   private val MaxDepth = 64
 
@@ -188,7 +195,12 @@ private[parquet] object NestedShape:
       Struct(ColumnKind.Struct(fields), present, children)
 
     if !tree.group then
-      val schema = ParquetMeta.leafOf(tree.element).copy(name = path, optional = present > exists)
+      val leaf = ParquetMeta.leafOf(tree.element).copy(name = path, optional = present > exists)
+      val schema =
+        if leaf.logical.contains(LogicalUnknown) &&
+          (leaf.physical == ParquetFormat.TypeInt32 || leaf.physical == ParquetFormat.TypeInt64)
+        then leaf.copy(logical = Some(ParquetFormat.LogicalInteger))
+        else leaf
       schema.kind match
         case ColumnKind.Unsupported(reason) => refuse(reason)
         case _ => Leaf(schema, exists, present, repetition)

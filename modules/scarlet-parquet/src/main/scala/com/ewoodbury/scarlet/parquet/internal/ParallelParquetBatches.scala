@@ -76,6 +76,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private var inFlight: Int = 0
   // Those of them that found no memory and wait for their turn; guarded by `lock`.
   private var refused: Int = 0
+  // Whether the reader of this has come back for the next group, so that it is done with the rows
+  // of the one before; guarded by `lock`.
+  private var asked: Boolean = false
   private val limitReached = new AtomicBoolean(false)
   // The memory budget, captured on the consumer thread in `start`.
   private val memoryLimit = new AtomicReference[Option[Long]](None)
@@ -150,10 +153,14 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   /** Called with [[lock]] held: the consumer is done with `expected`, so the window moves. */
   private def release(expected: Int): Unit =
     nextExpected.set(expected + 1)
+    asked = false
     changed.signalAll()
 
   private def awaitChange(): Unit =
     lock.lock()
+    if !asked then
+      asked = true
+      if refused > 0 then changed.signalAll()
     // The wait has an end, as a worker without memory may not be able to wake this thread.
     try if !settled() then { val _ = changed.awaitNanos(WakeNanos) }
     catch
@@ -369,6 +376,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       val overLimit =
         try
           val estimate = retainedArrived() + retainedBytes(batch)
+          val size = if closedFlag.get() then 0L else batch.fold(0L)(WideArrays.bytes)
+          // Before anything else changes, as it may be refused.
+          if !memoryLimit.get().exists(estimate > _) then hold(group, size)
           memoryLimit.get() match
             case Some(max) if estimate > max =>
               inFlight -= 1
@@ -385,9 +395,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
                   .toLong,
               )
               // After a close nobody takes the group.
-              if !closedFlag.get() then
-                val size = batch.fold(0L)(WideArrays.bytes)
-                waiting.get().add(size)
+              if closedFlag.get() then waiting.get().close()
+              else
                 sizes.put(group, size)
                 aheadBytes += size
                 largest = math.max(largest, size)
@@ -407,9 +416,14 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           changed.signalAll()
         finally lock.unlock()
 
+  /** Called with [[lock]] held: reserves `bytes` for a decoded group, if need be at its turn. */
+  private def hold(group: Int, bytes: Long): Unit =
+    try waiting.get().add(bytes)
+    catch case _: MemoryLimitExceededException if hasTurn(group) => waiting.get().add(bytes)
+
   /**
-   * Waits until `group` is the next one to deliver and no other is being decoded. False when the
-   * read ends before that.
+   * Waits until `group` is the next one to deliver, the reader is done with the one before, and no
+   * other is being decoded. False when the read ends before that.
    */
   private def hasTurn(group: Int): Boolean =
     lock.lock()
@@ -417,7 +431,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       refused += 1
       changed.signalAll()
       def ended = stopping.get() || closedFlag.get() || failedBy(group)
-      while !ended && (nextExpected.get() < group || inFlight > refused) do changed.await()
+      def early = nextExpected.get() < group || !asked || inFlight > refused
+      while !ended && early do changed.await()
       refused -= 1
       changed.signalAll()
       !ended

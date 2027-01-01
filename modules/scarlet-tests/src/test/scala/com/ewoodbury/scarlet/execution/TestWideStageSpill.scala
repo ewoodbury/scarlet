@@ -40,8 +40,8 @@ class TestWideStageSpill
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
-  "the default config" should "leave spill off" in {
-    EngineConfig().spillEnabled shouldBe false
+  "the default config" should "leave spill on" in { // 1435: spill is on by default
+    EngineConfig().spillEnabled shouldBe true
   }
 
   "a wide group with spill off" should "match the oracle and write no files" in {

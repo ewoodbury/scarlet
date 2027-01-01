@@ -1,0 +1,57 @@
+name: Checked-query corpus
+
+# Nightly and manual only. Runs the full checked-query corpus (assignment
+# 1567) against DuckDB, computing expected rows with DuckDB itself. The
+# suites also run in the PR gates via `make test`; this job exists so the
+# corpus keeps running as it grows, without depending on a PR.
+on:
+  schedule:
+    # 00:00 America/Los_Angeles during PST, 01:00 during PDT.
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Cache coursier and sbt
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.sbt
+            ~/.ivy2/cache
+          key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-deps-${{ runner.os }}-
+
+      - name: Cache compiled classes
+        uses: actions/cache@v6
+        with:
+          path: |
+            **/target
+            project/target
+            project/project/target
+          key: sbt-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-classes-${{ runner.os }}-
+
+      - name: Run the checked-query corpus
+        run: make test-corpus

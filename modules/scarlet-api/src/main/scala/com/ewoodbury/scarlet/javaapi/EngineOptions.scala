@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.{EngineOptions as CoreEngineOptions, SpillOpti
 import com.ewoodbury.scarlet.javaapi.internal.EngineOptionsHandles
 
 /**
- * Settings for a new engine, with Java types at the boundary: the worker thread count, and an
- * optional shared spill cap and folder. Build one with [[EngineOptions.builder]]; the default is
- * four threads and no spilling.
+ * Settings for a new engine, with Java types at the boundary: the worker thread count, and a
+ * shared spill cap and folder. Build one with [[EngineOptions.builder]]; the default is four
+ * threads with spilling on at the default disk cap.
  */
 final class EngineOptions private[javaapi] (@unused private val options: CoreEngineOptions)
 
@@ -21,7 +21,11 @@ object EngineOptions:
 
   /** Starts a builder with every field at its default. */
   def builder(): Builder =
-    new Builder(CoreEngineOptions().threads, None)
+    val default = CoreEngineOptions()
+    new Builder(
+      default.threads,
+      default.spill.map(spill => (spill.directory, spill.maxBytes)),
+    )
 
   /** Sets the fields one at a time and builds the options. */
   final class Builder private[javaapi] (threads: Int, spill: Option[(Path, Long)]):
@@ -36,6 +40,10 @@ object EngineOptions:
      */
     def spillTo(directory: Path, maxBytes: Long): Builder =
       new Builder(threads, Some((directory, maxBytes)))
+
+    /** Turns spilling off. */
+    def spillOff(): Builder =
+      new Builder(threads, None)
 
     /** Builds the options; every field left unset keeps its default. */
     def build(): EngineOptions =

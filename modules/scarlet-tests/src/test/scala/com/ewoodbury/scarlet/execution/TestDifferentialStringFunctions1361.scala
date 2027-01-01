@@ -454,12 +454,11 @@ final class TestDifferentialStringFunctions1361
     )
   }
 
-  "lower as a LEFT JOIN key" should "be refused by name" in {
-    // Finding: DuckDB returns all 12 ids, id 1 with a NULL key.
-    refused(
+  "lower as a LEFT JOIN key" should "agree with DuckDB" in {
+    // A null string stays a null key and does not match. The left row is kept, with a null key.
+    duckPaths(
       "select t.id, d.k from t left join (select distinct lower(s) as k from t) as d " +
         "on lower(t.s) = d.k order by t.id",
-      "that SQL syntax is not supported",
       tables,
     )
   }
