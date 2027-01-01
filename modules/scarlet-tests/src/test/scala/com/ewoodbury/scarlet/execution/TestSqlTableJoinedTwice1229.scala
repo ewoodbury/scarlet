@@ -71,8 +71,7 @@ final class TestSqlTableJoinedTwice1229 extends AnyFlatSpec with SqlBatch with S
   }
 
   "a year-over-year CTE self join" should "agree with DuckDB" in {
-    // DuckDB returns (2023, 300, 700), (2024, 700, 500). The arithmetic ON bound
-    // (c1.year = c2.year - 1) is refused in reserved SqlFrom.equiKeys.
+    // DuckDB returns (2023, 300, 700), (2024, 700, 500).
     duckPaths(
       "with c as (select year, sum(v) as total from d group by year) " +
         "select c1.year, c1.total, c2.total from c c1 join c c2 on c1.year = c2.year - 1 order by c1.year",

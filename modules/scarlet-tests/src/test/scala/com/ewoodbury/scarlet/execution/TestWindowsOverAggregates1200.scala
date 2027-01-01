@@ -8,11 +8,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
- * Assignment 1200: window functions over grouped aggregates. The same grouped select written as
- * one select (`sum(sum(v)) over ()`, `rank() over (order by sum(v) desc)`) is refused by
- * `SqlGroup`, which is on `fix/lead-launch-answers`; the aliased derived-table form agrees with
- * DuckDB, including over a 200,000-row table. DuckDB's rows for the refused forms are recorded in
- * the assignment's Results.
+ * Assignment 1200: window functions over grouped aggregates. Both the one-select form
+ * (`sum(sum(v)) over ()`, `rank() over (order by sum(v) desc)`) and the aliased derived-table
+ * form agree with DuckDB, including over a 200,000-row table.
  */
 final class TestWindowsOverAggregates1200 extends AnyFlatSpec with SqlQueryCheck:
 
