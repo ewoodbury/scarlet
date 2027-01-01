@@ -168,17 +168,29 @@ private[scarlet] object ColumnCodec:
         else RecordValues.kindMismatch(name, field.kind, codec.typeName)
     }
 
-  def arguments(
+  /** The name, codec, and source index of one field, precomputed once per `read`. */
+  def bindings(
       names: Vector[String],
       codecs: Vector[ColumnCodec],
       indexes: Vector[Int],
+  ): Array[(String, ColumnCodec, Int)] =
+    names
+      .zip(codecs)
+      .zip(indexes)
+      .map { case ((name, codec), index) => (name, codec, index) }
+      .toArray
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  def arguments(
+      bindings: Array[(String, ColumnCodec, Int)],
       cells: Vector[Cell],
   ): Array[Object] =
-    val args = new Array[Object](names.length)
-    names.zip(codecs).zip(indexes).zipWithIndex.foreach { case (((name, codec), index), ordinal) =>
-      val cell = cells.lift(index).getOrElse(RecordValues.missing(name))
-      args(ordinal) = codec.read(name, cell)
-    }
+    val args = new Array[Object](bindings.length)
+    var ordinal = 0
+    while ordinal < bindings.length do
+      val (name, codec, index) = bindings(ordinal)
+      args(ordinal) = codec.read(name, cells(index))
+      ordinal += 1
     args
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

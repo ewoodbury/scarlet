@@ -203,41 +203,56 @@ object Row:
     val fieldArray = batch.fields.toArray
     var ordinal = 0
     while ordinal < batch.columnCount do
-      val present = rawPresence(batch, ordinal)
-      if index < present.length && present(index) then
-        fieldArray(ordinal).kind match
-          case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
-          case _: ColumnKind.Nested =>
-            out(ordinal) = box(BatchAccess.column(batch, ordinal).cell(index))
-          case ColumnKind.Int32 => out(ordinal) = Integer.valueOf(rawInts(batch, ordinal)(index))
-          case ColumnKind.Int64 =>
-            out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
-          case ColumnKind.Float64 =>
-            out(ordinal) = java.lang.Double.valueOf(rawDoubles(batch, ordinal)(index))
-          case ColumnKind.Float32 =>
-            out(ordinal) = java.lang.Float.valueOf(rawFloats(batch, ordinal)(index))
-          case ColumnKind.Bool =>
-            out(ordinal) = java.lang.Boolean.valueOf(rawBools(batch, ordinal)(index))
-          case ColumnKind.Utf8 => out(ordinal) = rawStrings(batch, ordinal)(index)
-          case ColumnKind.Decimal(_, _) =>
-            BatchAccess.column(batch, ordinal) match
-              case wide: WideInt128 =>
-                val value = Decimal38.big(wide.highs(index), wide.lows(index))
-                out(ordinal) =
-                  if Decimal38.narrow(value) then java.lang.Long.valueOf(value.longValue)
-                  else value
-              case _ => out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
-          case ColumnKind.Date => out(ordinal) = Integer.valueOf(rawDates(batch, ordinal)(index))
-          case ColumnKind.Timestamp =>
-            out(ordinal) = java.lang.Long.valueOf(rawTimestamps(batch, ordinal)(index))
-          case ColumnKind.Time =>
-            out(ordinal) = java.lang.Long.valueOf(rawTimes(batch, ordinal)(index))
-          case ColumnKind.Binary => out(ordinal) = rawBinaries(batch, ordinal)(index).toArray
-          case ColumnKind.Uuid =>
-            out(ordinal) = new java.util.UUID(
-              rawUuidMsbs(batch, ordinal)(index),
-              rawUuidLsbs(batch, ordinal)(index),
-            )
+      fieldArray(ordinal).kind match
+        case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+        case _ => ()
+      BatchAccess.column(batch, ordinal) match
+        case found: WideInt32 =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = Integer.valueOf(found.values(index))
+        case found: WideInt64 =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = java.lang.Long.valueOf(found.values(index))
+        case found: WideInt128 =>
+          if index < found.present.length && found.present(index) then
+            val value = Decimal38.big(found.highs(index), found.lows(index))
+            out(ordinal) =
+              if Decimal38.narrow(value) then java.lang.Long.valueOf(value.longValue)
+              else value
+        case found: WideFloat64 =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = java.lang.Double.valueOf(found.values(index))
+        case found: WideFloat32 =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = java.lang.Float.valueOf(found.values(index))
+        case found: WideBool =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = java.lang.Boolean.valueOf(found.values(index))
+        case found: WideUtf8 =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = found.values(index)
+        case found: WideDate =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = Integer.valueOf(found.values(index))
+        case found: WideTimestamp =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = java.lang.Long.valueOf(found.values(index))
+        case found: WideTime =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = java.lang.Long.valueOf(found.values(index))
+        case found: WideBinary =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = found.values(index).toArray
+        case found: WideUuid =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = new java.util.UUID(found.msbs(index), found.lssbs(index))
+        case found: WideNested =>
+          if index < found.present.length && found.present(index) then
+            out(ordinal) = box(found.cell(index))
+        case other =>
+          fieldArray(ordinal).kind match
+            case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+            case _ => throw wrongKind(ordinal, "a supported kind", other)
       ordinal += 1
     out
 
