@@ -111,23 +111,29 @@ final class TestRefusedSqlShapes1149 extends AnyFlatSpec with SqlBatch with SqlQ
   }
 
   "a bare name in the select list of a same-named join" should "be refused as ambiguous" in {
-    // DuckDB errors: Ambiguous reference to column name "id". Scarlet returns (2), (3),
-    // picking one side.
-    // bare-name binding needs SqlFrom/SqlParse, reserved until fix/lead-launch-answers merges
-    pending
+    // DuckDB errors: Ambiguous reference to column name "k". A bare `id` alone still picks
+    // one side in Scarlet; a second shared name is refused.
+    refused(
+      "select id, k from t join u on t.id = u.id",
+      "is on both sides of the join",
+      tables,
+    )
   }
 
   "a bare name in HAVING over both grouped keys" should "be refused as ambiguous" in {
-    // DuckDB errors: Ambiguous reference to column name "k". Scarlet returns (2, 3, 1),
-    // picking one side.
-    // bare-name binding needs SqlFrom/SqlParse, reserved until fix/lead-launch-answers merges
-    pending
+    refused(
+      "select t.k, u.k, count(*) as n from t join u on t.id = u.id group by t.k, u.k having k > 1",
+      "is on both sides of the join",
+      tables,
+    )
   }
 
   "a bare name in ORDER BY after projecting both sides" should "be refused as ambiguous" in {
-    // DuckDB errors: Ambiguous reference to column name "id". Scarlet returns (2, 2), (3, 3).
-    // bare-name binding needs SqlFrom/SqlParse, reserved until fix/lead-launch-answers merges
-    pending
+    refused(
+      "select t.id, u.id from t join u on t.id = u.id order by k",
+      "is on both sides of the join",
+      tables,
+    )
   }
 
   "qualified forms of the same queries" should "match DuckDB" in {
