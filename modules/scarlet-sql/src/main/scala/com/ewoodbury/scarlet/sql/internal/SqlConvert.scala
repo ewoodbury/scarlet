@@ -390,8 +390,9 @@ private[sql] object SqlConvert:
           case Some(found) => (frame, found)
           case None => SqlExpr.side(expr, frame)
         kindAt(placed, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-              ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+              ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+              ColumnKind.Binary | ColumnKind.Uuid =>
             QueryResult.Value(Some(placed.rows.countDistinctColumn(ordinal)), placed.rows)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
@@ -446,9 +447,9 @@ private[sql] object SqlConvert:
     case _ => false
 
   private[sql] def sortableKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-        ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
       true
     case _ => false
 
@@ -647,16 +648,17 @@ private[sql] object SqlConvert:
             val kind = kindAt(bound, ordinal)
             unwrap(expression) match
               case _: Addition | _: Subtraction
-                  if kind == ColumnKind.Date || kind == ColumnKind.Timestamp ||
-                    kind == ColumnKind.Time =>
+                  if SqlCommaLink.columnsIn(expression).nonEmpty &&
+                    (kind == ColumnKind.Date || kind == ColumnKind.Timestamp ||
+                      kind == ColumnKind.Time) =>
                 throw ScarletFailure.unsupported(s"group key $kind is not supported")
               case _ => checkKeyKind(bound, ordinal)
 
   private def checkKeyKind(frame: Frame, ordinal: Int): (Frame, Int) =
     kindAt(frame, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+          ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         (frame, ordinal)
       case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 

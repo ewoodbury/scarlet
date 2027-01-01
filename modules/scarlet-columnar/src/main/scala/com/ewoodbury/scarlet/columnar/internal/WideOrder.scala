@@ -4,11 +4,11 @@ import com.ewoodbury.scarlet.core.internal.Check.require
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, FloatOrder, SortKey as OrderBy, Texts}
 
 /**
- * Global sort and limit of wide batches. Sort orders int, long, double, decimal, string, binary,
- * or uuid columns. A null orders after every present value, in both directions, unless the key
- * asks for `nullsFirst`, and stays null. Binary orders as unsigned bytes, shorter prefix first;
- * uuid orders each long as unsigned. A fully present single int key uses the stable radix, and a
- * descending key does not reverse the input index. String order is
+ * Global sort and limit of wide batches. Sort orders int, long, double, float, decimal, string,
+ * binary, or uuid columns. A null orders after every present value, in both directions, unless the
+ * key asks for `nullsFirst`, and stays null. Binary orders as unsigned bytes, shorter prefix
+ * first; uuid orders each long as unsigned. A fully present single int key uses the stable radix,
+ * and a descending key does not reverse the input index. String order is
  * [[com.ewoodbury.scarlet.core.internal.TextRule.compare]]. Int pairs on column 0 with every key
  * present use the typed sortByIntKey kernel (see [[intPairs]]).
  */
@@ -666,7 +666,7 @@ private[scarlet] object WideOrder:
       case LogicalType.Utf8Dict =>
         val (texts, codes, present) = textsOf(batches, ordinal, total)
         SortKey.Text(texts, codes, present, descending, nullsFirst)
-      case LogicalType.Float64 =>
+      case LogicalType.Float64 | LogicalType.Float32 =>
         val (values, present) = doublesOf(batches, ordinal, total)
         SortKey.Real(values, present, descending, nullsFirst)
       case LogicalType.Decimal(_, _)
@@ -704,6 +704,14 @@ private[scarlet] object WideOrder:
           while row < length do
             if doubles.isValid(row) then
               keys(at) = doubles.values(row)
+              present(at) = true
+            at += 1
+            row += 1
+        case floats: Float32Column =>
+          var row = 0
+          while row < length do
+            if floats.isValid(row) then
+              keys(at) = floats.values(row).toDouble
               present(at) = true
             at += 1
             row += 1
@@ -898,9 +906,9 @@ private[scarlet] object WideOrder:
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, 0), ordinal).logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
-          LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp | LogicalType.Time |
-          LogicalType.Binary | LogicalType.Uuid =>
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Float32 |
+          LogicalType.Utf8Dict | LogicalType.Decimal(_, _) | LogicalType.Date |
+          LogicalType.Timestamp | LogicalType.Time | LogicalType.Binary | LogicalType.Uuid =>
         ()
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")

@@ -170,11 +170,11 @@ private[scarlet] object GroupShape:
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-        ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-        ColumnKind.Uuid =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Bool => false
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => None
@@ -210,8 +210,8 @@ private[scarlet] object GroupShape:
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-        ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-        ColumnKind.Uuid =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Bool => false

@@ -80,12 +80,17 @@ select sum(v) from t group by k order by 1
 select k % 2 as m, count(*) as n from t group by k % 2 order by m
 select k || '!' as m, count(*) as n from t group by m order by m
 select case when v >= 40 then 'big' else 'small' end as b, count(*) as n from t group by b order by b
+select cast(k as double) / 2 as d, count(*) as n from t group by d order by d
+select round(v / 25.0) as r, count(*) as n from t group by round(v / 25.0) order by r
 ```
 
 Any scalar expression can be a group key, including `%`, `||`, `CASE`, `CAST`,
-`coalesce`, `substring`, `extract`, and nested functions. The select list, `HAVING`,
-and `ORDER BY` match an expression key by its structure, not by its text. `GROUP BY`
-also takes a 1-based select position or a select alias.
+`coalesce`, `substring`, `extract`, nested functions, and floating-point values. The
+select list, `HAVING`, and `ORDER BY` match an expression key by its structure, not by
+its text. `GROUP BY` also takes a 1-based select position or a select alias.
+
+Float keys follow DuckDB: all `NaN` values form one group, and `-0.0` and `0.0` form one
+group. `SELECT DISTINCT` and `count(distinct ...)` use the same groups.
 
 ## Aggregates
 
@@ -95,6 +100,7 @@ Without `GROUP BY`, one row aggregates the whole table:
 select sum(v), min(v), max(v), avg(v) from t
 select k, stddev_samp(v), var_pop(v) from t group by k order by k
 select stddev(v) / avg(v), variance(v) from t
+select count(distinct cast(k as double)) as c from t
 ```
 
 ## Set operations

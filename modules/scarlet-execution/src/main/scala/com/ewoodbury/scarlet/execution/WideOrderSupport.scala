@@ -116,7 +116,8 @@ private[execution] object WideOrderSupport:
       ordered(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Utf8 => orderedText(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Bool => orderedBool(rows, ordinal, descending, nullsFirst)
-    case ColumnKind.Float64 => orderedDouble(rows, ordinal, descending, nullsFirst)
+    case ColumnKind.Float64 | ColumnKind.Float32 =>
+      orderedDouble(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Decimal(_, _) => orderedDecimal(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Binary => orderedBinary(rows, ordinal, descending, nullsFirst)
     case ColumnKind.Uuid => orderedUuid(rows, ordinal, descending, nullsFirst)
@@ -280,7 +281,7 @@ private[execution] object WideOrderSupport:
     if rank != 0 then rank
     else
       kind match
-        case ColumnKind.Float64 =>
+        case ColumnKind.Float64 | ColumnKind.Float32 =>
           val compared =
             FloatOrder.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
           if descending then -compared else compared
@@ -305,7 +306,7 @@ private[execution] object WideOrderSupport:
           java.lang.Boolean.compare(boolKey(left, ordinal), boolKey(right, ordinal))
         case ColumnKind.Utf8 =>
           TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
-        case ColumnKind.Float64 =>
+        case ColumnKind.Float64 | ColumnKind.Float32 =>
           FloatOrder.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
         case ColumnKind.Decimal(_, _) =>
           Decimal38.compareCells(decimalKey(left, ordinal), decimalKey(right, ordinal))
@@ -387,6 +388,7 @@ private[execution] object WideOrderSupport:
 
   private def doubleKey(row: Row, ordinal: Int): Double = row.cells.lift(ordinal) match
     case Some(Cell.Float64(value)) => value
+    case Some(Cell.Float32(value)) => value.toDouble
     case Some(Cell.Null) => 0.0
     case Some(other) =>
       throw new IllegalArgumentException(s"sort cell is $other")

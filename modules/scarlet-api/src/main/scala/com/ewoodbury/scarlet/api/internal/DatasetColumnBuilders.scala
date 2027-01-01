@@ -57,8 +57,9 @@ private[scarlet] object DatasetColumnBuilders:
           throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
         }
         field.kind match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-              ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+              ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+              ColumnKind.Binary | ColumnKind.Uuid =>
             ()
           case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
       }

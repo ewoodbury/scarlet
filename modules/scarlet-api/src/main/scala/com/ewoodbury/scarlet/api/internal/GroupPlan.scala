@@ -126,7 +126,9 @@ private[api] object GroupPlan:
       distinct: Int,
   ): Unit =
     WideFields.known(plan).foreach { fields =>
-      if WideAggregate.output(fields, key, measure, key2, Some(distinct)).isEmpty then
+      val keys = key2.fold(Vector(key))(second => Vector(key, second))
+      val measures = bundle(measure) :+ Measure.Distinct(distinct)
+      if GroupShape.output(fields, keys, measures).isEmpty then
         fields.lift(distinct).map(_.kind) match
           case Some(other) if !distinctKind(other) =>
             throw new IllegalArgumentException(s"distinct of $other is not supported")
@@ -137,7 +139,7 @@ private[api] object GroupPlan:
     }
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Binary |
-        ColumnKind.Uuid =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid =>
       true
     case _ => false

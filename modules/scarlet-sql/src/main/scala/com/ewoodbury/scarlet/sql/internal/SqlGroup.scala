@@ -326,9 +326,9 @@ private[sql] object SqlGroup:
 
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+          ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         ()
       case other =>
         throw ScarletFailure.unsupported(s"distinct of ${other.label} is not supported")
@@ -355,7 +355,9 @@ private[sql] object SqlGroup:
       !bounds.exists(bound => temporalSource(frame, bound)) &&
       !keys.exists(ordinal => decimalKind(frame, ordinal)) &&
       !keys.exists(ordinal => temporalKind(frame, ordinal)) &&
-      !keys.exists(ordinal => binaryOrUuidKind(frame, ordinal))
+      !keys.exists(ordinal => binaryOrUuidKind(frame, ordinal)) &&
+      !keys.exists(ordinal => floatKind(frame, ordinal)) &&
+      !bounds.exists(bound => floatDistinct(frame, bound))
 
   private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
     bound.source.exists(ordinal => SqlConvert.decimalKind(SqlConvert.kindAt(frame, ordinal)))
@@ -374,6 +376,17 @@ private[sql] object SqlGroup:
   private def binaryOrUuidKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
     SqlConvert.kindAt(frame, ordinal) match
       case ColumnKind.Binary | ColumnKind.Uuid => true
+      case _ => false
+
+  private def floatKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Float64 | ColumnKind.Float32 => true
+      case _ => false
+
+  private def floatDistinct(frame: SqlConvert.Frame, bound: Bound): Boolean =
+    bound.kind match
+      case SqlConvert.Aggregate.Distinct(_) =>
+        bound.source.exists(ordinal => floatKind(frame, ordinal))
       case _ => false
 
   private def forward(names: List[String]): Boolean =

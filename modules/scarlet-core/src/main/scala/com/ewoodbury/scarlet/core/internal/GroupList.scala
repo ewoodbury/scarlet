@@ -101,6 +101,12 @@ private[scarlet] object GroupList:
         case cell @ Cell.WideDecimal(_, scale, value) =>
           display(at) = cell
           identity(at) = Decimal38.keyCell(value, scale)
+        case cell @ Cell.Float64(value) =>
+          display(at) = cell
+          identity(at) = Cell.Int64(canonicalDouble(value))
+        case cell @ Cell.Float32(value) =>
+          display(at) = cell
+          identity(at) = Cell.Int64(canonicalFloat(value).toLong)
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
             Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _)) =>
           display(at) = cell
@@ -138,12 +144,22 @@ private[scarlet] object GroupList:
   private object Key:
     val empty: Key = Key(Array.empty[Cell], Array.empty[Cell])
 
+  /** `-0.0` joins `0.0`; all NaNs share one canonical bit pattern. */
+  private def canonicalDouble(value: Double): Long =
+    val bits = java.lang.Double.doubleToLongBits(value)
+    if bits == Long.MinValue then 0L else bits
+
+  /** `-0.0f` joins `0.0f`; all NaN payloads share one canonical bit pattern. */
+  private def canonicalFloat(value: Float): Int =
+    val bits = java.lang.Float.floatToIntBits(value)
+    if bits == Int.MinValue then 0 else bits
+
   private def groupKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
       field.kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-            ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-            ColumnKind.Uuid =>
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+            ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           true
         case _ => false
     }
@@ -219,6 +235,10 @@ private[scarlet] object GroupList:
       acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
     case Cell.WideDecimal(_, scale, value) =>
       acc.noteDistinct(index, Decimal38.keyCell(value, scale))
+    case Cell.Float64(value) =>
+      acc.noteDistinct(index, Cell.Int64(canonicalDouble(value)))
+    case Cell.Float32(value) =>
+      acc.noteDistinct(index, Cell.Int64(canonicalFloat(value).toLong))
     case _ =>
       val kind = fieldKind(fields, measure)
       throw new IllegalArgumentException(s"distinct of $kind is not supported")

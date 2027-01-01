@@ -96,7 +96,6 @@ private[execution] object TableScanRun:
         held.foreach(_.add(coded))
         val _ = encoded.add(coded)
       val _ = cursor.close()
-      // Float count stays off [[WideDistinct.count]], which still refuses those kinds.
       if field.kind == ColumnKind.Float64 || field.kind == ColumnKind.Float32 then
         WideDistinct.countByBits(copied(encoded), 0, field.kind)
       else WideDistinct.count(copied(encoded), 0, field.kind)

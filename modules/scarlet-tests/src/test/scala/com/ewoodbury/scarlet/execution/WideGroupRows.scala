@@ -132,8 +132,9 @@ private[execution] object WideGroupRows:
     val parts = keys.map { ordinal =>
       fields.lift(ordinal).map(_.kind) match
         case Some(
-              ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time,
+              ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+              ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
+              ColumnKind.Timestamp | ColumnKind.Time,
             ) =>
           ()
         case _ =>
@@ -147,6 +148,10 @@ private[execution] object WideGroupRows:
           Some((cell, cell))
         case cell @ Cell.Decimal(_, scale, value) =>
           Some((cell, DecimalRules.keyCell(value, scale)))
+        case cell @ Cell.Float64(value) =>
+          Some((cell, Cell.Int64(java.lang.Double.doubleToLongBits(if value == 0.0 then 0.0 else value))))
+        case cell @ Cell.Float32(value) =>
+          Some((cell, Cell.Int64(java.lang.Float.floatToIntBits(if value == 0.0f then 0.0f else value).toLong)))
         case other =>
           throw new IllegalArgumentException(
             s"group key $other is not int, long, string, decimal, date, timestamp, or time",
@@ -191,6 +196,27 @@ private[execution] object WideGroupRows:
               present
                 .map {
                   case Cell.Decimal(_, scale, value) => DecimalRules.keyCell(value, scale)
+                  case other =>
+                    throw new IllegalArgumentException(s"measure $other does not aggregate")
+                }
+                .distinct
+                .size
+                .toLong,
+            )
+          case ColumnKind.Float64 | ColumnKind.Float32 =>
+            Cell.Int64(
+              present
+                .map {
+                  case Cell.Float64(value) =>
+                    Cell.Int64(
+                      java.lang.Double.doubleToLongBits(if value == 0.0 then 0.0 else value),
+                    )
+                  case Cell.Float32(value) =>
+                    Cell.Int64(
+                      java.lang.Float
+                        .floatToIntBits(if value == 0.0f then 0.0f else value)
+                        .toLong,
+                    )
                   case other =>
                     throw new IllegalArgumentException(s"measure $other does not aggregate")
                 }
@@ -355,10 +381,12 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException("distinct of Binary is not supported")
           case Cell.Uuid(_, _) =>
             throw new IllegalArgumentException("distinct of Uuid is not supported")
-          case Cell.Float64(_) =>
-            throw new IllegalArgumentException("distinct of Float64 is not supported")
-          case Cell.Float32(_) =>
-            throw new IllegalArgumentException("distinct of Float32 is not supported")
+          case Cell.Float64(value) =>
+            val bits = java.lang.Double.doubleToLongBits(if value == 0.0 then 0.0 else value)
+            val _ = values.add(Cell.Int64(bits))
+          case Cell.Float32(value) =>
+            val bits = java.lang.Float.floatToIntBits(if value == 0.0f then 0.0f else value)
+            val _ = values.add(Cell.Int64(bits.toLong))
           case Cell.Bool(_) =>
             throw new IllegalArgumentException("distinct of Bool is not supported")
           case Cell.Decimal(_, scale, value) =>

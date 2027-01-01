@@ -75,7 +75,7 @@ final class TestDistinctBucketConcat_757 extends AnyFlatSpec with Matchers:
     column.isValid(1) shouldBe false
   }
 
-  "DistinctKernel.doubles" should "collapse -0.0 into 0.0 and keep every NaN" in {
+  "DistinctKernel.doubles" should "collapse -0.0 into 0.0 and all NaN into one value" in {
     val nan = java.lang.Double.NaN
     val batches = Vector(
       BatchCodec.nullableFloat64s(Seq(Some(-0.0), Some(1.5), Some(nan), None)),
@@ -84,8 +84,8 @@ final class TestDistinctBucketConcat_757 extends AnyFlatSpec with Matchers:
     val parts = DistinctKernel.doubles(batches, 1)
     parts.length shouldBe 1
     val column = float64(first(parts))
-    first(parts).length shouldBe 6
-    Seq.tabulate(first(parts).length)(row => column.values(row)).count(_.isNaN) shouldBe 2
+    first(parts).length shouldBe 5
+    Seq.tabulate(first(parts).length)(row => column.values(row)).count(_.isNaN) shouldBe 1
     Seq
       .tabulate(first(parts).length)(row =>
         if column.isValid(row) then column.values(row) else Double.NaN,
@@ -93,7 +93,7 @@ final class TestDistinctBucketConcat_757 extends AnyFlatSpec with Matchers:
       .count(_ == 0.0) shouldBe 1
     Seq.tabulate(first(parts).length)(row => column.values(row)).count(_ == 1.5) shouldBe 1
     Seq.tabulate(first(parts).length)(row => column.values(row)).count(_ == -2.5) shouldBe 1
-    column.isValid(3) shouldBe false
+    Seq.tabulate(first(parts).length)(row => column.isValid(row)).count(_ == false) shouldBe 1
   }
 
   "DistinctKernel.strings" should "dedupe slices whose dictionaries differ" in {
