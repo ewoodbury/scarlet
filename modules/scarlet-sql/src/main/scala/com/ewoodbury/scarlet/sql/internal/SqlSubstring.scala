@@ -4,6 +4,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.statement.Statement
 
+import com.ewoodbury.scarlet.core.ScarletUserFailure
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp, ScarletFailure}
 
 /**
@@ -36,14 +37,14 @@ private[sql] object SqlSubstring:
   def parse(statement: String): Statement =
     try SqlParse.load(statement)
     catch
-      case failed: net.sf.jsqlparser.JSQLParserException =>
+      case failed: ScarletUserFailure =>
         rewriteForOnly(statement) match
           case Some(rewritten) =>
             try SqlParse.load(rewritten)
             catch
-              case retry: net.sf.jsqlparser.JSQLParserException =>
+              case retry: ScarletUserFailure =>
                 throw ScarletFailure.unsupported("substring without FROM is not supported", retry)
-          case None => throw ScarletFailure.user(failed.getMessage, failed)
+          case None => throw failed
 
   /**
    * `substring(s FOR n)` means `substring(s FROM 1 FOR n)` in DuckDB, but the parser needs a FROM.
