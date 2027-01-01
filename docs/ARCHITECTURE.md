@@ -69,7 +69,7 @@ staged broadcast join and the staged limit run in memory and do not
 shuffle. The user-visible sort partition count stays one; the staged sort
 uses the `WideOrder` kernel and does not range-shuffle into
 that single partition. Group, sort, and live staged batches share one
-`MemoryAccount` on the query; `spillEnabled` stays false. See
+`MemoryAccount` on the query; `spillEnabled` defaults to true. See
 `docs/EXECUTION.md`.
 
 ```text

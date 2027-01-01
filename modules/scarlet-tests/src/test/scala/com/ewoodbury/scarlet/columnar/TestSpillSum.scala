@@ -15,10 +15,10 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     EngineConfig.set(originalConf)
     SumSpill.resetForTest()
 
-  "spill defaults" should "stay off and match the store caps" in {
+  "spill defaults" should "stay on and match the store caps" in { // 1435: spill is on by default
     val conf = EngineConfig()
 
-    conf.spillEnabled shouldBe false
+    conf.spillEnabled shouldBe true
     conf.spillBudgetBytes shouldBe 64L * 1024L * 1024L
     conf.spillDirectory shouldBe ""
     conf.spillMaxFiles shouldBe SpillStore.DefaultMaxFiles

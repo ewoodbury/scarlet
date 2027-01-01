@@ -19,7 +19,7 @@ final class TestMemorySpillDocs1213 extends AnyFlatSpec with Matchers:
 
   "the spill defaults" should "match docs/MEMORY-AND-SPILL.md" in {
     val conf = new EngineConfig()
-    conf.spillEnabled shouldBe false
+    conf.spillEnabled shouldBe true // 1435: spill is on by default
     conf.spillBudgetBytes shouldBe 64L * 1024L * 1024L
     conf.spillDirectory shouldBe ""
     conf.spillMaxFiles shouldBe 1024
