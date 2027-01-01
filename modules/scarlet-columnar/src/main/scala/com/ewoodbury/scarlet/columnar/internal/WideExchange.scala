@@ -123,7 +123,7 @@ private[scarlet] object WideExchange:
   private def spillRead(batches: Vector[ColumnBatch], conf: EngineConfig): Vector[ColumnBatch] =
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       val file = store.write(batches)
       val _ = filesWritten.incrementAndGet()
       val read = file.read()

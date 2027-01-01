@@ -211,7 +211,7 @@ private[sql] object SqlExists:
       inner: SqlConvert.Frame,
   ): (Vector[(Int, Int)], Vector[Expression], Option[(Int, Int)]) =
     SqlFrom
-      .conjuncts(where)
+      .linkedConjuncts(where, frame, inner)
       .foldLeft(
         (Vector.empty[(Int, Int)], Vector.empty[Expression], Option.empty[(Int, Int)]),
       ) { case ((found, rest, extra), part) =>

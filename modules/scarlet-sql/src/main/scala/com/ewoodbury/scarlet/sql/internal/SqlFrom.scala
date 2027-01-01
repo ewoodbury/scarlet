@@ -1066,6 +1066,31 @@ private[sql] object SqlFrom:
       owned(inner, column).isEmpty && owned(outer, column).isDefined
     }
 
+  /**
+   * The conjuncts of a subquery's where-clause. An `OR` whose every arm has the same equality with
+   * an outer column is that equality, and the `OR` of what else the arms have.
+   */
+  private[sql] def linkedConjuncts(
+      where: Expression,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): List[Expression] =
+    val parts = if where == null then Nil else conjuncts(where)
+    parts.flatMap { part =>
+      val arms = orArms(part).map(conjuncts)
+      if arms.sizeIs < 2 || !mentionsOuter(part, outer, inner) then List(part)
+      else
+        val links = arms.map(_.find(equiLink(_, outer, inner).isDefined))
+        val pairs = links.map(_.flatMap(equiLink(_, outer, inner)))
+        links.headOption.flatten match
+          case Some(link) if pairs.distinct.sizeIs == 1 =>
+            val others = arms.zip(links).map((arm, own) => arm.filterNot(own.contains))
+            // An arm that is only the equality makes the others say nothing more.
+            if others.exists(_.isEmpty) then List(link)
+            else link :: combineOr(others.flatMap(combine)).toList
+          case _ => List(part)
+    }
+
   /** The message a correlated subquery that cannot be linked refuses with. */
   private[sql] val correlationRefused: String = "a correlated subquery is not supported"
 
@@ -1078,7 +1103,7 @@ private[sql] object SqlFrom:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (Int, Int, Vector[Expression]) =
-    val parts = if where == null then Nil else conjuncts(where)
+    val parts = linkedConjuncts(where, outer, inner)
     val (link, local) =
       parts.foldLeft((Option.empty[(Int, Int)], Vector.empty[Expression])) {
         case ((found, rest), part) =>

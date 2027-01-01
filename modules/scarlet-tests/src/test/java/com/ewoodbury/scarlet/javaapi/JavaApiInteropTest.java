@@ -6,6 +6,8 @@ import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
 import com.ewoodbury.scarlet.javaapi.sql.Sql;
 import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -227,6 +229,34 @@ public final class JavaApiInteropTest {
             refused = error.getMessage().contains("threads must be >= 1");
         }
         check(refused, "zero threads is refused");
+        Path spillDirectory;
+        try {
+            spillDirectory = Files.createTempDirectory("scarlet-java-spill");
+        } catch (java.io.IOException error) {
+            throw new AssertionError("cannot make a temp spill directory", error);
+        }
+        try {
+            try (Engine engine = Engine.create(
+                    EngineOptions.builder()
+                            .threads(2)
+                            .spillTo(spillDirectory, 1L << 20)
+                            .build())) {
+                checkEquals(6L, engine.sql("select count(*) from t", tables).scalarValue(), "spill engine count");
+            }
+            boolean refusedSpill = false;
+            try {
+                EngineOptions.builder().spillTo(spillDirectory, 0L).build();
+            } catch (IllegalArgumentException error) {
+                refusedSpill = error.getMessage().contains("maxBytes must be > 0");
+            }
+            check(refusedSpill, "zero spill cap is refused at build");
+        } finally {
+            try {
+                Files.deleteIfExists(spillDirectory);
+            } catch (java.io.IOException error) {
+                throw new AssertionError("cannot delete the temp spill directory", error);
+            }
+        }
     }
 
     /** Closes the engine idempotently, fails actions after close, and keeps a borrowed pool running. */
