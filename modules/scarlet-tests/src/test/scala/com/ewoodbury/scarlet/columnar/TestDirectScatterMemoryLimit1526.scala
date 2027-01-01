@@ -5,15 +5,15 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
-import com.ewoodbury.scarlet.core.internal.MemoryScope
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation}
 import com.ewoodbury.scarlet.execution.MemoryAccount
 
 /**
  * Assignment 1526 (H8): `DirectScatter` reserves the `dest`/`starts`/`rows` arrays and every
- * fill's output arrays against the query's memory account before allocating them, and the
- * recode `Words` table is given the same account. A 1-byte limit refuses a non-empty scatter;
- * a generous limit and with no scope the scatter returns the same rows. An empty batch
- * still reserves its `starts` array, so it needs a real limit.
+ * fill's output arrays against the query's memory account before allocating them, and the recode
+ * `Words` table is given the same account. A 1-byte limit refuses a non-empty scatter; a generous
+ * limit and with no scope the scatter returns the same rows. An empty batch still reserves its
+ * `starts` array, so it needs a real limit.
  */
 class TestDirectScatterMemoryLimit1526 extends AnyFlatSpec with Matchers:
 
@@ -59,7 +59,21 @@ class TestDirectScatterMemoryLimit1526 extends AnyFlatSpec with Matchers:
       MemoryScope.using(Some(account(1L)))(scatter)
   }
 
+  "a reservation several workers share" should "give back every byte" in {
+    (1 to 200).foreach { _ =>
+      val held = account(1L << 40)
+      val room = new Reservation(Some(held))
+      val _ = MorselScheduler.mapSteps(Vector.range(0, 64), 8)((_, _) =>
+        (1 to 200).foreach(_ => room.add(8L)),
+      )
+      room.bytes shouldBe 64L * 200L * 8L
+      room.close()
+      held.usedBytes shouldBe 0L
+    }
+  }
+
   "an empty scatter" should "succeed under a 1-byte limit, estimating zero" in {
-    val empty = DirectScatter.directPublish(Vector(BatchCodec.stringIntPairs(Seq.empty)), 4, 1)(route)
+    val empty =
+      DirectScatter.directPublish(Vector(BatchCodec.stringIntPairs(Seq.empty)), 4, 1)(route)
     MemoryScope.using(Some(account(1L)))(empty).map(_.length).sum shouldBe 0
   }
