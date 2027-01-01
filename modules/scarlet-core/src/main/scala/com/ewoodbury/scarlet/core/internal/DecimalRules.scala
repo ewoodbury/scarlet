@@ -275,6 +275,28 @@ private[scarlet] object DecimalRules:
     require(scale >= 0 && scale <= MaxPrecision, s"decimal power $scale")
     if (scale == 0) then unscaled else unscaled / pow10(scale)
 
+  /**
+   * The decimal as a long, rounding half away from zero: a fraction of a half or more moves away
+   * from zero, less than a half stays. The result is one long, so a decimal of more than 18 digits
+   * does not use this; the caller checks the fit.
+   */
+  def roundToLong(unscaled: Long, scale: Int): Long =
+    require(scale >= 0 && scale <= MaxPrecision, s"decimal power $scale")
+    if (scale == 0) then unscaled
+    else
+      val factor = pow10(scale)
+      val whole = unscaled / factor
+      val rest = unscaled - whole * factor
+      if (rest == 0 || rest * 2 < factor && rest * 2 > -factor) then whole
+      else whole + (if (rest > 0) then 1L else -1L)
+
+  /** [[roundToLong]], then the INT32 fit. */
+  def roundToInt(unscaled: Long, scale: Int): Int =
+    val value = roundToLong(unscaled, scale)
+    if (value < Int.MinValue || value > Int.MaxValue) then
+      throw new IllegalArgumentException(s"$value does not fit in an INT32")
+    value.toInt
+
   private def checked(
       leftPrecision: Int,
       leftScale: Int,

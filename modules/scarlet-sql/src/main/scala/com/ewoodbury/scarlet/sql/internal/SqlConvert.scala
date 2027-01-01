@@ -619,6 +619,7 @@ private[sql] object SqlConvert:
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
           case searched: CaseExpression => SqlCase.bind(searched, frame)
+          case cast: CastExpression => SqlCast.bind(cast, frame)
           case _: ArrayExpression | _: RowGetExpression => SqlExpr.side(bare, frame)
           case function: Function if SqlExpr.scalar(function) =>
             SqlExpr.side(function, frame)

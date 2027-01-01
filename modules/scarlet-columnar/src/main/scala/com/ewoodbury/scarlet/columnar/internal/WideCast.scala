@@ -260,7 +260,7 @@ private[scarlet] object WideCast:
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = intOf(textAt(column, row))
+      if (live(row)) then out(row) = intFrom(column, row)
       row += 1
     }
     Int32Column.of(out, Validity.packed(live), length)
@@ -271,7 +271,37 @@ private[scarlet] object WideCast:
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = longOf(textAt(column, row))
+      if (live(row)) then out(row) = longFrom(column, row)
       row += 1
     }
     Int64Column.of(out, Validity.packed(live), length)
+
+  /**
+   * An int from any numeric or text source, rounding a float half to even and a decimal half away.
+   */
+  private def intFrom(column: Column, row: Int): Int = column match
+    case values: Int32Column => values.values(row)
+    case values: Int64Column =>
+      try Math.toIntExact(values.values(row))
+      catch
+        case _: ArithmeticException =>
+          throw new IllegalArgumentException(s"${values.values(row)} does not fit in an INT32")
+    case values: Float32Column => CastRounding.toInt(values.values(row).toDouble)
+    case values: Float64Column => CastRounding.toInt(values.values(row))
+    case values: DecimalColumn => DecimalRules.roundToInt(values.values(row), values.scale)
+    case texts: DictUtf8Column => intOf(texts.texts(texts.codes(row)))
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+
+  /**
+   * A long from any numeric or text source, rounding a float half to even and a decimal half away.
+   */
+  private def longFrom(column: Column, row: Int): Long = column match
+    case values: Int32Column => values.values(row).toLong
+    case values: Int64Column => values.values(row)
+    case values: Float32Column => CastRounding.toLong(values.values(row).toDouble)
+    case values: Float64Column => CastRounding.toLong(values.values(row))
+    case values: DecimalColumn => DecimalRules.roundToLong(values.values(row), values.scale)
+    case texts: DictUtf8Column => longOf(texts.texts(texts.codes(row)))
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
