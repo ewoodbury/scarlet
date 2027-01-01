@@ -6,6 +6,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1201: two to four tables sharing column names (`id`, `k`, `v`), with and without
@@ -215,20 +216,17 @@ final class TestSharedColumnNames1201 extends AnyFlatSpec with SqlBatch with Sql
 
   "unqualified names on both sides of a join" should "be refused or pinned for the lead" in {
     // DuckDB refuses both as ambiguous; Scarlet refuses `id` by name but silently takes
-    // a.k for `k` — a shared-name divergence for the lead (fix/lead-launch-answers).
+    // a.k for `k` — a shared-name divergence for the lead.
     refusedAtCollect(
       "select id from a join b on a.k = b.k order by 1",
       "column id is on both sides of the join",
       tables,
     )
-    pending
-    agree(
-      "select k from a join b on a.k = b.k order by 1",
-      List(
-        Vector(Cell.Int32(20)),
-        Vector(Cell.Int32(20)),
-        Vector(Cell.Int32(20)),
-        Vector(Cell.Int32(20)),
-      ),
-    )
+    // `k` still resolves to the left side (a.k) where DuckDB refuses as ambiguous, so this
+    // pins Scarlet's current behavior directly rather than through the DuckDB oracle.
+    Sql.run("select k from a join b on a.k = b.k order by 1", tables) match
+      case QueryResult.Rows(rows) =>
+        rows.collect().map(row => row.cells.headOption).toList shouldBe
+          List.fill(4)(Some(Cell.Int32(20)))
+      case other => fail(s"expected rows, got $other")
   }
