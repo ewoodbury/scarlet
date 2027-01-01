@@ -28,8 +28,7 @@ private[execution] object WindowSpill:
       frame: WindowFrame,
       query: QueryContext,
   ): Vector[ColumnBatch] =
-    val order = partitions.map(SortKey(_, descending = false)) ++ keys
-    val results = new SpilledRows(query)
+    val order = orderOf(partitions, keys)
     def sorted(emit: ColumnBatch => Unit): Unit =
       if order.nonEmpty then SortSpill.each(input, order, query)(emit)
       else
@@ -39,12 +38,36 @@ private[execution] object WindowSpill:
             emit(slice)
           }
         }
+    val schema = input.headOption.fold(IndexedSeq.empty)(_.schema)
+    overSorted(schema, sorted, partitions, keys, calls, frame, query)(identity)
+
+  /** The order that the rows of a window are needed in. */
+  def orderOf(partitions: Vector[Int], keys: Vector[SortKey]): Vector[SortKey] =
+    partitions.map(SortKey(_, descending = false)) ++ keys
+
+  /**
+   * What `wanted` keeps of the windows over rows that `sorted` gives in order. Without an order it
+   * is asked twice.
+   */
+  def overSorted(
+      schema: IndexedSeq[LogicalType],
+      sorted: (ColumnBatch => Unit) => Unit,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+      query: QueryContext,
+  )(wanted: ColumnBatch => ColumnBatch): Vector[ColumnBatch] =
+    val results = new SpilledRows(query)
+    def keep(batch: ColumnBatch): Unit =
+      val kept = wanted(batch)
+      if kept.length > 0 then results.add(kept)
     try
       WindowStream.refusal(calls, frame) match
         case Some(reason) =>
           val whole = new WholePartitions(partitions, reason, query)(
             WideWindow.rank(_, partitions, keys, calls, frame),
-            results.add,
+            keep,
           )
           try
             sorted(whole.add)
@@ -52,27 +75,27 @@ private[execution] object WindowSpill:
           finally whole.close()
         case None =>
           val stream = new WindowStream(partitions, keys, calls, frame)
-          if !stream.twice then sorted(stream.add(_)(results.add))
-          else if order.isEmpty then
+          if !stream.twice then sorted(stream.add(_)(keep))
+          else if orderOf(partitions, keys).isEmpty then
             sorted(stream.scan)
             stream.endScan()
-            sorted(stream.add(_)(results.add))
-          else again(input, sorted, stream, results, query)
-          stream.finish(results.add)
+            sorted(stream.add(_)(keep))
+          else again(schema, sorted, stream, keep, query)
+          stream.finish(keep)
       results.batches
     finally results.close()
 
   /** Writes the sorted rows while they are scanned, and reads them back for the results. */
   private def again(
-      input: Vector[ColumnBatch],
+      schema: IndexedSeq[LogicalType],
       sorted: (ColumnBatch => Unit) => Unit,
       stream: WindowStream,
-      results: SpilledRows,
+      keep: ColumnBatch => Unit,
       query: QueryContext,
   ): Unit =
     val conf = query.conf
     SpillStore.withSpill(conf) { store =>
-      val writer = store.openPacked(input.headOption.fold(IndexedSeq.empty)(_.schema))
+      val writer = store.openPacked(schema)
       val file = SpillPublish.using("window") {
         try
           sorted { batch =>
@@ -89,7 +112,7 @@ private[execution] object WindowSpill:
         try
           batches.foreach { batch =>
             query.token.foreach(_.throwIfCancelled())
-            stream.add(batch)(results.add)
+            stream.add(batch)(keep)
           }
         finally batches.close()
       }

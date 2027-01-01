@@ -838,7 +838,10 @@ private[execution] object Executor:
                 .map(
                   (3 + after.size, _),
                 )
-          case _ => StreamedJoin.fold(input, pieces, query)
+          case _ =>
+            StreamedJoin
+              .fold(input, pieces, query)
+              .orElse(StreamedSort.fold(input, topped(pieces), query))
         val (rest, started) = (input, pieces.headOption) match
           case _ if folded.isDefined =>
             folded.fold((pieces, Seq.empty[Partition[WideColumnExchange.ColumnSlice]]))(
@@ -853,6 +856,9 @@ private[execution] object Executor:
               .collect(Tree.Chain(other, Vector(first)), query)
               .map((pieces.drop(1), _))
               .getOrElse((pieces, eval(other, query)))
+          case (window: Tree.Window, _) =>
+            val (now, after) = pieces.span(StreamedSort.alone)
+            (after, evalWindow(window, now, query))
           case (other, _) =>
             (pieces, eval(other, query))
         runPieces(started, topped(rest), query)
@@ -887,11 +893,27 @@ private[execution] object Executor:
         ) {
           ColumnSetOp.except(leftParts, rightParts, all, query)
         }
-      case Tree.Window(input, partitions, keys, calls, frame) =>
-        val parts = eval(input, query)
-        query.memory.holding(ExecutorBounded.batchesOf(parts)) {
-          ColumnWindow.rank(parts, partitions, keys, calls, frame, query)
+      case window: Tree.Window => evalWindow(window, Vector.empty, query)
+
+  /** A window and then `after`, which takes each batch alone. */
+  private def evalWindow(
+      window: Tree.Window,
+      after: Vector[Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val Tree.Window(input, partitions, keys, calls, frame) = window
+    def ranked(parts: Seq[Partition[WideColumnExchange.ColumnSlice]]) =
+      val rows = query.memory.holding(ExecutorBounded.batchesOf(parts)) {
+        ColumnWindow.rank(parts, partitions, keys, calls, frame, query)
+      }
+      runPieces(rows, after, query)
+    val order = WindowSpill.orderOf(partitions, keys)
+    StreamedSort.source(input, query).filter(_ => order.nonEmpty) match
+      case Some((stream, pieces)) =>
+        StreamedSort.read(stream, pieces, order, Int.MaxValue, query)(ranked) { rows =>
+          ColumnWindow.overSorted(rows, partitions, keys, calls, frame, after, query)
         }
+      case None => ranked(eval(input, query))
 
   /** [[eval]] while the finished `held` waits for it, so that both are reserved. */
   private def evalHolding(

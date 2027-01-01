@@ -49,8 +49,9 @@ In Java: `EngineOptions.builder().spillTo(directory, maxBytes).build()`.
 - `directory` is made when it is missing. The default is `java.io.tmpdir/scarlet-spill`.
 - A query starts to spill when what it could write out takes half of the memory pool, or earlier
   when less than a quarter of the pool is free.
-- A sorted result is held in memory once it is merged, and so are the input rows of some window
-  functions, so those can still fail with `MemoryLimitExceededException`.
+- A sort or a window over a file writes sorted parts while it reads, so the file may be larger than
+  the heap. What the query returns has to fit in memory. So do the rows of a join or a group that
+  is then sorted or ranked. Otherwise the query fails with `MemoryLimitExceededException`.
 
 ## Internal spill settings
 

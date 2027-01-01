@@ -169,6 +169,24 @@ private[execution] object ExecutorBounded:
   private def emptySlice(schema: Vector[ColumnField]): WideColumnExchange.ColumnSlice =
     WideColumnExchange.ColumnSlice(schema, ColumnSlices.empty(schema))
 
+  /** What `pieces` make of no rows of a scan. */
+  private[execution] def emptyOf(
+      schema: Vector[ColumnField],
+      pieces: Vector[Executor.Piece],
+  ): WideColumnExchange.ColumnSlice = applyNarrowPieces(emptySlice(schema), pieces)
+
+  /** What `pieces` make of one batch of a streamed scan. */
+  private[execution] def madeOf(
+      part: Partition[?],
+      pieces: Vector[Executor.Piece],
+  ): WideColumnExchange.ColumnSlice = applyNarrowPieces(sliceOf(part), pieces)
+
+  /** What `pieces`, which take each batch alone, make of `slice`. */
+  private[execution] def applied(
+      slice: WideColumnExchange.ColumnSlice,
+      pieces: Vector[Executor.Piece],
+  ): WideColumnExchange.ColumnSlice = applyNarrowPieces(slice, pieces)
+
   private def applyNarrowPieces(
       slice: WideColumnExchange.ColumnSlice,
       pieces: Vector[Executor.Piece],
