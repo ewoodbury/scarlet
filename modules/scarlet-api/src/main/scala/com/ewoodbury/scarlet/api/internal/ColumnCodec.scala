@@ -185,6 +185,22 @@ private[scarlet] object ColumnCodec:
       bindings: Array[(String, ColumnCodec, Int)],
       cells: Vector[Cell],
   ): Array[Object] =
+    // Bound check once per row, outside the read loop: a short row names the first missing
+    // field instead of throwing a bare index error.
+    var maxIndex = -1
+    var minIndex = 0
+    var scan = 0
+    while scan < bindings.length do
+      val index = bindings(scan)._3
+      if (index > maxIndex) then maxIndex = index
+      if (index < minIndex) then minIndex = index
+      scan += 1
+    if (cells.length <= maxIndex || minIndex < 0) then
+      var ordinal = 0
+      while ordinal < bindings.length do
+        val (name, _, index) = bindings(ordinal)
+        if (index < 0 || index >= cells.length) then RecordValues.missing(name)
+        ordinal += 1
     val args = new Array[Object](bindings.length)
     var ordinal = 0
     while ordinal < bindings.length do
