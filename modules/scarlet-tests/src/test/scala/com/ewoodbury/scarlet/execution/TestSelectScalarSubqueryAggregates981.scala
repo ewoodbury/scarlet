@@ -124,10 +124,9 @@ class TestSelectScalarSubqueryAggregates981 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "a scalar subquery in a grouped query" should "refuse, since grouped selects list only keys and aggregates" in {
-    refused(
+  "a scalar subquery in a grouped query" should "agree with DuckDB" in {
+    duckPaths(
       "select k, count(*) as n, (select max(v) from t) as top from t group by k order by k asc nulls last",
-      "a grouped select lists the keys",
       tables,
     )
   }

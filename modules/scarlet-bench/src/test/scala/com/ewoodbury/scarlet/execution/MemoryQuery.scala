@@ -172,6 +172,8 @@ object MemoryQuery:
     case Cell.Time(micros) => micros.toString
     case Cell.Binary(_) => "binary"
     case Cell.Uuid(msb, lsb) => s"$msb:$lsb"
+    case _: Cell.Struct | _: Cell.List | _: Cell.Map =>
+      throw new IllegalStateException("no benchmark query gives a struct, list or map")
 
   private def loadSchema(path: Path): Map[String, Vector[ColumnField]] =
     val parsed =

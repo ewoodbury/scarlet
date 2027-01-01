@@ -6,6 +6,7 @@ import java.util
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.core.ScarletUserFailure
+import com.ewoodbury.scarlet.javaapi.internal.TableSources
 
 /**
  * Assignment 1324: `TableSources` validations carry typed Scarlet exceptions. Bad host values are
@@ -64,6 +65,24 @@ final class TestJavaTableSourceErrors1324
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullRowSource(): TableSource =
     source(ints("k"), rowsOf(Array(null)))
+
+  "scan error" should "close the cursor instead of returning a later row" in {
+    val oom = new OutOfMemoryError("scan")
+    val seen = new java.util.concurrent.atomic.AtomicInteger(0)
+    val rows = new util.Iterator[Array[Object]]:
+      override def hasNext: Boolean = seen.get() < 3
+      override def next(): Array[Object] =
+        val n = seen.incrementAndGet()
+        if n == 2 then throw oom
+        Array[Object](Integer.valueOf(n))
+    val cursor = TableSources.cursor(source(ints("k"), rows))
+    val thrown = intercept[OutOfMemoryError] {
+      while cursor.hasNext do
+        val _ = cursor.next()
+    }
+    thrown should be theSameInstanceAs (oom)
+    cursor.hasNext shouldBe false
+  }
 
   "null row" should "raise a typed error" in {
     userError(collect(nullRowSource()), "a scanned row must not be null")

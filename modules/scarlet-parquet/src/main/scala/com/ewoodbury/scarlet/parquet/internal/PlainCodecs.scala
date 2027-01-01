@@ -148,6 +148,27 @@ private[parquet] object PlainCodecs:
       sink(value)
       i += 1
 
+  /**
+   * A two's-complement big-endian FIXED value of up to 16 bytes as a signed 128-bit pair
+   * `(high, low)`; `low` is unsigned in the two's-complement meaning.
+   */
+  def readFixed128(cursor: Cursor, byteLength: Int): (Long, Long) =
+    require(
+      byteLength >= 1 && byteLength <= 16,
+      s"a FIXED value of $byteLength bytes is outside the 128-bit range",
+    )
+    val pad = 16 - byteLength
+    val sign = if (cursor.byteAt(cursor.position) & 0x80) != 0 then 0xffL else 0L
+    var high = 0L
+    var low = 0L
+    var i = 0
+    while i < 16 do
+      val b = if i < pad then sign else cursor.byteAt(cursor.position + i - pad).toLong & 0xffL
+      if i < 8 then high = (high << 8) | b else low = (low << 8) | b
+      i += 1
+    cursor.advance(byteLength)
+    (high, low)
+
   /** A two's-complement big-endian FIXED value; refuses anything wider than a long. */
   def readFixedLong(cursor: Cursor, byteLength: Int): Long =
     require(byteLength <= 8, s"a FIXED value of $byteLength bytes is outside the long range")

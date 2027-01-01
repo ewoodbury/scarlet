@@ -345,6 +345,8 @@ private[execution] object WideGroupRows:
           case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) | Cell.Timestamp(_) |
               Cell.Time(_) =>
             val _ = values.add(cell)
+          case Cell.Struct(_) | Cell.List(_) | Cell.Map(_) =>
+            throw new IllegalArgumentException("distinct of a nested value is not supported")
           case Cell.Binary(_) =>
             throw new IllegalArgumentException("distinct of Binary is not supported")
           case Cell.Uuid(_, _) =>

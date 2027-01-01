@@ -252,13 +252,9 @@ final class TestDerivedColumnAliases991 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "grouping by renamed columns alone" should "be refused by name" in {
-    // DuckDB returns the eight rows. The group shape (keys only, no aggregates) is not a
-    // supported group form; that limitation lives in SqlGroup, on a lead branch. Recorded
-    // in Results.
-    refusedAtCollect(
-      "select d.x, d.y from (select k, v from t) d(x, y) group by d.x, d.y order by d.x",
-      "a grouped select lists the keys",
+  "grouping by renamed columns alone" should "agree with DuckDB" in {
+    duckPaths(
+      "select d.x, d.y from (select k, v from t) d(x, y) group by d.x, d.y order by d.x, d.y",
       tables,
     )
   }

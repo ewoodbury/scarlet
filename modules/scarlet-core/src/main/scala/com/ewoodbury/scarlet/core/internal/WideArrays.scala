@@ -25,8 +25,9 @@ private[scarlet] object WideArrays:
     table.read.foreach(_.foreach(visit(_, out)))
 
   /**
-   * Names every array of `column`. Strings that have no dictionary are left out until the batch is
-   * encoded, because their owner may hold them for longer than the query does.
+   * Names every array of `column`. Strings with no dictionary are counted when a scan made them.
+   * Others are left out until the batch is encoded, because their owner may hold them for longer
+   * than the query does.
    */
   def visit(column: WideColumn, out: HeapArrays): Unit =
     val present = column match
@@ -44,6 +45,10 @@ private[scarlet] object WideArrays:
       case c: WideUuid =>
         out.held(c.msbs, HeapArrays.bytes(c.msbs.length, 8))
         put(c.lssbs, c.lssbs.length, 8, c.present, out)
+      case c: WideNested =>
+        out.held(c.offsets, HeapArrays.bytes(c.offsets.length, 4))
+        c.children.foreach(visit(_, out))
+        c.present
       case c: WideBinary =>
         val slots = HeapArrays.bytes(c.values.length, HeapArrays.Reference)
         out.held(c.values, slots + binaryBytes(c.values))
@@ -54,7 +59,9 @@ private[scarlet] object WideArrays:
           view.texts.visit(out)
           view.hashes.visit(out)
         }
-        put(c.values, c.values.length, HeapArrays.Reference, c.present, out)
+        val slots = HeapArrays.bytes(c.values.length, HeapArrays.Reference)
+        out.held(c.values, slots + c.textBytes)
+        c.present
     out.held(present, HeapArrays.bytes(present.length, 1))
 
   private def put(

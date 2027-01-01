@@ -16,15 +16,15 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
-import com.ewoodbury.scarlet.parquet.internal.{ColumnBuffer, LeafSchema, ParquetFormat}
+import com.ewoodbury.scarlet.parquet.internal.{LeafSchema, ParquetFormat}
 import com.ewoodbury.scarlet.support.Check
 
 /**
  * TIME is microseconds since midnight, 00:00:00 through 23:59:59.999999, stored as `Int64`. It
  * round-trips through collect and the columnar batches, compares, sorts, groups, joins, and takes
  * min, max, and count distinct on the long paths. Sum and average refuse by name; out-of-range
- * values are refused at build and parse time. CSV and NDJSON use `HH:MM:SS[.ffffff]` and Parquet
- * refuses TIME by name in this stage.
+ * values are refused at build and parse time. CSV, NDJSON and Parquet use `HH:MM:SS[.ffffff]`;
+ * Parquet stores micros since midnight.
  */
 class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -416,24 +416,37 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     jsonOut.getMessage should include("not a TIME")
   }
 
-  "Parquet" should "refuse a TIME column by name in the writer and reader" in {
+  "Parquet" should "write and read a TIME column and map every TIME leaf" in {
     val table = DatasetPlans.ofColumns(
       Vector(
-        WideInput.ints("id", Array(1)),
-        WideInput.times("t", Array(0L)),
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.nullableTimes(
+          "t",
+          Array(0L, 3_723_500_000L, 0L),
+          Array(true, true, false),
+        ),
       ),
       1,
     )
     val path = Files.createTempFile("scarlet-time-parquet", ".parquet")
     try
-      val written = the[IllegalArgumentException] thrownBy
-        ParquetWriter.write(table, path, 16)
-      written.getMessage should include("TIME")
-      written.getMessage should include("t")
+      ParquetWriter.write(table, path, 16)
+      ParquetReader
+        .read(
+          path,
+          Vector(ColumnField("id", ColumnKind.Int32), ColumnField("t", ColumnKind.Time)),
+        )
+        .collect()
+        .map(_.cells)
+        .toVector shouldBe Vector(
+        Vector(Cell.Int32(1), Cell.Time(0L)),
+        Vector(Cell.Int32(2), Cell.Time(3_723_500_000L)),
+        Vector(Cell.Int32(3), Cell.Null),
+      )
     finally Files.deleteIfExists(path)
     val millis = LeafSchema(
       "t",
-      ParquetFormat.TypeInt64,
+      ParquetFormat.TypeInt32,
       optional = true,
       None,
       Some(ParquetFormat.ConvertedTimeMillis),
@@ -462,16 +475,28 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Some(ParquetFormat.LogicalTime),
       None,
       None,
-      None,
+      Some(ParquetFormat.UnitMicros),
     )
-    for leaf <- Vector(millis, micros, logical) do
-      val refused = the[IllegalArgumentException] thrownBy leaf.kind
-      refused.getMessage should include("TIME")
-      refused.getMessage should include("'t'")
-    val buffer = the[IllegalArgumentException] thrownBy {
-      val _ = ColumnBuffer.of(ColumnField("t", ColumnKind.Time), millis)
-    }
-    buffer.getMessage should include("TIME")
+    millis.kind shouldBe ColumnKind.Time
+    millis.timeMillis shouldBe true
+    micros.kind shouldBe ColumnKind.Time
+    micros.timeMillis shouldBe false
+    logical.kind shouldBe ColumnKind.Time
+    logical.timeMillis shouldBe false
+    val nanos = LeafSchema(
+      "t",
+      ParquetFormat.TypeInt64,
+      optional = false,
+      None,
+      None,
+      Some(ParquetFormat.LogicalTime),
+      None,
+      None,
+      Some(ParquetFormat.UnitNanos),
+    )
+    nanos.kind match
+      case ColumnKind.Unsupported(reason) => reason should include("TIME(NANOS)")
+      case other => fail(s"expected an unsupported kind, got $other")
   }
 
   "spill" should "write a time column and read it back" in {

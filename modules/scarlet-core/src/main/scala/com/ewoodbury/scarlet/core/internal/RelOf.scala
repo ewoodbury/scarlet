@@ -41,3 +41,4 @@ private[scarlet] object RelOf:
     case Rel.Intersect(left, right, _) => columnTree(left) && columnTree(right)
     case Rel.Except(left, right, _) => columnTree(left) && columnTree(right)
     case Rel.Window(input, _, _, _, _) => columnTree(input)
+    case Rel.Unnest(input, _, _, _) => columnTree(input)

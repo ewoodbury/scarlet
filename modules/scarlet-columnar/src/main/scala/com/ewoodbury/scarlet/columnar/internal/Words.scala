@@ -2,7 +2,13 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.{DictHashes, Texts}
+import com.ewoodbury.scarlet.core.internal.{
+  DictHashes,
+  HeapArrays,
+  MemoryScope,
+  Reservation,
+  Texts,
+}
 
 /**
  * First-seen strings, interned by open addressing: `slots` holds code+1 per occupied slot (0 is
@@ -67,8 +73,8 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
   private def index(): Unit =
     unindexed = false
     val space = Integer.highestOneBit(math.max(size, 8)) * 4
-    mask = space - 1
-    slots = new Array[Int](space)
+    slots = allocateSlots(space)
+    mask = slots.length - 1
     place()
 
   /** The `hashCode` of the string `code` stands for. */
@@ -155,10 +161,23 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     mixed ^ (mixed >>> 16)
 
   private def growSlots(): Unit =
-    val grown = new Array[Int](slots.length * 2)
+    val grown = allocateSlots(slots.length * 2)
     mask = grown.length - 1
     slots = grown
     place()
+
+  /**
+   * The new slot array, reserved before it is allocated. The charge is only the growth: the old
+   * array is still live. Both are released before this returns, and nothing is counted outside a
+   * query.
+   */
+  private def allocateSlots(length: Int): Array[Int] =
+    val growth = HeapArrays.bytes(length, 4) - HeapArrays.bytes(slots.length, 4)
+    val held = new Reservation(MemoryScope.current)
+    try
+      if growth > 0L then held.add(growth)
+      new Array[Int](length)
+    finally held.close()
 
   private def place(): Unit =
     var code = 0

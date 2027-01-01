@@ -21,6 +21,7 @@ import net.sf.jsqlparser.statement.select.*
 private[sql] object SqlFault:
 
   def phrase(node: AnyRef): String = node match
+    case _: TableFunction => "a table function here"
     case _: Function => "that function"
     case _: Delete => "DELETE"
     case _: Join => "JOIN"

@@ -82,11 +82,9 @@ private[scarlet] object JoinProbe:
       val rows = total.toInt
       val parts = read.map(at => live.map(pick(_, Vector(at)))).toArray
       val columns = parts.indices.toVector.map { at =>
-        val size = HeldBytes.of(parts(at).iterator)
-        held.add(size)
+        // The copy counts itself while it is made.
         val whole = ColumnKernel.columnAt(ColumnBatches.concat(parts(at)), 0)
         parts(at) = Vector.empty
-        held.add(-size)
         whole
       }
       new ColumnBatch(columns.map(_.logicalType), columns, rows)

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.{DictHashes, ScarletFailure, Utf8Codes, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -358,6 +358,107 @@ private[parquet] final class DecimalBuffer(
       )
     else WideInput.ownedDecimals(name, precision, scale, values, present, fullyPresent = true)
 
+/** A decimal of 19 through 38 digits, stored as two longs in [[Decimal38]] form. */
+private[parquet] final class WideDecimalBuffer(
+    name: String,
+    precision: Int,
+    scale: Int,
+    initial: Int = 16,
+) extends ValueBuffer(name):
+  private val highsRef = new Array[Array[Long]](1)
+  private val lowsRef = new Array[Array[Long]](1)
+  highsRef(0) = new Array[Long](math.max(16, initial))
+  lowsRef(0) = new Array[Long](math.max(16, initial))
+
+  protected def capacity: Int = lowsRef(0).length
+  protected def growValues(next: Int): Unit =
+    highsRef(0) = java.util.Arrays.copyOf(highsRef(0), next)
+    lowsRef(0) = java.util.Arrays.copyOf(lowsRef(0), next)
+  protected def writeAbsent(slot: Int): Unit =
+    highsRef(0)(slot) = 0L
+    lowsRef(0)(slot) = 0L
+
+  def add(high: Long, low: Long): Unit =
+    val slot = reserve()
+    highsRef(0)(slot) = high
+    lowsRef(0)(slot) = low
+    markPresent(slot)
+
+  def addFixed(cursor: Cursor, byteLength: Int): Unit =
+    val (high, low) = PlainCodecs.readFixed128(cursor, byteLength)
+    add(high, low)
+
+  def addIndexedWides(
+      highs: Array[Long],
+      lows: Array[Long],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val highOut = highsRef(0)
+      val lowOut = lowsRef(0)
+      val size = lows.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw ScarletFailure.user(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          highOut(slot + index) = highs(found)
+          lowOut(slot + index) = lows(found)
+          loop(index + 1)
+      loop(0)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+
+  def input: WideInput =
+    val n = rows
+    val highs =
+      if highsRef(0).length == n then highsRef(0) else java.util.Arrays.copyOf(highsRef(0), n)
+    val lows =
+      if lowsRef(0).length == n then lowsRef(0) else java.util.Arrays.copyOf(lowsRef(0), n)
+    WideInput.ownedWideDecimals(name, precision, scale, highs, lows, presentForInput(n))
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val sourceHighs = highsRef(0)
+    val sourceLows = lowsRef(0)
+    val selectedHighs = new Array[Long](count)
+    val selectedLows = new Array[Long](count)
+    if !anyAbsent then
+      eachRow(count) { index =>
+        val row = rows(index)
+        selectedHighs(index) = sourceHighs(row)
+        selectedLows(index) = sourceLows(row)
+      }
+      WideInput.ownedWideDecimals(
+        name,
+        precision,
+        scale,
+        selectedHighs,
+        selectedLows,
+        allPresent(count),
+      )
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedHighs(index) = sourceHighs(row)
+          selectedLows(index) = sourceLows(row)
+          selectedPresent(index) = true
+      }
+      WideInput.ownedWideDecimals(
+        name,
+        precision,
+        scale,
+        selectedHighs,
+        selectedLows,
+        selectedPresent,
+      )
+
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean, initial: Int = 16)
     extends LongValueBuffer(name, initial):
   override def add(value: Long): Unit =
@@ -375,6 +476,26 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
       throw ScarletFailure.user(
         s"column '$name' is a TIMESTAMP of $value millis, whose x1000 leaves the micros range",
+      )
+    else value * 1000L
+
+private[parquet] final class TimeBuffer(name: String, millis: Boolean, initial: Int = 16)
+    extends LongValueBuffer(name, initial):
+  override def add(value: Long): Unit =
+    super.add(if millis then scaledToMicros(value) else value)
+
+  /** Appends an already-scaled microsecond time without re-scaling. */
+  def addMicros(value: Long): Unit = super.add(value)
+
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableTimes(name, values, present)
+  override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableTimes(name, values, present)
+
+  private def scaledToMicros(value: Long): Long =
+    if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
+      throw ScarletFailure.user(
+        s"column '$name' is a TIME of $value millis, whose x1000 leaves the micros range",
       )
     else value * 1000L
 
@@ -545,6 +666,8 @@ private[parquet] final class Utf8Buffer(
   // Slot-aligned with the values while coded, and allocated by the first dictionary, so a PLAIN
   // chunk pays nothing. An absent slot keeps code zero.
   private val codeStore = Array(Array.emptyIntArray)
+  // What the strings take that `add` was given. Those of a dictionary are counted with it.
+  private val textBytes = Array(0L)
 
   protected def capacity: Int = valuesRef(0).length
   protected def growValues(next: Int): Unit =
@@ -554,6 +677,7 @@ private[parquet] final class Utf8Buffer(
 
   def add(value: String): Unit =
     codedStore(0) = false
+    textBytes(0) += HeapArrays.EmptyString + value.length
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
@@ -629,8 +753,10 @@ private[parquet] final class Utf8Buffer(
       dense: Boolean,
   ): WideInput =
     val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0), hashStore(0))) else None
-    if dense then WideInput.ownedCodedStrings(name, values, present, view, fullyPresent = true)
-    else WideInput.ownedCodedStrings(name, values, present, view)
+    val whole = dense || WideInputChecks.allSet(present)
+    val text =
+      if rows == 0 then 0L else (textBytes(0).toDouble / rows * values.length).toLong
+    WideInput.ownedCodedStrings(name, values, present, view, whole, text)
 
   def input: WideInput =
     val n = rows
@@ -760,6 +886,11 @@ private[parquet] object ColumnBuffer:
   ): ColumnBuffer =
     val initial = math.max(16, expectedRows)
     field.kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested =>
+        leaf.shape match
+          case Some(shape) if shape.kind == kind => new NestedBuffer(field, kind, shape)
+          case _ => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 => Int32Buffer(field.name, initial)
       case ColumnKind.Int64 => Int64Buffer(field.name, initial)
       case ColumnKind.Float64 => Float64Buffer(field.name, initial)
@@ -767,12 +898,11 @@ private[parquet] object ColumnBuffer:
       case ColumnKind.Bool => BoolBuffer(field.name, initial)
       case ColumnKind.Utf8 => Utf8Buffer(field.name, initial)
       case ColumnKind.Decimal(precision, scale) =>
-        DecimalBuffer(field.name, precision, scale, initial)
+        if precision > DecimalRules.MaxPrecision then
+          WideDecimalBuffer(field.name, precision, scale, initial)
+        else DecimalBuffer(field.name, precision, scale, initial)
       case ColumnKind.Date => DateBuffer(field.name, initial)
       case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis, initial)
+      case ColumnKind.Time => TimeBuffer(field.name, leaf.timeMillis, initial)
       case ColumnKind.Binary => BinaryBuffer(field.name, initial)
       case ColumnKind.Uuid => UuidBuffer(field.name)
-      case ColumnKind.Time =>
-        throw ScarletFailure.unsupported(
-          s"column '${field.name}' is a TIME, which this reader does not map",
-        )

@@ -110,18 +110,10 @@ private[execution] object TableScanFooter:
       }
     case Rel.Filter(input, column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
       presentColumn(input, column).flatMap { ordinal =>
-        // `col = col` drops NaN, and a null count does not, so a float count stays on the scan.
-        if plainRows(input) && countedKind(source, ordinal) then Footer.present(source, ordinal)
+        if plainRows(input) then Footer.present(source, ordinal)
         else None
       }
     case _ => None
-
-  private def countedKind(source: TableSource, ordinal: Int): Boolean =
-    source.schema.lift(ordinal).exists { field =>
-      field.kind match
-        case ColumnKind.Float32 | ColumnKind.Float64 => false
-        case _ => true
-    }
 
   private def plainRows(rel: Rel): Boolean = rel match
     case _: Rel.Scan => true

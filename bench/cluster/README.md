@@ -16,6 +16,7 @@ ClickBench. The scripts in this directory are the source of truth. The dirty
 | `check` | Each distinct commit once, warmup 0, one round | Every query still answers |
 | `target` | Four passes of the named queries | One query, or a short list |
 | `full` | Four passes, warmup 2, rounds 5 | The comparison to keep |
+| `first-run` | One fresh JVM per query, engine and repetition, five each | First-run cost: TPC-H Q3, Q9, Q13 at SF10 and ClickBench Q00-Q04 |
 
 `check` and `full` cover 22 TPC-H queries (`Q1`–`Q22`) and 43 ClickBench
 queries (`Q00`–`Q42`) unless `part` or `query` narrows that set. A query has
@@ -40,16 +41,41 @@ A `target` run needs a query list.
 profile fails when the file does not hold exactly 10,000,000 rows; it never
 falls back to the 1M file. The run reports the file's real row count.
 
+`click-100m` is full-size ClickBench at 100 million rows alone, off by
+default, using the `hits100m.parquet` file on the read-only data mount.
+Select it with `PROFILE_PART=click-100m` or
+`bench-submit <base> <head> click-100m [query] [mode]`. The same rules as
+`click-10m` apply: `run.sh` fails, naming the path, when the file is
+absent, and the profile fails when it does not hold exactly 100,000,000
+rows; there is no fallback to the 10M or 1M file. The pod holds 24 GiB, so
+this part runs on a 16G heap instead of the usual 8G: DuckDB and Scarlet
+share it, and the smaller heap ran out of room on the large queries at
+10M scale. The host disk and memory were not checked from the dev
+container (no `ssh` there); check the mount before generating the file,
+which is about 14 GiB uncompressed at the official layout, more than the
+synthetic `hitsSelect` layout. A query that does not finish is a result:
+the log keeps its `unsupported` reason and the run still scores the rest.
+
+First-run mode (`BENCH_MODE=first-run`) measures a job that runs one query
+in a fresh JVM. It launches a new JVM for every query, engine and
+repetition: five runs of TPC-H Q3, Q9 and Q13 at SF10 (part `tpch-sf10`)
+and five of ClickBench Q00-Q04 (part `click-100m`), against DuckDB in its
+own fresh process each time. No warmup and no steady median: the first run
+is the measurement. `PROFILE_QUERY` narrows the query list. Results land
+in `first-run.tsv` (one row per launch, with the reason when a query did
+not finish) and `first-run.md` (median, min, max and spread per revision,
+suite, query and engine). Exit 0 when every launch was attempted, 2 when
+the CPUs stayed busy through a quiet wait, 1 when a launch never happened.
+
 SF10 data must already be present, as uncompressed Parquet under
 `$PROFILE_DIR/tpch-sf-10.0/` (the read-only data mount). `run.sh` checks for
 each of the eight tables before building and fails, naming the missing path,
 when one is absent. It never falls back to the SF1 data and never generates
 SF10 data.
 
-At SF10, Q1's decimal sums pass 18 digits, so Scarlet refuses it. The
-scorer reports that one refusal as `refused`, with the reason, and leaves it
-out of the timing aggregates; it does not fail the run. Any other failure,
-including an unexpected Q1 failure or a wrong Q1 result, still fails.
+Q1's decimal sums pass 18 digits at SF10 and are supported since #2055, so
+SF10 Q1 is scored and timed like every other query. A refusal or failure on
+any query fails the run; there is no expected-refusal exemption.
 
 ## How a query is called
 

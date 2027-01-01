@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.ColumnKind
+
 /**
  * Column materialization helpers for `WideOrder`: one output column per ordinal, drawn from the
  * sorted batches. Extracted from `WideOrder` so the sort object stays under the file length limit.
@@ -157,6 +159,38 @@ private[scarlet] object WideOrderColumns:
         }
         if again.capacity != count then disagree()
         BinaryColumn.of(offsets, copied, validity, count)
+      case first: NestedColumn => takenNested(batches, starts, ordinal, order, first.kind)
+
+  /** Takes the wanted rows of each batch first, so rows that a limit drops are not copied. */
+  private def takenNested(
+      batches: IndexedSeq[ColumnBatch],
+      starts: Array[Int],
+      ordinal: Int,
+      order: Array[Int],
+      kind: ColumnKind.Nested,
+  ): NestedColumn =
+    val batchOf = order.map(WideOrder.batchOf(starts, _))
+    val wanted = Array.fill(batches.size)(0)
+    batchOf.foreach(batch => wanted(batch) += 1)
+    val from = wanted.scanLeft(0)(_ + _)
+    val locals = wanted.map(new Array[Int](_))
+    val filled = new Array[Int](batches.size)
+    val places = new Array[Int](order.length)
+    var slot = 0
+    while slot < order.length do
+      val batch = batchOf(slot)
+      locals(batch)(filled(batch)) = order(slot) - starts(batch)
+      places(slot) = from(batch) + filled(batch)
+      filled(batch) += 1
+      slot += 1
+    val parts = Vector.range(0, batches.size).filter(wanted(_) > 0).map { batch =>
+      columnAt(atBatch(batches, batch), ordinal) match
+        case source: NestedColumn if source.kind == kind =>
+          NestedColumn.gather(source, locals(batch), wanted(batch), wanted(batch))
+        case _ => disagree()
+    }
+    val joined = NestedColumn.concat(kind, parts, order.length)
+    NestedColumn.gather(joined, places, order.length, order.length)
 
   /**
    * Walks `order`. `use` sees the output slot, the source column, the local row, and whether that

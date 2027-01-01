@@ -19,28 +19,27 @@ import scala.concurrent.duration.FiniteDuration
  * The fired failure is recorded once; the first [[cancel]] or timeout wins, and every later
  * checkpoint throws that same failure.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
 final class CancellationToken:
 
-  private val fired = new AtomicReference[Option[Throwable]](None)
+  private val fired = new AtomicReference[Throwable]()
 
   /** Cancels the query this token guards; the first call wins. */
   def cancel(): Unit =
-    val _ = fired.compareAndSet(None, Some(new ScarletCancellationException("query cancelled")))
+    val failure = new ScarletCancellationException("query cancelled")
+    val _ = fired.compareAndSet(null, failure)
 
   /**
    * Records that the query timeout elapsed; true when this call fired the timeout and a later one
    * did not. The timeout watchdog calls this.
    */
   private[scarlet] def fireTimeout(after: FiniteDuration): Boolean =
-    fired.compareAndSet(
-      None,
-      Some(
-        new CancellationToken.QueryTimeoutException(s"query timed out after ${after.toMillis}ms"),
-      ),
-    )
+    val failure =
+      new CancellationToken.QueryTimeoutException(s"query timed out after ${after.toMillis}ms")
+    fired.compareAndSet(null, failure)
 
   /** True once this token has fired, by [[cancel]] or by a timeout. */
-  def isCancelled: Boolean = fired.get().isDefined
+  def isCancelled: Boolean = fired.get() != null
 
   /**
    * Throws the fired failure, or returns while the token has not fired. Checkpoints call this; the
@@ -48,12 +47,13 @@ final class CancellationToken:
    * [[java.util.concurrent.TimeoutException]] is never retried.
    */
   def throwIfCancelled(): Unit =
-    fired.get() match
-      case None => ()
-      case Some(failure) => throw failure
+    val failure = fired.get()
+    if failure != null then throw failure
 
   /** The failure this token fires, or None while it has not fired. */
-  def firedCause: Option[Throwable] = fired.get()
+  def firedCause: Option[Throwable] =
+    val failure = fired.get()
+    if failure == null then None else Some(failure)
 
 object CancellationToken:
 

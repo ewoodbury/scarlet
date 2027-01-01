@@ -129,6 +129,7 @@ private[parquet] object ParquetPredicateEval:
       case (ColumnKind.Int64, Cell.Int64(v)) => Some(v)
       case (ColumnKind.Date, Cell.Date(v)) => Some(v.toLong)
       case (ColumnKind.Timestamp, Cell.Timestamp(v)) => Some(v)
+      case (ColumnKind.Time, Cell.Time(v)) => Some(v)
       case (ColumnKind.Decimal(_, s), Cell.Decimal(_, t, v)) if t <= s =>
         try Some(Math.multiplyExact(v, DecimalRules.pow10(s - t)))
         catch case _: ArithmeticException => None
@@ -163,6 +164,7 @@ private[parquet] object ParquetPredicateEval:
         case c: WideDate => Some(intRange(c.values, c.present, c.fullyPresent, low, high))
         case c: WideInt64 => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
         case c: WideTimestamp => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
+        case c: WideTime => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
         case _ => None
     }
 

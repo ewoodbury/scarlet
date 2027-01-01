@@ -2,13 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.IdentityHashMap
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  Column,
-  ColumnBatch,
-  DictUtf8Column,
-  Validity,
-  WideBatch,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -60,6 +54,7 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
     val present = Validity.countSet(column.validity.words, rows).toLong
     val behind = column match
       case c: DictUtf8Column => strings(c.texts, present)
+      case c: NestedColumn => nested(c)
       case _ => 0L
     present * ResultRows.cellBytes(field.kind) + behind
 
@@ -67,8 +62,23 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
     val present = ResultRows.presentCount(column).toLong
     val behind = column match
       case c: WideUtf8 => c.coded.fold(0L)(view => strings(view.texts, present))
+      case c: WideNested =>
+        c.children.map(child => cells(child) + ResultRows.held(child.length)).sum
       case _ => 0L
     present * ResultRows.cellBytes(column.field.kind) + behind
+
+  /** The values in structs, lists and maps, and the arrays that hold them. */
+  private def nested(column: NestedColumn): Long =
+    val kinds = column.kind match
+      case ColumnKind.Struct(fields) => fields.map(_.kind)
+      case ColumnKind.List(element) => Vector(element)
+      case ColumnKind.Map(key, value) => Vector(key, value)
+    kinds
+      .lazyZip(column.children)
+      .map { (kind, child) =>
+        cells(ColumnField("element", kind), child, child.length) + ResultRows.held(child.length)
+      }
+      .sum
 
   /** The strings that the cells make. Each entry of a dictionary becomes one string. */
   private def strings(found: Texts, reads: Long): Long =
@@ -102,6 +112,7 @@ private[execution] object ResultRows:
     case c: WideTime => countPresent(c.length, c.fullyPresent, c.present)
     case c: WideBinary => countPresent(c.length, c.fullyPresent, c.present)
     case c: WideUuid => countPresent(c.length, c.fullyPresent, c.present)
+    case c: WideNested => countPresent(c.length, c.fullyPresent, c.present)
 
   private val Uncounted = 64L << 10
 
@@ -115,8 +126,14 @@ private[execution] object ResultRows:
   private def rowBytes(width: Int): Long =
     40L + HeapArrays.bytes(width, HeapArrays.Reference)
 
+  /** The places of `values` in vectors, and the pairs of a map. */
+  private def held(values: Int): Long = values.toLong * (HeapArrays.Reference + 12L)
+
   /** The object of one value. A null has none. The text of a string is counted by dictionary. */
   private def cellBytes(kind: ColumnKind): Long = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    // The value, with a row or a vector and an array in it.
+    case _: ColumnKind.Nested => 16L + HeapArrays.Object + 40L + 16L
     case ColumnKind.Int32 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Date |
         ColumnKind.Utf8 =>
       16L

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Sample host CPU time on the benchmark CPUs and their SMT siblings.
-# Subtract the benchmark process so its own threads are not interference.
+# Subtract the benchmark process and the processes it starts, so its own work
+# is not interference. The profile starts one child JVM per query to measure
+# the memory of DuckDB.
 # /proc/stat is host-wide inside the container; other pods' pids are not
 # visible, and their CPU time still shows up here. hostwatch.pl runs on the
 # host next to the pod and names them.
@@ -34,7 +36,61 @@ sampler() {
   awk -v lo="${range%-*}" -v hi="${range#*-}" -v slo="${sib%-*}" -v shi="${sib#*-}" \
       -v pid="$2" -v count="$3" -v abort="$4" -v proc="$PROC" -v nap="${BENCH_NAP:-1}" \
       -v bm="$BENCH_FOREIGN_MAX" -v sm="$BENCH_SIBLING_MAX" '
-    function snap(   line, f, c, i, n, t, b, file, s) {
+    # Reads /proc/<p>/stat into state, parent, used and reaped.
+    function process(p,   line, f, file, ok) {
+      file = proc "/" p "/stat"
+      ok = ((getline line < file) > 0)
+      close(file)
+      if (!ok) return 0
+      sub(/.*\) /, "", line)
+      split(line, f, " ")
+      state = f[1]
+      parent = f[2]
+      used = f[12] + f[13]
+      reaped = f[14] + f[15]
+      return 1
+    }
+    # The CPU time of the process, of the descendants it has waited for, and
+    # of those that still exist. The watched pid is usually taskset, so the
+    # JVM and any child it starts (the DuckDB peak process) sit two levels
+    # down; a direct-children-only sum left their work looking like
+    # interference. A descendant that is waited for during the reading moves
+    # from one group to the other, so the reading is repeated. The root reaped
+    # time already includes every reaped descendant, so only the root
+    # contributes reaped time; live descendants contribute their own use.
+    function tree(   k, n, ids, id, p, anc, steps, desc, before, sum, turn) {
+      alive = 0
+      for (turn = 0; turn < 5; turn++) {
+        n = 0
+        delete uparent; delete uused
+        while ((("ls " proc) | getline id) > 0) if (id ~ /^[0-9]+$/) ids[++n] = id
+        close("ls " proc)
+        if (!process(pid)) return 0
+        before = reaped
+        for (k = 1; k <= n; k++) {
+          p = ids[k]
+          if (process(p)) { uparent[p] = parent; uused[p] = used }
+        }
+        if (!process(pid)) return 0
+        alive = (state != "Z" && state != "X")
+        sum = used + reaped
+        for (k = 1; k <= n; k++) {
+          p = ids[k]
+          if (p == pid || !(p in uused)) continue
+          desc = 0
+          steps = 0
+          anc = uparent[p]
+          for (; steps <= n && (anc in uused); steps++) {
+            if (anc == pid) { desc = 1; break }
+            anc = uparent[anc]
+          }
+          if (desc) sum += uused[p]
+        }
+        if (reaped == before) break
+      }
+      return sum
+    }
+    function snap(   line, f, c, n, t, b, file) {
       bb = 0; bt = 0; sb = 0; st = 0; bn = 0; sn = 0
       file = proc "/stat"
       while ((getline line < file) > 0) {
@@ -49,18 +105,7 @@ sampler() {
       close(file)
       own = 0
       alive = 1
-      if (pid > 0) {
-        file = proc "/" pid "/stat"
-        alive = 0
-        if ((getline line < file) > 0) {
-          s = line
-          sub(/.*\) /, "", s)
-          split(s, f, " ")
-          own = f[12] + f[13]
-          alive = (f[1] != "Z" && f[1] != "X")
-        }
-        close(file)
-      }
+      if (pid > 0) own = tree()
     }
     function mhz(   i, file, khz, sum, n) {
       for (i = lo; i <= hi; i++) {
@@ -140,12 +185,26 @@ n=$(cat "$FAKE/n"); n=$((n + 1)); echo "$n" > "$FAKE/n"
 if [ -d "$FAKE/$n" ]; then
   cp "$FAKE/$n/stat" "$FAKE/proc/stat"
   if [ -f "$FAKE/$n/pid" ]; then cp "$FAKE/$n/pid" "$FAKE/proc/77/stat"; else rm -rf "$FAKE/proc/77"; fi
+  if [ -f "$FAKE/$n/child" ]; then
+    mkdir -p "$FAKE/proc/78"
+    cp "$FAKE/$n/child" "$FAKE/proc/78/stat"
+  else
+    rm -rf "$FAKE/proc/78"
+  fi
+  if [ -f "$FAKE/$n/grand" ]; then
+    mkdir -p "$FAKE/proc/79"
+    cp "$FAKE/$n/grand" "$FAKE/proc/79/stat"
+  else
+    rm -rf "$FAKE/proc/79"
+  fi
 else
   exit 1
 fi
 STEP
   chmod +x "$tmp/bin/sleep"
   # step <case> <n> <bench busy per cpu> <sibling busy per cpu> <elapsed ticks> [java ticks]
+  #      [ticks of children it waited for] [ticks of a live child] [parent of that child]
+  #      [ticks of a live grandchild] [parent of that grandchild]
   step() {
     d="$tmp/$1/$2"
     mkdir -p "$d"
@@ -160,7 +219,13 @@ STEP
       done
     } > "$d/stat"
     if [ -n "${6:-}" ]; then
-      echo "77 (java x) S 0 0 0 0 0 0 0 0 0 0 $6 0" > "$d/pid"
+      echo "77 (java x) S 0 0 0 0 0 0 0 0 0 0 $6 0 ${7:-0} 0" > "$d/pid"
+    fi
+    if [ -n "${8:-}" ]; then
+      echo "78 (java y) S ${9:-77} 0 0 0 0 0 0 0 0 0 $8 0 0 0" > "$d/child"
+    fi
+    if [ -n "${10:-}" ]; then
+      echo "79 (java z) S ${11:-78} 0 0 0 0 0 0 0 0 0 ${10} 0 0 0" > "$d/grand"
     fi
   }
   play() {
@@ -205,6 +270,25 @@ STEP
   step foreign 1 100 0 100 600
   play foreign
   expect foreign 0
+  # A child of the JVM uses 6 cores, and the JVM then waits for it.
+  step child 0 0 0 0 0
+  step child 1 75 0 100 0 0 600
+  step child 2 150 0 200 0 0 1200
+  step child 3 150 0 300 0 1200
+  play child
+  expect child 1
+  # The same load from a process that the JVM did not start.
+  step stranger 0 0 0 0 0
+  step stranger 1 75 0 100 0 0 600 1
+  play stranger
+  expect stranger 0
+  # A grandchild of the JVM uses 8 cores. The watched pid is taskset, so the
+  # JVM is its child and this grandchild is two levels down; it still counts.
+  step grand 0 0 0 0 0
+  step grand 1 100 0 100 0 0 0 77 800 78
+  step grand 2 200 0 200 0 0 0 77 1600 78
+  play grand
+  expect grand 1
   echo "interference selftest ok"
 }
 

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, Texts}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Texts, UnsupportedColumn}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -815,7 +815,7 @@ private[scarlet] object WideJoin:
       case _ =>
         batches.exists(batch =>
           batch.columns.exists {
-            case _: BinaryColumn | _: UuidColumn => true
+            case _: BinaryColumn | _: UuidColumn | _: NestedColumn => true
             case decimal: DecimalColumn => decimal.isWide
             case _ => false
           },
@@ -1085,6 +1085,8 @@ private[scarlet] object WideJoin:
     new ColumnBatch(columns.map(_.logicalType), columns, 0)
 
   private def emptyColumn(kind: ColumnKind): Column = kind match
+    case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+    case kind: ColumnKind.Nested => NestedColumn.absent(kind, Validity.allValid(0), 0)
     case ColumnKind.Int32 => Int32Column.of(Array.emptyIntArray, Validity.allValid(0), 0)
     case ColumnKind.Int64 => Int64Column.of(Array.emptyLongArray, Validity.allValid(0), 0)
     case ColumnKind.Float64 => Float64Column.of(Array.emptyDoubleArray, Validity.allValid(0), 0)

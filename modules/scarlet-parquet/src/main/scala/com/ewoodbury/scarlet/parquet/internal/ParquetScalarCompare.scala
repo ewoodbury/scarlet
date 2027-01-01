@@ -69,32 +69,47 @@ private[parquet] object ParquetScalarCompare:
           else
             val value = left.values(row)
             val other = right.values(row)
-            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
-            else floatByte(compare.op, value, other)
+            floatByte(compare.op, value, other)
       case (Some(left: WideFloat32), Some(right: WideFloat32)) =>
         row =>
           if !left.present(row) || !right.present(row) then False
           else
             val value = left.values(row).toDouble
             val other = right.values(row).toDouble
-            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
-            else floatByte(compare.op, value, other)
+            floatByte(compare.op, value, other)
       case (Some(left: WideFloat64), Some(right: WideFloat32)) =>
         row =>
           if !left.present(row) || !right.present(row) then False
           else
             val value = left.values(row)
             val other = right.values(row).toDouble
-            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
-            else floatByte(compare.op, value, other)
+            floatByte(compare.op, value, other)
       case (Some(left: WideFloat32), Some(right: WideFloat64)) =>
         row =>
           if !left.present(row) || !right.present(row) then False
           else
             val value = left.values(row).toDouble
             val other = right.values(row)
-            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
-            else floatByte(compare.op, value, other)
+            floatByte(compare.op, value, other)
+      case (Some(left: WideInt128), Some(right: WideInt128)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            val leftScale = left.field.kind match
+              case ColumnKind.Decimal(_, scale) => scale
+              case _ => 0
+            val rightScale = right.field.kind match
+              case ColumnKind.Decimal(_, scale) => scale
+              case _ => 0
+            orderedByte(
+              compare.op,
+              Decimal38.compare(
+                Decimal38.big(left.highs(row), left.lows(row)),
+                leftScale,
+                Decimal38.big(right.highs(row), right.lows(row)),
+                rightScale,
+              ),
+            )
       case _ => _ => Unknown
 
   /** A compiled row evaluator over decoded columns; no boxed cell or Option per row. */
@@ -128,13 +143,56 @@ private[parquet] object ParquetScalarCompare:
 
   private def floatByte(op: TableCompareOp, value: Double, constant: Double): Byte =
     op match
-      case TableCompareOp.Gt => boolByte(value > constant)
-      case TableCompareOp.Ge => boolByte(value >= constant)
-      case TableCompareOp.Lt => boolByte(value < constant)
-      case TableCompareOp.Le => boolByte(value <= constant)
-      case TableCompareOp.Eq => boolByte(value == constant)
-      case TableCompareOp.Ne => boolByte(value != constant)
+      case TableCompareOp.Gt => boolByte(FloatOrder.above(value, constant))
+      case TableCompareOp.Ge => boolByte(FloatOrder.atLeast(value, constant))
+      case TableCompareOp.Lt => boolByte(FloatOrder.above(constant, value))
+      case TableCompareOp.Le => boolByte(FloatOrder.atLeast(constant, value))
+      case TableCompareOp.Eq => boolByte(FloatOrder.same(value, constant))
+      case TableCompareOp.Ne => boolByte(!FloatOrder.same(value, constant))
       case TableCompareOp.Like | TableCompareOp.Unlike => Unknown
+
+  private def decimalCompareEval(
+      values: Array[Long],
+      present: Array[Boolean],
+      valueScale: Int,
+      literal: Cell,
+      op: TableCompareOp,
+      presentResult: (Array[Boolean], Int, Byte) => Byte,
+  ): RowEval =
+    val lit = Decimal38
+      .decimalOf(literal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"$literal is not a decimal"),
+      )
+    new RowEval:
+      def eval(row: Int): Byte =
+        val value = Decimal38.big(values(row) >> 63, values(row))
+        presentResult(
+          present,
+          row,
+          orderedByte(op, Decimal38.compare(value, valueScale, lit.unscaledValue, lit.scale)),
+        )
+
+  private def wideDecimalCompareEval(
+      found: WideInt128,
+      valueScale: Int,
+      literal: Cell,
+      op: TableCompareOp,
+      presentResult: (Array[Boolean], Int, Byte) => Byte,
+  ): RowEval =
+    val lit = Decimal38
+      .decimalOf(literal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"$literal is not a decimal"),
+      )
+    new RowEval:
+      def eval(row: Int): Byte =
+        val value = Decimal38.big(found.highs(row), found.lows(row))
+        presentResult(
+          found.present,
+          row,
+          orderedByte(op, Decimal38.compare(value, valueScale, lit.unscaledValue, lit.scale)),
+        )
 
   def compiled(predicate: TablePredicate, columns: Map[String, WideColumn]): RowEval =
     predicate match
@@ -219,9 +277,7 @@ private[parquet] object ParquetScalarCompare:
             presentResult(
               found.present,
               row,
-              if java.lang.Double.isNaN(found.values(row)) || java.lang.Double.isNaN(constant)
-              then Unknown
-              else floatByte(op, found.values(row), constant),
+              floatByte(op, found.values(row), constant),
             )
       case (ColumnKind.Float32, found: WideFloat32, Cell.Float32(constant)) =>
         new RowEval:
@@ -229,9 +285,7 @@ private[parquet] object ParquetScalarCompare:
             presentResult(
               found.present,
               row,
-              if java.lang.Float.isNaN(found.values(row)) || java.lang.Float.isNaN(constant)
-              then Unknown
-              else floatByte(op, found.values(row).toDouble, constant.toDouble),
+              floatByte(op, found.values(row).toDouble, constant.toDouble),
             )
       case (ColumnKind.Bool, found: WideBool, Cell.Bool(constant)) =>
         val values = found.values
@@ -269,6 +323,14 @@ private[parquet] object ParquetScalarCompare:
                 DecimalRules.compare(values(row), valueScale, constant, literalScale),
               ),
             )
+      case (ColumnKind.Decimal(_, valueScale), found: WideInt64, literal: Cell.WideDecimal) =>
+        decimalCompareEval(found.values, found.present, valueScale, literal, op, presentResult)
+      case (
+            ColumnKind.Decimal(_, valueScale),
+            found: WideInt128,
+            literal @ (Cell.Decimal(_, _, _) | Cell.WideDecimal(_, _, _)),
+          ) =>
+        wideDecimalCompareEval(found, valueScale, literal, op, presentResult)
       case (ColumnKind.Date, found: WideDate, Cell.Date(constant)) =>
         val values = found.values
         val present = found.present
@@ -343,13 +405,9 @@ private[parquet] object ParquetScalarCompare:
         case (ColumnKind.Int64, found: WideInt64, Cell.Int64(constant)) =>
           signed(op, java.lang.Long.compare(found.values(row), constant))
         case (ColumnKind.Float64, found: WideFloat64, Cell.Float64(constant)) =>
-          val value = found.values(row)
-          if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(constant) then None
-          else floatCompare(op, value, constant)
+          floatCompare(op, found.values(row), constant)
         case (ColumnKind.Float32, found: WideFloat32, Cell.Float32(constant)) =>
-          val value = found.values(row)
-          if java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant) then None
-          else floatCompare(op, value.toDouble, constant.toDouble)
+          floatCompare(op, found.values(row).toDouble, constant.toDouble)
         case (ColumnKind.Bool, found: WideBool, Cell.Bool(constant)) =>
           val value = found.values(row)
           op match
@@ -361,9 +419,31 @@ private[parquet] object ParquetScalarCompare:
         case (
               ColumnKind.Decimal(_, valueScale),
               found: WideInt64,
-              Cell.Decimal(_, literalScale, constant),
+              literal @ (Cell.Decimal(_, _, _) | Cell.WideDecimal(_, _, _)),
             ) =>
-          signed(op, DecimalRules.compare(found.values(row), valueScale, constant, literalScale))
+          Decimal38.decimalOf(literal).flatMap { value =>
+            val order = Decimal38.compare(
+              java.math.BigInteger.valueOf(found.values(row)),
+              valueScale,
+              value.unscaledValue,
+              value.scale,
+            )
+            signed(op, order)
+          }
+        case (
+              ColumnKind.Decimal(_, valueScale),
+              found: WideInt128,
+              literal @ (Cell.Decimal(_, _, _) | Cell.WideDecimal(_, _, _)),
+            ) =>
+          Decimal38.decimalOf(literal).flatMap { value =>
+            val order = Decimal38.compare(
+              Decimal38.big(found.highs(row), found.lows(row)),
+              valueScale,
+              value.unscaledValue,
+              value.scale,
+            )
+            signed(op, order)
+          }
         case (ColumnKind.Date, found: WideDate, Cell.Date(constant)) =>
           signed(op, java.lang.Integer.compare(found.values(row), constant))
         case (ColumnKind.Timestamp, found: WideTimestamp, Cell.Timestamp(constant)) =>
@@ -403,12 +483,12 @@ private[parquet] object ParquetScalarCompare:
       value: Double,
       constant: Double,
   ): Option[Boolean] = op match
-    case TableCompareOp.Gt => Some(value > constant)
-    case TableCompareOp.Ge => Some(value >= constant)
-    case TableCompareOp.Lt => Some(value < constant)
-    case TableCompareOp.Le => Some(value <= constant)
-    case TableCompareOp.Eq => Some(value == constant)
-    case TableCompareOp.Ne => Some(value != constant)
+    case TableCompareOp.Gt => Some(FloatOrder.above(value, constant))
+    case TableCompareOp.Ge => Some(FloatOrder.atLeast(value, constant))
+    case TableCompareOp.Lt => Some(FloatOrder.above(constant, value))
+    case TableCompareOp.Le => Some(FloatOrder.atLeast(constant, value))
+    case TableCompareOp.Eq => Some(FloatOrder.same(value, constant))
+    case TableCompareOp.Ne => Some(!FloatOrder.same(value, constant))
     case TableCompareOp.Like | TableCompareOp.Unlike => None
 
   private[parquet] def textCompare(

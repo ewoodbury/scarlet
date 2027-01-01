@@ -73,6 +73,7 @@ private[execution] object ColumnSliceInputs:
       allowAbsence: Boolean,
   ): Option[WideInput] =
     field.kind match
+      case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => None
       case ColumnKind.Int32 =>
         raw[Int](
           batches,

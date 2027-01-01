@@ -152,15 +152,37 @@ path forms only; the reader opens the file with a `RandomAccessFile`
 | `read` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None, filter: Option[RowGroupFilter] = None): Dataset[Row]` | materializes the whole file in one partition (`ParquetReader.scala:26-30`) |
 | `batches` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None): Iterator[Vector[Column]] & AutoCloseable` | one column batch per row group, in file order; memory stays bounded by the largest row group (`ParquetReader.scala:45-51`) |
 
-It reads files compressed with UNCOMPRESSED, SNAPPY, or ZSTD, with PLAIN or RLE_DICTIONARY
-values and v1 data pages. Other codecs, v2 pages, dictionary-encoded files with other encodings,
-nested schemas, TIMESTAMP(NANOS), TIME, and INT96 columns are refused by name. A bare `BYTE_ARRAY`
+It reads files compressed with UNCOMPRESSED, SNAPPY, or ZSTD, with v1 and v2 data pages. The
+encodings are PLAIN, the dictionary encodings, RLE for booleans, the three delta encodings and
+BYTE_STREAM_SPLIT. A TIMESTAMP(NANOS) or INT96 value must be a whole number of microseconds.
+
+Structs, lists and maps at any depth up to 64 read as `ColumnKind.Struct`, `ColumnKind.List` and
+`ColumnKind.Map`, with the list layouts of old writers. A query can select them, filter other
+columns next to them, sort by other columns, count them, test them for null, and join rows that
+carry them, and SQL reads inside them ([SQL-REFERENCE.md](SQL-REFERENCE.md#structs-lists-and-maps)).
+It cannot yet compare them or group by them, and says so. A file with such a column loses page skipping, not row-group skipping. A query that uses only `s.a`, one field of the elements of a list, or the size of a list reads only the columns of the file that it needs for that.
+
+A TIME column, a decimal of more than 18 digits, and a codec not named here cannot be read. The
+file still opens, and a query that uses such a column fails with the reason. A bare `BYTE_ARRAY`
 leaf reads as `Binary` and a `FIXED_LEN_BYTE_ARRAY(16)` leaf reads as `Uuid`, whether bare or
 annotated with the logical UUID type; a DATE leaf reads as days since 1970-01-01 and a TIMESTAMP
 leaf as microseconds, with MILLIS scaled by an exact x1000
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:9-23`).
 The reader also exposes `source(path, fields): TableSource`, a lazy scan over the file that honors
 projection and limit (`ParquetReader.scala:33-37`).
+
+`source(path)`, `source(paths)` and `schema(path)` need no declared schema. In Java these are
+`Parquet.scan(path)`, `Parquet.scan(paths)` and `Parquet.columns(path)`.
+
+- A folder means all files below it that end in `.parquet`, sorted by their path. Files and folders
+  whose names start with `_` or `.` are skipped, and links to other folders are not followed.
+- The first file gives the column names, kinds and order. Every other file must have the same names
+  and kinds, in any order. A file that differs is refused, with both file names and the column.
+- The list of files is made once, when the source is made. A file that is gone when a query runs
+  fails the query, and a file that is added later needs a new source.
+- A folder without such files, a partition folder such as `day=2026-01-01`, and a file with a column
+  that the reader does not map are refused by name. There are no wildcards.
+
 Dictionary-encoded FIXED decimals are read: the reader's dictionary path handles the FIXED case
 with the leaf's type length and a named bounds check
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:148`,
@@ -214,10 +236,14 @@ The schema comes from the collection's first row, so an empty collection is refu
 agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`,
 `:134`). Decimals ride INT32 up to precision 9 INT64 up to precision 18, and 16 bytes
 above it. The reader refuses a decimal above precision 18, so cast a sum to `decimal(18, s)` to
-read it back. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS.
+read it back. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS, without a time zone.
 Binary columns write bare `BYTE_ARRAY` values and UUID columns write
 `FIXED_LEN_BYTE_ARRAY(16)` values annotated with the logical UUID type; `Time` columns are refused
 by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-40`).
+
+Structs, lists and maps are written with the standard three-level list and map layouts, so DuckDB
+and PyArrow read them back (`LeafWrite.scala`, `TestParquetNestedWrite`). Every field and element is
+optional and every map key is required. Each leaf inside them has its own statistics.
 
 ## Type mappings
 

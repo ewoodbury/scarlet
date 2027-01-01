@@ -43,6 +43,9 @@ private[execution] object TableScanPredicate:
     case Cell.Uuid(msb, lsb) => s"uuid(${java.util.UUID(msb, lsb)})"
     case Cell.Decimal(_, scale, value) => s"$value scale $scale"
     case Cell.WideDecimal(_, scale, value) => s"$value scale $scale"
+    case Cell.Struct(_) => "struct"
+    case Cell.List(values) => s"list(${values.size} values)"
+    case Cell.Map(entries) => s"map(${entries.size} entries)"
     case Cell.Null => "NULL"
 
   /** The simplified predicate pushable into leaf `leaf` of `rel`. */
@@ -83,6 +86,7 @@ private[execution] object TableScanPredicate:
       case Rel.Distinct(input) => columnCompares(input, leaf, fields)
       case Rel.Aggregate(input, _, _, _) => columnCompares(input, leaf, fields)
       case Rel.Window(input, _, _, _, _) => columnCompares(input, leaf, fields)
+      case Rel.Unnest(input, _, _, _) => columnCompares(input, leaf, fields)
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
         else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
@@ -209,6 +213,7 @@ private[execution] object TableScanPredicate:
       // never pushed through.
       case Rel.Aggregate(input, _, _, _) => collectPredicate(input, leaf, fields)
       case Rel.Window(input, _, _, _, _) => collectPredicate(input, leaf, fields)
+      case Rel.Unnest(input, _, _, _) => collectPredicate(input, leaf, fields)
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
         else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)

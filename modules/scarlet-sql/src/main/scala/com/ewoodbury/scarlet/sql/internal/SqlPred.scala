@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
+import net.sf.jsqlparser.schema.Column
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -71,10 +72,7 @@ private[sql] object SqlPred:
       case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
       case other =>
         comparison(other) match
-          case Some((CompareOp.Ne, left, right)) if floatingCompare(left, right, frame) =>
-            val (built, column) = orderedNotEqual(left, right, frame)
-            built.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-          case Some((op, left, right)) if !floatingCompare(left, right, frame) =>
+          case Some((op, left, right)) =>
             wideOrBool(CompareOp.negate(op), left, right, frame)
           case _ =>
             val (built, ordinal) = boolExpr(other, frame)
@@ -94,13 +92,25 @@ private[sql] object SqlPred:
       case function: Function if boolFunction(function) =>
         val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case column: Column if boolColumn(column, frame) =>
+        frame.filter(
+          SqlConvert.columnOrdinal(frame, column),
+          ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+        )
       case _: NullValue => dropUnknown(frame)
+      case column: Column =>
+        val (built, ordinal) = boolExpr(column, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
       case other =>
         comparison(other) match
           case Some((op, left, right)) => wideOrBool(op, left, right, frame)
           case None => SqlConvert.unsupported(other)
+
+  /** A plain column of kind `Bool`, as in `where flag`. */
+  private def boolColumn(column: Column, frame: SqlConvert.Frame): Boolean =
+    SqlConvert.kindAt(frame, SqlConvert.columnOrdinal(frame, column)) == ColumnKind.Bool
 
   private[sql] def comparison(expr: Expression): Option[(CompareOp, Expression, Expression)] =
     SqlConvert.unwrap(expr) match
@@ -117,33 +127,6 @@ private[sql] object SqlPred:
       case node: MinorThanEquals =>
         Some((CompareOp.Le, node.getLeftExpression, node.getRightExpression))
       case _ => None
-
-  /**
-   * `NOT (a <> b)` for a float column. `<` and `>` are false for NaN, so this `NOT` keeps the row.
-   * A fused `<>` is true for NaN and would drop it.
-   */
-  private def orderedNotEqual(
-      left: Expression,
-      right: Expression,
-      frame: SqlConvert.Frame,
-  ): (SqlConvert.Frame, Int) =
-    val (belowFrame, below) = compareBool(CompareOp.Lt, left, right, frame)
-    val (aboveFrame, above) = compareBool(CompareOp.Gt, left, right, belowFrame)
-    val (eitherFrame, either) = aboveFrame.bind(ColumnExpr.Or(below, above))
-    eitherFrame.bind(ColumnExpr.Not(either))
-
-  /** A float column stays under `NOT`. NaN fails the flipped compare, so the row would change. */
-  private def floatingCompare(
-      left: Expression,
-      right: Expression,
-      frame: SqlConvert.Frame,
-  ): Boolean =
-    floatingColumn(left, frame) || floatingColumn(right, frame)
-
-  private def floatingColumn(expr: Expression, frame: SqlConvert.Frame): Boolean =
-    SqlConvert.plainColumn(expr, frame).exists { ordinal =>
-      Expr.floating(SqlConvert.kindAt(frame, ordinal))
-    }
 
   private def likeFrame(
       op: CompareOp,
@@ -279,18 +262,24 @@ private[sql] object SqlPred:
         SqlConvert.unwrap(not.getExpression) match
           case between: Between => SqlBetween.asBool(between, frame, outerNot = true)
           case inner =>
-            comparison(inner) match
-              case Some((CompareOp.Ne, left, right)) if floatingCompare(left, right, frame) =>
-                orderedNotEqual(left, right, frame)
-              case _ =>
-                val (built, ordinal) = boolExpr(inner, frame)
-                built.bind(ColumnExpr.Not(ordinal))
+            val (built, ordinal) = boolExpr(inner, frame)
+            built.bind(ColumnExpr.Not(ordinal))
       case like: LikeExpression => likeBool(like, frame)
       case in: InExpression => SqlIn.asBool(in, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
+      case column: Column if boolColumn(column, frame) =>
+        (frame, SqlConvert.columnOrdinal(frame, column))
       case _: NullValue => SqlParams.unknownBool(frame)
+      case column: Column =>
+        val ordinal = SqlConvert.columnOrdinal(frame, column)
+        SqlConvert.kindAt(frame, ordinal) match
+          case ColumnKind.Bool => (frame, ordinal)
+          case kind =>
+            throw ScarletFailure.user(
+              s"column $column is ${kind.label}, and a condition needs a Bool",
+            )
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other =>
@@ -302,9 +291,9 @@ private[sql] object SqlPred:
           case None => SqlConvert.unsupported(other)
 
   /**
-   * `boolfn = true`, `= false`, `<> true`, or `<> false` is the boolean function itself or its
-   * negation: a Bool-Bool `Compare` has no kernel, so the literal is folded here. A null function
-   * stays null under `Not`, so the filter drops it either way.
+   * `bool = true`, `= false`, `<> true`, or `<> false`, for a boolean function or a plain Bool
+   * column, is the boolean itself or its negation: a Bool-Bool `Compare` has no kernel, so the
+   * literal is folded here. A null stays null under `Not`, so the filter drops it either way.
    */
   private def boolLiteralCompare(
       op: CompareOp,
@@ -312,20 +301,33 @@ private[sql] object SqlPred:
       right: Expression,
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
-    val (value, function) = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
-      case (value: BooleanValue, function: Function) => (value, function)
-      case (function: Function, value: BooleanValue) => (value, function)
-      case _ => return None
-    if op != CompareOp.Eq && op != CompareOp.Ne then None
-    else if !boolFunction(function) then None
-    else
-      val (built, ordinal) = boolExpr(function, frame)
-      if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
-      else Some(built.bind(ColumnExpr.Not(ordinal)))
+    val picked = (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
+      case (value: BooleanValue, other) => Some((value, other))
+      case (other, value: BooleanValue) => Some((value, other))
+      case _ => None
+    picked.flatMap { case (value, bool) =>
+      if op != CompareOp.Eq && op != CompareOp.Ne then None
+      else
+        boolOrdinal(bool, frame).flatMap { case (built, ordinal) =>
+          if (op == CompareOp.Eq) == value.getValue then Some((built, ordinal))
+          else Some(built.bind(ColumnExpr.Not(ordinal)))
+        }
+    }
+
+  /** A boolean function or a plain Bool column, as a boolean ordinal. */
+  private def boolOrdinal(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    SqlConvert.unwrap(expr) match
+      case function: Function if boolFunction(function) => Some(SqlExpr.side(function, frame))
+      case column: Column if boolColumn(column, frame) =>
+        Some((frame, SqlConvert.columnOrdinal(frame, column)))
+      case _ => None
 
   private def boolFunction(function: Function): Boolean =
     SqlTextCall.boolean(function) || SqlUserCall.mentioned(function) ||
-      SqlRegexp.matches(function)
+      SqlNested.boolean(function) || SqlRegexp.matches(function)
 
   /** `x is not null` and `x notnull` set different fields. */
   private[sql] def notNull(isNull: IsNullExpression): Boolean =

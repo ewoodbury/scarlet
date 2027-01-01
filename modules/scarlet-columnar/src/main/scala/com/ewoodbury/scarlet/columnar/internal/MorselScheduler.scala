@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.concurrent.*
-import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 import scala.annotation.tailrec
 
@@ -44,12 +44,13 @@ import com.ewoodbury.scarlet.core.internal.{
  * that task, then restored.
  *
  * Results line up with `morsels`. A worker failure, including an `Error`, fails the call with that
- * throwable. The first one wins, and the other workers stop taking morsels once it is recorded.
- * Each dispatch entry and each morsel is a cancellation checkpoint: a fired
- * [[com.ewoodbury.scarlet.core.CancellationToken]] fails the dispatch before the next morsel
- * starts. `parallelism` of 1 or below, or a single morsel, runs on the calling thread and does not
- * touch the pool. Each morsel handed to a worker counts as one visit on the installed
- * [[ColumnMetrics]] sink.
+ * throwable. The dispatch is marked stopped before the throwable is stored, and the store is a
+ * `compareAndSet` of the throwable itself, so recording allocates nothing. The first one wins, and
+ * the other workers stop taking morsels once the dispatch is stopped. Each dispatch entry and each
+ * morsel is a cancellation checkpoint: a fired [[com.ewoodbury.scarlet.core.CancellationToken]]
+ * fails the dispatch before the next morsel starts. `parallelism` of 1 or below, or a single
+ * morsel, runs on the calling thread and does not touch the pool. Each morsel handed to a worker
+ * counts as one visit on the installed [[ColumnMetrics]] sink.
  *
  * [[mapByThread]] ids run from 0 until `min(parallelism, morsels.length)`. A pool thread records
  * its id on the dispatch's `Thread -> id` map the first time it takes a slot, and keeps that id
@@ -97,7 +98,8 @@ private[scarlet] final class MorselScheduler(
   private val pool: ForkJoinPool = new ForkJoinPool(size, factory, uncaught, true)
 
   private final class LiveDispatch(
-      val failure: AtomicReference[Option[Throwable]],
+      val failure: AtomicReference[Throwable],
+      val stopped: AtomicBoolean,
       val done: CountDownLatch,
       val slots: Int,
   )
@@ -191,6 +193,7 @@ private[scarlet] final class MorselScheduler(
   @scala.annotation.nowarn(
     "id=E235",
   ) // Worker threads must capture Error/Throwable to propagate to caller.
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def run[M, A](
       width: Int,
       morsels: Vector[M],
@@ -200,11 +203,12 @@ private[scarlet] final class MorselScheduler(
     val deques = Array.fill(width)(new ConcurrentLinkedDeque[Int])
     morsels.indices.foreach(index => deques(index % width).addLast(index))
     val slots = Array.fill(morsels.length)(new AtomicReference[Option[A]](None))
-    val failure = new AtomicReference[Option[Throwable]](None)
+    val failure = new AtomicReference[Throwable]()
+    val stopped = new AtomicBoolean(false)
     val ids = new ConcurrentHashMap[Thread, Integer]
     val done = new CountDownLatch(width)
     val captured = WorkerLocals.snapshot()
-    val dispatch = new LiveDispatch(failure, done, width)
+    val dispatch = new LiveDispatch(failure, stopped, done, width)
     val _ = live.add(dispatch)
     try
       (0 until width).foreach { slot =>
@@ -213,10 +217,10 @@ private[scarlet] final class MorselScheduler(
             MorselScheduler.bindWorker(this) {
               try
                 val id = claim(ids, slot)
-                try drain(slot, id, deques, slots, failure, morsels, worker, visits)
+                try drain(slot, id, deques, slots, stopped, failure, morsels, worker, visits)
                 catch
                   case thrown: Throwable =>
-                    val _ = failure.compareAndSet(None, Some(thrown))
+                    record(stopped, failure, thrown)
                 finally
                   HashAggregate.releaseSumWorkers()
                   LongHashReduce.releaseOversized()
@@ -229,25 +233,44 @@ private[scarlet] final class MorselScheduler(
         try pool.execute(task)
         catch
           case rejected: RejectedExecutionException =>
-            val _ = failure.compareAndSet(None, Some(rejected))
+            record(stopped, failure, rejected)
             done.countDown()
       }
       await(done)
     finally
       val _ = live.remove(dispatch)
-    failure.get() match
-      case Some(thrown) => throw thrown
-      case None =>
-        slots.iterator.map { slotRef =>
-          slotRef.get() match
-            case Some(value) => value
-            case None => throw new IllegalStateException("morsel finished without a result")
-        }.toVector
+    val thrown = failure.get()
+    if thrown != null then throw thrown
+    else if stopped.get() then throw new IllegalStateException("morsel worker failed")
+    else
+      slots.iterator.map { slotRef =>
+        slotRef.get() match
+          case Some(value) => value
+          case None => throw new IllegalStateException("morsel finished without a result")
+      }.toVector
+
+  /**
+   * Marks the dispatch stopped, then stores `thrown` if it is the first failure. The store does
+   * not allocate. [[MorselScheduler.noteRecorded]] runs after the store, so a failure there cannot
+   * drop the throwable the caller rethrows.
+   */
+  @scala.annotation.nowarn("id=E235")
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def record(
+      stopped: AtomicBoolean,
+      failure: AtomicReference[Throwable],
+      thrown: Throwable,
+  ): Unit =
+    stopped.set(true)
+    val _ = failure.compareAndSet(null, thrown)
+    try MorselScheduler.noteRecorded(thrown)
+    catch case _: Throwable => ()
 
   private def abortLive(): Unit =
     val closed = new MorselPoolClosed
     live.forEach { dispatch =>
-      dispatch.failure.set(Some(closed))
+      dispatch.stopped.set(true)
+      dispatch.failure.set(closed)
       (0 until dispatch.slots).foreach(_ => dispatch.done.countDown())
     }
 
@@ -268,19 +291,21 @@ private[scarlet] final class MorselScheduler(
   @scala.annotation.nowarn(
     "id=E235",
   ) // Worker threads must capture Error/Throwable to propagate to caller.
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def drain[M, A](
       slot: Int,
       id: Int,
       deques: Array[ConcurrentLinkedDeque[Int]],
       slots: Array[AtomicReference[Option[A]]],
-      failure: AtomicReference[Option[Throwable]],
+      stopped: AtomicBoolean,
+      failure: AtomicReference[Throwable],
       morsels: Vector[M],
       worker: (Int, Int, M) => A,
       visits: Boolean,
   ): Unit =
-    if (failure.get().isEmpty) then
+    if (!stopped.get() && failure.get() == null) then
       CancellationToken.checkCurrent()
-      take(slot, deques, failure) match
+      take(slot, deques, stopped) match
         case None => ()
         case Some(index) =>
           val morsel = morsels.lift(index).getOrElse {
@@ -289,15 +314,15 @@ private[scarlet] final class MorselScheduler(
           try
             if visits then ColumnMetrics.visit()
             slots(index).set(Some(worker(id, index, morsel)))
-          catch case thrown: Throwable => { val _ = failure.compareAndSet(None, Some(thrown)) }
-          drain(slot, id, deques, slots, failure, morsels, worker, visits)
+          catch case thrown: Throwable => record(stopped, failure, thrown)
+          drain(slot, id, deques, slots, stopped, failure, morsels, worker, visits)
 
   private def take(
       slot: Int,
       deques: Array[ConcurrentLinkedDeque[Int]],
-      failure: AtomicReference[Option[Throwable]],
+      stopped: AtomicBoolean,
   ): Option[Int] =
-    if (failure.get().nonEmpty) then None
+    if (stopped.get()) then None
     else Option(deques(slot).pollFirst()).orElse(steal(slot, deques))
 
   private def steal(slot: Int, deques: Array[ConcurrentLinkedDeque[Int]]): Option[Int] =
@@ -381,3 +406,17 @@ private[scarlet] object MorselScheduler:
   private[columnar] def noteSubmit(): Unit =
     val slot = submitNotes.get()
     slot(0) = slot(0) + 1L
+
+  /**
+   * Test seam for assignment 1444. Invoked after a worker failure has been stored and the dispatch
+   * has been marked stopped. The default is empty. A test may throw from here to simulate the
+   * recording allocation failing; the stored failure still reaches the caller.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private[columnar] val recordHook: AtomicReference[Throwable => Unit] =
+    new AtomicReference[Throwable => Unit]()
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private[columnar] def noteRecorded(thrown: Throwable): Unit =
+    val hook = recordHook.get()
+    if hook != null then hook(thrown)

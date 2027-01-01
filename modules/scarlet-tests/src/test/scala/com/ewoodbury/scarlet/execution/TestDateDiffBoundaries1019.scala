@@ -272,12 +272,9 @@ final class TestDateDiffBoundaries1019 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "DATE_DIFF in HAVING" should "stay refused, in SqlGroup" in {
-    // DuckDB returns ids 1, 2, 3, 4, 5, 7, 8 (each count 1); SqlGroup's HAVING compare takes
-    // no function of aggregates.
-    refused(
+  "DATE_DIFF in HAVING" should "agree with DuckDB" in {
+    duckPaths(
       "select id, count(*) as c from a group by id having date_diff('day', min(da), max(da)) >= 0 order by id",
-      "that SQL syntax is not supported",
       tables,
     )
   }

@@ -192,3 +192,37 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     page(Seq(raw('?'))).indexOf("\ud800") shouldBe -1
     page(Seq(raw('a'), raw(0xff))).encoded shouldBe false
   }
+
+  "Texts.compare" should "match TextRule.compare across byte, packed, picked, and string forms" in {
+    val values = Vector(
+      "",
+      "a",
+      "aa",
+      "b",
+      "\u007f",
+      "\u00e9",
+      "\u20ac",
+      "\uffff",
+      "\ud83d\ude00",
+      "\ud83d\ude01",
+    )
+    val texts = page(values.map(_.getBytes(utf8)))
+    val dense = texts.packed
+    val strings = Texts.of(values.toArray)
+    val leaf = page(values.reverse.map(_.getBytes(utf8)))
+    val picked = Texts.pick(
+      Array(texts, leaf),
+      values.indices
+        .map(i => if i % 2 == 0 then i.toLong else (1L << 32) | (values.size - 1 - i).toLong)
+        .toArray,
+      values.size,
+      ascii = false,
+    )
+    Seq(texts, dense, strings, picked).foreach { repr =>
+      for
+        i <- values.indices
+        j <- values.indices
+      do
+        math.signum(repr.compare(i, j)) shouldBe math.signum(TextRule.compare(values(i), values(j)))
+    }
+  }

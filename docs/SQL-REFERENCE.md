@@ -418,7 +418,7 @@ specific name is not classified as `length` (`SqlExpr.scala:123-152`).
 | `date_diff`/`datediff(part, start, end)` | part literal `day`, `month`, or `year`; two dates | counts part boundaries crossed from start to end, an Int64, negative when end is before start; a timestamp side is cast to its day; a null side is null | `SqlDateDiff.scala:16-19`, `:50-59` |
 | `date_trunc('minute', col)` | exactly this unit; Int64 epoch input | `minute of <kind> is not supported` names another input | `SqlExpr.scala:159-178` |
 | `regexp_replace(col, pattern, replacement)` | the exact host pattern and replacement strings; Utf8 only | `replace of <kind> is not supported` | `SqlExpr.scala:180-200` |
-| `length(col)` | one argument | UTF-16 length | `SqlExpr.scala:202-212` |
+| `length(col)` | one argument, a text or a list | UTF-16 length, or the elements of a list | `SqlExpr.scala:202-212` |
 | `substring`/`substr(s, from[, for])` | the `FROM`/`FOR` named form, the comma form, and a missing length | 1-based literal start at least 1, non-negative literal length, UTF-16 units; a missing length returns the rest | `SqlSubstring.scala:12-19`, `:31-96` |
 | `coalesce(a, b, ...)` | two or more arguments, null arguments skipped | arms one kind; int beside decimal takes that scale | `SqlCoalesce.scala:7-14`, `:29-49` |
 | `nullif(a, b)` | two arguments | `NULLIF(a, NULL)` is `a`; a null compare does not make the condition unknown | `SqlCoalesce.scala:13-14`, `:51-86` |
@@ -444,6 +444,49 @@ A `DISTINCT` or `UNIQUE` text call, or a wrong argument count, is unsupported; a
 makes the call a null of its result kind — text, boolean, or int
 (`SqlTextCall.scala:10-12`, `:186-191`, `:214-224`). A refused argument names the function and the
 kind: `<name> of <kind> is not supported` (`SqlTextCall.scala:204-210`).
+
+## Structs, lists, and maps
+
+A query reads inside the nested columns of a Parquet file (`SqlNested.scala`). The results are those
+of DuckDB, and `TestSqlNestedAccess` compares them.
+
+| Form | Gives |
+| --- | --- |
+| `s.a`, `t.s.a`, `s.a.b` | a field of a struct, at any depth. Case does not matter in the name |
+| `s['a']`, `(expr).a`, `struct_extract(s, 'a')` | the same |
+| `l[i]`, `list_extract(l, i)`, `array_extract`, `list_element` | an element of a list. The first is 1 and the last is -1. A place outside the list is null |
+| `m[k]` | the value of a key of a map, or null when the map does not have it |
+| `len(l)`, `length(l)`, `array_length(l)` | how many elements a list has, as a `BIGINT` |
+| `cardinality(x)` | how many elements a list or entries a map has |
+| `list_contains(l, v)`, `list_has`, `array_contains`, `array_has` | whether an element equals `v`. Usable as a condition |
+
+These work in the select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows and
+subqueries. A key of `GROUP BY`, `ORDER BY`, `DISTINCT` or a join is one plain value, not a whole
+struct, list or map.
+
+- A table name wins over a struct column of the same name, so `t.a` is column `a` of table `t`.
+- A column named by the parser's own words needs quotes: `s."inner"`.
+- The parser does not read `l[1].x`. Write `l[1]['x']` or `(l[1]).x`.
+- An item without an alias has the name of the field: `s.a` gives `a`. `l[1]` gives `l[1]`.
+- Refused: a slice `l[1:2]`, and a struct read by a number.
+
+`unnest(l)` gives one row for each element of a list (`SqlUnnest.scala`, `TestSqlUnnest`):
+
+```sql
+SELECT o.id, i.qty, p.name
+FROM orders o, unnest(o.items) i
+JOIN products p ON p.id = i.product_id
+```
+
+- In `FROM` it stands after the table that it reads: after a comma, `CROSS JOIN`, or `JOIN ... ON`,
+  with or without `LATERAL`. A row whose list is null or empty is dropped. `LEFT JOIN unnest(l) u ON
+  true` keeps it, with a null element.
+- `unnest(l) u(x)` names the element `x`, `unnest(l) u` names it `u`, and `unnest(l)` names it
+  `unnest`. When the elements are structs, `u.a` is a field of one.
+- In the select list, `SELECT id, unnest(l) FROM t` opens the rows that `WHERE` left. A select has
+  one such list. With `GROUP BY` it has to be a key.
+- Refused: a map, `WITH ORDINALITY`, `unnest` as the first table of `FROM`, inside another
+  expression or beside a window function, and a `LEFT JOIN` with another condition than `true`.
 
 ## Literals, types, and nulls
 

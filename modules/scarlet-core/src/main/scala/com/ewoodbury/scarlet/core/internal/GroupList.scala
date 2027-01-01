@@ -306,16 +306,20 @@ private[scarlet] object GroupList:
       keep(index, value > longMax(index))(longMax(index) = value)
 
     def minDouble(index: Int, value: Double): Unit =
-      keep(index, value < doubleMin(index))(doubleMin(index) = value)
+      keep(index, FloatOrder.above(doubleMin(index), value))(doubleMin(index) = value)
 
     def maxDouble(index: Int, value: Double): Unit =
-      keep(index, value > doubleMax(index))(doubleMax(index) = value)
+      keep(index, FloatOrder.above(value, doubleMax(index)))(doubleMax(index) = value)
 
     def minFloat(index: Int, value: Float): Unit =
-      keep(index, value < floatMin(index))(floatMin(index) = value)
+      keep(index, FloatOrder.above(floatMin(index).toDouble, value.toDouble))(floatMin(index) =
+        value,
+      )
 
     def maxFloat(index: Int, value: Float): Unit =
-      keep(index, value > floatMax(index))(floatMax(index) = value)
+      keep(index, FloatOrder.above(value.toDouble, floatMax(index).toDouble))(floatMax(index) =
+        value,
+      )
 
     def minText(index: Int, value: String): Unit =
       keep(index, TextRule.compare(value, textMin(index)) < 0)(textMin(index) = value)

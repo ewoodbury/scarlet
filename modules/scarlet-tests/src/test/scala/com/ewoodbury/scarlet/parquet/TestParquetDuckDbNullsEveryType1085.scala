@@ -18,10 +18,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * `IS NULL`), counts and aggregates. Every agreeing query is checked against DuckDB's own answer
  * on the same file.
  *
- * Two shapes are pinned as refusals: `count` of a BOOLEAN column beside another aggregate and
- * equality against a BOOLEAN literal, both refused by name in the reserved `SqlGroup` / predicate
- * binding. A single `count` of a BOOLEAN column now agrees with DuckDB. DuckDB expected rows are
- * recorded in the assignment's `## Results`.
+ * `count` of a BOOLEAN column, beside another aggregate or alone, and equality against a BOOLEAN
+ * literal now agree with DuckDB. DuckDB expected rows are recorded in the assignment's
+ * `## Results`.
  */
 final class TestParquetDuckDbNullsEveryType1085
     extends AnyFlatSpec
@@ -132,10 +131,6 @@ final class TestParquetDuckDbNullsEveryType1085
   private def agree(path: Path, sql: String): Unit =
     scarletRows(path, sql) shouldBe duckRows(path, sql)
 
-  private def refused(path: Path, sql: String, node: String): Unit =
-    val thrown = intercept[IllegalArgumentException](scarletRows(path, sql))
-    thrown.getMessage should include(node)
-
   private def withFile(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-1085")
     val path = dir.resolve("data.parquet")
@@ -224,7 +219,9 @@ final class TestParquetDuckDbNullsEveryType1085
 
   "count of a BOOLEAN column" should "be refused by name beside another count" in {
     withFile { path =>
-      refused(path, "select count(*), count(ok) from t", "count of Bool is not supported")
+      val thrown =
+        intercept[IllegalArgumentException](scarletRows(path, "select count(*), count(ok) from t"))
+      thrown.getMessage should include("count of Bool is not supported")
     }
   }
 
@@ -235,19 +232,11 @@ final class TestParquetDuckDbNullsEveryType1085
     }
   }
 
-  "equality against a BOOLEAN literal" should "be refused by name" in {
+  "equality against a BOOLEAN literal" should "agree with DuckDB" in {
     withFile { path =>
       // DuckDB returns (1, 4, 10) for `ok = true` and (3, 9, 12) for `ok = false`.
-      refused(
-        path,
-        "select k from t where ok = true order by k",
-        "that SQL syntax is not supported",
-      )
-      refused(
-        path,
-        "select k from t where ok = false order by k",
-        "that SQL syntax is not supported",
-      )
+      agree(path, "select k from t where ok = true order by k")
+      agree(path, "select k from t where ok = false order by k")
     }
   }
 

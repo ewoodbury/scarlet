@@ -393,6 +393,44 @@ class TestWideSort
     )
   }
 
+  it should "match row oracle for text top-n with nulls, ties, directions, and unicode" in {
+    val strings = Array(
+      "zeta",
+      "",
+      "\uffff",
+      "alpha",
+      "\ud83d\ude00",
+      "alpha",
+      "\u00e9",
+      "beta",
+      "",
+      "alpha",
+      "gamma",
+      "\ud83d\ude01",
+    )
+    val present = Array(
+      true, false, true, true, true, true, true, false, true, true, true, true,
+    )
+    val ids = strings.indices.toArray
+    val data = DatasetPlans.ofColumns(
+      Vector(
+        WideInput.nullableStrings("s", strings, present),
+        WideInput.ints("id", ids),
+      ),
+      3,
+    )
+    for
+      descending <- Seq(false, true)
+      nullsFirst <- Seq(false, true)
+      limit <- Seq(0, 1, 3, 5, strings.length, strings.length + 2)
+    do
+      val key = SortKey(0, descending = descending, nullsFirst = nullsFirst)
+      val planned = DatasetPlans(
+        WideRel.map(data.plan)(rel => Rel.Limit(Rel.Sort(rel, Vector(key)), limit, 0)),
+      )
+      both(planned)
+  }
+
   private def numbers: Dataset[Row] =
     DatasetPlans.ofColumns(
       Vector(

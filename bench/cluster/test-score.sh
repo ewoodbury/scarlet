@@ -13,6 +13,12 @@ row() {
   printf '%s\t%s\t%s\t%s\th\t%s\t1\t0\t1\t0\t0\n' "$name" "$ms" "$ms" "$ms" "$status"
 }
 
+# A full ranked row with a processPeakKb value (field 11). Fields 12 and 13
+# are queryHeapKb and duckPeakKb.
+peak_row() {
+  printf '%s\t%s\t%s\t%s\th\t%s\t1\t0\t1\t0\t0\t%s\t0\t0\n' "$1" "$2" "$2" "$2" "$3" "$4"
+}
+
 mismatch_row() {
   printf '%s\t\t\t\tgroup and aggregate\tmismatch different\t\t\t\t\t\n' "$1"
 }
@@ -362,7 +368,7 @@ mkdir -p "$TMP/sf10"
 {
   echo "RANKED TPC-H"
   echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
-  refused_row Q1
+  row Q1 100.0 match
   row Q2 100.0 match
 } > "$TMP/sf10/base1.log"
 cp "$TMP/sf10/base1.log" "$TMP/sf10/head1.log"
@@ -372,12 +378,12 @@ printf 'TPC-H Q1\nTPC-H Q2\n' > "$TMP/sf10/expect.txt"
 : > "$TMP/sf10/crash.txt"
 rc=$(score "$TMP/sf10" full tpch-sf10 "Q1,Q2" "$TMP/sf10/expect.txt" 0)
 if [ "$rc" -ne 0 ]; then
-  fail "expected SF10 Q1 refusal exited $rc" "$TMP/sf10/decision.txt"
+  fail "SF10 Q1 match exited $rc" "$TMP/sf10/decision.txt"
 fi
-grep -q '^refused	TPC-H	Q1' "$TMP/sf10/decision.txt" || fail "Q1 was not reported as refused" "$TMP/sf10/decision.txt"
-grep -q 'refused=1' "$TMP/sf10/decision.txt" || fail "refused was not counted" "$TMP/sf10/decision.txt"
+grep -q '^noise	TPC-H	Q1' "$TMP/sf10/decision.txt" || fail "Q1 was not timed" "$TMP/sf10/decision.txt"
 grep -q '^noise	TPC-H	Q2' "$TMP/sf10/decision.txt" || fail "Q2 was not timed as usual" "$TMP/sf10/decision.txt"
-echo "tpch-sf10 Q1 decimal refusal is refused, untimed, and passes"
+grep -q 'refused=0' "$TMP/sf10/decision.txt" || fail "refused was counted" "$TMP/sf10/decision.txt"
+echo "tpch-sf10 Q1 is timed and scored like every other query"
 
 mkdir -p "$TMP/sf10all"
 {
@@ -385,7 +391,7 @@ mkdir -p "$TMP/sf10all"
   echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
   i=1
   while [ "$i" -le 22 ]; do
-    if [ "$i" = 1 ]; then refused_row Q1; else row "Q$i" 100.0 match; fi
+    row "Q$i" 100.0 match
     i=$((i + 1))
   done
 } > "$TMP/sf10all/base1.log"
@@ -397,8 +403,8 @@ rc=$(score "$TMP/sf10all" full tpch-sf10 "" "" 0)
 if [ "$rc" -ne 0 ]; then
   fail "full tpch-sf10 set exited $rc" "$TMP/sf10all/decision.txt"
 fi
-grep -q 'refused=1' "$TMP/sf10all/decision.txt" || fail "full tpch-sf10 set did not count the refusal" "$TMP/sf10all/decision.txt"
-echo "tpch-sf10 expects all 22 queries with Q1 refused"
+grep -q 'scored=22' "$TMP/sf10all/decision.txt" || fail "full tpch-sf10 set did not score all 22 queries" "$TMP/sf10all/decision.txt"
+echo "tpch-sf10 scores all 22 queries, Q1 included"
 
 mkdir -p "$TMP/sf10bad"
 {
@@ -450,7 +456,55 @@ rc=$(score "$TMP/sf1refused" full tpch Q1 "" 0)
 if [ "$rc" -ne 3 ]; then
   fail "refused row at SF1 exited $rc" "$TMP/sf1refused/decision.txt"
 fi
-echo "the refused treatment is tpch-sf10 only"
+echo "a refused row fails at SF1 too"
+
+peak_fixture() {
+  dest=$1
+  base=$2
+  head=$3
+  {
+    echo "RANKED TPC-H"
+    echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status	cores	gcPct	allocMb	gcPauses	maxGcMs	processPeakKb	queryHeapKb	duckPeakKb"
+    peak_row Q1 100.0 match "$base"
+  } > "$dest/base1.log"
+  {
+    echo "RANKED TPC-H"
+    echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status	cores	gcPct	allocMb	gcPauses	maxGcMs	processPeakKb	queryHeapKb	duckPeakKb"
+    peak_row Q1 100.0 match "$head"
+  } > "$dest/head1.log"
+  echo "TPC-H Q1" > "$dest/expect.txt"
+  : > "$dest/crash.txt"
+}
+
+mkdir -p "$TMP/peakhot"
+peak_fixture "$TMP/peakhot" 100000 130000
+rc=$(score "$TMP/peakhot" check tpch "" "$TMP/peakhot/expect.txt" 0)
+if [ "$rc" -ne 3 ]; then
+  fail "peak regression exited $rc" "$TMP/peakhot/decision.txt"
+fi
+if ! grep -q 'peak regression TPC-H Q1 baseline 100000 KiB new 130000 KiB' "$TMP/peakhot/score.err"; then
+  fail "peak regression did not name the query, baseline and new peak" "$TMP/peakhot/score.err"
+fi
+if ! grep -q '^peak-regression' "$TMP/peakhot/decision.txt"; then
+  fail "peak regression was not emitted as a verdict" "$TMP/peakhot/decision.txt"
+fi
+echo "peak regression exits 3 and names query, baseline and new peak"
+
+mkdir -p "$TMP/peakfloor"
+peak_fixture "$TMP/peakfloor" 10000 12000
+rc=$(score "$TMP/peakfloor" check tpch "" "$TMP/peakfloor/expect.txt" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "small-query peak over the floor-free percentage exited $rc" "$TMP/peakfloor/decision.txt"
+fi
+echo "peak under the 16 MiB floor does not fail"
+
+mkdir -p "$TMP/peakok"
+peak_fixture "$TMP/peakok" 100000 105000
+rc=$(score "$TMP/peakok" check tpch "" "$TMP/peakok/expect.txt" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "peak within 10% exited $rc" "$TMP/peakok/decision.txt"
+fi
+echo "peak within 10% passes"
 
 sh "$HERE/interference.sh" selftest
 

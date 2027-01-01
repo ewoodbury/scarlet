@@ -4,7 +4,7 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
-  Division,
+  IntegerDivision,
   Multiplication,
   Subtraction,
 }
@@ -25,85 +25,92 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 private[sql] object SqlGroupingSets:
 
+  def special(grouped: GroupByElement): Boolean =
+    setsOf(grouped).nonEmpty || grouped.isMysqlWithRollup || listOf(grouped).exists(isRollupOrCube)
+
+  private def listOf(grouped: GroupByElement): List[Expression] =
+    Option(grouped.getGroupByExpressionList).toList.flatMap { list =>
+      list.asScala.toList.collect { case expression: Expression => expression }
+    }
+
+  private def setsOf(grouped: GroupByElement): List[List[Expression]] =
+    Option(grouped.getGroupingSets).toList.flatMap { sets =>
+      sets.asScala.toList.flatMap { set =>
+        Option(set).map(_.asScala.toList.collect { case expression: Expression => expression })
+      }
+    }
+
+  /** Every key that a set may hold, bound on the input. */
+  def keys(
+      plain: PlainSelect,
+      grouped: GroupByElement,
+      scoped: SqlConvert.Frame,
+  ): (SqlConvert.Frame, List[Int], List[Expression]) =
+    val exprs = dedupe(listOf(grouped).flatMap(expand) ++ setsOf(grouped).flatten, scoped)
+    SqlConvert.keys(plain, new ExpressionList[Expression](exprs.asJava), scoped)
+
   def prepare(
       plain: PlainSelect,
       grouped: GroupByElement,
       scoped: SqlConvert.Frame,
-  ): Option[SqlConvert.Prepared] =
-    val plainList = Option(grouped.getGroupByExpressionList).toList.flatMap { list =>
-      list.asScala.toList.collect { case expression: Expression => expression }
-    }
-    val groupingSets: List[List[Expression]] = Option(grouped.getGroupingSets).toList.flatMap {
-      sets =>
-        sets.asScala.toList.flatMap { set =>
-          Option(set).map(_.asScala.toList.collect { case expression: Expression => expression })
+  ): SqlConvert.Prepared =
+    if SqlFrom.hasJoins(plain) then
+      throw ScarletFailure.user("grouping sets over a join are not supported")
+    val (plainList, groupingSets) = (listOf(grouped), setsOf(grouped))
+    val (keyed, ordinals, resolved) = keys(plain, grouped, scoped)
+    def indexOf(source: Expression): Int =
+      resolved.zipWithIndex
+        .collectFirst {
+          case (expr, index)
+              if SqlConvert.selectsKey(
+                source,
+                ordinals.lift(index).getOrElse(-1),
+                expr,
+                scoped,
+              ) =>
+            index
         }
+        .getOrElse(
+          throw ScarletFailure.user("a grouping set key is not in the group by"),
+        )
+    val sets: List[List[Int]] =
+      if groupingSets.nonEmpty then
+        val base = plainList.filterNot(isRollupOrCube).map(indexOf)
+        groupingSets.map(inner => dropDuplicates(base ++ inner.map(indexOf)))
+      else if grouped.isMysqlWithRollup then prefixes(plainList.map(indexOf))
+      else
+        val factors = plainList.map {
+          case function: Function if isRollup(function) =>
+            prefixes(flattenArgs(function).map(indexOf))
+          case function: Function if isCube(function) =>
+            subsets(flattenArgs(function).map(indexOf))
+          case expression => List(List(indexOf(expression)))
+        }
+        cross(factors)
+    val groupings = groupingCalls(plain, resolved, ordinals, scoped)
+    val prepareds = sets.map { set =>
+      val omitted = resolved.indices.toSet.diff(set.toSet)
+      val (callPlain, callKeyed, callOrdinals, callResolved) =
+        rewriteGrouping(plain, keyed, ordinals, resolved, groupings, set)
+      SqlGroup.prepare(callPlain, callOrdinals, callResolved, callKeyed, omitted)
     }
-    val special =
-      groupingSets.nonEmpty || grouped.isMysqlWithRollup ||
-        plainList.exists(isRollupOrCube)
-    if !special then None
-    else
-      if SqlFrom.hasJoins(plain) then
-        throw ScarletFailure.user("grouping sets over a join are not supported")
-      val fullExprs = dedupe(plainList.flatMap(expand) ++ groupingSets.flatten, scoped)
-      val (keyed, ordinals, resolved) =
-        SqlConvert.keys(plain, new ExpressionList[Expression](fullExprs.asJava), scoped)
-      def indexOf(source: Expression): Int =
-        resolved.zipWithIndex
-          .collectFirst {
-            case (expr, index)
-                if SqlConvert.selectsKey(
-                  source,
-                  ordinals.lift(index).getOrElse(-1),
-                  expr,
-                  scoped,
-                ) =>
-              index
-          }
-          .getOrElse(
-            throw ScarletFailure.user("a grouping set key is not in the group by"),
-          )
-      val sets: List[List[Int]] =
-        if groupingSets.nonEmpty then
-          val base = plainList.filterNot(isRollupOrCube).map(indexOf)
-          groupingSets.map(inner => dropDuplicates(base ++ inner.map(indexOf)))
-        else if grouped.isMysqlWithRollup then prefixes(plainList.map(indexOf))
-        else
-          val factors = plainList.map {
-            case function: Function if isRollup(function) =>
-              prefixes(flattenArgs(function).map(indexOf))
-            case function: Function if isCube(function) =>
-              subsets(flattenArgs(function).map(indexOf))
-            case expression => List(List(indexOf(expression)))
-          }
-          cross(factors)
-      val groupings = groupingCalls(plain, resolved, ordinals, scoped)
-      val prepareds = sets.map { set =>
-        val omitted = resolved.indices.toSet.diff(set.toSet)
-        val (callPlain, callKeyed, callOrdinals, callResolved) =
-          rewriteGrouping(plain, keyed, ordinals, resolved, groupings, set)
-        SqlGroup.prepare(callPlain, callOrdinals, callResolved, callKeyed, omitted)
-      }
-      prepareds.map {
-        case SqlConvert.Prepared.Rows(rows, spec, _) => SqlRel.project(rows, spec)
-        case SqlConvert.Prepared.Value(_) => SqlConvert.unsupported(plain)
-      } match
-        case Nil => None
-        case first :: rest =>
-          val fields = SqlConvert.fieldsOf(first)
-          val combined = rest.foldLeft(first) { (left, right) =>
-            if !Schema.same(SqlConvert.fieldsOf(right), fields) then
-              throw ScarletFailure.user("grouping set columns disagree")
-            left.union(right)
-          }
-          Some(
-            SqlConvert.Prepared.Rows(
-              combined,
-              SqlConvert.identitySpec(fields),
-              SqlConvert.Origin.Grouped(scoped),
-            ),
-          )
+    prepareds.map {
+      case SqlConvert.Prepared.Rows(rows, spec, _) => SqlRel.project(rows, spec)
+      case SqlConvert.Prepared.Value(_) => SqlConvert.unsupported(plain)
+    } match
+      case Nil => SqlConvert.unsupported(plain)
+      case first :: rest =>
+        val fields = SqlConvert.fieldsOf(first)
+        val combined = rest.foldLeft(first) { (left, right) =>
+          if !Schema.same(SqlConvert.fieldsOf(right), fields) then
+            throw ScarletFailure.user("grouping set columns disagree")
+          left.union(right)
+        }
+        SqlConvert.Prepared.Rows(
+          combined,
+          SqlConvert.identitySpec(fields),
+          SqlConvert.Origin.Grouped(scoped),
+        )
 
   /** A top-level `GROUPING(...)` select item, with each argument resolved to a key index. */
   private final case class GroupingCall(at: Int, args: List[Int])
@@ -276,6 +283,8 @@ private[sql] object SqlGroupingSets:
       kind: ColumnKind,
   ): (SqlConvert.Frame, Int) =
     val zero = kind match
+      case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
+      case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
       case ColumnKind.Int32 => ColumnLiteral.Int32(0)
       case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
       case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)
@@ -329,7 +338,7 @@ private[sql] object SqlGroupingSets:
           case add: Addition => Some(("add", add.getLeftExpression, add.getRightExpression))
           case sub: Subtraction => Some(("sub", sub.getLeftExpression, sub.getRightExpression))
           case mul: Multiplication => Some(("mul", mul.getLeftExpression, mul.getRightExpression))
-          case div: Division => Some(("div", div.getLeftExpression, div.getRightExpression))
+          case div: IntegerDivision => Some(("div", div.getLeftExpression, div.getRightExpression))
           case _ => None
         shape.flatMap { case (op, left, right) =>
           val found =

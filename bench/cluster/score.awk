@@ -1,6 +1,8 @@
 # Score DuckDbProfile RANKED tables.
 # Exit 0 when the expected queries are present once and any mismatch is known.
-# Exit 3 on a new mismatch, a missing or extra query, a duplicate, or a crash.
+# Exit 3 on a new mismatch, a missing or extra query, a duplicate, a crash,
+# or a peak regression (every head pass over 10% past the highest base pass,
+# by more than 16 MiB, in processPeakKb).
 # A query that is unsupported on every pass is reported and does not fail,
 # unless one commit is checked alone (same=1). Then it has no base to show it
 # was already unsupported, so it fails unless known-mismatch.txt lists it.
@@ -66,7 +68,7 @@ function build_expect(   i, q) {
       if (query_wanted(q)) add_exp("TPC-H", q)
     }
   }
-  if (part == "all" || part == "click" || part == "click-10m") {
+  if (part == "all" || part == "click" || part == "click-10m" || part == "click-100m") {
     for (i = 0; i <= 42; i++) {
       q = sprintf("Q%02d", i)
       if (query_wanted(q)) add_exp("ClickBench", q)
@@ -125,6 +127,9 @@ function note(file, key,   line, suite, n, id, k) {
       duck[k SUBSEP key] = f[3] + 0
       numeric[k SUBSEP key] = 1
     }
+    # f[12] is processPeakKb, the VmHWM of the JVM that ran the query.
+    # Logs written before the peak columns existed have no value here.
+    if (n >= 12 && (f[12] + 0) > 0) peak[k SUBSEP key] = f[12] + 0
   }
   close(file)
 }
@@ -139,7 +144,7 @@ function seen_pass(k, p) {
 }
 
 function is_bad_status(st) {
-  return st ~ /^(mismatch|unsupported)/
+  return st ~ /^(mismatch|unsupported|refused)/
 }
 
 function all_numeric(k,   i, n, p) {
@@ -172,33 +177,19 @@ function head_regressed(k,   sh, sb) {
   return 0
 }
 
+function is_sf10_q1(k,   name) {
+  split(k, name, SUBSEP)
+  return part == "tpch-sf10" && name[1] == "TPC-H" && name[2] == "Q1"
+}
+
 function all_unsupported(k,   i, n, p, st) {
+  if (is_sf10_q1(k)) return 0
   n = pass_count()
   for (i = 1; i <= n; i++) {
     p = pass_name(i)
     if (!seen_pass(k, p)) return 0
     st = status[k SUBSEP p]
     if (st !~ /^unsupported/) return 0
-    if ((k SUBSEP p) in numeric) return 0
-  }
-  return 1
-}
-
-function is_sf10_q1(k,   name) {
-  split(k, name, SUBSEP)
-  return part == "tpch-sf10" && name[1] == "TPC-H" && name[2] == "Q1"
-}
-
-function is_expected_refusal(st) {
-  return st ~ /^refused decimal value does not fit precision 18/
-}
-
-function all_expected_refused(k,   i, n, p) {
-  n = pass_count()
-  for (i = 1; i <= n; i++) {
-    p = pass_name(i)
-    if (!seen_pass(k, p)) return 0
-    if (!is_expected_refusal(status[k SUBSEP p])) return 0
     if ((k SUBSEP p) in numeric) return 0
   }
   return 1
@@ -245,9 +236,43 @@ function duck_moved(k,   b1, b2, h1, h2, bl, bh, hl, hh) {
   return bl > 0 && hl > 0 && (hl > bh * 1.15 || hh < bl * 0.85)
 }
 
+# A peak regression needs both sides of the comparison, so single-commit
+# runs (same=1) never flag. Every head pass must beat every base pass past
+# the limit, as with the timing verdicts, so one noisy pass cannot fail a
+# run. The floor keeps small queries, whose VmHWM moves by a few MiB with
+# allocation noise, from failing on percentage alone. On a flag, peak_base
+# and peak_head carry the figures the failure message names.
+function peak_regressed(k,   i, n, p, bases, heads, bl, bh, hl, hh) {
+  if (same + 0 == 1) return 0
+  n = pass_count()
+  bases = 0; heads = 0; bl = 0; bh = 0; hl = 0; hh = 0
+  for (i = 1; i <= n; i++) {
+    p = pass_name(i)
+    if (!((k SUBSEP p) in peak)) continue
+    if (p == "b1" || p == "b2") {
+      bases++
+      if (bl == 0 || peak[k SUBSEP p] < bl) bl = peak[k SUBSEP p]
+      if (bh == 0 || peak[k SUBSEP p] > bh) bh = peak[k SUBSEP p]
+    } else {
+      heads++
+      if (hl == 0 || peak[k SUBSEP p] < hl) hl = peak[k SUBSEP p]
+      if (hh == 0 || peak[k SUBSEP p] > hh) hh = peak[k SUBSEP p]
+    }
+  }
+  if (bases == 0 || heads == 0 || bl == 0 || bh == 0 || hl == 0) return 0
+  if (hl <= bh * peak_pct || hl - bh <= peak_floor) return 0
+  peak_base = bh
+  peak_head = hl
+  return 1
+}
+
 BEGIN {
   if (mode == "") mode = "full"
   if (part == "") part = "all"
+  # Scarlet peak (processPeakKb) limit: every head pass over 10% past the
+  # highest base pass, by more than 16 MiB, is a regression.
+  if (peak_pct == "") peak_pct = 1.10
+  if (peak_floor == "") peak_floor = 16384
   if (out == "") {
     print "FAIL score.awk needs -v out=..." > "/dev/stderr"
     exit 3
@@ -264,7 +289,7 @@ BEGIN {
   }
   if (crashed) fail("crash")
   if (parsed == 0 && !crashed) {
-    print "SUMMARY scored=0 faster=0 slower=0 noise=0 unstable=0 missing=0 known=0 mismatch=0 duplicate=0 extra=0 unsupported=0 refused=0 ok=0"
+    print "SUMMARY scored=0 faster=0 slower=0 noise=0 unstable=0 missing=0 known=0 mismatch=0 duplicate=0 extra=0 unsupported=0 refused=0 ok=0 peakregressions=0"
     print "EMPTY no ranked query rows" > "/dev/stderr"
     exit 4
   }
@@ -286,20 +311,6 @@ BEGIN {
       emit("missing", k)
       split(k, name, SUBSEP)
       fail("missing " name[1] " " name[2])
-      continue
-    }
-    if (is_sf10_q1(k)) {
-      # Only the expected decimal-overflow refusal passes, as refused and
-      # untimed. Any other Q1 outcome at SF10, including an unexpected
-      # refusal reason, fails.
-      if (all_expected_refused(k)) {
-        refused_n++
-        emit("refused", k)
-        continue
-      }
-      mismatch++
-      emit("mismatch", k)
-      fail("unexpected TPC-H Q1 at tpch-sf10")
       continue
     }
     if (head_regressed(k)) {
@@ -342,6 +353,13 @@ BEGIN {
       }
       continue
     }
+    if (peak_regressed(k)) {
+      peakregressions++
+      emit("peak-regression", k)
+      split(k, name, SUBSEP)
+      fail(sprintf("peak regression %s %s baseline %d KiB new %d KiB", name[1], name[2], peak_base, peak_head))
+      continue
+    }
     if (mode == "check") {
       ok++
       emit("ok", k)
@@ -376,9 +394,9 @@ BEGIN {
       fail("extra " name[1] " " name[2])
     }
   }
-  printf "SUMMARY scored=%d faster=%d slower=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d refused=%d ok=%d\n", \
+  printf "SUMMARY scored=%d faster=%d slower=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d refused=%d ok=%d peakregressions=%d\n", \
     scored + 0, faster + 0, slower + 0, noise + 0, unstable + 0, missing + 0, \
-    known_n + 0, mismatch + 0, duplicate + 0, extra + 0, unsupported_n + 0, refused_n + 0, ok + 0
+    known_n + 0, mismatch + 0, duplicate + 0, extra + 0, unsupported_n + 0, refused_n + 0, ok + 0, peakregressions + 0
   if (bad) exit 3
   exit 0
 }

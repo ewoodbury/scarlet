@@ -256,18 +256,20 @@ private[scarlet] object Utf8Codes:
    */
   def indexes(entries: Int, rows: Int): Boolean = entries <= math.max(1024L, rows.toLong * 16)
 
+/** `textBytes` is what the strings take that a scan made for this column, and zero for others. */
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[String],
     private[scarlet] val present: Array[Boolean],
     private[scarlet] val fullyPresent: Boolean,
     private[scarlet] val coded: Option[Utf8Codes] = None,
+    private[scarlet] val textBytes: Long = 0L,
 ) extends WideColumn:
   def length: Int = coded.fold(values.length)(_.codes.length)
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded)
+    new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded, textBytes)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[String](count)
@@ -279,7 +281,9 @@ private[scarlet] final class WideUtf8 private[scarlet] (
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
         Some(new Utf8Codes(codes, view.texts, view.hashes))
       case None => None
-    new WideUtf8(field, out, bits, all, kept)
+    val text =
+      if values.length == 0 then 0L else (textBytes.toDouble / values.length * count).toLong
+    new WideUtf8(field, out, bits, all, kept, text)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
     val field: ColumnField,
@@ -408,6 +412,105 @@ private[scarlet] final class WideUuid private[scarlet] (
     val bits = new Array[Boolean](count)
     val all = ColumnCopy.gatherUuid(msbs, lssbs, present, rows, count, outMsb, outLsb, bits)
     new WideUuid(field, outMsb, outLsb, bits, all)
+
+/**
+ * A struct, list or map per row. `children` has one column for each field of a struct, the
+ * elements of a list, or the keys and the values of a map. Row `r` of a list or map has the slots
+ * from `offsets(r)` until `offsets(r + 1)`. A struct has no offsets.
+ */
+private[scarlet] final class WideNested private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val kind: ColumnKind.Nested,
+    private[scarlet] val offsets: Array[Int],
+    private[scarlet] val children: Vector[WideColumn],
+    private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
+) extends WideColumn:
+  def length: Int = present.length
+  def isPresent(row: Int): Boolean = present(row)
+
+  def cell(row: Int): Cell =
+    if !present(row) then Cell.Null
+    else
+      kind match
+        case ColumnKind.Struct(fields) => Cell.Struct(Row(fields, children.map(_.cell(row))))
+        case ColumnKind.List(_) => Cell.List(children.flatMap(values(_, row)))
+        case ColumnKind.Map(_, _) =>
+          val pairs = children.map(values(_, row))
+          Cell.Map(pairs.headOption.toVector.flatten.zip(pairs.lastOption.toVector.flatten))
+
+  private def values(child: WideColumn, row: Int): Vector[Cell] =
+    Vector.range(offsets(row), offsets(row + 1)).map(child.cell)
+
+  def renamed(name: String): WideColumn =
+    new WideNested(field.copy(name = name), kind, offsets, children, present, fullyPresent)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val bits = Array.tabulate(count)(slot => present(rows(slot)))
+    val all = !bits.contains(false)
+    kind match
+      case ColumnKind.Struct(_) =>
+        new WideNested(field, kind, offsets, children.map(_.copyRows(rows, count)), bits, all)
+      case _ =>
+        val out = new Array[Int](count + 1)
+        var slot = 0
+        while slot < count do
+          val size = offsets(rows(slot) + 1) - offsets(rows(slot))
+          out(slot + 1) = Math.addExact(out(slot), size)
+          slot += 1
+        val elements = new Array[Int](out(count))
+        slot = 0
+        while slot < count do
+          val shift = offsets(rows(slot)) - out(slot)
+          var at = out(slot)
+          while at < out(slot + 1) do
+            elements(at) = at + shift
+            at += 1
+          slot += 1
+        val copied = children.map(_.copyRows(elements, elements.length))
+        new WideNested(field, kind, out, copied, bits, all)
+
+private[scarlet] object WideNested:
+
+  /** The column of `cells`. A null cell is absent, and a cell of another kind is refused. */
+  def ofCells(field: ColumnField, kind: ColumnKind.Nested, cells: Vector[Cell]): WideNested =
+    def refuse(cell: Cell): Nothing =
+      throw ScarletFailure.user(s"${field.name} is $cell, expected ${kind.label}")
+    def child(name: String, of: ColumnKind, values: Vector[Cell]): WideColumn =
+      WideInputCells.ofCells(ColumnField(name, of), values).toColumn
+    def offsets(sizes: Vector[Int]): Array[Int] = sizes.scanLeft(0)(Math.addExact).toArray
+    val present = cells.map(_ != Cell.Null).toArray
+    val all = !present.contains(false)
+    kind match
+      case ColumnKind.Struct(fields) =>
+        val rows = cells.map {
+          case Cell.Struct(row) if row.cells.sizeCompare(fields) == 0 => row.cells
+          case Cell.Null => Vector.fill(fields.size)(Cell.Null)
+          case other => refuse(other)
+        }
+        val children = fields.zipWithIndex.map((found, place) =>
+          child(found.name, found.kind, rows.flatMap(_.lift(place))),
+        )
+        new WideNested(field, kind, Array.emptyIntArray, children, present, all)
+      case ColumnKind.List(element) =>
+        val rows = cells.map {
+          case Cell.List(values) => values
+          case Cell.Null => Vector.empty[Cell]
+          case other => refuse(other)
+        }
+        val children = Vector(child("element", element, rows.flatten))
+        new WideNested(field, kind, offsets(rows.map(_.size)), children, present, all)
+      case ColumnKind.Map(key, value) =>
+        val rows = cells.map {
+          case Cell.Map(entries) => entries
+          case Cell.Null => Vector.empty[(Cell, Cell)]
+          case other => refuse(other)
+        }
+        val entries = rows.flatten
+        val children =
+          Vector(child("key", key, entries.map(_._1)), child("value", value, entries.map(_._2)))
+        new WideNested(field, kind, offsets(rows.map(_.size)), children, present, all)
 
 /**
  * One index walk for every [[WideColumn]] row copy.

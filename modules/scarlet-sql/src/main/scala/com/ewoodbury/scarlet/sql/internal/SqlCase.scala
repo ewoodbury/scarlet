@@ -15,8 +15,8 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * runs. The arms are one kind. A null condition is not true, so that arm is skipped and a later
  * arm or the ELSE runs. A null arm yields null when that arm is chosen. An int arm beside a
  * decimal arm takes that scale, at a precision that holds every int32. An int beside a long
- * becomes a long, and a long beside a decimal becomes a decimal at the maximum precision. A
- * missing ELSE yields NULL when no arm matches.
+ * becomes a long, and a long beside a decimal becomes a decimal at the maximum precision. Any of
+ * them beside a double becomes a double. A missing ELSE yields NULL when no arm matches.
  */
 private[sql] object SqlCase:
 
@@ -194,13 +194,7 @@ private[sql] object SqlCase:
       elseArm: Option[Int],
   ): (SqlConvert.Frame, Vector[(Int, Option[Int])], Option[Int]) =
     val present = arms.flatMap((_, arm) => arm) ++ elseArm
-    val decimal = present.map(ordinal => SqlConvert.kindAt(frame, ordinal)).collectFirst {
-      case kind: ColumnKind.Decimal => kind
-    }
-    val (aligned, castOf) = decimal match
-      case None if mixedWidths(present, frame) => castIntToLong(frame, present)
-      case None => (frame, Map.empty[Int, Int])
-      case Some(kind) => castIntToDecimal(frame, present, kind)
+    val (aligned, castOf) = oneKind(frame, present)
     val remapped = arms.map { (condition, arm) =>
       (condition, arm.map(ordinal => castOf.getOrElse(ordinal, ordinal)))
     }
@@ -220,26 +214,38 @@ private[sql] object SqlCase:
       thenArm: Option[Int],
       elseArm: Option[Int],
   ): (SqlConvert.Frame, Option[Int], Option[Int]) =
-    val present = Vector(thenArm, elseArm).flatten
-    val decimal = present.map(ordinal => SqlConvert.kindAt(frame, ordinal)).collectFirst {
-      case kind: ColumnKind.Decimal => kind
+    val (aligned, castOf) = oneKind(frame, Vector(thenArm, elseArm).flatten)
+    (
+      aligned,
+      thenArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
+      elseArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
+    )
+
+  /** The casts that bring number arms to one kind. A double arm makes every one a double. */
+  private def oneKind(
+      frame: SqlConvert.Frame,
+      present: Vector[Int],
+  ): (SqlConvert.Frame, Map[Int, Int]) =
+    val kinds = present.map(ordinal => SqlConvert.kindAt(frame, ordinal))
+    val decimal = kinds.collectFirst { case kind: ColumnKind.Decimal => kind }
+    if kinds.contains(ColumnKind.Float64) then castToDouble(frame, present)
+    else
+      decimal match
+        case None if mixedWidths(present, frame) => castIntToLong(frame, present)
+        case None => (frame, Map.empty[Int, Int])
+        case Some(kind) => castIntToDecimal(frame, present, kind)
+
+  private def castToDouble(
+      frame: SqlConvert.Frame,
+      ordinals: Seq[Int],
+  ): (SqlConvert.Frame, Map[Int, Int]) =
+    ordinals.foldLeft((frame, Map.empty[Int, Int])) { case ((current, casts), ordinal) =>
+      SqlConvert.kindAt(current, ordinal) match
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) =>
+          val (next, cast) = current.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
+          (next, casts.updated(ordinal, cast))
+        case _ => (current, casts)
     }
-    decimal match
-      case None if mixedWidths(present, frame) =>
-        val (aligned, castOf) = castIntToLong(frame, present)
-        (
-          aligned,
-          thenArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
-          elseArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
-        )
-      case None => (frame, thenArm, elseArm)
-      case Some(kind) =>
-        val (aligned, castOf) = castIntToDecimal(frame, present, kind)
-        (
-          aligned,
-          thenArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
-          elseArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
-        )
 
   /** Both widths present among the ordinals. */
   private def mixedWidths(ordinals: Seq[Int], frame: SqlConvert.Frame): Boolean =

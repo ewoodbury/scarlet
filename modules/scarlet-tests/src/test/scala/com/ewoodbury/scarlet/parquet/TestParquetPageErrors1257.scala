@@ -374,7 +374,7 @@ class TestParquetPageErrors1257 extends AnyFlatSpec with Matchers:
   "a delta section declaring fewer values than the page" should "refuse as a user failure" in {
     withTempDir { dir =>
       val path = dir.resolve("delta-declares-fewer.parquet")
-      writeDeltaFile(path, 3, Array[Byte](0x04, 0x02, 0x02, 0x00, 0x00, 0x00))
+      writeDeltaFile(path, 3, Array[Byte](0x08, 0x01, 0x02, 0x00, 0x00, 0x00))
       expectUser(path, idSchema, "declares 2 values, the page holds 3")
     }
   }
@@ -410,7 +410,7 @@ class TestParquetPageErrors1257 extends AnyFlatSpec with Matchers:
   "a delta section truncated in a bit-width byte" should "refuse as a user failure" in {
     withTempDir { dir =>
       val path = dir.resolve("delta-truncated-width.parquet")
-      writeDeltaFile(path, 2, Array[Byte](0x02, 0x01, 0x02, 0x00, 0x00))
+      writeDeltaFile(path, 2, Array[Byte](0x10, 0x02, 0x02, 0x00, 0x00, 0x00))
       expectUser(path, idSchema, "truncated in a bit-width byte")
     }
   }
@@ -418,7 +418,7 @@ class TestParquetPageErrors1257 extends AnyFlatSpec with Matchers:
   "a delta section truncated in bit-packed values" should "refuse as a user failure" in {
     withTempDir { dir =>
       val path = dir.resolve("delta-truncated-bits.parquet")
-      writeDeltaFile(path, 2, Array[Byte](0x02, 0x01, 0x02, 0x00, 0x00, 0x08))
+      writeDeltaFile(path, 2, Array[Byte](0x10, 0x02, 0x02, 0x00, 0x00, 0x08, 0x00))
       expectUser(path, idSchema, "truncated in bit-packed values")
     }
   }
@@ -426,7 +426,7 @@ class TestParquetPageErrors1257 extends AnyFlatSpec with Matchers:
   "a delta section with a bit width above the physical width" should "refuse as a user failure" in {
     withTempDir { dir =>
       val path = dir.resolve("delta-bit-width.parquet")
-      writeDeltaFile(path, 2, Array[Byte](0x04, 0x01, 0x02, 0x00, 0x00, 0x21))
+      writeDeltaFile(path, 2, Array[Byte](0x08, 0x01, 0x02, 0x00, 0x00, 0x21))
       expectUser(path, idSchema, "bit width 33 is above 32")
     }
   }
@@ -461,18 +461,16 @@ class TestParquetPageErrors1257 extends AnyFlatSpec with Matchers:
       decimalScale = None,
       timestampUnit = None,
     )
-    val buffer = ColumnBuffer.of(ColumnField("txt", ColumnKind.Utf8), leaf)
+    val header = ParquetMeta.PageHeaderInfo(
+      ParquetFormat.DataPage,
+      compressedSize = 1,
+      uncompressedSize = 1,
+      numValues = 1,
+      ParquetFormat.DeltaBinaryPacked,
+      headerBytes = 1,
+    )
     val failure = intercept[IllegalArgumentException] {
-      ParquetDeltaBinary.writeDelta(
-        "test",
-        leaf,
-        buffer,
-        Array.emptyByteArray,
-        0,
-        Array.emptyIntArray,
-        allPresent = true,
-        nonNull = 0,
-      )
+      ParquetPageForms.plain("test", leaf, header, Array[Byte](0))
     }
     failure.getClass shouldBe classOf[ScarletUnsupportedFailure]
     failure.getMessage should include("physical type 6 are not supported")

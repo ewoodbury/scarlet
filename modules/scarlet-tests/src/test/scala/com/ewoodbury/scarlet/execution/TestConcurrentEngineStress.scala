@@ -478,6 +478,10 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       case Cell.Uuid(msb, lsb) => s"U$msb.$lsb"
       case Cell.Decimal(p, s, value) => s"p$p.$s.$value"
       case Cell.WideDecimal(p, s, value) => s"p$p.$s.$value"
+      case Cell.Struct(row) => row.cells.map(cellText).mkString("S(", ",", ")")
+      case Cell.List(values) => values.map(cellText).mkString("L(", ",", ")")
+      case Cell.Map(entries) =>
+        entries.map((key, held) => s"${cellText(key)}=${cellText(held)}").mkString("M(", ",", ")")
       case Cell.Null => "n"
 
   private def rowDigest(rows: Array[JavaRow]): Vector[String] =
