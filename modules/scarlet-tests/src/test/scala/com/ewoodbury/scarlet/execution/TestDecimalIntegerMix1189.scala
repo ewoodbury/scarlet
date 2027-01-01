@@ -237,11 +237,11 @@ final class TestDecimalIntegerMix1189 extends AnyFlatSpec with SqlBatch with Sql
       List(Vector(Cell.Decimal(9, 2, -456L), Cell.Decimal(9, 2, 999L))),
     )
     agree("select sum(dec) from empty", List(Vector(Cell.Null)))
-    // DuckDB's grouped average for 'b' ends ...335, Scarlet's ...333; both are the same quotient.
+    // The grouped average divides the exact sum once, so 'b' ends ...335, as DuckDB returns.
     val (rows, _) = samePaths("select g, avg(dec) as a from t group by g order by g", tables)
     rows shouldBe List(
       Vector(Cell.Utf8("a"), Cell.Float64(1.865)),
-      Vector(Cell.Utf8("b"), Cell.Float64(2.143333333333333)),
+      Vector(Cell.Utf8("b"), Cell.Float64(2.1433333333333335)),
       Vector(Cell.Utf8("c"), Cell.Float64(0.5)),
     )
   }

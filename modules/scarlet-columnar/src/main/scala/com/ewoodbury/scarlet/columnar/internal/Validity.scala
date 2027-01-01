@@ -301,5 +301,12 @@ private[scarlet] object Validity:
       if (tail != 0) then count += java.lang.Long.bitCount(words(fullWords) & tailMask(tail))
       count
 
+  private[columnar] def prefix(validity: Validity, length: Int): Validity =
+    require(
+      length >= 0 && length <= validity.capacity,
+      s"prefix $length outside validity capacity ${validity.capacity}",
+    )
+    Validity.fromWords(Arrays.copyOf(validity.words, wordCount(length)), length)
+
   private def wordCount(capacity: Int): Int =
     (capacity + 63) >>> 6

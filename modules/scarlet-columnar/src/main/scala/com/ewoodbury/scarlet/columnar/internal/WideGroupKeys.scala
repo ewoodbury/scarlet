@@ -18,6 +18,22 @@ private[scarlet] object WideGroupKeys:
   private inline val SampleMix = 0xd6e8feb86659fd93L
 
   /**
+   * Bytes of the key array in the group table that last sized itself, and that table's slot count.
+   * A dense window stores no key array, so the byte count stays 0 while `lastKeyCapacity` is still
+   * the window main would have filled with eight bytes per slot.
+   */
+  private val notedKeyBytes = new java.util.concurrent.atomic.AtomicLong
+  private val notedKeyCap = new java.util.concurrent.atomic.AtomicInteger
+
+  private[columnar] def lastKeyArrayBytes: Long = notedKeyBytes.get
+
+  private[columnar] def lastKeyCapacity: Int = notedKeyCap.get
+
+  private def noteKeyBytes(bytes: Long, capacity: Int): Unit =
+    notedKeyBytes.set(bytes)
+    notedKeyCap.set(capacity)
+
+  /**
    * One int or long key with its measures. A stride-64 sample picks a direct window when the span
    * is under `rows + 64` and 2^21; otherwise the probing table is pre-sized from the sample.
    */
@@ -236,6 +252,7 @@ private[scarlet] object WideGroupKeys:
         sides.foreach(_.resizeTo(next))
         cap = next
         keys = new Array[Long](next)
+        noteKeyBytes(next.toLong * 8L, next)
         used = new Array[Boolean](next)
         nullSlot = -1
         distinctCounts = new Array[Long](next)
@@ -447,7 +464,10 @@ private[scarlet] object WideGroupKeys:
       val _ = WideGroup.emits.incrementAndGet()
       val rows = size
       val slots = if contiguous then Array.emptyIntArray else WideGroup.liveSlots(used, rows)
-      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else Picked.of(slots, keys)
+      val wide =
+        if contiguous then java.util.Arrays.copyOf(keys, rows)
+        else if dense then denseKeys(slots, rows)
+        else Picked.of(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0
       while (intKey && at < rows) {
@@ -515,7 +535,8 @@ private[scarlet] object WideGroupKeys:
           if (!keepNullKeys && index == other.nullSlot) then ()
           else
             val target =
-              if (index == other.nullSlot) then nullSlotOf() else slotOf(other.keys(index))
+              if (index == other.nullSlot) then nullSlotOf()
+              else slotOf(other.keyAt(index))
             measures.merge(other.measures, index, target)
         index += 1
       }
@@ -579,11 +600,14 @@ private[scarlet] object WideGroupKeys:
         cap = next
         mask = cap - 1
         limit = cap * 7 / 10
-        keys = new Array[Long](cap)
+        // A dense slot's key is `base` plus the slot rotated by the shared low bits. Storing it
+        // again is eight bytes per slot that the window can rebuild.
+        keys = if denseFit then Array.emptyLongArray else new Array[Long](cap)
         used = new Array[Boolean](cap)
         nullSlot = -1
         base = if denseFit then exactLow - ((cap - (span >>> shared)) / 2L << shared) else 0L
         dense = denseFit
+      noteKeyBytes(if dense then 0L else keys.length.toLong * 8L, cap)
 
     private def slotOf(key: Long): Int =
       if (lastSlot >= 0 && key == lastKey) then lastSlot
@@ -592,7 +616,6 @@ private[scarlet] object WideGroupKeys:
           // A key with other low bits is out of range too.
           val offset = java.lang.Long.rotateRight(key - base, shared)
           if (dense && (offset < 0L || offset >= cap)) then
-            dense = false
             grow()
             if (size >= limit) then grow()
             place(key)
@@ -600,7 +623,6 @@ private[scarlet] object WideGroupKeys:
             val at = offset.toInt
             if (!used(at)) then
               used(at) = true
-              keys(at) = key
               size += 1
             at
           else
@@ -626,9 +648,31 @@ private[scarlet] object WideGroupKeys:
         size += 1
       index
 
+    /** The key stored at `index`. A dense window rebuilds it from the slot. */
+    private def keyAt(index: Int): Long =
+      if dense then base + java.lang.Long.rotateLeft(index.toLong, shared) else keys(index)
+
+    /** Keys of the live dense slots, in `slots` order. */
+    private def denseKeys(slots: Array[Int], rows: Int): Array[Long] =
+      val out = new Array[Long](rows)
+      var index = 0
+      while index < rows do
+        out(index) = keyAt(slots(index))
+        index += 1
+      out
+
     private def grow(): Unit =
       grows += 1
       lastSlot = -1
+      // Leaving the window: write the keys out once, then probe like any other table.
+      if dense then
+        val filled = new Array[Long](cap)
+        var index = 0
+        while index < cap do
+          if used(index) then filled(index) = keyAt(index)
+          index += 1
+        keys = filled
+        dense = false
       val oldCap = cap
       val oldKeys = keys
       val oldUsed = used
@@ -664,14 +708,13 @@ private[scarlet] object WideGroupKeys:
         row += 1
       }
       sides.foreach(_.reindex(mapping, oldCap, cap))
+      noteKeyBytes(keys.length.toLong * 8L, cap)
 
     /** The one slot for null keys, allocated on first use. Dense windows give way to probing. */
     private def nullSlotOf(): Int =
       if (nullSlot >= 0) then nullSlot
       else
-        if (dense) then
-          dense = false
-          grow()
+        if (dense) then grow()
         if (size >= limit) then grow()
         var index = 0
         while (used(index)) index += 1

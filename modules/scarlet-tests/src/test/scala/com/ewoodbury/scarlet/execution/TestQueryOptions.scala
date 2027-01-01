@@ -135,6 +135,32 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     token.isCancelled shouldBe true
   }
 
+  it should "stop at the next row when the function takes whole rows" in {
+    type Pair = (Int, List[Int])
+    def rows: Dataset[Pair] =
+      DatasetPlans.fromIterable((1 to 10000).map(row => (row, List(row))), 1)
+    val shapes = List[(String, (Pair => Pair) => Dataset[Pair])](
+      "map" -> (f => rows.map(f)),
+      "filter" -> (f => rows.filter(row => f(row)._1 > 0)),
+      "flatMap" -> (f => rows.flatMap(row => List(f(row)))),
+      "mapPartitions" -> (f => rows.mapPartitions(_.map(f))),
+    )
+    shapes.foreach { case (name, shape) =>
+      val token = CancellationToken()
+      val calls = AtomicInteger(0)
+      val planned = shape { row =>
+        if calls.incrementAndGet() == 10 then token.cancel()
+        row
+      }
+      withClue(name) {
+        intercept[CancellationException] {
+          planned.collect(QueryOptions(cancellation = Some(token)))
+        }
+        calls.get() shouldBe 10
+      }
+    }
+  }
+
   "a query whose timeout elapses" should "fail with TimeoutException and release its job" in {
     withTempDir { dir =>
       withConf(dir, columnar = false) {

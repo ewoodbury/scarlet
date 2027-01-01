@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.internal.Reservation
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation}
 
 /**
  * Inner hash join of `Int64` keys and `Int64` values.
@@ -390,18 +390,35 @@ private[scarlet] object LongHashJoin:
           row += 1
 
     def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
+      val room = new Reservation(MemoryScope.current)
+      try writeIndices(room, probeKeys)
+      finally room.close()
+
+    private def writeIndices(
+        room: Reservation,
+        probeKeys: Int64Column,
+    ): (Array[Int], Array[Int], Int) =
       if (intKeys) then
         if (denseSlots.length > 0) then
-          if (uniqueKeys) then writeIndicesDenseUnique(probeKeys)
-          else writeIndicesDense(probeKeys)
-        else if (uniqueKeys) then writeIndicesIntUnique(probeKeys)
-        else writeIndicesInt(probeKeys)
-      else writeIndicesLong(probeKeys)
+          if (uniqueKeys) then writeIndicesDenseUnique(room, probeKeys)
+          else writeIndicesDense(room, probeKeys)
+        else if (uniqueKeys) then writeIndicesIntUnique(room, probeKeys)
+        else writeIndicesInt(room, probeKeys)
+      else writeIndicesLong(room, probeKeys)
+
+    /** Bytes of the two `Int` output arrays at `capacity`. */
+    private def pairBytes(capacity: Int): Long = capacity.toLong * 8L
+
+    /** Bytes of the three `Long` output arrays and their validity words at `capacity`. */
+    private def tripleBytes(capacity: Int): Long =
+      capacity.toLong * 24L + 3L * ((capacity.toLong + 63L) / 64L) * 8L
 
     private def writeIndicesDenseUnique(
+        room: Reservation,
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
       val outCapacity = math.max(16, probeKeys.length)
+      room.add(pairBytes(outCapacity))
       var filled = 0
       val outBuild = new Array[Int](outCapacity)
       val outProbe = new Array[Int](outCapacity)
@@ -438,9 +455,11 @@ private[scarlet] object LongHashJoin:
       else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
 
     private def writeIndicesIntUnique(
+        room: Reservation,
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
       val outCapacity = math.max(16, probeKeys.length)
+      room.add(pairBytes(outCapacity))
       var filled = 0
       val outBuild = new Array[Int](outCapacity)
       val outProbe = new Array[Int](outCapacity)
@@ -482,9 +501,11 @@ private[scarlet] object LongHashJoin:
       else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
 
     private def writeIndicesDense(
+        room: Reservation,
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(pairBytes(outCapacity))
       var filled = 0
       var outBuild = new Array[Int](outCapacity)
       var outProbe = new Array[Int](outCapacity)
@@ -518,7 +539,9 @@ private[scarlet] object LongHashJoin:
             if (count > 0) then
               val needed = filled + count
               if (needed > outCapacity) then
+                val before = outCapacity
                 while (outCapacity < needed) do outCapacity = ColumnHash.doubled(outCapacity)
+                room.add(pairBytes(outCapacity) - pairBytes(before))
                 outBuild = Arrays.copyOf(outBuild, outCapacity)
                 outProbe = Arrays.copyOf(outProbe, outCapacity)
               var pos = start
@@ -533,9 +556,11 @@ private[scarlet] object LongHashJoin:
       else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
 
     private def writeIndicesInt(
+        room: Reservation,
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(pairBytes(outCapacity))
       var filled = 0
       var outBuild = new Array[Int](outCapacity)
       var outProbe = new Array[Int](outCapacity)
@@ -572,7 +597,9 @@ private[scarlet] object LongHashJoin:
             if (slot >= 0) then
               if (uniqueKeys) then
                 if (filled == outCapacity) then
+                  val before = outCapacity
                   outCapacity = ColumnHash.doubled(outCapacity)
+                  room.add(pairBytes(outCapacity) - pairBytes(before))
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
                 outBuild(filled) = lastHead
@@ -582,7 +609,9 @@ private[scarlet] object LongHashJoin:
                 var buildRow = (packedSlots(slot) >>> 32).toInt - 1
                 while (buildRow != -1) do
                   if (filled == outCapacity) then
+                    val before = outCapacity
                     outCapacity = ColumnHash.doubled(outCapacity)
+                    room.add(pairBytes(outCapacity) - pairBytes(before))
                     outBuild = Arrays.copyOf(outBuild, outCapacity)
                     outProbe = Arrays.copyOf(outProbe, outCapacity)
                   outBuild(filled) = buildRow
@@ -595,9 +624,11 @@ private[scarlet] object LongHashJoin:
       else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
 
     private def writeIndicesLong(
+        room: Reservation,
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(pairBytes(outCapacity))
       var filled = 0
       var outBuild = new Array[Int](outCapacity)
       var outProbe = new Array[Int](outCapacity)
@@ -628,7 +659,9 @@ private[scarlet] object LongHashJoin:
           if (slot >= 0) then
             if (uniqueKeys) then
               if (filled == outCapacity) then
+                val before = outCapacity
                 outCapacity = ColumnHash.doubled(outCapacity)
+                room.add(pairBytes(outCapacity) - pairBytes(before))
                 outBuild = Arrays.copyOf(outBuild, outCapacity)
                 outProbe = Arrays.copyOf(outProbe, outCapacity)
               outBuild(filled) = head(slot)
@@ -638,7 +671,9 @@ private[scarlet] object LongHashJoin:
               var buildRow = head(slot)
               while (buildRow != -1) do
                 if (filled == outCapacity) then
+                  val before = outCapacity
                   outCapacity = ColumnHash.doubled(outCapacity)
+                  room.add(pairBytes(outCapacity) - pairBytes(before))
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
                 outBuild(filled) = buildRow
@@ -655,17 +690,29 @@ private[scarlet] object LongHashJoin:
         probeKeys: Int64Column,
         probeValues: Int64Column,
     ): ColumnBatch =
+      val room = new Reservation(MemoryScope.current)
+      try write(room, buildValues, probeKeys, probeValues)
+      finally room.close()
+
+    private def write(
+        room: Reservation,
+        buildValues: Int64Column,
+        probeKeys: Int64Column,
+        probeValues: Int64Column,
+    ): ColumnBatch =
       if (intKeys) then
-        if (denseSlots.length > 0) then writeIntDense(buildValues, probeKeys, probeValues)
-        else writeInt(buildValues, probeKeys, probeValues)
-      else writeLong(buildValues, probeKeys, probeValues)
+        if (denseSlots.length > 0) then writeIntDense(room, buildValues, probeKeys, probeValues)
+        else writeInt(room, buildValues, probeKeys, probeValues)
+      else writeLong(room, buildValues, probeKeys, probeValues)
 
     private def writeIntDense(
+        room: Reservation,
         buildValues: Int64Column,
         probeKeys: Int64Column,
         probeValues: Int64Column,
     ): ColumnBatch =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(tripleBytes(outCapacity))
       var filled = 0
       var outKeys = new Array[Long](outCapacity)
       var outBuild = new Array[Long](outCapacity)
@@ -698,7 +745,9 @@ private[scarlet] object LongHashJoin:
               if (count > 0) then
                 val needed = filled + count
                 if (needed > outCapacity) then
+                  val before = outCapacity
                   while (outCapacity < needed) do outCapacity = ColumnHash.doubled(outCapacity)
+                  room.add(tripleBytes(outCapacity) - tripleBytes(before))
                   outKeys = Arrays.copyOf(outKeys, outCapacity)
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
@@ -721,11 +770,13 @@ private[scarlet] object LongHashJoin:
       else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
 
     private def writeInt(
+        room: Reservation,
         buildValues: Int64Column,
         probeKeys: Int64Column,
         probeValues: Int64Column,
     ): ColumnBatch =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(tripleBytes(outCapacity))
       var filled = 0
       var outKeys = new Array[Long](outCapacity)
       var outBuild = new Array[Long](outCapacity)
@@ -758,7 +809,9 @@ private[scarlet] object LongHashJoin:
               var buildRow = (entry >>> 32).toInt - 1
               while (buildRow != -1) do
                 if (filled == outCapacity) then
+                  val before = outCapacity
                   outCapacity = ColumnHash.doubled(outCapacity)
+                  room.add(tripleBytes(outCapacity) - tripleBytes(before))
                   outKeys = Arrays.copyOf(outKeys, outCapacity)
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
@@ -778,11 +831,13 @@ private[scarlet] object LongHashJoin:
       else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
 
     private def writeLong(
+        room: Reservation,
         buildValues: Int64Column,
         probeKeys: Int64Column,
         probeValues: Int64Column,
     ): ColumnBatch =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(tripleBytes(outCapacity))
       var filled = 0
       var outKeys = new Array[Long](outCapacity)
       var outBuild = new Array[Long](outCapacity)
@@ -808,7 +863,9 @@ private[scarlet] object LongHashJoin:
               var buildRow = head(slot)
               while (buildRow != -1) {
                 if (filled == outCapacity) then
+                  val before = outCapacity
                   outCapacity = ColumnHash.doubled(outCapacity)
+                  room.add(tripleBytes(outCapacity) - tripleBytes(before))
                   outKeys = Arrays.copyOf(outKeys, outCapacity)
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
