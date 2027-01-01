@@ -11,10 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 959: DISTINCT aggregates next to plain aggregates, against the DuckDB oracle. Every
  * query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the
  * DuckDB oracle). `count(distinct)` mixes freely with `count(*)`, `sum` and `avg` ungrouped, and
- * with one distinct count per group. `sum`/`avg(DISTINCT)` are refused by name. A grouped `HAVING`
- * that reads a distinct count, and two distinct counts in one group, are refused; `SqlGroup` is on
- * open lead branches, so those mismatches are recorded in the assignment Results instead of fixed
- * here.
+ * several distinct counts work per group, including in `HAVING` (assignment 1597).
+ * `sum`/`avg(DISTINCT)` are refused by name.
  */
 final class TestDistinctAggregates959 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -201,22 +199,29 @@ final class TestDistinctAggregates959 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "a group" should "allow only one distinct count, including in HAVING" in {
-    refused(
+  "a group" should "allow several distinct counts with sum" in {
+    val _ = agreePaths(
       "select g, count(distinct i), count(distinct j), sum(j) from t group by g order by g",
-      "a group has one distinct count",
+      List(
+        Vector(Cell.Utf8("x"), Cell.Int64(2L), Cell.Int64(3L), Cell.Int64(60L)),
+        Vector(Cell.Utf8("y"), Cell.Int64(2L), Cell.Int64(3L), Cell.Int64(150L)),
+      ),
       input,
     )
-    refused(
+    val _ = agreePaths(
       "select g, count(distinct i), sum(j) from t group by g having count(distinct i) >= 2 order by g",
-      "a group has one distinct count",
+      List(
+        Vector(Cell.Utf8("x"), Cell.Int64(2L), Cell.Int64(60L)),
+        Vector(Cell.Utf8("y"), Cell.Int64(2L), Cell.Int64(150L)),
+      ),
       input,
     )
-    // DuckDB answers the next query (x: 2, 60; y: 2, 150); SqlGroup is on open lead
-    // branches, so the generic refusal is recorded in the assignment Results instead.
-    refused(
+    val _ = agreePaths(
       "select g, sum(j) from t group by g having count(distinct i) > 1 order by g",
-      "that function",
+      List(
+        Vector(Cell.Utf8("x"), Cell.Int64(60L)),
+        Vector(Cell.Utf8("y"), Cell.Int64(150L)),
+      ),
       input,
     )
   }
