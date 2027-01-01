@@ -55,9 +55,21 @@ final class TestDistinctExpressions1105 extends AnyFlatSpec with SqlBatch with S
   }
 
   "a distinct over integer division" should "keep the quotients" in {
-    // Scarlet integer-divides `v / 10` (distinct 0, 1, 2, 3, 5, 10); DuckDB divides as a float
-    // (0.5, 0.7, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0). Pinned pending, DuckDB expects 8 values.
-    pending
+    // `/` divides as a float, matching DuckDB: 8 distinct quotients.
+    agreePaths(
+      "select distinct v / 10 from t order by 1 asc",
+      List(
+        Vector(Cell.Float64(0.5)),
+        Vector(Cell.Float64(0.7)),
+        Vector(Cell.Float64(1.0)),
+        Vector(Cell.Float64(1.5)),
+        Vector(Cell.Float64(2.0)),
+        Vector(Cell.Float64(3.0)),
+        Vector(Cell.Float64(5.0)),
+        Vector(Cell.Float64(10.0)),
+      ),
+      tables,
+    )
   }
 
   "a distinct over a case flag" should "keep both flags" in {
@@ -105,9 +117,20 @@ final class TestDistinctExpressions1105 extends AnyFlatSpec with SqlBatch with S
   }
 
   "a distinct over two expressions" should "keep every pair" in {
-    // Scarlet integer-divides `v / 10` in the second key; DuckDB divides as a float, so the
-    // pairs differ (e.g. (1, 1) vs (1, 1.0), (2, 0) vs (2, 0.5)). Pinned pending.
-    pending
+    agreePaths(
+      "select distinct k, v / 10 from t order by 1 asc nulls last, 2 asc",
+      List(
+        Vector(Cell.Int32(1), Cell.Float64(1.0)),
+        Vector(Cell.Int32(1), Cell.Float64(2.0)),
+        Vector(Cell.Int32(1), Cell.Float64(3.0)),
+        Vector(Cell.Int32(2), Cell.Float64(0.5)),
+        Vector(Cell.Int32(2), Cell.Float64(1.5)),
+        Vector(Cell.Int32(3), Cell.Float64(10.0)),
+        Vector(Cell.Int32(4), Cell.Float64(5.0)),
+        Vector(Cell.Null, Cell.Float64(0.7)),
+      ),
+      tables,
+    )
   }
 
   "a distinct over a case with a null branch" should "map the null to -1" in {
