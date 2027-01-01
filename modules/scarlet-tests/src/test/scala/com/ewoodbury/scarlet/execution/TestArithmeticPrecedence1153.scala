@@ -10,11 +10,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1153: operator precedence and mixed-type arithmetic — `+ - * / %`, unary minus,
- * parentheses, int/long/double operands, and expressions in WHERE and ORDER BY. Precedence, unary
- * minus, modulo, int+long, int+double, and int*long all agree with DuckDB. Division does not:
- * DuckDB's `/` is always Float64, while Scarlet truncates integer division and binds
- * decimal-literal division to DECIMAL(18,4). That fix belongs in reserved `SqlExpr` (#1445), so
- * the division shapes are pinned as pending with DuckDB's expected rows in the Results.
+ * parentheses, int/long/double operands, and expressions in WHERE and ORDER BY. Precedence,
+ * unary minus, modulo, int+long, int+double, int*long and division all agree with DuckDB:
+ * `/` divides as a Float64, including decimal-literal operands.
  */
 final class TestArithmeticPrecedence1153 extends AnyFlatSpec with SqlQueryCheck:
 
