@@ -66,7 +66,34 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
     conf.spillBudget.isEmpty shouldBe true
   }
 
-  it should "validate threads and spill arguments" in {
+  "a query without an engine" should "use the shared cap and spill only when memory is short" in {
+    val conf = EngineConfig.get
+    conf.spillEnabled shouldBe true
+    conf.spillBudget shouldBe defined
+    conf.spillBudgetBytes shouldBe ScarletEngineAccess
+      .conf(ScarletEngine.create())
+      .spillBudgetBytes
+  }
+
+  "scarlet.spill=false" should "turn off the default, and keep a spill folder that was named" in {
+    val before = Option(System.getProperty("scarlet.spill"))
+    try
+      System.setProperty("scarlet.spill", "false")
+      EngineOptions().spill shouldBe None
+      EngineOptions(threads = 2).spill shouldBe None
+      com.ewoodbury.scarlet.javaapi.EngineOptions.builder().build()
+      EngineOptionsAccess.config(EngineOptions()).spillEnabled shouldBe false
+      EngineOptions(spill = Some(SpillOptions(1L << 20))).spill shouldBe defined
+      System.setProperty("scarlet.spill", "maybe")
+      (the[IllegalArgumentException] thrownBy EngineOptions()).getMessage should include(
+        "scarlet.spill must be true or false",
+      )
+    finally
+      val _ =
+        before.fold(System.clearProperty("scarlet.spill"))(System.setProperty("scarlet.spill", _))
+  }
+
+  "EngineOptions" should "validate threads and spill arguments" in {
     an[IllegalArgumentException] should be thrownBy EngineOptions(threads = 0)
     an[IllegalArgumentException] should be thrownBy EngineOptions(threads = -1)
     an[IllegalArgumentException] should be thrownBy SpillOptions(maxBytes = 0L)

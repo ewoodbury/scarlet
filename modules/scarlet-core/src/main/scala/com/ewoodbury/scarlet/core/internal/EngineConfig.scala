@@ -196,8 +196,14 @@ private[scarlet] object EngineConfig {
   /** `SCARLET_TRACE_LOWERING=1` is the only value that turns the trace on. */
   private[core] def traceEnabled(value: Option[String]): Boolean = value.contains("1")
 
-  @volatile private var current: EngineConfig =
-    EngineConfig(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))
+  // What a query without an engine runs with: the public defaults, so that it shares one disk cap
+  // and writes only when memory is short. Lazy, so that a bad system property fails the query.
+  private lazy val processDefault: EngineConfig =
+    EngineOptionsAccess
+      .config(com.ewoodbury.scarlet.core.EngineOptions())
+      .copy(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))
+
+  @volatile private var current: Option[EngineConfig] = None
 
   // A thread-scoped engine override. A ScarletEngine action installs the engine's conf here so
   // the direct EngineConfig.get reads across the modules see it on the calling thread;
@@ -210,11 +216,12 @@ private[scarlet] object EngineConfig {
    * Returns the active configuration: this thread's engine override when one is set, else the
    * process conf.
    */
-  def get: EngineConfig = Option(threadLocal.get()).getOrElse(current)
+  def get: EngineConfig =
+    Option(threadLocal.get()).orElse(current).getOrElse(processDefault)
 
   /** Overrides the active configuration at runtime. */
   private[scarlet] def set(conf: EngineConfig): Unit = {
-    current = conf
+    current = Some(conf)
   }
 
   /**

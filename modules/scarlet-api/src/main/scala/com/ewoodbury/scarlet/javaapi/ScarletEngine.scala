@@ -6,7 +6,7 @@ import java.util.concurrent.ExecutorService
 import com.ewoodbury.scarlet.api.ScarletEngine as Engine
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.Row as CoreRow
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, EngineOptionsAccess}
+import com.ewoodbury.scarlet.core.internal.EngineOptionsAccess
 import com.ewoodbury.scarlet.javaapi.internal.{
   EngineOptionsHandles,
   QueryOptionsHandles,
@@ -122,4 +122,9 @@ object ScarletEngine:
    * running when the engine closes. The engine still owns its morsel pool.
    */
   def create(executor: ExecutorService): ScarletEngine =
-    new ScarletEngine(ScarletEngineAccess(EngineConfig(), executor))
+    new ScarletEngine(
+      ScarletEngineAccess(
+        EngineOptionsAccess.config(com.ewoodbury.scarlet.core.EngineOptions()),
+        executor,
+      ),
+    )

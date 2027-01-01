@@ -156,4 +156,4 @@ object ScarletEngine:
     val checked = Option(executor).getOrElse {
       throw ScarletFailure.user("executor must not be null")
     }
-    ScarletEngineAccess(EngineConfig(), checked)
+    ScarletEngineAccess(EngineOptionsAccess.config(EngineOptions()), checked)

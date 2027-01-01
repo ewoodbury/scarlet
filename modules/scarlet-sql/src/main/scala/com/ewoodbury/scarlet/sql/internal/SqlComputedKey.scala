@@ -113,13 +113,15 @@ private[sql] object SqlComputedKey:
     else
       val originalLeft = SqlConvert.fieldsOf(chain.frame.rows).size
       val originalRight = rightFields.size
+      // The filters run first, so that no key is computed for a row that they drop.
+      val (kept, keptRight) = SqlFrom.narrow(chain, right, rightName, rightFields, rest, join)
       val lifted = lift(
-        chain.frame.rows,
-        right,
+        kept.rows,
+        keptRight,
         taken,
         place,
-        chain.frame,
-        rightTemplate(right, rightName, chain.frame),
+        kept,
+        rightTemplate(keptRight, rightName, kept),
       )
       if lifted.pairs.isEmpty || lifted.unconsumed.nonEmpty then None
       else
@@ -130,7 +132,7 @@ private[sql] object SqlComputedKey:
             }
             Some(
               outerChain(
-                chain,
+                chain.copy(frame = kept),
                 join,
                 rightName,
                 rightAliased,
@@ -152,18 +154,16 @@ private[sql] object SqlComputedKey:
       left: SqlConvert.Frame,
       right: Dataset[Row],
       rightName: String,
-      filters: List[Expression],
-      above: List[Expression],
+      pool: List[Expression],
       leftKind: ColumnKind,
       rightKind: ColumnKind,
       place: Column => Option[(Boolean, Int)],
   ): Ready =
-    val pool = if outer then filters else above
     if !castsTogether(leftKind, rightKind) || pool.isEmpty then
-      Ready(left.rows, right, Vector.empty, Vector.empty, filters, Nil)
+      Ready(left.rows, right, Vector.empty, Vector.empty, if outer then pool else Nil, Nil)
     else
       val lifted = lift(left.rows, right, pool, place, left, rightTemplate(right, rightName, left))
-      val filtersNow = if outer then lifted.unconsumed else filters
+      val filtersNow = if outer then lifted.unconsumed else Nil
       Ready(
         lifted.leftRows,
         lifted.rightRows,
@@ -249,19 +249,13 @@ private[sql] object SqlComputedKey:
     val leftFields = SqlConvert.fieldsOf(chain.frame.rows)
     val (leftKeys, rightKeys) =
       columnPairs(outer, leftKey, rightKey, more, keysOf, same, join).unzip
-    val prepared = ready(
-      outer,
-      chain.frame,
-      right,
-      rightName,
-      filters,
-      above,
-      leftKind,
-      rightField.kind,
-      place,
-    )
+    // The filters run first, so that no key is computed for a row that they drop.
+    val (pool, plain) = if outer then partition(filters, place) else (above, filters)
+    val (keptLeft, keptRight) = SqlFrom.narrow(chain, right, rightName, rightFields, plain, join)
+    val prepared =
+      ready(outer, keptLeft, keptRight, rightName, pool, leftKind, rightField.kind, place)
     val (leftFrame, rightRows) = SqlFrom.narrow(
-      chain.copy(frame = chain.frame.copy(rows = prepared.leftRows)),
+      chain.copy(frame = keptLeft.copy(rows = prepared.leftRows)),
       prepared.rightRows,
       rightName,
       rightFields,
@@ -334,21 +328,14 @@ private[sql] object SqlComputedKey:
     val copied = userRight && rightFields.lift(rightAt).exists { field =>
       turned || chain.reads.rightKey(rightName, field.name, join)
     }
-    val (leftFrame, rightRows) = SqlFrom.narrow(
-      chain.copy(frame = chain.frame.copy(rows = lifted.leftRows)),
-      lifted.rightRows,
-      rightName,
-      rightFields,
-      filters,
-      join,
-    )
+    val leftFrame = chain.frame.copy(rows = lifted.leftRows)
     val joined = present(
       true,
       copied,
       join.isFull,
       join.isRight,
       leftFrame.rows,
-      rightRows,
+      lifted.rightRows,
       Vector(leftAt),
       Vector(rightAt),
       extra,
