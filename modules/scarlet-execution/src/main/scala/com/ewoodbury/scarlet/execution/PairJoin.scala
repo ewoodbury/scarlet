@@ -207,10 +207,25 @@ private[execution] final class PairJoin(
       marks.foreach(_.start())
       eachPiece(rows) { piece =>
         val hits = marks.filter(_ => join.outer).map(_.next(piece.length))
-        val result = if marks.isEmpty then table.run(piece) else table.matched(piece, hits)
-        if result.length > 0 then out(result)
+        table.parts(piece).foreach { (first, rows) =>
+          CancellationToken.checkCurrent()
+          val whole = rows == piece.length
+          val part = if whole then piece else ColumnBatches.copyRange(piece, first, rows)
+          val hit = if whole then hits else hits.map(_ => new Array[Boolean](rows))
+          val result = if marks.isEmpty then table.run(part) else table.matched(part, hit)
+          for (all, own) <- hits.zip(hit) if !whole do mark(own, all, first)
+          if result.length > 0 then out(result)
+        }
       }
     finally held.close()
+
+  /** Marks in `all` what `own`, the marks of the rows from `first` on, has. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mark(own: Array[Boolean], all: Array[Boolean], first: Int): Unit =
+    var row = 0
+    while row < own.length do
+      if own(row) then all(first + row) = true
+      row += 1
 
   /** The left rows that no block had a partner for. */
   private def unmatched(rows: SpillFile, marks: Marks, out: ColumnBatch => Unit): Unit =

@@ -281,11 +281,10 @@ final class TestStringFunctionsCombined1041 extends AnyFlatSpec with SqlBatch wi
     val _ = agreePaths("select k, length(s) from empty order by k", List.empty, tables)
   }
 
-  "a join on string functions" should "be refused by name" in {
+  "a join on string functions" should "agree with DuckDB" in {
     // DuckDB returns (1, 1), (4, 3).
-    refused(
+    duckPaths(
       "select a.k, b.k from a join b on trim(lower(a.s)) = lower(b.t) order by a.k, b.k",
-      "that SQL syntax is not supported",
       tables,
     )
   }

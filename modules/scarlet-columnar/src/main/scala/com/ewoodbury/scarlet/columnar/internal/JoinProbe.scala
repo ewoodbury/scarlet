@@ -11,6 +11,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * A result has the left columns `leftOut` and then the right columns `rightOut`, by their ordinals
  * in the two inputs. Its rows are those of [[WideJoin.broadcastBatches]].
  */
+@SuppressWarnings(
+  Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+)
 private[scarlet] final class JoinProbe private (
     index: JoinIndex,
     build: ColumnBatch,
@@ -22,10 +25,35 @@ private[scarlet] final class JoinProbe private (
     outer: Boolean,
 ):
 
-  import JoinProbe.pick
+  import JoinProbe.{MostRows, pick}
+
+  private val most = JoinIndex.most(index).toLong
 
   /** The right side as it is kept. Results share its texts. */
   def held: ColumnBatch = build
+
+  /**
+   * `probe` in parts, each a first row and a length, that match at most `MostRows` rows, or that
+   * are one row. A key that many rows of both sides have can otherwise give more rows than fit in
+   * memory. Nearly always it is one part.
+   */
+  def parts(probe: ColumnBatch): Vector[(Int, Int)] =
+    if most * probe.length <= MostRows then Vector((0, probe.length))
+    else
+      val counts = JoinIndex.counts(probe, index, leftKey, kind)
+      val found = Vector.newBuilder[(Int, Int)]
+      var first = 0
+      var matched = 0L
+      var row = 0
+      while row < counts.length do
+        if row > first && matched + counts(row) > MostRows then
+          found += ((first, row - first))
+          first = row
+          matched = 0L
+        matched += counts(row)
+        row += 1
+      found += ((first, counts.length - first))
+      found.result()
 
   /** The joined rows of `probe`, which has at least one row. */
   def run(probe: ColumnBatch): ColumnBatch =
@@ -57,6 +85,9 @@ private[scarlet] final class JoinProbe private (
     }
 
 private[scarlet] object JoinProbe:
+
+  /** The rows one result has at most, unless one left row alone matches more. */
+  val MostRows: Long = 1L << 18
 
   /** The columns at `ordinals`, which may be none of them. */
   private def pick(batch: ColumnBatch, ordinals: Vector[Int]): ColumnBatch =

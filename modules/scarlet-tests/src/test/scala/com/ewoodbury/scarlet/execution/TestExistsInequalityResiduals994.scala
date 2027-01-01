@@ -210,7 +210,7 @@ final class TestExistsInequalityResiduals994 extends AnyFlatSpec with SqlBatch w
     refused(
       "select a.id from a where exists " +
         "(select 1 from b where b.k = a.k and b.v < a.amt) or a.amt > 28 order by a.id",
-      "EXISTS is not supported",
+      "exists needs one outer column",
       tables,
     )
   }

@@ -60,12 +60,8 @@ final class TestCommaJoins1439 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     )
   }
 
-  "an equality that names both sides in the expression" should "stay refused" in {
-    refused(
-      "select a.id as aid from a, b where a.k = b.k + a.id",
-      "JOIN is not supported",
-      tables,
-    )
+  "an equality that names both sides in the expression" should "agree with DuckDB" in {
+    duckPaths("select a.id as aid from a, b where a.k = b.k + a.id", tables)
   }
 
   "an equality of two expressions" should "agree with DuckDB" in {
@@ -97,20 +93,15 @@ final class TestCommaJoins1439 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     )
   }
 
-  "a grouped cte with no equi key" should "stay refused" in {
-    refused(
-      "with c as (select k, count(*) n from b group by k) select a.id from a, c",
-      "JOIN is not supported",
+  "a grouped cte with no equi key" should "agree with DuckDB" in {
+    duckPaths(
+      "with c as (select k, count(*) n from b group by k) select a.id from a, c order by 1",
       tables,
     )
   }
 
-  "a grouped subquery with no equi link" should "stay refused" in {
-    refused(
-      "select a.id from a, (select k, count(*) n from b group by k) s",
-      "JOIN is not supported",
-      tables,
-    )
+  "a grouped subquery with no equi link" should "agree with DuckDB" in {
+    duckPaths("select a.id from a, (select k, count(*) n from b group by k) s order by 1", tables)
   }
 
   "a one-sided between beside an equi link" should "agree with DuckDB" in {

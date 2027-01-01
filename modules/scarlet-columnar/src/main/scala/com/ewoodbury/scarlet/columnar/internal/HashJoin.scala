@@ -252,6 +252,12 @@ private[scarlet] object HashJoin:
     /** Whether no two build rows have one key. */
     def unique: Boolean = table.unique
 
+    /** The most build rows that have one key. */
+    def most: Int = table.most
+
+    /** How many build rows each row of `probeKeys` matches. */
+    def counts(probeKeys: Int32Column): Array[Int] = table.counts(probeKeys)
+
     def write(probeKeys: Int32Column, probeValues: Int32Column): ColumnBatch =
       if (probeKeys.length == 0) then ColumnBatches.emptyIntJoin
       else table.write(probeKeys, probeValues)
@@ -274,6 +280,19 @@ private[scarlet] object HashJoin:
     private val rows: Int = buildKeys.length
     private val slots = new JoinSlots(rows, Long.MaxValue)
     def unique: Boolean = slots.maxChain <= 1
+    def most: Int = slots.maxChain
+
+    def counts(probeKeys: Int32Column): Array[Int] =
+      val found = new Array[Int](probeKeys.length)
+      var row = 0
+      while (row < found.length) {
+        if (Validity.isSet(probeKeys.validity.words, row)) then
+          val slot = slots.locate(probeKeys.values(row))
+          if (slot >= 0) then found(row) = slots.chainAt(slot)
+        row += 1
+      }
+      found
+
     private val buildKeyValues: Array[Int] = buildKeys.values
     private val keyWords: Array[Long] = buildKeys.validity.words
 

@@ -9,10 +9,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 972: HAVING with subqueries, against the DuckDB oracle. Uncorrelated scalar
- * subqueries agree with DuckDB on optimize on/off, the row path, and the oracle. EXISTS, NOT
- * EXISTS, and IN/NOT IN subqueries in HAVING are refused by name (EXISTS, IN), and a correlated
- * scalar subquery is refused; evaluating a subquery per group belongs to `SqlGroup`, which is on
- * open lead branches — recorded in the assignment Results.
+ * subqueries agree with DuckDB on optimize on/off, the row path, and the oracle. EXISTS and NOT
+ * EXISTS in HAVING agree with DuckDB when the inner query has one outer equi-key, and an
+ * uncorrelated EXISTS is a constant. A correlated scalar subquery is refused.
  */
 final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -82,34 +81,29 @@ final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "EXISTS in HAVING" should "be refused by name" in {
-    refused(
+  "EXISTS in HAVING" should "agree with DuckDB where supported" in {
+    duckPaths(
       "select g, count(*) as c from t group by g having exists (select 1 from r where r.g = t.g) order by g",
-      "exists needs one outer column",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having not exists (select 1 from r where r.g = t.g) order by g",
-      "exists needs one outer column",
       input,
     )
-    refused(
+    // Uncorrelated EXISTS is a constant: `u.k > 999` is empty, so no group survives.
+    duckPaths(
       "select g, count(*) as c from t group by g having exists (select 1 from u where u.k > 999) order by g",
-      "exists needs one outer column",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) > 1 and exists (select 1 from r where r.g = t.g) order by g",
-      "exists needs one outer column",
       input,
     )
-    refused(
+    duckPaths(
       "select g, count(*) as c from t group by g having count(*) > 1 or exists (select 1 from r where r.g = t.g) order by g",
-      "EXISTS is not supported",
       input,
     )
   }
-
 
   "IN and NOT IN subqueries in HAVING" should "agree with DuckDB where supported" in {
     duckPaths(
@@ -134,7 +128,6 @@ final class TestHavingSubqueries972 extends AnyFlatSpec with SqlBatch with SqlQu
       input,
     )
   }
-
 
   "an aggregate over a scalar subquery aggregate in HAVING" should "be refused" in {
     // DuckDB returns (x, 15.0), (y, 40.0); SqlGroup.resolveAgg refuses the nested

@@ -141,5 +141,5 @@ final class TestSqlFinal1211 extends AnyFlatSpec with SqlQueryCheck:
       "a parenthesized query is not supported",
       input,
     )
-    refused("select id from t, r final order by 1", "JOIN is not supported", input)
+    duckPaths("select id from t, r final order by 1", input)
   }

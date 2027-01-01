@@ -266,6 +266,7 @@ private[sql] object SqlPred:
             built.bind(ColumnExpr.Not(ordinal))
       case like: LikeExpression => likeBool(like, frame)
       case in: InExpression => SqlIn.asBool(in, frame)
+      case exists: ExistsExpression => SqlExists.asBool(exists, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)

@@ -337,16 +337,14 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "a case function" should "refuse as a join key, unlike the column" in {
+  "a case function" should "agree with DuckDB" in {
     // DuckDB joins ids 2, 4, 9 on upper(s) = k, and ids 1, 2, 4, 9 on upper(trim(s)) = k.
-    refused(
+    duckPaths(
       "select t.id, t.s, keys.k from t join keys on upper(s) = keys.k order by t.id",
-      "that SQL syntax is not supported",
       tables,
     )
-    refused(
+    duckPaths(
       "select t.id, keys.k from t join keys on upper(trim(s)) = keys.k order by t.id",
-      "that SQL syntax is not supported",
       tables,
     )
     val _ = duckPaths(

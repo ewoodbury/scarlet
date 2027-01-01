@@ -444,13 +444,12 @@ final class TestDifferentialStringFunctions1361
     )
   }
 
-  "lower as an equi-join key" should "be refused by name" in {
+  "lower as an equi-join key" should "agree with DuckDB" in {
     // Finding: a string-function expression in an equi-join ON clause is refused with
     // "that SQL syntax is not supported"; DuckDB returns ids 2-12 with their lower(s) keys.
-    refused(
+    duckPaths(
       "select t.id, d.k from t join (select distinct lower(s) as k from t) as d " +
         "on lower(t.s) = d.k order by t.id",
-      "that SQL syntax is not supported",
       tables,
     )
   }
@@ -465,12 +464,11 @@ final class TestDifferentialStringFunctions1361
     )
   }
 
-  "trim as an equi-join key" should "be refused by name" in {
+  "trim as an equi-join key" should "agree with DuckDB" in {
     // Finding: DuckDB returns ids 2-12 with their trim(s) keys.
-    refused(
+    duckPaths(
       "select t.id, d.k from t join (select distinct trim(s) as k from t) as d " +
         "on trim(t.s) = d.k order by t.id",
-      "that SQL syntax is not supported",
       tables,
     )
   }

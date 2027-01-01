@@ -11,9 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * CASE, COALESCE, and arithmetic in join `ON` clauses, verified with [[SqlQueryCheck.agreePaths]]
  * (optimize on and off, the row path, and the DuckDB oracle) for the joins the binder can build: a
  * plain column key with one-sided `BETWEEN`, inequality, and arithmetic comparison filters. An
- * `ON` equality whose key is itself a CASE, COALESCE, or arithmetic expression, and a one-sided
- * CASE filter in `ON`, are refused by the join binder; those refusals are pinned by name instead.
- * Nulls, empty inputs, and duplicate keys are included.
+ * inner join on a CASE, COALESCE, or arithmetic expression agrees with DuckDB as well. A key that
+ * the join binder refuses is pinned by name. Nulls, empty inputs, and duplicate keys are included.
  *
  * The agree queries select at most one of the two key columns: the binder drops the right key of
  * an inner join and reads a later reference back through the surviving left key, so selecting both
@@ -168,10 +167,9 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "a CASE key on one side" should "be refused" in {
-    refused(
-      "select a.id, b.rid from l as a join r as b on case when a.id is null then -1 else a.id end = b.rid",
-      "that SQL syntax",
+  "a CASE key on one side" should "agree with DuckDB" in {
+    duckPaths(
+      "select a.id, b.rid from l as a join r as b on case when a.id is null then -1 else a.id end = b.rid order by 1, 2",
       tables,
     )
   }
@@ -184,18 +182,16 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "a CASE key without ELSE" should "be refused" in {
-    refused(
+  "a CASE key without ELSE" should "agree with DuckDB" in {
+    duckPaths(
       "select a.id, b.rid from l as a join r as b on case when a.id = 1 then 1 end = b.rid",
-      "that SQL syntax",
       tables,
     )
   }
 
-  "a COALESCE key on one side" should "be refused" in {
-    refused(
-      "select a.id, b.rid from l as a join r as b on coalesce(a.id, -1) = b.rid",
-      "that SQL syntax",
+  "a COALESCE key on one side" should "agree with DuckDB" in {
+    duckPaths(
+      "select a.id, b.rid from l as a join r as b on coalesce(a.id, -1) = b.rid order by 1, 2",
       tables,
     )
   }
@@ -208,18 +204,16 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "an arithmetic key on both sides" should "be refused" in {
-    refused(
-      "select a.id, b.rid from l as a join r as b on a.id + 1 = b.rid + 1",
-      "that SQL syntax",
+  "an arithmetic key on both sides" should "agree with DuckDB" in {
+    duckPaths(
+      "select a.id, b.rid from l as a join r as b on a.id + 1 = b.rid + 1 order by 1, 2",
       tables,
     )
   }
 
-  "a mixed INT and BIGINT CASE key" should "be refused" in {
-    refused(
+  "a mixed INT and BIGINT CASE key" should "agree with DuckDB" in {
+    duckPaths(
       "select a.id, b.rid from l as a join r as b on case when a.lg is null then 0 else a.lg end = b.rid",
-      "that SQL syntax",
       tables,
     )
   }

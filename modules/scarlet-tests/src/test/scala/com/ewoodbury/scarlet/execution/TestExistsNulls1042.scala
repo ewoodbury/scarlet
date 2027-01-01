@@ -8,17 +8,15 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 1042: correlated `EXISTS` and `NOT EXISTS` with NULL correlation keys, extra
- * residual predicates, inside OR, combined with GROUP BY and in derived tables, compared
- * against DuckDB through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path,
- * and the DuckDB oracle). NULLs in the inner key, an empty inner input and duplicate inner
- * rows are included.
+ * Assignment 1042: correlated `EXISTS` and `NOT EXISTS` with NULL correlation keys, extra residual
+ * predicates, inside OR, combined with GROUP BY and in derived tables, compared against DuckDB
+ * through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and the DuckDB oracle).
+ * NULLs in the inner key, an empty inner input and duplicate inner rows are included.
  *
  * No probe query returns a wrong answer. Some shapes are refused by name and pinned with
- * `refused`: `EXISTS` outside a plain WHERE predicate (select list,
- * OR, HAVING), derived tables, and EXISTS without exactly one outer column. Their DuckDB
- * answers are recorded in the assignment's Results; the admitting files (`SqlExists`,
- * `SqlFrom`, `SqlSubquery`) are reserved until `fix/lead-launch-answers` is merged.
+ * `refused`: `EXISTS` outside a plain WHERE predicate (select list, OR), derived tables, and
+ * EXISTS without exactly one outer column. Their DuckDB answers are recorded in the assignment's
+ * Results. `EXISTS` in HAVING agrees with DuckDB when the inner query has one outer equi-key.
  */
 final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -78,7 +76,10 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     List(1, 2, 4, 5, 7, 8).map(id => Vector(Cell.Int32(id)))
 
   "exists on a nullable key" should "match only present keys" in {
-    agree("select s.id from s where exists (select 1 from t where t.k = s.id) order by s.id", matched)
+    agree(
+      "select s.id from s where exists (select 1 from t where t.k = s.id) order by s.id",
+      matched,
+    )
   }
 
   "not exists on a nullable key" should "match only the NULL-keyed rows" in {
@@ -153,11 +154,10 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "exists inside an or" should "be refused by name" in {
+  "exists inside an or" should "agree with DuckDB" in {
     // DuckDB returns 1, 2, 4, 5, 7, 8 (the qty > 6 rows are already matched).
-    refused(
+    duckPaths(
       "select s.id from s where exists (select 1 from t where t.k = s.id) or s.qty > 6 order by s.id",
-      "EXISTS is not supported",
       tables,
     )
   }
@@ -172,40 +172,37 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "exists in the select list" should "be refused by name" in {
+  "exists in the select list" should "agree with DuckDB" in {
     // DuckDB returns all 8 ids, true for 1, 2, 4, 5, 7, 8 and false for 3 and 6.
-    refused(
+    duckPaths(
       "select s.id, exists (select 1 from t where t.k = s.id) as has from s order by s.id",
-      "EXISTS is not supported",
       tables,
     )
   }
 
-  "exists in having" should "be refused by name" in {
+  "exists in having" should "agree with DuckDB" in {
     // DuckDB returns (eu, 4), (us, 4): both regions occur in t.
-    refused(
+    duckPaths(
       "select region, count(*) from s group by region " +
         "having exists (select 1 from t where t.region = s.region) order by region",
-      "exists needs one outer column",
       tables,
     )
   }
 
-  "exists correlated on a null literal" should "be refused by name" in {
-    // DuckDB returns no rows.
-    refused(
+  "exists correlated on a null literal" should "return no rows" in {
+    // DuckDB returns no rows: t.k = null is never true, so the subquery is a constant false.
+    // Assignment 1460 evaluates such an inner-only predicate instead of refusing it.
+    agree(
       "select s.id from s where exists (select 1 from t where t.k = null) order by s.id",
-      "exists needs one outer column",
-      tables,
+      List.empty,
     )
   }
 
-  "uncorrelated exists" should "be refused by name" in {
+  "uncorrelated exists" should "return no rows" in {
     // DuckDB returns no rows (no w exceeds 100).
-    refused(
+    agree(
       "select s.id from s where exists (select 1 from t where t.w > 100) order by s.id",
-      "exists needs one outer column",
-      tables,
+      List.empty,
     )
   }
 

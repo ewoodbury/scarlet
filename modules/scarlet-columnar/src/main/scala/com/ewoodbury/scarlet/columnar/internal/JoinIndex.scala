@@ -81,6 +81,28 @@ private[columnar] object JoinIndex:
         )
       case _ => FallbackIndex
 
+  /** The most build rows that have one key, or one when the index does not know. */
+  private[columnar] def most(index: JoinIndex): Int = index match
+    case CodeIndex(table, _) => table.most
+    case PairIndex(table, _) => table.most
+    case LongIndex(table) => table.most
+    case IntIndex(table) => table.most
+    case _ => 1
+
+  /** How many rows [[matches]] gives for each row of `probe`, when [[most]] is known. */
+  private[columnar] def counts(
+      probe: ColumnBatch,
+      index: JoinIndex,
+      probeKey: Int,
+      kind: ColumnKind,
+  ): Array[Int] = index match
+    case CodeIndex(table, others) => table.counts(probe, probeKey +: others)
+    case PairIndex(table, second) => table.counts(JoinKeys.pairs(probe, probeKey, second))
+    case LongIndex(table) => table.counts(JoinKeys.long(probe, probeKey, kind))
+    case IntIndex(table) =>
+      table.counts(ColumnHash.int32At(WideJoin.indexed(probe, probeKey, kind), 0))
+    case _ => new Array[Int](probe.length)
+
   /** The matching rows: of the build side, of the probe side, and how many. */
   private[columnar] def matches(
       probe: ColumnBatch,
