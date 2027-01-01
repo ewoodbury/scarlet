@@ -41,18 +41,12 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |    Project
         |      ElemScan
         |        None
-        |      <Vector1>
+        |      <1 items>
         |      None
         |    <function>
         |    None
         |  Source
-        |    ::
-        |      Partition
-        |        <Vector1>
-        |      ::
-        |        Partition
-        |          <Vector1>
-        |        Nil
+        |    <2 items>
         |    Unknown
         |path: columnar
         |physical:
@@ -66,20 +60,14 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |  Aggregate
         |    Scan
         |      Schema
-        |        <Vector1>
+        |        <2 items>
         |      Some
         |        4
-        |    <Vector1>
-        |    <Vector1>
+        |    <1 items>
+        |    <3 items>
         |    None
         |  Source
-        |    ::
-        |      Partition
-        |        <WideColumns>
-        |      ::
-        |        Partition
-        |          <WideColumns>
-        |        Nil
+        |    <2 items>
         |    Columns
         |cardinality:
         |  Aggregate: ~1 rows
@@ -93,13 +81,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
       """plan:
         |MapPartitionsOp
         |  Source
-        |    ::
-        |      Partition
-        |        <Vector1>
-        |      ::
-        |        Partition
-        |          <Vector1>
-        |        Nil
+        |    <2 items>
         |    Unknown
         |  <function>
         |path: row fallback
@@ -114,7 +96,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |  Filter
         |    Scan
         |      Schema
-        |        <Vector1>
+        |        <2 items>
         |      Some
         |        3
         |    1
@@ -123,13 +105,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |      Int32
         |        5
         |  Source
-        |    ::
-        |      Partition
-        |        <WideColumns>
-        |      ::
-        |        Partition
-        |          <WideColumns>
-        |        Nil
+        |    <2 items>
         |    Columns
         |cardinality:
         |  Filter: ~1 rows
@@ -144,17 +120,11 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |RelOp
         |  Scan
         |    Schema
-        |      <Vector1>
+        |      <2 items>
         |    Some
         |      3
         |  Source
-        |    ::
-        |      Partition
-        |        <WideColumns>
-        |      ::
-        |        Partition
-        |          <WideColumns>
-        |        Nil
+        |    <2 items>
         |    Columns
         |cardinality:
         |  Scan: ~3 rows
@@ -175,6 +145,16 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
     EngineConfig.set(originalConf.copy(columnarExecution = false))
     try wideGroup.explain() should include("path: row fallback")
     finally EngineConfig.set(originalConf)
+  }
+
+  "explain of a many-partition plan" should "collapse partition lists instead of expanding them" in {
+    // ofColumns with 20 partitions over 40 rows: the plan tree must render them as one size
+    // token, never as a nested `::` tree with growing indentation.
+    val many = DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array.tabulate(40)(identity))), 20)
+    val shown = many.explain()
+    shown should include("<20 items>")
+    shown should not include("::")
+    shown should not include("Partition")
   }
 
   "a measured collect" should "match the plain collect and report rows, batches, and the path" in {
