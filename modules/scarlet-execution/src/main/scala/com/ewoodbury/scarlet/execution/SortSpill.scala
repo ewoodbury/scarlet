@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.{SortKey, Texts}
+import com.ewoodbury.scarlet.core.internal.SortKey
 
 /**
  * Sorts batches that do not fit the memory budget once more as keys and sorted rows. Pieces of the
@@ -46,16 +46,13 @@ private[execution] object SortSpill:
   /** What the rows added so far take while they are sorted, with the sorted copy. */
   final class Cost(keys: Vector[SortKey]):
     private val held = new HeldBytes
-    private val texts = new java.util.IdentityHashMap[Texts, Texts]
     private var rows = 0L
-    private var strings = 0L
 
     def add(batch: ColumnBatch): Unit =
       held.add(batch)
       rows += batch.length
-      strings += keyStrings(Vector(batch), keys, texts)
 
-    def bytes: Long = 2L * held.total + rows * (9L * keys.size + 8L) + strings
+    def bytes: Long = 2L * held.total + rows * (9L * keys.size + 8L)
 
   /**
    * Gives the first `limit` rows of `pieces` in order, a batch at a time. Each piece is sorted
@@ -113,24 +110,10 @@ private[execution] object SortSpill:
   private def needOf(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
     math.max(retained(input), HeldBytes.of(input.iterator) + orderBytes(input, keys))
 
-  /** A value and a flag for each key of a row, two row numbers, and the strings of text keys. */
+  /** A value and a flag for each key of a row, two row numbers. Text keys compare as dictionary
+    * entries, so the sort makes no strings for them. */
   private def orderBytes(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
-    val texts = new java.util.IdentityHashMap[Texts, Texts]
-    rowsOf(input) * (9L * keys.size + 8L) + keyStrings(input, keys, texts)
-
-  /** What the sort adds for text keys that are not in `texts`. It compares them as strings. */
-  private def keyStrings(
-      input: Vector[ColumnBatch],
-      keys: Vector[SortKey],
-      texts: java.util.IdentityHashMap[Texts, Texts],
-  ): Long =
-    input.iterator
-      .flatMap(batch => keys.flatMap(key => batch.columns.lift(key.ordinal)).map((batch, _)))
-      .collect {
-        case (batch, column: DictUtf8Column) if texts.put(column.texts, column.texts) eq null =>
-          column.texts.unmade(batch.length)
-      }
-      .sum
+    rowsOf(input) * (9L * keys.size + 8L)
 
   private def spill(
       all: Vector[ColumnBatch],

@@ -11,7 +11,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, SortKey}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, SortKey, Texts}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** A sort that spills gives the rows of the in-memory sort in the same order, ties included. */
@@ -170,6 +170,26 @@ class TestSortSpill extends AnyFlatSpec with Matchers:
           }
         }
       }
+  }
+
+  it should "sort on text at a limit that the string estimate would refuse" in inDirectory {
+    directory =>
+      // 300 rows, each a different 200-byte text, held as bytes in one encoded dictionary
+      // (as a scan makes it). The sort compares dictionary entries, so it makes no strings; the
+      // old `keyStrings` estimate charged for making them all and refused at this limit. The
+      // budget puts `leastSpill` between the two estimates.
+      val texts = Array.tabulate(300)(at => ("text-" + at.toString).padTo(200, 'x'))
+      val bytes = texts.flatMap(_.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+      val starts = texts.scanLeft(0)(_ + _.length).toArray
+      val dictionary = Texts.trusted(bytes, starts, texts.length, ascii = true)
+      val codes = Array.tabulate(300)(at => (at * 37 + 11) % 300)
+      val column = DictUtf8Column.of(dictionary, codes, Validity.allValid(300), 300)
+      val batches = Vector(new ColumnBatch(Vector(column.logicalType), Vector(column), 300))
+      val keys = Vector(SortKey(0, false))
+      val context =
+        query(directory, 1_600_000L, options = QueryOptions(memoryLimitBytes = Some(70_000L)))
+      cells(spilled(batches, keys, context)) shouldBe cells(Vector(WideOrder.sort(batches, keys)))
+      files(context) shouldBe 0L
   }
 
   it should "order by several keys" in inDirectory { directory =>
