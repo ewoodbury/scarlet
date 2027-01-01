@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable.{ArrayBuffer, ArrayDeque}
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.{Partition, SortKey, StreamedPartitions}
+import com.ewoodbury.scarlet.core.{ColumnField, MemoryLimitExceededException}
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Tree}
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
@@ -83,7 +83,7 @@ private[execution] object StreamedSort:
         val rows = new Rows(stream, pieces, keys, query, ahead)
         try
           val first = rows.piece()
-          if rows.more() then
+          if rows.cut || rows.more() then
             val head = first.headOption.getOrElse(throw new IllegalStateException("no rows"))
             val runs = Iterator.single(first).concat(rows.rest)
             Right[Vector[ColumnSlice], A](
@@ -118,6 +118,12 @@ private[execution] object StreamedSort:
     private val waiting = new ArrayDeque[ColumnSlice]
     // The bytes of the largest batch so far. So many are read ahead that they fit.
     private var largest = 0L
+    // What the scan took at most to make its first batches, while nothing was held here.
+    private var reading = 0L
+    private val before = query.memory.usedBytes
+
+    /** Whether the last piece ended because the scan needs the room that is left. */
+    var cut: Boolean = false
 
     /** The pieces that [[piece]] has not given. Each is let go when the next is asked for. */
     val rest: Iterator[Vector[ColumnSlice]] = new Iterator[Vector[ColumnSlice]]:
@@ -148,6 +154,9 @@ private[execution] object StreamedSort:
               waiting += slice
             }
         }
+        if reading == 0L && largest > 0L then
+          val most = math.max(query.memory.highWaterBytes - before, 0L)
+          reading = math.min(most, Rows.BatchesRead * largest)
       waiting.nonEmpty
 
     /** As many rows as fit, and a batch at least when there is one. */
@@ -156,21 +165,34 @@ private[execution] object StreamedSort:
       val taken = new ArrayBuffer[ColumnSlice]
       val cost = new SortSpill.Cost(keys)
       var full = false
-      while !full && more() do
+      cut = false
+      while !full && !cut && more() do
         val slice = waiting.removeHead()
         cost.add(slice.batch)
-        if fits(cost.bytes, taken.isEmpty) then
+        val first = taken.isEmpty
+        // The cost has the batch in it. One that is taken in any case is not counted twice.
+        if first then ahead.drop(slice.batch)
+        if first && !own.fits(cost.bytes) then own.set(cost.bytes)
+        if first || fits(cost.bytes) then
           taken += slice
-          ahead.drop(slice.batch)
+          if !first then ahead.drop(slice.batch)
+          cut = waiting.isEmpty && query.memory.free < reading
         else
           waiting.prepend(slice)
           full = true
       taken.toVector
 
-    private def fits(bytes: Long, first: Boolean): Boolean =
-      own.fits(bytes) || (first || bytes <= query.memory.leastPart) && {
-        own.set(bytes)
-        true
+    /** Too little for a file goes on past the spill budget, but not past a limit. */
+    private def fits(bytes: Long): Boolean =
+      own.fits(bytes) || bytes <= query.memory.leastPart && {
+        try
+          own.set(bytes)
+          true
+        catch case _: MemoryLimitExceededException => false
       }
 
     def close(): Unit = own.close()
+
+  private object Rows:
+    /** A scan is left room for so many batches at most. */
+    val BatchesRead = 16L
