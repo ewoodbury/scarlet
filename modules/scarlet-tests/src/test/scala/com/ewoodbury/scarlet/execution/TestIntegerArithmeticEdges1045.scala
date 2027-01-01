@@ -299,27 +299,43 @@ final class TestIntegerArithmeticEdges1045 extends AnyFlatSpec with SqlBatch wit
     refusedAtCollect("select k, x // 0 from a order by k", "divide by zero", tables)
   }
 
-  "cast of a double to INTEGER" should "be refused by name" in {
-    // DuckDB returns (4, -4), truncating toward zero.
-    refused(
-      "select cast(3.7 as int), cast(-3.7 as int)",
-      "that SQL syntax is not supported",
+  "cast of a double to INTEGER" should "round, like DuckDB" in {
+    agreePaths(
+      "select cast(3.7 as int), cast(-3.7 as int) from a where k = 1",
+      List(Vector(Cell.Int32(4), Cell.Int32(-4))),
       tables,
     )
   }
 
-  // Scarlet `/` is integer division; DuckDB `/` is double division. The fix would
-  // need the reserved expression files, so these stay pending with DuckDB's rows.
   "int /" should "divide as a double, like DuckDB" in {
-    // DuckDB: (1, 3.5), (2, -3.5), (4, 1.666...), (5, 1.666...), (6, 715827882.333...),
-    // (7, -2147483648.0), (8, 14.285714285714286).
-    pending
+    agreePaths(
+      "select k, x / y from a where y <> 0 order by k",
+      List(
+        Vector(Cell.Int32(1), Cell.Float64(3.5)),
+        Vector(Cell.Int32(2), Cell.Float64(-3.5)),
+        Vector(Cell.Int32(4), Cell.Float64(1.6666666666666667)),
+        Vector(Cell.Int32(5), Cell.Float64(1.6666666666666667)),
+        Vector(Cell.Int32(6), Cell.Float64(715827882.3333334)),
+        Vector(Cell.Int32(7), Cell.Float64(-2147483648.0)),
+        Vector(Cell.Int32(8), Cell.Float64(14.285714285714286)),
+      ),
+      tables,
+    )
   }
 
   "BIGINT /" should "divide as a double, like DuckDB" in {
-    // DuckDB: Float64(-9.223372036854776E18), Float64(-3.3333333333333335), Float64(0.0),
-    // Float64(2.5), Float64(3.3333333333333335), Float64(9.223372036854776E18).
-    pending
+    agreePaths(
+      "select g, h, g / h as r from b order by g, h",
+      List(
+        Vector(Cell.Int64(Long.MinValue), Cell.Int64(1L), Cell.Float64(-9.223372036854776E18)),
+        Vector(Cell.Int64(-10L), Cell.Int64(3L), Cell.Float64(-3.3333333333333335)),
+        Vector(Cell.Int64(0L), Cell.Int64(2L), Cell.Float64(0.0)),
+        Vector(Cell.Int64(5L), Cell.Int64(2L), Cell.Float64(2.5)),
+        Vector(Cell.Int64(10L), Cell.Int64(3L), Cell.Float64(3.3333333333333335)),
+        Vector(Cell.Int64(Long.MaxValue), Cell.Int64(1L), Cell.Float64(9.223372036854776E18)),
+      ),
+      tables,
+    )
   }
 
   "abs of Int.MinValue" should "error, like DuckDB" in {
@@ -328,22 +344,17 @@ final class TestIntegerArithmeticEdges1045 extends AnyFlatSpec with SqlBatch wit
   }
 
   "negation of Int.MinValue" should "error, like DuckDB" in {
-    // DuckDB: "Overflow in negation of numeric value". Scarlet wraps to -2147483648.
-    pending
+    refusedAtCollect("select -x from a where k = 7", "integer overflow", tables)
   }
 
   "addition at Int.MaxValue" should "error, like DuckDB" in {
-    // DuckDB: "Overflow in addition of INT32 (2147483647 + 1)". Scarlet wraps to -2147483648.
-    pending
+    refusedAtCollect("select x + 1 from a where k = 6", "integer overflow", tables)
   }
 
   "addition at Long.MaxValue" should "error, like DuckDB" in {
-    // DuckDB: "Overflow in addition of INT64 (9223372036854775807 + 1)".
-    // Scarlet wraps to Long.MinValue.
-    pending
+    refusedAtCollect("select g + 1 from b where h = 1 and g > 0", "integer overflow", tables)
   }
 
   "multiplication at Int.MaxValue" should "error, like DuckDB" in {
-    // DuckDB: "Overflow in multiplication of INT32 (2147483647 * 2)". Scarlet wraps to -2.
-    pending
+    refusedAtCollect("select x * 2 from a where k = 6", "integer overflow", tables)
   }
