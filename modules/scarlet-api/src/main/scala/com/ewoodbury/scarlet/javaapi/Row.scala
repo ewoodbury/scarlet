@@ -322,62 +322,65 @@ object Row:
       case found: WideUuid => found.present
       case found: WideNested => found.present
 
+  private def wrongKind(ordinal: Int, kind: String, other: Any): IllegalArgumentException =
+    new IllegalArgumentException(s"column $ordinal is not $kind: $other")
+
   private def rawInts(batch: ColumnarBatch, ordinal: Int): Array[Int] =
     BatchAccess.column(batch, ordinal) match
       case found: WideInt32 => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Int32: $other")
+      case other => throw wrongKind(ordinal, "Int32", other)
 
   private def rawLongs(batch: ColumnarBatch, ordinal: Int): Array[Long] =
     BatchAccess.column(batch, ordinal) match
       case found: WideInt64 => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Int64: $other")
+      case other => throw wrongKind(ordinal, "Int64", other)
 
   private def rawDoubles(batch: ColumnarBatch, ordinal: Int): Array[Double] =
     BatchAccess.column(batch, ordinal) match
       case found: WideFloat64 => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Float64: $other")
+      case other => throw wrongKind(ordinal, "Float64", other)
 
   private def rawFloats(batch: ColumnarBatch, ordinal: Int): Array[Float] =
     BatchAccess.column(batch, ordinal) match
       case found: WideFloat32 => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Float32: $other")
+      case other => throw wrongKind(ordinal, "Float32", other)
 
   private def rawBools(batch: ColumnarBatch, ordinal: Int): Array[Boolean] =
     BatchAccess.column(batch, ordinal) match
       case found: WideBool => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Bool: $other")
+      case other => throw wrongKind(ordinal, "Bool", other)
 
   private def rawStrings(batch: ColumnarBatch, ordinal: Int): Array[String] =
     BatchAccess.column(batch, ordinal) match
       case found: WideUtf8 => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Utf8: $other")
+      case other => throw wrongKind(ordinal, "Utf8", other)
 
   private def rawDates(batch: ColumnarBatch, ordinal: Int): Array[Int] =
     BatchAccess.column(batch, ordinal) match
       case found: WideDate => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Date: $other")
+      case other => throw wrongKind(ordinal, "Date", other)
 
   private def rawTimestamps(batch: ColumnarBatch, ordinal: Int): Array[Long] =
     BatchAccess.column(batch, ordinal) match
       case found: WideTimestamp => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Timestamp: $other")
+      case other => throw wrongKind(ordinal, "Timestamp", other)
 
   private def rawTimes(batch: ColumnarBatch, ordinal: Int): Array[Long] =
     BatchAccess.column(batch, ordinal) match
       case found: WideTime => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Time: $other")
+      case other => throw wrongKind(ordinal, "Time", other)
 
   private def rawBinaries(batch: ColumnarBatch, ordinal: Int): Array[BinaryBytes] =
     BatchAccess.column(batch, ordinal) match
       case found: WideBinary => found.values
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Binary: $other")
+      case other => throw wrongKind(ordinal, "Binary", other)
 
   private def rawUuidMsbs(batch: ColumnarBatch, ordinal: Int): Array[Long] =
     BatchAccess.column(batch, ordinal) match
       case found: WideUuid => found.msbs
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Uuid: $other")
+      case other => throw wrongKind(ordinal, "Uuid", other)
 
   private def rawUuidLsbs(batch: ColumnarBatch, ordinal: Int): Array[Long] =
     BatchAccess.column(batch, ordinal) match
       case found: WideUuid => found.lssbs
-      case other => throw new IllegalArgumentException(s"column $ordinal is not Uuid: $other")
+      case other => throw wrongKind(ordinal, "Uuid", other)
