@@ -112,3 +112,39 @@ class TestComputedJoinEdges extends AnyFlatSpec with Matchers with SqlQueryCheck
     }
     withClue(failed.mkString("\n", "\n", "\n"))(failed shouldBe empty)
   }
+
+  /** Few kinds, many names: a join on the kind alone gives a thousand rows for each row. */
+  private val sales: Map[String, Dataset[Row]] =
+    val rows = 6000
+    Map(
+      "v" -> DatasetPlans.ofColumns(
+        Vector(
+          texts("kind", Array.tabulate(rows)(row => s"kind${row / 12 % 2}")),
+          texts("name", Array.tabulate(rows)(row => s"name${row / 12}")),
+          WideInput.nullableStrings(
+            "shop",
+            Array.tabulate(rows)(row => s"shop${row / 12 % 7}"),
+            Array.tabulate(rows)(row => row / 12 % 50 != 9),
+          ),
+          WideInput.longs("m", Array.tabulate(rows)(row => (row % 12).toLong)),
+          WideInput.ints("s", Array.tabulate(rows)(row => row * 31 % 997)),
+        ),
+        3,
+      ),
+    )
+
+  private val same = Vector("a.kind = X.kind", "a.name = X.name", "a.shop = X.shop")
+
+  "three copies of a table that agree in several columns" should "be joined as in DuckDB" in {
+    def on(copy: String) = same.map(_.replace("X", copy)).mkString(" and ")
+    val ranked = "with r as (select kind, name, shop, m, s, " +
+      "rank() over (partition by kind, name, shop order by m) as n from v)"
+    val picked = "select a.name, a.m, a.s, b.s as before, c.s as after"
+    Vector(
+      s"$picked from v a, v b, v c where ${on("b")} and ${on("c")} and a.m = b.m + 1 and a.m = c.m - 1 order by 1, 2",
+      s"$picked from v a, v b, v c where ${on("b")} and ${on("c")} and a.m = b.m and b.m = c.m order by 1, 2",
+      s"$picked from v a join v b on ${on("b")} and a.m = b.m + 1 join v c on ${on("c")} and a.m = c.m - 1 order by 1, 2",
+      s"$picked from v a join v b on a.kind = b.kind join v c on a.kind = c.kind where ${on("b")} and ${on("c")} and a.m = b.m and a.m = c.m order by 1, 2",
+      s"$ranked $picked from r a, r b, r c where ${on("b")} and ${on("c")} and a.n = b.n + 1 and a.n = c.n - 1 order by 1, 2",
+    ).foreach(sql => withClue(sql)(duckPaths(sql, sales)))
+  }
