@@ -24,7 +24,7 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
         batch.length * ResultRows.rowBytes(fields.size) +
           fields
             .lazyZip(batch.columns)
-            .map((field, column) => cells(field, column, batch.length))
+            .map((field, column) => cells(field, column, batch.length, shared = true))
             .sum,
       )
       WideBatch.decode(batch, fields)
@@ -50,10 +50,13 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
       val _ = memory.reserve(bytes - reserved)
       reserved = bytes
 
-  private def cells(field: ColumnField, column: Column, rows: Int): Long =
+  /** `shared` says that rows with one code get one cell, when the dictionary is not longer. */
+  private def cells(field: ColumnField, column: Column, rows: Int, shared: Boolean): Long =
     val present = Validity.countSet(column.validity.words, rows).toLong
     val behind = column match
-      case c: DictUtf8Column => strings(c.texts, present)
+      case c: DictUtf8Column =>
+        val once = shared && c.texts.length <= rows
+        strings(c.texts, if once then math.min(present, c.texts.length.toLong) else present)
       case c: NestedColumn => nested(c)
       case _ => 0L
     present * ResultRows.cellBytes(field.kind) + behind
@@ -76,13 +79,18 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
     kinds
       .lazyZip(column.children)
       .map { (kind, child) =>
-        cells(ColumnField("element", kind), child, child.length) + ResultRows.held(child.length)
+        cells(ColumnField("element", kind), child, child.length, shared = false) +
+          ResultRows.held(child.length)
       }
       .sum
 
-  /** The strings that the cells make. Each entry of a dictionary becomes one string. */
+  /**
+   * The strings that `reads` cells make. An entry of a dictionary that keeps its strings becomes
+   * one string for all batches, and of another one a string for each read.
+   */
   private def strings(found: Texts, reads: Long): Long =
-    if texts.put(found, found) eq null then
+    if !found.keeps then found.made(reads)
+    else if texts.put(found, found) eq null then
       found.unmade(math.min(reads, Int.MaxValue.toLong).toInt)
     else 0L
 

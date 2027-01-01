@@ -154,7 +154,7 @@ private[scarlet] object WideWindowExtremum:
       ):
     protected var best: Int = 0
     override protected def better(value: Int, current: Int): Boolean =
-      val order = TextRule.compare(source.texts(value), source.texts(current))
+      val order = source.texts.compare(value, current)
       if minimum then order < 0 else order > 0
     def add(row: Int): Unit =
       if source.isValid(row) then consider(source.codes(row))

@@ -11,6 +11,10 @@ import java.util.Arrays
  * changes after this is made. `ascii` is true when every byte is known to be ASCII. Threads may
  * share it: two of them can make the same string twice, and either one serves.
  *
+ * Only a small dictionary of bytes keeps the strings it makes. The strings of short texts take
+ * several times what the bytes do, nobody counts them, and a scan holds a dictionary for as long
+ * as its rows.
+ *
  * A picked dictionary holds no text. Entry `i` is an entry of another dictionary, one of `leaves`,
  * so a table of long strings costs eight bytes for each. `refs(i)` has the leaf in its high half
  * and the entry of the leaf in its low half. A leaf is never picked itself.
@@ -47,27 +51,36 @@ private[scarlet] final class Texts private (
         made
       }
 
+  /** Whether [[apply]] gives the same string each time. */
+  lazy val keeps: Boolean =
+    !encoded || (length <= Texts.KeptBytes / HeapArrays.EmptyString &&
+      length * HeapArrays.EmptyString + textBytes <= Texts.KeptBytes)
+
+  /** The string of the entry. A large dictionary of bytes makes it again each time. */
   def apply(code: Int): String =
-    val held = strings
-    val known = held(code)
-    if (known ne null) || !encoded then known
+    val known = made
+    if (known ne null) && (known(code) ne null) then known(code)
+    else if !encoded then null
     else
       val text =
         if picked then leaf(code).text(refs(code).toInt)
         else TextBytes.string(bytes, starts(code), end(code))
-      held(code) = text
+      if keeps then strings(code) = text
       text
 
   /** The string of one entry of a leaf, which keeps no copy of it. */
   private def text(code: Int): String = TextBytes.string(bytes, starts(code), end(code))
 
-  /** Every entry as a string. The same array each time, which nobody writes. */
+  /**
+   * Every entry as a string. The same array each time, which nobody writes. This keeps the strings
+   * of a large dictionary too, so ask for one entry at a time where that will do.
+   */
   def all: Array[String] =
     val held = strings
     if !complete then
       var code = 0
       while code < length do
-        val _ = apply(code)
+        if held(code) eq null then held(code) = apply(code)
         code += 1
       complete = true
     held
@@ -93,14 +106,6 @@ private[scarlet] final class Texts private (
     if picked then leaf(code).addTo(gather, refs(code).toInt)
     else if bytes eq null then gather.add(made(code))
     else gather.add(bytes, starts(code), end(code))
-
-  /** The string of the entry, which is not kept when it has to be made. */
-  def fresh(code: Int): String =
-    val held = made
-    val known = if held eq null then null else held(code)
-    if (known ne null) || !encoded then known
-    else if picked then leaf(code).text(refs(code).toInt)
-    else text(code)
 
   /** The bytes and where each entry starts in them, of entries that are [[packed]]. */
   def stored: (Array[Byte], Array[Int]) = (bytes, starts)
@@ -145,7 +150,12 @@ private[scarlet] final class Texts private (
     else
       val most = math.min(reads, length)
       val slots = if made eq null then HeapArrays.bytes(length, HeapArrays.Reference) else 0L
-      slots + most * HeapArrays.EmptyString + (textBytes.toDouble / length * most).toLong
+      slots + made(most.toLong)
+
+  /** What `count` strings of these entries take, when each of them is made anew. */
+  def made(count: Long): Long =
+    if !encoded || complete || length == 0 then 0L
+    else count * HeapArrays.EmptyString + (textBytes.toDouble / length * count).toLong
 
   /** Names the arrays the entries take. Strings made from bytes are counted once all are made. */
   def visit(out: HeapArrays): Unit =
@@ -187,9 +197,10 @@ private[scarlet] final class Texts private (
     else if picked then leaf(left).compareTo(refs(left).toInt, leaf(right), refs(right).toInt)
     else TextRule.compare(made(left), made(right))
 
-  private def compareTo(left: Int, other: Texts, right: Int): Int =
-    if (bytes ne null) && other.encoded then
-      -other.compareWith(right, bytes, starts(left), end(left))
+  /** [[TextRule.compare]] of entry `left` and entry `right` of `other`. */
+  def compareTo(left: Int, other: Texts, right: Int): Int =
+    if picked then leaf(left).compareTo(refs(left).toInt, other, right)
+    else if encoded && other.encoded then -other.compareWith(right, bytes, starts(left), end(left))
     else TextRule.compare(apply(left), other(right))
 
   private def compareWith(code: Int, other: Array[Byte], from: Int, until: Int): Int =
@@ -217,6 +228,9 @@ private[scarlet] object Texts:
 
   /** How many strings are read to tell how long they are. */
   private inline val Sampled = 256
+
+  /** A dictionary whose strings take no more than this keeps them. */
+  private inline val KeptBytes = 1L << 18
 
   val empty: Texts = of(Array.empty[String])
 

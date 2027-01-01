@@ -317,11 +317,11 @@ private[scarlet] object WideGroupList:
       sides: Array[Measures],
       sources: Array[Int],
   ): Unit =
-    var last = Array.empty[String]
+    var last = Texts.empty
     var mapped = Array.emptyIntArray
     batches.foreach { batch =>
       val column = WideGroupText.textColumn(batch, key)
-      val dictionary = column.dictionary
+      val dictionary = column.texts
       val codes = column.codes
       val words = column.validity.words
       val rows = batch.length

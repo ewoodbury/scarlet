@@ -700,10 +700,7 @@ private[scarlet] object WideWindow:
         case reals: Float64Column =>
           FloatOrder.compare(reals.values(left), reals.values(right))
         case texts: DictUtf8Column =>
-          TextRule.compare(
-            texts.texts(texts.codes(left)),
-            texts.texts(texts.codes(right)),
-          )
+          texts.texts.compare(texts.codes(left), texts.codes(right))
         case decimals: DecimalColumn if decimals.isWide =>
           Decimal128Expr.orderAt(decimals, left, decimals, right)
         case decimals: DecimalColumn =>
