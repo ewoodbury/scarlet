@@ -188,15 +188,11 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
   }
 
   "integer division" should "agree with DuckDB on negative operands" in {
-    // Finding: DuckDB promotes `int / int` to DOUBLE (7 / 2 = 3.5), while Scarlet
-    // does truncating integer division (7 / 2 = 3). Left pending as a finding.
-    pending
+    duckPaths("SELECT id, i / 2 AS r FROM d ORDER BY id", d)
   }
 
   "integer modulo" should "agree with DuckDB on negative operands" in {
-    // Finding: the `%` operator is not supported in Scarlet (SqlConvert rejects
-    // it). Left pending as a finding.
-    pending
+    duckPaths("SELECT id, i % 2 AS r FROM d ORDER BY id", d)
   }
 
   "division by zero" should "agree with DuckDB, and fail for //" in {
@@ -249,9 +245,7 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
   }
 
   "narrowing bigint to int" should "agree with DuckDB" in {
-    // Finding: CAST(j AS INT) wraps Long.MaxValue to -1 in Scarlet; DuckDB errors
-    // with a conversion error. Left pending as a finding.
-    pending
+    bothRefuse("SELECT id, CAST(j AS INT) FROM d WHERE id = 3", d)
   }
 
   "CASE with mixed numeric branch types" should "agree with DuckDB" in {
@@ -296,9 +290,8 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
   }
 
   "int overflow at the extremes" should "agree with DuckDB" in {
-    // Finding: DuckDB errors on 2147483647 + 1 and -2147483648 * 2; Scarlet's
-    // int arithmetic wraps instead. Left pending until int arithmetic is checked.
-    pending
+    bothRefuse("SELECT id, i + 1 FROM d WHERE id = 3", d)
+    bothRefuse("SELECT id, i * 2 FROM d WHERE id = 5", d)
   }
 
   "BIGINT sums" should "agree with DuckDB on the extreme values" in {
