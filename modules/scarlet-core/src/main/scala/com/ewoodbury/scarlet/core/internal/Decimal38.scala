@@ -24,7 +24,6 @@ private[scarlet] object Decimal38:
   private val powerHighs: Array[Long] = powers.map(highOf)
   private val powerLows: Array[Long] = powers.map(_.longValue)
 
-
   def pow10(digits: Int): BigInteger =
     require(digits >= 0 && digits <= MaxPrecision, s"decimal power $digits")
     powers(digits)
