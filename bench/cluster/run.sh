@@ -586,7 +586,9 @@ check_attempt() {
     cp "$OUT/correct/base1.log" "$one/base1.log"
     cp "$log" "$one/head1.log"
     rc=0
-    score "$one" check 0 "$OUT/.t/no-crash" > "$one/decision.txt" || rc=$?
+    # One pass of each side is enough to judge answers. It is not enough for peak memory, which
+    # moves by 40% between two passes of one commit, so only the run as a whole judges that.
+    score "$one" check 0 "$OUT/.t/no-crash" off > "$one/decision.txt" || rc=$?
     if [ "$rc" -ne 0 ]; then
       BAD_ATTEMPT=1
       echo "attempt $log failed the correctness check" | tee -a "$OUT/meta.txt"
@@ -604,7 +606,8 @@ score() {
     -v known="$HERE/known-mismatch.txt" \
     -v expect="" \
     -v same="$3" \
-    -v crash="$4"
+    -v crash="$4" \
+    -v peaks="${5:-on}"
 }
 
 # run_pass <label> <sha> <tree> <dir> [key]
