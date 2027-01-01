@@ -71,6 +71,7 @@ private[columnar] final class Words(
           refs = texts.refs
         else
           leaves = Array(texts)
+          room.add(HeapArrays.bytes(size, 8))
           refs = new Array[Long](size)
           var code = 0
           while code < size do
