@@ -106,7 +106,7 @@ private[execution] final class SpilledGroup private (
     if keys.isEmpty then
       val one =
         if partials.isEmpty then fold(Seq(ColumnSlices.empty(fields)), fields)._2
-        else if partials.sizeIs == 1 then partials.headOption.getOrElse(merged(partials))
+        else if partials.sizeIs == 1 then partials.headOption.get
         else merged(partials)
       ColumnSlices.one(outFields, one)
     // The split and the tables that finish it take about as much again as the partial groups.
