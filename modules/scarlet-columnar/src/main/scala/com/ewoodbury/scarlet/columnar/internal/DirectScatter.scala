@@ -548,39 +548,43 @@ private[scarlet] object DirectScatter:
       val longest = columns.iterator.map(_.texts.length).max
       // Start small and grow: a part pays only for the distinct strings it actually holds.
       val words = new DictUtf8Column.Words(16, 16, held)
-      held.add(HeapArrays.bytes(longest, 4))
-      val remap = new Array[Int](longest)
-      var mapped = columns(0).texts
-      var b = 0
-      while (b < layout.batches) {
-        val from = layout.starts(b)(part)
-        val until =
-          if b + 1 < layout.batches then layout.starts(b + 1)(part) else layout.totals(part)
-        if (from < until) then
-          val dictionary = columns(b).texts
-          val hashes = columns(b).hashesFor(until - from)
-          if !(dictionary eq mapped) then
-            java.util.Arrays.fill(remap, 0, dictionary.length, 0)
-            mapped = dictionary
-          var at = from
-          while (at < until) {
-            if (Validity.isSet(bits, at)) then
-              val code = codes(at)
-              var found = remap(code)
-              if (found == 0) then
-                found = words.intern(
-                  dictionary,
-                  code,
-                  DictUtf8Column.hashAt(hashes, dictionary, code),
-                ) + 1
-                remap(code) = found
-              codes(at) = found - 1
-            else codes(at) = 0
-            at += 1
-          }
-        b += 1
-      }
-      words
+      // The `remap` array is scratch for this part only, so it is given back when recode returns.
+      val remapBytes = HeapArrays.bytes(longest, 4)
+      held.add(remapBytes)
+      try
+        val remap = new Array[Int](longest)
+        var mapped = columns(0).texts
+        var b = 0
+        while (b < layout.batches) {
+          val from = layout.starts(b)(part)
+          val until =
+            if b + 1 < layout.batches then layout.starts(b + 1)(part) else layout.totals(part)
+          if (from < until) then
+            val dictionary = columns(b).texts
+            val hashes = columns(b).hashesFor(until - from)
+            if !(dictionary eq mapped) then
+              java.util.Arrays.fill(remap, 0, dictionary.length, 0)
+              mapped = dictionary
+            var at = from
+            while (at < until) {
+              if (Validity.isSet(bits, at)) then
+                val code = codes(at)
+                var found = remap(code)
+                if (found == 0) then
+                  found = words.intern(
+                    dictionary,
+                    code,
+                    DictUtf8Column.hashAt(hashes, dictionary, code),
+                  ) + 1
+                  remap(code) = found
+                codes(at) = found - 1
+              else codes(at) = 0
+              at += 1
+            }
+          b += 1
+        }
+        words
+      finally held.add(-remapBytes)
 
   /** Variable-width bytes. One piece: the byte offsets of a batch depend on those before it. */
   private final class BinaryFill(held: Reservation, layout: Layout, columns: Array[BinaryColumn])
