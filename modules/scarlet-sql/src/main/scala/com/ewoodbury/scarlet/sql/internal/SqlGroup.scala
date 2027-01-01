@@ -222,8 +222,10 @@ private[sql] object SqlGroup:
 
   private[sql] def aliasOf(item: SelectItem[?]): Option[String] =
     val alias = item.getAlias
-    if alias != null && alias.getName != null && alias.getName.nonEmpty then Some(alias.getName)
-    else None
+    if alias == null then None
+    else
+      val label = SqlNames.alias(alias)
+      if label != null && label.nonEmpty then Some(label) else None
 
   private def bindAll(
       asked: List[Asked],
@@ -844,7 +846,7 @@ private[sql] object SqlGroup:
       post: SqlConvert.Frame,
       at: AggAt,
   ): Option[Int] =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     val source = SqlFrom.qualified(pre, column)
     if name == null then None
     else if SqlFrom.isQualified(column) then source.flatMap(at.places.get)

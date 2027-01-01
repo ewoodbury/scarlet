@@ -282,11 +282,11 @@ private[sql] object SqlGroupScope:
     SqlConvert.unwrap(expr) match
       case _: LongValue => false
       case column: Column =>
-        val name = column.getColumnName
+        val name = SqlNames.column(column)
         !listed && !items.exists { item =>
-          Option(item.getAlias).exists(_.getName.equalsIgnoreCase(name)) ||
+          Option(item.getAlias).exists(alias => SqlNames.alias(alias).equalsIgnoreCase(name)) ||
           (SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
-            case other: Column => other.getColumnName.equalsIgnoreCase(name)
+            case other: Column => SqlNames.column(other).equalsIgnoreCase(name)
             case _ => false)
         }
       case _ => !listed

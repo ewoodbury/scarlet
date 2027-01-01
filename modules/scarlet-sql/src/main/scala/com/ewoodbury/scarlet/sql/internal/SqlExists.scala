@@ -359,7 +359,7 @@ private[sql] object SqlExists:
         val shared = (leftOuter.isDefined && leftInner.isDefined) ||
           (rightOuter.isDefined && rightInner.isDefined)
         if shared then
-          val name = Option(left.getColumnName).getOrElse(right.getColumnName)
+          val name = Option(SqlNames.column(left)).getOrElse(SqlNames.column(right))
           throw ScarletFailure.user(s"column $name is on both sides of the exists")
         else None
 
