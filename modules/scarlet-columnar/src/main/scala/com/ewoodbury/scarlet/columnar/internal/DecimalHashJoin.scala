@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.core.Cell
-import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{Decimal38, DecimalRules, MemoryScope, Reservation}
 
 /**
  * Inner hash join of decimal keys and `Int64` row indices.
@@ -112,7 +112,17 @@ private[scarlet] object DecimalHashJoin:
         firstRow(key, scale)
 
     def write(probeKeys: DecimalColumn, probeValues: Int64Column): ColumnBatch =
+      val room = new Reservation(MemoryScope.current)
+      try write(room, probeKeys, probeValues)
+      finally room.close()
+
+    private def write(
+        room: Reservation,
+        probeKeys: DecimalColumn,
+        probeValues: Int64Column,
+    ): ColumnBatch =
       var outCapacity = math.max(16, probeKeys.length)
+      room.add(outCapacity.toLong * 24L + 3L * ((outCapacity.toLong + 63L) / 64L) * 8L)
       var filled = 0
       var outKeys = new Array[Long](outCapacity)
       var outBuild = new Array[Long](outCapacity)
@@ -131,7 +141,12 @@ private[scarlet] object DecimalHashJoin:
           var buildRow = firstRow(probeKeys, row)
           while (buildRow != -1) {
             if (filled == outCapacity) then
+              val before = outCapacity
               outCapacity = ColumnHash.doubled(outCapacity)
+              room.add(
+                outCapacity.toLong * 24L + 3L * ((outCapacity.toLong + 63L) / 64L) * 8L -
+                  (before.toLong * 24L + 3L * ((before.toLong + 63L) / 64L) * 8L),
+              )
               outKeys = Arrays.copyOf(outKeys, outCapacity)
               outBuild = Arrays.copyOf(outBuild, outCapacity)
               outProbe = Arrays.copyOf(outProbe, outCapacity)
