@@ -55,22 +55,23 @@ private[scarlet] final case class EngineConfig(
      * build, an int shuffle-hash build bucket, a long shuffle-hash build bucket, a string
      * shuffle-hash build bucket, a sort-merge partition, an int-pair sort, a long-pair sort, or a
      * string-pair sort whose estimate exceeds `spillBudgetBytes` is spilled. On by default, so
-     * each spills instead of staying in memory. Outer hash and broadcast joins do not read this flag. An int outer
-     * sort-merge does and writes runs. A long outer sort-merge reads the flag and throws when the
-     * present-key estimate is over the budget, and it writes nothing. A long inner sort-merge does
-     * the same. A string inner sort-merge reads the flag and throws when the present-key estimate,
-     * including the dictionary, is over the budget, and it writes nothing. A spilled int, long, or
-     * string `reduceByKey` bucket may change first-seen output order; compare it as a map. An int,
-     * long, or string `countByKey` with this flag off still throws `ClosedKernelRefusal` before a
-     * table. The long estimate charges 8-byte keys. The string estimate charges dictionary bytes.
-     * With the flag on, an over-budget post-exchange bucket spills. A count table that still does
-     * not fit throws `ClosedKernelRefusal`. An int, long, or string `groupByKey` bucket over the
-     * budget spills when this flag is on: the post-exchange bucket is sliced in input order and
-     * grouped one morsel at a time. Spill off keeps the in-memory groups and writes nothing. A
-     * morsel whose group table does not fit throws `ClosedKernelRefusal`. The appended groups are
-     * not bounded by the budget. A wide-batch exchange over the budget spills when this flag is
-     * on. An int key uses the int build estimate and a long key uses the long build estimate.
-     * Float, bool, and float32 columns stay in memory. Spill off writes no wide-exchange file.
+     * each spills instead of staying in memory. Outer hash and broadcast joins do not read this
+     * flag. An int outer sort-merge does and writes runs. A long outer sort-merge reads the flag
+     * and throws when the present-key estimate is over the budget, and it writes nothing. A long
+     * inner sort-merge does the same. A string inner sort-merge reads the flag and throws when the
+     * present-key estimate, including the dictionary, is over the budget, and it writes nothing. A
+     * spilled int, long, or string `reduceByKey` bucket may change first-seen output order;
+     * compare it as a map. An int, long, or string `countByKey` with this flag off still throws
+     * `ClosedKernelRefusal` before a table. The long estimate charges 8-byte keys. The string
+     * estimate charges dictionary bytes. With the flag on, an over-budget post-exchange bucket
+     * spills. A count table that still does not fit throws `ClosedKernelRefusal`. An int, long, or
+     * string `groupByKey` bucket over the budget spills when this flag is on: the post-exchange
+     * bucket is sliced in input order and grouped one morsel at a time. Spill off keeps the
+     * in-memory groups and writes nothing. A morsel whose group table does not fit throws
+     * `ClosedKernelRefusal`. The appended groups are not bounded by the budget. A wide-batch
+     * exchange over the budget spills when this flag is on. An int key uses the int build estimate
+     * and a long key uses the long build estimate. Float, bool, and float32 columns stay in
+     * memory. Spill off writes no wide-exchange file.
      */
     spillEnabled: Boolean = true,
     /**
