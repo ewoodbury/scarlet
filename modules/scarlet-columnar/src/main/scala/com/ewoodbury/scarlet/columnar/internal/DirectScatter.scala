@@ -147,7 +147,9 @@ private[scarlet] object DirectScatter:
         .toArray
     // The `dest` and `counts` arrays `destOf` made, plus the `starts` clones below.
     held.add(
-      assigned.iterator.map(pair => HeapArrays.bytes(pair._1.length, 4) + HeapArrays.bytes(pair._2.length, 4)).sum +
+      assigned.iterator
+        .map(pair => HeapArrays.bytes(pair._1.length, 4) + HeapArrays.bytes(pair._2.length, 4))
+        .sum +
         HeapArrays.bytes(assigned.length * parts, 4),
     )
     val totals = new Array[Int](parts)
@@ -194,19 +196,29 @@ private[scarlet] object DirectScatter:
     sources(0) match
       case _: Int32Column =>
         val columns = sources.map(columnAt[Int32Column](_))
-        new IntFill(held, layout, columns, columns.map(_.values), absences(columns.map(_.absence)))(
-          (values, validity, length, absence) =>
-            absence match
-              case Some(bits) => Int32Column.withAbsence(values, validity, bits, length)
-              case None => Int32Column.of(values, validity, length),
+        new IntFill(
+          held,
+          layout,
+          columns,
+          columns.map(_.values),
+          absences(columns.map(_.absence)),
+        )((values, validity, length, absence) =>
+          absence match
+            case Some(bits) => Int32Column.withAbsence(values, validity, bits, length)
+            case None => Int32Column.of(values, validity, length),
         )
       case _: Int64Column =>
         val columns = sources.map(columnAt[Int64Column](_))
-        new LongFill(held, layout, columns, columns.map(_.values), absences(columns.map(_.absence)))(
-          (values, validity, length, absence) =>
-            absence match
-              case Some(bits) => Int64Column.withAbsence(values, validity, bits, length)
-              case None => Int64Column.of(values, validity, length),
+        new LongFill(
+          held,
+          layout,
+          columns,
+          columns.map(_.values),
+          absences(columns.map(_.absence)),
+        )((values, validity, length, absence) =>
+          absence match
+            case Some(bits) => Int64Column.withAbsence(values, validity, bits, length)
+            case None => Int64Column.of(values, validity, length),
         )
       case _: Float64Column =>
         val columns = sources.map(columnAt[Float64Column](_))
@@ -219,18 +231,18 @@ private[scarlet] object DirectScatter:
         new ByteFill(held, layout, columns, columns.map(_.values))
       case _: DateColumn =>
         val columns = sources.map(columnAt[DateColumn](_))
-        new IntFill(held, layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          DateColumn.of(values, validity, length),
+        new IntFill(held, layout, columns, columns.map(_.values), None)(
+          (values, validity, length, _) => DateColumn.of(values, validity, length),
         )
       case _: TimestampColumn =>
         val columns = sources.map(columnAt[TimestampColumn](_))
-        new LongFill(held, layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          TimestampColumn.of(values, validity, length),
+        new LongFill(held, layout, columns, columns.map(_.values), None)(
+          (values, validity, length, _) => TimestampColumn.of(values, validity, length),
         )
       case _: TimeColumn =>
         val columns = sources.map(columnAt[TimeColumn](_))
-        new LongFill(held, layout, columns, columns.map(_.values), None)((values, validity, length, _) =>
-          TimeColumn.of(values, validity, length),
+        new LongFill(held, layout, columns, columns.map(_.values), None)(
+          (values, validity, length, _) => TimeColumn.of(values, validity, length),
         )
       case first: DecimalColumn =>
         val columns = sources.map(columnAt[DecimalColumn](_))
@@ -244,7 +256,8 @@ private[scarlet] object DirectScatter:
             (values, validity, length, _) =>
               DecimalColumn.trusted(first.precision, first.scale, values, validity, length),
           )
-      case _: DictUtf8Column => new TextFill(held, layout, sources.map(columnAt[DictUtf8Column](_)))
+      case _: DictUtf8Column =>
+        new TextFill(held, layout, sources.map(columnAt[DictUtf8Column](_)))
       case _: BinaryColumn => new BinaryFill(held, layout, sources.map(columnAt[BinaryColumn](_)))
       case _: UuidColumn => new UuidFill(held, layout, sources.map(columnAt[UuidColumn](_)))
       case nested: NestedColumn =>
