@@ -14,12 +14,13 @@ import com.ewoodbury.scarlet.core.internal.*
  * sums is one float column. The output follows the select list, and the kernel still emits the
  * keys first. A bundle the existing kernels already run stays on those kernels. No keys is the one
  * global group. `count` of a column counts non-null values; `count(*)` counts rows. `avg` divides
- * the sum by the present count as a float. A decimal sum, min, or max keeps the source kind and is
- * null when no value was present; a decimal average is a float. A date, timestamp, or time key,
- * and a min, max, or present count of one, also leave the classic bundle. HAVING filters that
- * output; OR keeps a group when either side is true, including when the other side is null. A
- * fractional literal times a sum stays decimal; dividing a sum by a literal or sum ratio stays
- * float.
+ * the sum by the present count as a float. A grouped decimal average, including a rollup total,
+ * divides that exact sum once. A global average casts the decimal sum to double first. A decimal
+ * sum, min, or max keeps the source kind and is null when no value was present; a decimal average
+ * is a float. A date, timestamp, or time key, and a min, max, or present count of one, also leave
+ * the classic bundle. HAVING filters that output; OR keeps a group when either side is true,
+ * including when the other side is null. A fractional literal times a sum stays decimal; dividing
+ * a sum by a literal or sum ratio stays float.
  */
 private[sql] object SqlGroup:
   /** `omitted` holds key indices a grouping set leaves out; they read NULL. */
@@ -29,6 +30,7 @@ private[sql] object SqlGroup:
       keyExprs: List[Expression],
       frame: SqlConvert.Frame,
       omitted: Set[Int] = Set.empty,
+      once: Boolean = false,
   ): SqlConvert.Prepared =
     val items = SqlConvert.itemsOf(plain)
     val classified = classify(items, keyOrdinals, keyExprs, frame)
@@ -118,7 +120,14 @@ private[sql] object SqlGroup:
     val sums = sumArguments(bounds ++ havingBounds, at)
     val summed = grouped.copy(rows = SqlTotals.reuse(plain, grouped, sums))
     val (averaged, spec, havingAt) =
-      SqlGroupOutput.attachAvgs(summed, pieces, at, bounds.flatMap(lowOf).toMap, explicit)
+      SqlGroupOutput.attachAvgs(
+        summed,
+        pieces,
+        at,
+        bounds.flatMap(lowOf).toMap,
+        once,
+        explicit,
+      )
     val filtered = applyHaving(plain, averaged, boundFrame, havingAt)
     SqlConvert.Prepared.Rows(filtered.rows, spec, SqlConvert.Origin.Grouped(frame))
 

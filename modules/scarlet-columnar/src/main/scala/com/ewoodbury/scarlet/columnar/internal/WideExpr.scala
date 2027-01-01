@@ -49,6 +49,8 @@ private[scarlet] object WideExpr:
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = false)
       case ColumnExpr.Div(left, right) =>
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = true)
+      case ColumnExpr.Mean(sum, count) =>
+        DecimalMean.column(at(batch, sum), at(batch, count), length)
       case ColumnExpr.Round(input, digits) =>
         round(at(batch, input), digits, kind, length)
       case ColumnExpr.Sqrt(input) =>

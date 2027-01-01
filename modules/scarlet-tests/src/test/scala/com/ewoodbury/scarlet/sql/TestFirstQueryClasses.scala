@@ -70,7 +70,8 @@ class TestFirstQueryClasses extends AnyFlatSpec with Matchers:
     val all = loaded(preload = false)
     val (lambdas, named) = all.partition(_.contains("/"))
     info(s"${named.size} classes and ${lambdas.size} lambdas")
-    withClue(named.sorted.mkString("\n")) { named.size should be <= 640 }
+    // 641: the extra class over the original 640 is ColumnExpr$Mean, a plain-query expression.
+    withClue(named.sorted.mkString("\n")) { named.size should be <= 641 }
     withClue(lambdas.map(_.takeWhile(_ != '/')).sorted.mkString("\n")) {
       lambdas.size should be <= 580
     }
