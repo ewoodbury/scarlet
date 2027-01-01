@@ -642,34 +642,39 @@ private[execution] object FusedScanGroup:
                       Vector.empty[(Long, ColumnBatch)],
                     )
 
+          var folded = false
           val workerResult =
             try
-              sp.foldChunks(
-                aligned.names,
-                par,
-                () => {
-                  val acc = new WorkerAcc
-                  val _ = trackedAccs.add(acc)
-                  acc
-                },
-                (acc, inputs, span) => acc.addChunk(inputs, span),
-              ).map { workerStates =>
-                val _ = fusedRuns.incrementAndGet()
-                /* The rows a worker still holds are often most of a small file, so the workers
-                 * fold */
-                // their own at the same time.
-                val folds = mode.get() == ModeLocal || mode.get() == ModeClustered
-                if !ordered && folds && workerStates.iterator.map(_.pendingRows).sum >= SampleRows
-                then query.mapMorsels(workerStates, par)((_, state) => state.finish())
-                else workerStates.map(_.finish())
-              }
-            catch
-              case failure: Throwable =>
-                spill.close()
-                throw failure
+              val states = sp
+                .foldChunks(
+                  aligned.names,
+                  par,
+                  () => {
+                    val acc = new WorkerAcc
+                    val _ = trackedAccs.add(acc)
+                    acc
+                  },
+                  (acc, inputs, span) => acc.addChunk(inputs, span),
+                )
+                .map { workerStates =>
+                  val _ = fusedRuns.incrementAndGet()
+                  /* The rows a worker still holds are often most of a small file, so the workers
+                   * fold */
+                  // their own at the same time.
+                  val folds = mode.get() == ModeLocal || mode.get() == ModeClustered
+                  if !ordered && folds && workerStates.iterator
+                      .map(_.pendingRows)
+                      .sum >= SampleRows
+                  then query.mapMorsels(workerStates, par)((_, state) => state.finish())
+                  else workerStates.map(_.finish())
+                }
+              folded = states.nonEmpty
+              states
             finally
               val it = trackedAccs.iterator()
               while it.hasNext do it.next().releaseAll()
+              // A failed fold leaves groups that nobody will finish.
+              if !folded then spill.close()
 
           val ranges =
             if cutKey.get() < 0 then Vector.empty[KeyRanges.Range]
@@ -678,6 +683,7 @@ private[execution] object FusedScanGroup:
           if workerResult.nonEmpty && !KeyRanges.meetAtEnds(ranges) then
             // Some key has rows in two tables, and may have been dropped from one of them.
             val _ = repeatedRuns.incrementAndGet()
+            spill.close()
             sp.readAgain()
             runFused(scan, pipe, keys, measuresOf, having, query, cuts = false)(fold)
           else
