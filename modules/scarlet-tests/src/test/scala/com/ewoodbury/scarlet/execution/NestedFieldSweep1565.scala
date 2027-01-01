@@ -2,8 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.{Files, Path, Paths, StandardOpenOption}
 import java.sql.{Connection, DriverManager}
-import java.util.Locale
-import java.util.Random
+import java.util.{Locale, Random}
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -195,6 +194,7 @@ object NestedFieldSweep1565:
         |) to '$file' (format parquet)""".stripMargin,
     )
 
+  @scala.annotation.nowarn("id=E235") // Catching Throwable: every failure is a sweep outcome.
   private def scarletRows(path: Path, sql: String): Either[Throwable, Vector[String]] =
     try
       Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(path)))) match
@@ -209,6 +209,7 @@ object NestedFieldSweep1565:
         case QueryResult.Value(_, _) => Left(new IllegalStateException("unexpected scalar result"))
     catch case failure: Throwable => Left(failure)
 
+  @scala.annotation.nowarn("id=E235") // Catching Throwable: every failure is a sweep outcome.
   private def duckRows(
       connection: Connection,
       path: Path,
