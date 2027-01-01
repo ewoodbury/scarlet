@@ -198,7 +198,7 @@ private[scarlet] object EngineConfig {
 
   // What a query without an engine runs with: the public defaults, so that it shares one disk cap
   // and writes only when memory is short. Lazy, so that a bad system property fails the query.
-  private lazy val processDefault: EngineConfig =
+  private[scarlet] lazy val processDefault: EngineConfig =
     EngineOptionsAccess
       .config(com.ewoodbury.scarlet.core.EngineOptions())
       .copy(traceLowering = traceEnabled(Option(System.getenv("SCARLET_TRACE_LOWERING"))))

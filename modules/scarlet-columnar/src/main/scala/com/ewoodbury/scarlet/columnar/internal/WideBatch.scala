@@ -240,7 +240,8 @@ private[scarlet] object WideBatch:
   private val TrueCell: Cell = Cell.Bool(true)
   private val FalseCell: Cell = Cell.Bool(false)
 
-  private abstract class CellReader:
+  // A trait, because the JVM loads every subclass of a class that a method may return to check it.
+  private trait CellReader:
     def read(row: Int): Cell
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

@@ -67,7 +67,8 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
   }
 
   "a query without an engine" should "use the shared cap and spill only when memory is short" in {
-    val conf = EngineConfig.get
+    // Another suite may have set the configuration of this process.
+    val conf = EngineConfig.processDefault
     conf.spillEnabled shouldBe true
     conf.spillBudget shouldBe defined
     conf.spillBudgetBytes shouldBe ScarletEngineAccess
