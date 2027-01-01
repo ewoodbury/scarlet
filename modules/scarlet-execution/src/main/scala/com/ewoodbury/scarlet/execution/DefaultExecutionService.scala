@@ -309,7 +309,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         case other => other
     }
 
-  private[execution] def executePartitionsBound[A](
+  private def executePartitionsBound[A](
       bound: Plan[A],
       query: QueryContext,
   ): Seq[Partition[A]] = {
@@ -362,7 +362,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       // An element chain, a picked project, an aggregate, sort, distinct, or typed union runs on
       // the typed path. A typed union is the kindless node SQL writes for UNION ALL, over two
       // element scans; a SQL union keeps wide rel inputs and stays on [[PhysicalPlanner]].
-      case Plan.RelOp(rel, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
+      case Plan.RelOp(rel, _) if typedRel(rel) =>
         actOrFallback(bound, query, Executor.TypedAction.Collect())(runRow(bound, query))
 
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
@@ -534,6 +534,9 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         throw failed
 
   /** A typed aggregate, sort, distinct, union, picked project, or slot filter. */
+  /** An element chain or a typed columnar node, which the typed path runs. */
+  private def typedRel(rel: Rel): Boolean = PhysicalPlanner.isElement(rel) || typedColumnar(rel)
+
   private def typedColumnar(rel: Rel): Boolean = rel match
     case Rel.Project(_, _, Some(_)) => true
     case Rel.FilterOpaque(_, _, Some(_)) => true
@@ -575,9 +578,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     bound match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw ScarletFailure.unsupported("Rel is not executed")
-      case Plan.RelOp(rel, _)
-          if PhysicalPlanner.isElement(rel) || typedColumnar(rel) ||
-            typedSet(rel) =>
+      case Plan.RelOp(rel, _) if typedRel(rel) || typedSet(rel) =>
         actOrFallback(bound, query, Executor.TypedAction.Count)(countAfterMiss(bound, query))
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         actOrFallback(bound, query, Executor.TypedAction.Count)(countAfterMiss(bound, query))
@@ -883,8 +884,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         // The column form is only lowered by the join-sum dispatch. The row actions run the
         // witnessed row plan the move replaced.
         joinedSumRows[A](bound, query)
-      case Plan.RelOp(rel, _)
-          if PhysicalPlanner.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
+      case Plan.RelOp(rel, _) if typedRel(rel) || typedSet(rel) =>
         runRow(bound, query)
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         runRow(bound, query)
