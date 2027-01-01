@@ -107,6 +107,22 @@ class TestSubqueryInOr extends AnyFlatSpec with Matchers with SqlQueryCheck:
     )
   }
 
+  "a link to the outer row that every arm of an OR repeats" should "agree with DuckDB" in {
+    agree(
+      "(select count(*) from web where (w_cust = c.id and w_day = 2) or (w_cust = c.id and w_day = 5)) > 0",
+      "(select count(*) from web where (w_cust = c.id and w_day = 2) or (c.id = w_cust)) > 1",
+      "(select sum(w_day) from web where ((w_cust = c.id and w_day = 2) or (w_cust = c.id and w_long > 3)) and w_day < 8) > 3",
+      "exists (select * from web where (w_cust = c.id and w_day = 2) or (w_cust = c.id and w_day is null) or (w_cust = c.id and w_long = 1))",
+      "not exists (select * from web where (w_cust = c.id and w_day = 2) or (w_cust = c.id and w_long = 1))",
+      "tag in (select w_day from web where (w_cust = c.id and w_long < 3) or (w_cust = c.id and w_long > 5))",
+    )
+    refused(
+      "select id from cust c where (select count(*) from web where (w_cust = c.id and w_day = 2) or w_day = 5) > 0",
+      "a correlated subquery is not supported",
+      tables,
+    )
+  }
+
   "an EXISTS with an inequality inside an OR" should "be refused by name" in {
     refused(
       "select id from cust c where tag = 1 or " +
