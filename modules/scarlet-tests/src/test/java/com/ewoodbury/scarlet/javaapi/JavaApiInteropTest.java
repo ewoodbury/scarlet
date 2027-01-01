@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.javaapi;
 
+import com.ewoodbury.scarlet.core.ScarletUserFailure;
 import com.ewoodbury.scarlet.javaapi.sql.Engine;
 import com.ewoodbury.scarlet.javaapi.sql.PreparedQuery;
 import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
@@ -379,6 +380,16 @@ public final class JavaApiInteropTest {
             }
         } finally {
             engine.close();
+        }
+    }
+
+    /** An empty builder refuses as a user failure, not a raw requirement error. */
+    public static void emptyBuilderRefusesAsUserFailure() {
+        try {
+            Table.builder().build();
+            throw new AssertionError("expected a user failure for an empty table");
+        } catch (ScarletUserFailure caught) {
+            checkEquals("a table needs at least one column", caught.getMessage(), "empty builder message");
         }
     }
 

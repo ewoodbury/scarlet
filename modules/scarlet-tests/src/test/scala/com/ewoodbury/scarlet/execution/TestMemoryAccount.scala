@@ -8,9 +8,9 @@ import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, NonRetryable}
 
 class TestMemoryAccount extends AnyFlatSpec with Matchers:
 
-  "the default conf" should "keep spill off" in {
-    EngineConfig.get.spillEnabled shouldBe false
-    QueryContext.compatibility.memory.enabled shouldBe false
+  "the default conf" should "keep spill on" in { // 1435: spill is on by default
+    EngineConfig.get.spillEnabled shouldBe true
+    QueryContext.compatibility.memory.enabled shouldBe true
   }
 
   "a memory account" should "refuse to spill while spill is off, even over budget" in {

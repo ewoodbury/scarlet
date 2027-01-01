@@ -33,7 +33,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
 
   "the default config" should "exchange a wide scan and write no spill file" in {
     val defaults = EngineConfig()
-    defaults.spillEnabled shouldBe false
+    defaults.spillEnabled shouldBe true // 1435: spill is on by default
     defaults.spillBudgetBytes shouldBe 64L * 1024L * 1024L
     val (fields, batches) = scan()
     withConf(defaults.spillBudgetBytes, enabled = false) { dir =>

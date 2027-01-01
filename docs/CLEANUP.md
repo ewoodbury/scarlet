@@ -143,7 +143,7 @@ Do not merge these. The bodies differ by primitive type, and each type has its o
 
 - `checkFileLength` fails above 1200. 1200 is allowed (`build.sbt:60`, `AGENTS.md:21`).
 - `commonSettings` keeps `Test / parallelExecution := false`. `scarlet-tests` forks two JVMs and sets `Test / parallelExecution := true` only to schedule those JVMs. `Test / testForkedParallel` stays false, so suites inside one JVM stay sequential. `Test / fork` stays false, so `runMain` stays in the sbt JVM.
-- `spillEnabled` defaults to false (`EngineConfig.scala:73`).
+- `spillEnabled` defaults to true (`EngineConfig.scala:73`).
 - `-Werror` is global with `-deprecation`, `-feature`, `-unchecked`, `-Wunused:all`, and Compile
   `-Wvalue-discard` / `-Wnonunit-statement` (`build.sbt:78`). `wartremoverErrors` covers
   `Wart.AsInstanceOf`, `Wart.Any`, and `warnedWarts` in every module (`build.sbt:108`), so any

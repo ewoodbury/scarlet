@@ -1,7 +1,7 @@
 # Memory and spill settings
 
-Every query in a JVM shares one memory pool, and spill is off until a host turns it
-on. This page states the defaults and what happens at each limit; the full field list
+Every query in a JVM shares one memory pool, and a query that is short of memory writes to
+disk unless a host turns that off. This page states the defaults and what happens at each limit; the full field list
 with validation rules is in [CONFIGURATION.md](CONFIGURATION.md), and the spill,
 refusal, and null-key rules are in [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
 
@@ -35,7 +35,19 @@ limit fails the query with `MemoryLimitExceededException`. Materializing a resul
 with `collect()` goes through the same memory account, so a large `collect()` near
 the limit can be refused the same way.
 
-## Turning spill on
+## Turning spill off
+
+Spill is on by default, with and without an engine. A query writes to disk only when memory is
+short. The files of one engine, and of all queries without an engine, share one cap: a quarter of
+the free space in the temp directory, between 256 MiB and 8 GiB.
+
+- For the whole process: `-Dscarlet.spill=false`. An engine that names its own `SpillOptions` still
+  spills.
+- For one engine: `EngineOptions(spill = None)`, or in Java `EngineOptions.builder().spillOff()`.
+
+A query that needs more than the memory pool then fails with `MemoryLimitExceededException`.
+
+## Choosing the folder and the cap
 
 ```scala
 val spill = SpillOptions(maxBytes = 50L << 30, directory = Path.of("/data/scarlet"))
@@ -60,7 +72,7 @@ and default as follows:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `spillEnabled` | `false` | Spill only when on; every operator stays in memory otherwise. |
+| `spillEnabled` | `true` | Spill when on; every operator stays in memory otherwise. On by default (1435). |
 | `spillBudgetBytes` | `64 MiB` (`64L * 1024L * 1024L`) | A bucket, build, or sorted input whose estimate exceeds this may spill. |
 | `spillDirectory` | `""` | Empty selects the spill store default, `java.io.tmpdir/scarlet-spill`. |
 | `spillMaxFiles` | `1024` | Exclusive cap on files one spill store may publish. |
