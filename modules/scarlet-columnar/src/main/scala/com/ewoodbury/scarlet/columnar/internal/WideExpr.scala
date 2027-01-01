@@ -211,11 +211,11 @@ private[scarlet] object WideExpr:
   private def roundInts(column: Int32Column, digits: Int, length: Int): Column =
     if digits >= 0 then Int32Column.of(column.values.clone(), column.validity, length)
     else
-      val live = presence(column, length)
+      val live = presence(column)
       val out = new Array[Int](length)
       var row = 0
       while (row < length) {
-        if (live(row)) then
+        if (live.isValid(row)) then
           out(row) =
             try roundToPower(column.values(row).toLong, -digits).intValueExact()
             catch
@@ -225,17 +225,17 @@ private[scarlet] object WideExpr:
                 )
         row += 1
       }
-      Int32Column.of(out, Validity.packed(live), length)
+      Int32Column.of(out, live, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def roundLongs(column: Int64Column, digits: Int, length: Int): Column =
     if digits >= 0 then Int64Column.of(column.values.clone(), column.validity, length)
     else
-      val live = presence(column, length)
+      val live = presence(column)
       val out = new Array[Long](length)
       var row = 0
       while (row < length) {
-        if (live(row)) then
+        if (live.isValid(row)) then
           out(row) =
             try roundToPower(column.values(row), -digits).longValueExact()
             catch
@@ -245,7 +245,7 @@ private[scarlet] object WideExpr:
                 )
         row += 1
       }
-      Int64Column.of(out, Validity.packed(live), length)
+      Int64Column.of(out, live, length)
 
   /** `value` rounded half away from zero to a multiple of `10^places`, in exact arithmetic. */
   private def roundToPower(value: Long, places: Int): java.math.BigInteger =
@@ -264,11 +264,11 @@ private[scarlet] object WideExpr:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def roundFloats(column: Float32Column, digits: Int, length: Int): Column =
-    val live = presence(column, length)
+    val live = presence(column)
     val out = new Array[Float](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then
+      if (live.isValid(row)) then
         val value = column.values(row)
         out(row) =
           if !java.lang.Float.isFinite(value) then value
@@ -279,15 +279,15 @@ private[scarlet] object WideExpr:
               .floatValue()
       row += 1
     }
-    Float32Column.of(out, Validity.packed(live), length)
+    Float32Column.of(out, live, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def roundDoubles(column: Float64Column, digits: Int, length: Int): Column =
-    val live = presence(column, length)
+    val live = presence(column)
     val out = new Array[Double](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then
+      if (live.isValid(row)) then
         val value = column.values(row)
         out(row) =
           if !java.lang.Double.isFinite(value) then value
@@ -298,7 +298,7 @@ private[scarlet] object WideExpr:
               .doubleValue()
       row += 1
     }
-    Float64Column.of(out, Validity.packed(live), length)
+    Float64Column.of(out, live, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def roundDecimal(
@@ -313,7 +313,7 @@ private[scarlet] object WideExpr:
       DecimalColumn.of(precision, scale, column.values.clone(), column.validity, length)
     else
       val gap = scale - targetScale
-      val live = presence(column, length)
+      val live = presence(column)
       val out = new Array[Long](length)
       if gap > DecimalRules.MaxPrecision then
         // Every stored value is below half a step of the target power, so it rounds to zero.
@@ -326,7 +326,7 @@ private[scarlet] object WideExpr:
         val divisor = DecimalRules.pow10(gap)
         var row = 0
         while (row < length) {
-          if (live(row)) then
+          if (live.isValid(row)) then
             val value = column.values(row)
             val quotient = value / divisor
             val remainder = value % divisor
@@ -341,7 +341,7 @@ private[scarlet] object WideExpr:
             out(row) = adjusted
           row += 1
         }
-      DecimalColumn.of(precision, targetScale, out, Validity.packed(live), length)
+      DecimalColumn.of(precision, targetScale, out, live, length)
 
   private def arithmetic(
       batch: ColumnBatch,
@@ -382,13 +382,13 @@ private[scarlet] object WideExpr:
   ): Column =
     val lv = floats(left, length)
     val rv = floats(right, length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
+    val lp = presence(left)
+    val rp = presence(right)
     val out = new Array[Float](length)
     val present = new Array[Boolean](length)
     var row = 0
     while (row < length) {
-      if (lp(row) && rp(row)) then
+      if (lp.isValid(row) && rp.isValid(row)) then
         present(row) = true
         out(row) =
           if (add) then lv(row) + rv(row)
@@ -407,10 +407,10 @@ private[scarlet] object WideExpr:
   private def mathUnary(input: Column, length: Int, fn: Double => Double): Column =
     val out = new Array[Double](length)
     val present = new Array[Boolean](length)
-    val live = presence(input, length)
+    val live = presence(input)
     var row = 0
     while row < length do
-      if live(row) then
+      if live.isValid(row) then
         present(row) = true
         out(row) = fn(castDouble(input, row))
       row += 1
@@ -425,11 +425,11 @@ private[scarlet] object WideExpr:
   ): Column =
     val out = new Array[Double](length)
     val present = new Array[Boolean](length)
-    val leftLive = presence(left, length)
-    val rightLive = presence(right, length)
+    val leftLive = presence(left)
+    val rightLive = presence(right)
     var row = 0
     while row < length do
-      if leftLive(row) && rightLive(row) then
+      if leftLive.isValid(row) && rightLive.isValid(row) then
         present(row) = true
         out(row) = fn(castDouble(left, row), castDouble(right, row))
       row += 1
@@ -549,13 +549,13 @@ private[scarlet] object WideExpr:
       throw new IllegalArgumentException(s"compare result $kind")
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
-    val lp = presence(leftColumn, length)
-    val rp = presence(rightColumn, length)
+    val lp = presence(leftColumn)
+    val rp = presence(rightColumn)
     val lv = floats(leftColumn, length)
     val rv = floats(rightColumn, length)
     var row = 0
     while (row < length) {
-      if (lp(row) && rp(row)) then
+      if (lp.isValid(row) && rp.isValid(row)) then
         present(row) = true
         if (FloatOrder.passes(op, lv(row).toDouble, rv(row).toDouble)) then out(row) = 1.toByte
       row += 1
@@ -658,12 +658,12 @@ private[scarlet] object WideExpr:
       throw ScarletFailure.unsupported(s"$op on Binary is not supported")
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
+    val lp = presence(left)
+    val rp = presence(right)
     val equality = op == CompareOp.Eq
     var row = 0
     while (row < length) {
-      if (lp(row) && rp(row)) then
+      if (lp.isValid(row) && rp.isValid(row)) then
         present(row) = true
         val same = java.util.Arrays.equals(
           left.bytes,
@@ -690,12 +690,12 @@ private[scarlet] object WideExpr:
       throw ScarletFailure.unsupported(s"$op on Uuid is not supported")
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
+    val lp = presence(left)
+    val rp = presence(right)
     val equality = op == CompareOp.Eq
     var row = 0
     while (row < length) {
-      if (lp(row) && rp(row)) then
+      if (lp.isValid(row) && rp.isValid(row)) then
         present(row) = true
         val same = left.msbs(row) == right.msbs(row) && left.lssbs(row) == right.lssbs(row)
         if (if equality then same else !same) then out(row) = 1.toByte
@@ -764,14 +764,7 @@ private[scarlet] object WideExpr:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def floats(column: Column, length: Int): Array[Float] = column match
-    case values: Float32Column =>
-      val out = new Array[Float](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row)
-        row += 1
-      }
-      out
+    case values: Float32Column => values.values
     case values: Int32Column =>
       val out = new Array[Float](length)
       var row = 0
@@ -797,57 +790,57 @@ private[scarlet] object WideExpr:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def rounding(column: Column, length: Int, floor: Boolean): Column =
-    val live = presence(column, length)
+    val live = presence(column)
     column match
       case values: Int32Column =>
         val out = new Array[Double](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
+          if (live.isValid(row)) then
             out(row) =
               if (floor) then math.floor(values.values(row).toDouble)
               else math.ceil(values.values(row).toDouble)
           row += 1
         }
-        Float64Column.of(out, Validity.packed(live), length)
+        Float64Column.of(out, live, length)
       case values: Int64Column =>
         val out = new Array[Double](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
+          if (live.isValid(row)) then
             out(row) =
               if (floor) then math.floor(values.values(row).toDouble)
               else math.ceil(values.values(row).toDouble)
           row += 1
         }
-        Float64Column.of(out, Validity.packed(live), length)
+        Float64Column.of(out, live, length)
       case values: Float32Column =>
         val out = new Array[Float](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
+          if (live.isValid(row)) then
             out(row) =
               if (floor) then math.floor(values.values(row).toDouble).toFloat
               else math.ceil(values.values(row).toDouble).toFloat
           row += 1
         }
-        Float32Column.of(out, Validity.packed(live), length)
+        Float32Column.of(out, live, length)
       case values: Float64Column =>
         val out = new Array[Double](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
+          if (live.isValid(row)) then
             out(row) =
               if (floor) then math.floor(values.values(row)) else math.ceil(values.values(row))
           row += 1
         }
-        Float64Column.of(out, Validity.packed(live), length)
+        Float64Column.of(out, live, length)
       case values: DecimalColumn =>
         val divisor = DecimalRules.pow10(values.scale)
         val out = new Array[Long](length)
         var row = 0
         while (row < length) {
-          if (live(row)) then
+          if (live.isValid(row)) then
             val unscaled = values.values(row)
             val quotient = unscaled / divisor
             val rest = unscaled % divisor
@@ -857,7 +850,7 @@ private[scarlet] object WideExpr:
               else quotient
           row += 1
         }
-        DecimalColumn.of(values.precision, 0, out, Validity.packed(live), length)
+        DecimalColumn.of(values.precision, 0, out, live, length)
       case other =>
         throw new IllegalArgumentException(
           s"floor or ceil of ${other.logicalType} is not supported",
@@ -866,11 +859,11 @@ private[scarlet] object WideExpr:
   /** -1, 0, or 1 for a negative, zero, or positive numeric column, as int32. A null stays null. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def signOf(column: Column, length: Int): Column =
-    val live = presence(column, length)
+    val live = presence(column)
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then
+      if (live.isValid(row)) then
         out(row) = column match
           case values: Int32Column =>
             if (values.values(row) < 0) then -1 else if (values.values(row) > 0) then 1 else 0
@@ -888,15 +881,15 @@ private[scarlet] object WideExpr:
             throw new IllegalArgumentException(s"sign of ${other.logicalType} is not supported")
       row += 1
     }
-    Int32Column.of(out, Validity.packed(live), length)
+    Int32Column.of(out, live, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def isNull(column: Column, length: Int): Column =
-    val live = presence(column, length)
+    val live = presence(column)
     val out = new Array[Byte](length)
     var row = 0
     while (row < length) {
-      if (!live(row)) then out(row) = 1.toByte
+      if (!live.isValid(row)) then out(row) = 1.toByte
       row += 1
     }
     BoolColumn.of(out, Validity.allValid(length), length)
@@ -913,15 +906,8 @@ private[scarlet] object WideExpr:
     case _ =>
       throw new IllegalArgumentException(s"expected a bool, found ${column.logicalType}")
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[scarlet] def presence(column: Column, length: Int): Array[Boolean] =
-    val bits = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      bits(row) = column.isValid(row)
-      row += 1
-    }
-    bits
+  /** The column's own validity. Callers read it with `isValid(row)`; no copy is made. */
+  private[scarlet] def presence(column: Column): Validity = column.validity
 
   private def at(batch: ColumnBatch, ordinal: Int): Column =
     batch.columns
