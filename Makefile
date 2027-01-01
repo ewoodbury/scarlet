@@ -83,6 +83,21 @@ C4_HITS_PATH ?= /workspace/checkpoint-bench/data/click/hits1m.parquet
 stress-c4: ## Run the C4 concurrency + memory-pressure stress harness (not a PR gate)
 	sbt -J-Xmx$(C4_HEAP) -Dscarlet.memory.limit=$(C4_POOL) "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.ConcurrencyMemoryStress --workload $(C4_WORKLOAD) --concurrency $(C4_CONCURRENCY) --rounds $(C4_ROUNDS) --seed $(C4_SEED) --round-timeout-sec $(C4_TIMEOUT_SEC) --tpch-dir $(C4_TPCH_DIR) --hits-path $(C4_HITS_PATH)"
 
+# Nightly stress job (assignment 1437). Generates the data once, then runs the same
+# harness at 1 GB and 2 GB heaps, one JVM at a time, spill off (the H2 spill PRs are
+# not merged). Not a PR gate: only the nightly workflow and manual runs use it.
+STRESS_DATA_DIR ?= target/stress-data
+STRESS_HITS_ROWS ?= 1000000
+
+.PHONY: stress-data
+stress-data: ## Generate TPC-H SF1 and ClickBench hits Parquet for the nightly stress job
+	sbt -J-Xmx2g -batch "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.StressDataPrep --dir $(STRESS_DATA_DIR) --scale 1.0 --hits-rows $(STRESS_HITS_ROWS)"
+
+.PHONY: stress-nightly
+stress-nightly: stress-data ## Run the nightly stress job at 1 GB and 2 GB heaps (not a PR gate)
+	$(MAKE) stress-c4 C4_HEAP=1g C4_TPCH_DIR=$(STRESS_DATA_DIR)/tpch-sf-1.0 C4_HITS_PATH=$(STRESS_DATA_DIR)/click/hits$(STRESS_HITS_ROWS).parquet
+	$(MAKE) stress-c4 C4_HEAP=2g C4_TPCH_DIR=$(STRESS_DATA_DIR)/tpch-sf-1.0 C4_HITS_PATH=$(STRESS_DATA_DIR)/click/hits$(STRESS_HITS_ROWS).parquet
+
 .PHONY: help
 help: ## Display this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
