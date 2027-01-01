@@ -99,13 +99,28 @@ final class TestDatasetFunctionColumns1206 extends AnyFunSuite with Matchers:
 
   test("table function errors are refused before running") {
     val half = function(classOf[UserFunctionFixtures], "halfInt")
-    an[Exception] should be thrownBy table.withFunctionColumn("amount", half, "count")
-    an[Exception] should be thrownBy table.withFunctionColumn("x", half, "missing")
-    an[Exception] should be thrownBy table.withFunctionColumn("x", half, "count", "amount")
+    val duplicate = intercept[IllegalArgumentException](
+      table.withFunctionColumn("amount", half, "count"),
+    )
+    duplicate.getMessage should include("column amount already exists")
+    val missing = intercept[IllegalArgumentException](
+      table.withFunctionColumn("x", half, "missing"),
+    )
+    missing.getMessage should include("column missing does not exist")
+    val arity = intercept[IllegalArgumentException](
+      table.withFunctionColumn("x", half, "count", "amount"),
+    )
+    arity.getMessage should include("function x expects 1 arguments, found 2")
     val countLike = function(classOf[UserFunctionFixtures], "risk")
-    an[Exception] should be thrownBy table.filterFunction(countLike, "amount", "customer")
+    val filterKind = intercept[IllegalArgumentException](
+      table.filterFunction(countLike, "amount", "customer"),
+    )
+    filterKind.getMessage should include("filter function filter must return boolean")
     val wrongKind = function(classOf[UserFunctionFixtures], "halfInt")
-    an[Exception] should be thrownBy table.withFunctionColumn("x", wrongKind, "customer")
+    val kind = intercept[IllegalArgumentException](
+      table.withFunctionColumn("x", wrongKind, "customer"),
+    )
+    kind.getMessage should include("argument 1 is Utf8; expected int")
   }
 
   test("Java TableFunctions applies the same column functions") {
