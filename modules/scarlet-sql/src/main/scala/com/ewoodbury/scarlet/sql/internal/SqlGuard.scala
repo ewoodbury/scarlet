@@ -80,6 +80,7 @@ private[sql] object SqlGuard:
         pickable(left, kind)
       case ColumnExpr.Div(left, right) if exact(kind(left)) && exact(kind(right)) =>
         pickable(left, kind)
+      case ColumnExpr.Rem(left, _) => pickable(left, kind)
       case ColumnExpr.Round(input, digits) if digits < 0 => pickable(input, kind)
       case ColumnExpr.Chr(input) => pickable(input, kind)
       case ColumnExpr.ToTimestamp(input) => pickable(input, kind)
@@ -93,6 +94,7 @@ private[sql] object SqlGuard:
       case ColumnExpr.Sub(_, right) => ColumnExpr.Sub(input, right)
       case ColumnExpr.Mul(_, right) => ColumnExpr.Mul(input, right)
       case ColumnExpr.Div(_, right) => ColumnExpr.Div(input, right)
+      case ColumnExpr.Rem(_, right) => ColumnExpr.Rem(input, right)
       case ColumnExpr.Round(_, digits) => ColumnExpr.Round(input, digits)
       case ColumnExpr.Chr(_) => ColumnExpr.Chr(input)
       case ColumnExpr.ToTimestamp(_) => ColumnExpr.ToTimestamp(input)

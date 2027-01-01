@@ -894,7 +894,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
-    logger.info(
+    logger.debug(
       s"DefaultExecutionService: query job=${query.jobId.toLong} row fallback; " +
         s"columnar lowering declined node=${planNode(plan)}",
     )

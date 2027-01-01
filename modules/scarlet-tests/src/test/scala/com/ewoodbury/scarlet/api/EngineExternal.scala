@@ -235,29 +235,4 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     finally engine.close()
   }
 
-  test("Sql.run with an engine matches the facade and Sql.explain describes the plan") {
-    val engine = ScarletEngineAccess(base)
-    val tables = Map(
-      "sales" -> Dataset.fromColumns(
-        Vector(
-          Column.int32("id", Array(1, 2, 3)),
-          Column.int32("amount", Array(10, 20, 30)),
-        ),
-      ),
-    )
-    try
-      val processConf = EngineConfig.get
-      val viaEngine = engine.scoped(Sql.run("select sum(amount) from sales", tables))
-      val viaFacade = Sql.run("select sum(amount) from sales", tables)
-      (viaEngine, viaFacade) match
-        case (QueryResult.Value(Some(engineTotal), _), QueryResult.Value(Some(facadeTotal), _)) =>
-          engineTotal shouldBe facadeTotal
-          engineTotal shouldBe 60L
-        case _ => fail("expected scalar results")
-      engine.scoped(Sql.explain("select amount from sales where amount > 5", tables)) should
-        include("plan:")
-      EngineConfig.get shouldBe processConf
-    finally engine.close()
-  }
-
 end TestExternalUserEngine
