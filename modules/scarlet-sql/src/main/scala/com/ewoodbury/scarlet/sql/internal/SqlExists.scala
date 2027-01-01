@@ -45,8 +45,13 @@ private[sql] object SqlExists:
       negated: Boolean,
   ): SqlConvert.Frame =
     val reject = exists.isNot != negated
-    val Inner(filtered, links, extra) = opened(exists, frame)
-    if links.isEmpty && extra.isEmpty then constant(frame, filtered, reject)
+    val Inner(filtered, links, extra, outerRows, widened) = opened(exists, frame)
+    if widened && extra.isEmpty then
+      val use = frame.copy(rows = outerRows)
+      val (marked, found) = linked(use, filtered, links)
+      val kept = marked.filter(found, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(!reject)))
+      frame.copy(rows = kept.rows.projectColumns(SqlConvert.outerSpec(frame)))
+    else if links.isEmpty && extra.isEmpty then constant(frame, filtered, reject)
     else if links.sizeIs > 1 && extra.isEmpty then
       val (marked, found) = linked(frame, filtered, links)
       val kept = marked.filter(found, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(!reject)))
@@ -72,16 +77,19 @@ private[sql] object SqlExists:
    * `OR`. No row of `frame` is dropped or repeated.
    */
   def asBool(exists: ExistsExpression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val Inner(filtered, links, extra) = opened(exists, frame)
+    val Inner(filtered, links, extra, outerRows, widened) = opened(exists, frame)
     if extra.isDefined then SqlConvert.unsupported(exists)
+    val use = if widened then frame.copy(rows = outerRows) else frame
     val (marked, found) =
       if links.isEmpty then
         val one = ColumnExpr.Lit(ColumnLiteral.Int64(1L))
-        val (outer, outerOne) = frame.bind(one)
+        val (outer, outerOne) = use.bind(one)
         val (inner, innerOne) = filtered.bind(one)
         matched(outer, inner.rows, Vector((outerOne, innerOne)))
-      else linked(frame, filtered, links)
-    if exists.isNot then marked.bind(ColumnExpr.Not(found)) else (marked, found)
+      else linked(use, filtered, links)
+    val (clean, at) =
+      if widened then SqlComputedKey.withoutHidden(marked, found) else (marked, found)
+    if exists.isNot then clean.bind(ColumnExpr.Not(at)) else (clean, at)
 
   /**
    * `outerKey IN (inner rows)` as a boolean column. A miss is unknown when the outer key is null
@@ -151,6 +159,8 @@ private[sql] object SqlExists:
       rows: SqlConvert.Frame,
       links: Vector[(Int, Int)],
       extra: Option[(Int, Int)],
+      outerRows: Dataset[Row],
+      widened: Boolean,
   )
 
   private def link(
@@ -191,9 +201,14 @@ private[sql] object SqlExists:
       else SqlConvert.bind(frame.tables, from)
     if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
       throw ScarletFailure.user("exists does not aggregate")
-    val (links, local, extra) =
+    val (links, local, extra, computed) =
       if plain.getWhere == null then
-        (Vector.empty[(Int, Int)], Vector.empty[Expression], Option.empty[(Int, Int)])
+        (
+          Vector.empty[(Int, Int)],
+          Vector.empty[Expression],
+          Option.empty[(Int, Int)],
+          Vector.empty[Expression],
+        )
       else split(plain.getWhere, frame, inner)
     val filtered =
       if joined then inner
@@ -203,31 +218,42 @@ private[sql] object SqlExists:
             throw ScarletFailure.unsupported("a nested subquery is not supported")
           SqlPred.predicate(part, current)
         }
-    Inner(filtered, links, extra)
+    if computed.isEmpty then Inner(filtered, links, extra, frame.rows, false)
+    else
+      val (outerRows, innerRows, bound) =
+        SqlComputedKey.bindExists(frame, filtered, computed, links)
+      Inner(innerRows, bound, extra, outerRows, true)
 
   def split(
       where: Expression,
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
-  ): (Vector[(Int, Int)], Vector[Expression], Option[(Int, Int)]) =
+  ): (Vector[(Int, Int)], Vector[Expression], Option[(Int, Int)], Vector[Expression]) =
     SqlFrom
       .linkedConjuncts(where, frame, inner)
       .foldLeft(
-        (Vector.empty[(Int, Int)], Vector.empty[Expression], Option.empty[(Int, Int)]),
-      ) { case ((found, rest, extra), part) =>
+        (
+          Vector.empty[(Int, Int)],
+          Vector.empty[Expression],
+          Option.empty[(Int, Int)],
+          Vector.empty[Expression],
+        ),
+      ) { case ((found, rest, extra, computed), part) =>
         SqlFrom.equiLink(part, frame, inner) match
-          case Some(pair) => (found :+ pair, rest, extra)
+          case Some(pair) => (found :+ pair, rest, extra, computed)
+          case None if SqlComputedKey.spansExists(part, frame, inner) =>
+            if extra.isDefined then throw ScarletFailure.user("exists needs one outer column")
+            else (found, rest, extra, computed :+ part)
           case None =>
             sides(part, frame, inner) match
               case Some(pair) =>
-                extra match
-                  case Some(_) =>
-                    throw ScarletFailure.user("exists needs one outer column")
-                  case None => (found, rest, Some(pair))
+                if extra.isDefined || computed.nonEmpty then
+                  throw ScarletFailure.user("exists needs one outer column")
+                else (found, rest, Some(pair), computed)
               case None =>
                 if SqlFrom.mentionsOuter(part, frame) then
                   throw ScarletFailure.user("exists needs one outer column")
-                else (found, rest :+ part, extra)
+                else (found, rest :+ part, extra, computed)
       }
 
   def keep(
