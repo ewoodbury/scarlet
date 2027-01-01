@@ -140,9 +140,9 @@ final class ScarletEngine private (
 /** Public factories for a Scala host. */
 object ScarletEngine:
 
-  /** Creates an engine over the default configuration. It owns its pools. */
+  /** Creates an engine over the default configuration (spilling on). It owns its pools. */
   def create(): ScarletEngine =
-    ScarletEngineAccess(EngineConfig())
+    ScarletEngineAccess(EngineOptionsAccess.config(EngineOptions()))
 
   /** Creates an engine with these options. It owns its pools. */
   def create(options: EngineOptions): ScarletEngine =

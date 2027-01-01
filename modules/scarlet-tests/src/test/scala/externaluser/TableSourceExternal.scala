@@ -426,11 +426,21 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     )
     val eagerLeft = Map("t" -> eagerEmpty, "u" -> eagerSource)
     val eagerRight = Map("t" -> eagerSource, "u" -> eagerEmpty)
+    // 1435: spill is on by default, and the spilled distinct path does not keep first-seen
+    // order, so compare the rows (with duplicates) without relying on their order.
+    def unordered(
+        rows: Vector[(Vector[String], Vector[Cell])],
+    ): Vector[(Vector[String], Vector[Cell])] =
+      rows.sortBy(_._2.mkString)
     Vector("UNION", "UNION ALL").foreach { operator =>
       val sql = s"select a from t $operator select a from u"
       withClue(s"$sql: ") {
-        resultRows(Sql.run(sql, lazyLeft)) shouldBe resultRows(Sql.run(sql, eagerLeft))
-        resultRows(Sql.run(sql, lazyRight)) shouldBe resultRows(Sql.run(sql, eagerRight))
+        unordered(resultRows(Sql.run(sql, lazyLeft))) shouldBe unordered(
+          resultRows(Sql.run(sql, eagerLeft)),
+        )
+        unordered(resultRows(Sql.run(sql, lazyRight))) shouldBe unordered(
+          resultRows(Sql.run(sql, eagerRight)),
+        )
       }
     }
   }

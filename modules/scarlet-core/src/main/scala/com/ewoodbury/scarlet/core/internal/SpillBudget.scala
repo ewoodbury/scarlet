@@ -59,7 +59,7 @@ private[scarlet] object EngineOptionsAccess:
   def config(options: com.ewoodbury.scarlet.core.EngineOptions): EngineConfig =
     val base = EngineConfig(threadPoolSize = options.threads)
     options.spill match
-      case None => base
+      case None => base.copy(spillEnabled = false)
       case Some(spill) =>
         base.copy(
           spillEnabled = true,

@@ -104,11 +104,13 @@ object ScarletEngine:
     new ScarletEngine(engine)
 
   /**
-   * Creates an engine over the default conf (four worker threads, 8192-row batches); it owns its
-   * row scheduler and morsel pool.
+   * Creates an engine over the default conf (four worker threads, 8192-row batches, spilling on
+   * with the default disk cap); it owns its row scheduler and morsel pool.
    */
   def create(): ScarletEngine =
-    new ScarletEngine(ScarletEngineAccess(EngineConfig()))
+    new ScarletEngine(
+      ScarletEngineAccess(EngineOptionsAccess.config(com.ewoodbury.scarlet.core.EngineOptions())),
+    )
 
   /** Creates an engine with `options`; it owns its pools. */
   def create(options: EngineOptions): ScarletEngine =

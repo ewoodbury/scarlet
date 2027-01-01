@@ -60,7 +60,7 @@ and default as follows:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `spillEnabled` | `false` | Spill only when on; every operator stays in memory otherwise. |
+| `spillEnabled` | `true` | Spill when on; every operator stays in memory otherwise. On by default (1435). |
 | `spillBudgetBytes` | `64 MiB` (`64L * 1024L * 1024L`) | A bucket, build, or sorted input whose estimate exceeds this may spill. |
 | `spillDirectory` | `""` | Empty selects the spill store default, `java.io.tmpdir/scarlet-spill`. |
 | `spillMaxFiles` | `1024` | Exclusive cap on files one spill store may publish. |
