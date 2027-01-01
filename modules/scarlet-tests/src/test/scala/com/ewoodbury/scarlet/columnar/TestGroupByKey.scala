@@ -136,7 +136,6 @@ class TestGroupByKey extends AnyFlatSpec with Matchers:
     val before = batch.values(start)
 
     view shouldBe List(40, 41)
-    view.toList shouldBe view.toList
     batch.values(start) = before + 7
     Check.at(view, 0) shouldBe before + 7
     batch.values(start) = before
@@ -240,7 +239,6 @@ class TestGroupByKey extends AnyFlatSpec with Matchers:
     val before = batch.values(start)
 
     view shouldBe List(1, 8)
-    view.toList shouldBe view.toList
     batch.values(start) = before + 7
     Check.at(view, 0) shouldBe before + 7
     batch.values(start) = before
