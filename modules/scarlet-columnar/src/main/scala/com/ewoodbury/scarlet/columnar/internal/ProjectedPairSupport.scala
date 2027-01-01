@@ -3,9 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 /**
  * Slot helpers shared by the projected pair reduce/count kernels: the string-pair and long-pair
  * `slot` lookups (the predicate is the function the planner stored, not a second wrapper) and the
- * open-addressed `locate` probe. Consolidated from `ProjectedStringAboveReduce`,
- * `ProjectedStringPairCount`, `ProjectedLongAboveReduce`, and `ProjectedLongPairCount` (1014);
- * error messages are unchanged.
+ * open-addressed `locate` probe.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object ProjectedPairSupport:
