@@ -29,6 +29,7 @@ private[scarlet] final class Texts private (
     given0: Array[String],
     val leaves: Array[Texts],
     val refs: Array[Long],
+    keepsAll: Boolean,
 ):
   @volatile private var made: Array[String] = given0
   @volatile private var complete = given0 ne null
@@ -53,7 +54,7 @@ private[scarlet] final class Texts private (
 
   /** Whether [[apply]] gives the same string each time. */
   lazy val keeps: Boolean =
-    !encoded || (length <= Texts.KeptBytes / HeapArrays.EmptyString &&
+    !encoded || keepsAll || (length <= Texts.KeptBytes / HeapArrays.EmptyString &&
       length * HeapArrays.EmptyString + textBytes <= Texts.KeptBytes)
 
   /** The string of the entry. A large dictionary of bytes makes it again each time. */
@@ -67,6 +68,23 @@ private[scarlet] final class Texts private (
         else TextBytes.string(bytes, starts(code), end(code))
       if keeps then strings(code) = text
       text
+
+  /** The string of the entry, kept here for a reader that holds it about as long as this. */
+  def shared(code: Int): String =
+    val text = apply(code)
+    if !keeps then
+      val held = strings
+      if held(code) eq null then held(code) = text
+      held(code)
+    else text
+
+  /**
+   * The same entries, with strings of their own that are all kept. For a reader of many batches
+   * that counts them, so that nobody else holds them after it.
+   */
+  def keeping: Texts =
+    if keeps then this
+    else new Texts(bytes, starts, gap, length, ascii, null, leaves, refs, keepsAll = true)
 
   /** The string of one entry of a leaf, which keeps no copy of it. */
   private def text(code: Int): String = TextBytes.string(bytes, starts(code), end(code))
@@ -237,7 +255,7 @@ private[scarlet] object Texts:
   /** Retains `strings`. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def of(strings: Array[String]): Texts =
-    new Texts(null, null, 0, strings.length, false, strings, null, null)
+    new Texts(null, null, 0, strings.length, false, strings, null, null, false)
 
   /**
    * Retains both arrays. Entry `i` is `bytes` from `starts(i)` until `starts(i + 1) - gap`. Bytes
@@ -256,15 +274,15 @@ private[scarlet] object Texts:
         ascii = false
         good = TextBytes.wellFormed(bytes, at, until)
       code += 1
-    val out = new Texts(bytes, starts, gap, count, ascii, null, null, null)
+    val out = new Texts(bytes, starts, gap, count, ascii, null, null, null, false)
     if good then out else of(out.all)
 
   /** [[checked]] for entries without gaps that are known to be well formed. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def trusted(bytes: Array[Byte], starts: Array[Int], count: Int, ascii: Boolean): Texts =
-    new Texts(bytes, starts, 0, count, ascii, null, null, null)
+    new Texts(bytes, starts, 0, count, ascii, null, null, null, false)
 
   /** Entries of `leaves`, none of which is picked and all of which are encoded. Retains both. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def pick(leaves: Array[Texts], refs: Array[Long], count: Int, ascii: Boolean): Texts =
-    new Texts(null, null, 0, count, ascii, null, leaves, refs)
+    new Texts(null, null, 0, count, ascii, null, leaves, refs, false)

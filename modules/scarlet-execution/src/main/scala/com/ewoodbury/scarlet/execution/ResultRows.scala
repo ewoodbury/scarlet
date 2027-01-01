@@ -13,21 +13,53 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[execution] final class ResultRows private (memory: MemoryAccount):
-  private val texts = new IdentityHashMap[Texts, Texts]
+  // How many strings of each dictionary are counted, for those that keep them.
+  private val texts = new IdentityHashMap[Texts, Int]
+  // Each large dictionary of a batch, and from its second batch on the copy that keeps strings.
+  private val large = new IdentityHashMap[Texts, Texts]
   private var bytes = 0L
   private var reserved = 0L
 
   def of(fields: Vector[ColumnField], batch: ColumnBatch): Vector[Row] =
     if fields.isEmpty || batch.length == 0 then Vector.empty[Row]
     else
+      val columns = batch.columns.map(kept)
       grow(
         batch.length * ResultRows.rowBytes(fields.size) +
           fields
-            .lazyZip(batch.columns)
+            .lazyZip(columns)
             .map((field, column) => cells(field, column, batch.length, shared = true))
             .sum,
       )
-      WideBatch.decode(batch, fields)
+      WideBatch.decode(new ColumnBatch(batch.schema, columns, batch.length), fields)
+
+  /**
+   * The column, over a dictionary that keeps its strings if an earlier batch had the same one. All
+   * batches of a join can name the texts of one side, and the rows then share the strings.
+   */
+  private def kept(column: Column): Column = column match
+    case c: DictUtf8Column =>
+      val own = kept(c.texts)
+      if own eq c.texts then c else DictUtf8Column.of(own, c.codes, c.validity, c.length)
+    case c: NestedColumn =>
+      val children = c.children.map(kept)
+      if children.corresponds(c.children)(_ eq _) then c
+      else
+        c.kind match
+          case kind: ColumnKind.Struct =>
+            NestedColumn.struct(kind, children, c.validity, c.length)
+          case kind: (ColumnKind.List | ColumnKind.Map) =>
+            NestedColumn.repeated(kind, c.offsets, children, c.validity, c.length)
+    case other => other
+
+  private def kept(found: Texts): Texts =
+    if found.keeps then found
+    else
+      val known = large.get(found)
+      val own = if known eq null then found else if known eq found then found.keeping else known
+      if !(own eq known) then
+        val _ = large.put(found, own)
+      own
 
   /** The rows of a decoded scan batch, which needs no encoding first. */
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
@@ -90,9 +122,13 @@ private[execution] final class ResultRows private (memory: MemoryAccount):
    */
   private def strings(found: Texts, reads: Long): Long =
     if !found.keeps then found.made(reads)
-    else if texts.put(found, found) eq null then
-      found.unmade(math.min(reads, Int.MaxValue.toLong).toInt)
-    else 0L
+    else
+      val counted = texts.getOrDefault(found, 0)
+      val more = math.min(reads, (found.length - counted).toLong).toInt
+      if more == 0 then 0L
+      else
+        val _ = texts.put(found, counted + more)
+        found.unmade(more)
 
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ResultRows:

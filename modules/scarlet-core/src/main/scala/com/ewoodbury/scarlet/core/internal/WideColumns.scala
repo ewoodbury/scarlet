@@ -290,20 +290,15 @@ private[scarlet] final class WideUtf8 private[scarlet] (
 
   private def strings(view: Utf8Codes): Array[String] =
     // Rows with one code share one string, unless the dictionary is far longer than the column.
-    val shared =
-      if Utf8Codes.indexes(view.texts.length, length) then new Array[String](view.texts.length)
-      else Array.empty[String]
+    // Columns of one dictionary share them too. This column holds them either way.
+    val shared = Utf8Codes.indexes(view.texts.length, length)
     val out = new Array[String](length)
     var row = 0
     while row < length do
       out(row) =
         if !present(row) then ""
-        else
-          val code = view.codes(row)
-          if shared.length == 0 then view.texts(code)
-          else
-            if shared(code) eq null then shared(code) = view.texts(code)
-            shared(code)
+        else if shared then view.texts.shared(view.codes(row))
+        else view.texts(view.codes(row))
       row += 1
     out
 

@@ -185,6 +185,20 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     texts.made(5L) shouldBe 0L
   }
 
+  it should "share its strings with readers that hold them" in {
+    val values = Vector.tabulate(20000)(i => s"text é $i")
+    val texts = page(values.map(_.getBytes(utf8)))
+    val before = heap(texts)
+    val own = texts.keeping
+    values.indices.foreach(code => own(code) shouldBe values(code))
+    (own(7) eq own(7)) shouldBe true
+    // The copy has the strings, and the dictionary of the batches has none.
+    heap(texts) shouldBe before
+    texts.shared(7) shouldBe values(7)
+    (texts.shared(7) eq texts.shared(7)) shouldBe true
+    (texts.shared(7) eq own(7)) shouldBe false
+  }
+
   "a small dictionary of bytes" should "make each string once" in {
     val texts = page(Vector("a", "bé").map(_.getBytes(utf8)))
     texts.keeps shouldBe true
