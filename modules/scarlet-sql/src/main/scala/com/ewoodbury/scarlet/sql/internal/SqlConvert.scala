@@ -784,8 +784,8 @@ private[sql] object SqlConvert:
 
   /** One name on both sides of a join is two columns, so the ordinals have to agree as well. */
   private def sameColumn(left: Column, right: Column, frame: Frame): Boolean =
-    val leftName = left.getColumnName
-    val rightName = right.getColumnName
+    val leftName = SqlNames.column(left)
+    val rightName = SqlNames.column(right)
     leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
     (frame.scopes.isEmpty || SqlFrom.owned(frame, left) == SqlFrom.owned(frame, right))
 
@@ -867,8 +867,11 @@ private[sql] object SqlConvert:
 
   private def outputName(item: SelectItem[?], frame: Frame, ordinal: Int): String =
     val alias = item.getAlias
-    if alias != null && alias.getName != null && alias.getName.nonEmpty then alias.getName
-    else writtenName(expressionOf(item), kindName(frame, ordinal), frame)
+    if alias == null then writtenName(expressionOf(item), kindName(frame, ordinal), frame)
+    else
+      val label = SqlNames.alias(alias)
+      if label != null && label.nonEmpty then label
+      else writtenName(expressionOf(item), kindName(frame, ordinal), frame)
 
   /**
    * An inner join keeps one of its two equal keys. A select of the other key reads that one, and
@@ -876,12 +879,12 @@ private[sql] object SqlConvert:
    */
   private def writtenName(expr: Expression, stored: String, frame: Frame): String =
     unwrap(expr) match
-      case column: Column if !stored.equalsIgnoreCase(column.getColumnName) =>
+      case column: Column if !stored.equalsIgnoreCase(SqlNames.column(column)) =>
         frame.groups
           .fold(frame)(_.input)
           .keptKeys
           .collectFirst {
-            case (_, name, _) if name.equalsIgnoreCase(column.getColumnName) => name
+            case (_, name, _) if name.equalsIgnoreCase(SqlNames.column(column)) => name
           }
           .getOrElse(stored)
       case _ => stored
@@ -926,7 +929,7 @@ private[sql] object SqlConvert:
     found
 
   private def placeOf(frame: Frame, column: Column): Int =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then unsupported(column)
     if SqlNested.marked(column) then SqlNested.refuse(column)
     SqlFrom.requireTable(frame, column)
@@ -987,7 +990,7 @@ private[sql] object SqlConvert:
     case table: Table =>
       if table.getPivot != null then unsupported(table.getPivot)
       if table.getUnPivot != null then unsupported(table.getUnPivot)
-      val stored = table.getName
+      val stored = SqlNames.table(table)
       if stored == null || stored.isEmpty then unsupported(table)
       val alias = Option(table.getAlias)
       alias.foreach { a =>
@@ -995,7 +998,7 @@ private[sql] object SqlConvert:
         if listed.exists(!_.isEmpty) then unsupported(a)
       }
       alias
-        .flatMap(a => Option(a.getName))
+        .flatMap(a => Option(SqlNames.alias(a)))
         .filter(l => l.nonEmpty && !l.equalsIgnoreCase(stored)) match
         case Some(label) => Relation(label, stored, true)
         case None => Relation(stored, stored, false)
