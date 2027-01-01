@@ -99,28 +99,6 @@ private[scarlet] object StageBuilder:
       id
 
   /**
-   * Encapsulated mutation helpers. Implemented in [[StageBuilderParts]].
-   */
-  private[execution] def putBuilder(
-      builderMap: mutable.Map[StageId, StageDraft],
-      builder: StageDraft,
-  ): Unit =
-    StageBuilderParts.putBuilder(builderMap, builder)
-
-  private[execution] def putNewBuilder(
-      builderMap: mutable.Map[StageId, StageDraft],
-      builder: StageDraft,
-  ): Unit =
-    StageBuilderParts.putNewBuilder(builderMap, builder)
-
-  private[execution] def addDependency(
-      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-      child: StageId,
-      parent: StageId,
-  ): Unit =
-    StageBuilderParts.addDependency(dependencies, child, parent)
-
-  /**
    * Builds a complete stage graph from a plan using the unified builder approach.
    */
   def buildStageGraph[A](plan: Plan[A]): StageGraph =
@@ -380,7 +358,7 @@ private[scarlet] object StageBuilder:
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
         val stageId = ctx.freshId()
-        putNewBuilder(
+        StageBuilderParts.putNewBuilder(
           builderMap,
           StageDraft(
             id = stageId,
@@ -428,7 +406,7 @@ private[scarlet] object StageBuilder:
 
         // Union creates a new narrow stage that reads outputs from both input stages
         val unionStageId = ctx.freshId()
-        putNewBuilder(
+        StageBuilderParts.putNewBuilder(
           builderMap,
           StageDraft(
             id = unionStageId,
@@ -440,8 +418,8 @@ private[scarlet] object StageBuilder:
           ),
         )
 
-        addDependency(dependencies, unionStageId, leftStageId)
-        addDependency(dependencies, unionStageId, rightStageId)
+        StageBuilderParts.addDependency(dependencies, unionStageId, leftStageId)
+        StageBuilderParts.addDependency(dependencies, unionStageId, rightStageId)
         (unionStageId, Some(union))
 
       case Plan.RelOp(
@@ -667,7 +645,7 @@ private[scarlet] object StageBuilder:
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         val parts = PhysicalPlanner.partitions(rel, sources, ctx.query)
         val stageId = ctx.freshId()
-        putNewBuilder(
+        StageBuilderParts.putNewBuilder(
           builderMap,
           StageDraft(
             id = stageId,
