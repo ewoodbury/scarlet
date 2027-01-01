@@ -10,10 +10,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * Q21-shaped `EXISTS` + `NOT EXISTS` over one inner table. The anti-join is applied before the
- * semi-join, so the anti-join's null-key union branch duplicates only the base frame, not the
- * semi-join chain: the bound plan has one Union, eight Join mentions (four join nodes, each
- * printed with its key lines), and no Join below the Union.
+ * Q21-shaped `EXISTS` + `NOT EXISTS` over one inner table. The anti-join is nested inside the
+ * semi-join, and a left join keeps null-key outer rows as unmatched, so the bound plan has
+ * two joins and three scans and no Union.
  */
 class TestSqlExistsAntiJoinOrder extends AnyFlatSpec with Matchers:
 
@@ -58,6 +57,7 @@ class TestSqlExistsAntiJoinOrder extends AnyFlatSpec with Matchers:
     // A left join now keeps null-key outer rows as unmatched, so the anti-join needs no
     // Union of null-key rows; the plan must not duplicate a join chain below one.
     plan.indexOf("Union") shouldBe -1
-    plan.split("Join").length - 1 should be <= 8
-    plan.split("Scan").length - 1 should be <= 8
+    // 2 Join nodes, plus a JoinKey line for each of their 2 keys.
+    plan.split("Join").length - 1 shouldBe 6
+    plan.split("Scan").length - 1 shouldBe 3
   }
