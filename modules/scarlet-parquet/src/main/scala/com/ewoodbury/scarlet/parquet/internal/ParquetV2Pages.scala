@@ -72,6 +72,17 @@ private[parquet] object ParquetV2Pages:
     validateRepetition(where, repBytes, header.numValues)
     validateDefinition(where, leaf, defBytes, header)
     val values = decompressValues(where, codec, pageStart, header, valuesSize, readBytes)
+    header.crc.foreach { expected =>
+      // The CRC covers the whole uncompressed page: repetition levels, definition levels, values.
+      val actual = new java.util.zip.CRC32()
+      actual.update(repBytes)
+      actual.update(defBytes)
+      actual.update(values)
+      if actual.getValue.toInt != expected then
+        throw ScarletFailure.user(
+          s"$where: the page CRC does not match the decompressed page; the file is damaged",
+        )
+    }
     val out = ByteArrayOutputStream()
     if leaf.optional then
       PlainCodecs.writeLittleEndianInt(out, defBytes.length)

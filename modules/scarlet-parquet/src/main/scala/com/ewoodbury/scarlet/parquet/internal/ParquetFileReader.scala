@@ -515,6 +515,14 @@ private[parquet] final class ParquetFileReader(
       readBytes(pageStart, packed, 0, size, where)
       ParquetCompressionCodecs
         .decompress(codec, packed, size, out, at, header.uncompressedSize, where)
+    header.crc.foreach { expected =>
+      val actual = new java.util.zip.CRC32()
+      actual.update(out, at, header.uncompressedSize)
+      if actual.getValue.toInt != expected then
+        throw ScarletFailure.user(
+          s"$where: the page CRC does not match the decompressed page; the file is damaged",
+        )
+    }
 
   private[parquet] def readBytes(
       from: Long,
@@ -776,7 +784,11 @@ private[parquet] final class ParquetFileReader(
       val length = Cursor(page, 0).littleEndian(4).toInt
       valueStart = 4 + length
     if leaf.optional && !Rle.allOnes(page, 4, total) then
-      val levels = Rle.decodeInts(page, 4, total, 1)
+      val (levels, end) = Rle.decodeIntsEnd(page, 4, total, 1)
+      if end != valueStart then
+        throw new IllegalArgumentException(
+          s"$where: the definition-level section decodes to $end bytes, its length says $valueStart",
+        )
       var row = 0
       var slot = 0
       var at = 0
