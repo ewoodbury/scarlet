@@ -408,6 +408,13 @@ private[columnar] object NarrowKernels:
     val (m, k) = magic(divisor)
     ints(a, a, d, (x, _) => x - quotient(x, divisor, m, k) * divisor)
 
+  /** `x % y` for a per-row divisor. `MinValue % -1` is 0, so only a zero divisor refuses. */
+  private[columnar] def remainderBy(a: Int, b: Int, d: Int): Kernel =
+    ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x % y)
+
+  private[columnar] def remainderByLong(a: Int, b: Int, d: Int): Kernel =
+    longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x % y)
+
   private def magic(divisor: Int): (Long, Int) =
     val magnitude = math.abs(divisor.toLong)
     val k = 31 + 64 - java.lang.Long.numberOfLeadingZeros(magnitude - 1)
