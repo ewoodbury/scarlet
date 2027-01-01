@@ -909,6 +909,15 @@ private[scarlet] object WideExpr:
   /** The column's own validity. Callers read it with `isValid(row)`; no copy is made. */
   private[scarlet] def presence(column: Column): Validity = column.validity
 
+  /**
+   * The column's validity over its first `length` rows. Shares the column's words when its
+   * capacity already fits; a longer validity is trimmed to `length` so a column factory built for
+   * `length` rows accepts it.
+   */
+  private[scarlet] def presence(column: Column, length: Int): Validity =
+    if (column.validity.capacity <= length) then column.validity
+    else Validity.prefix(column.validity, length)
+
   private def at(batch: ColumnBatch, ordinal: Int): Column =
     batch.columns
       .lift(ordinal)

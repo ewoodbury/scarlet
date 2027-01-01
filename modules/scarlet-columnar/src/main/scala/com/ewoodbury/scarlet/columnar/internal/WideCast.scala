@@ -17,7 +17,7 @@ private[scarlet] object WideCast:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[scarlet] def cast(column: Column, to: ColumnKind, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     to match
       case ColumnKind.Int32 =>
         packedInts(column, length)
@@ -74,7 +74,7 @@ private[scarlet] object WideCast:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def dateTarget(column: Column, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
@@ -100,7 +100,7 @@ private[scarlet] object WideCast:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def timestampTarget(column: Column, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
@@ -135,7 +135,7 @@ private[scarlet] object WideCast:
   // The cast fills the target array by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def timeTarget(column: Column, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
@@ -165,7 +165,7 @@ private[scarlet] object WideCast:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def boolTarget(column: Column, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     val out = new Array[Byte](length)
     var row = 0
     while (row < length) {
@@ -287,7 +287,7 @@ private[scarlet] object WideCast:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def packedInts(column: Column, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
@@ -298,7 +298,7 @@ private[scarlet] object WideCast:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def packedLongs(column: Column, length: Int): Column =
-    val live = presence(column)
+    val live = presence(column, length)
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
