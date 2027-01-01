@@ -732,14 +732,19 @@ private[sql] object SqlFrom:
             case _ =>
               keptPlace(chain, column) match
                 case Some(ordinal) => Some((true, ordinal))
-                case None => throw ScarletFailure.user(s"column $name is not in the table")
+                case None =>
+                  throw ScarletFailure.user(
+                    SqlNear.missingColumn(name, SqlConvert.fieldsOf(chain.frame.rows).map(_.name)),
+                  )
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
     val name = SqlNames.column(column)
     if name == null then SqlConvert.unsupported(column)
     else
       ordinalNamed(chain, side, name).getOrElse(
-        throw ScarletFailure.user(s"column $name is not in the table"),
+        throw ScarletFailure.user(
+          SqlNear.missingColumn(name, SqlConvert.fieldsOf(chain.frame.rows).map(_.name)),
+        ),
       )
 
   private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
@@ -751,7 +756,7 @@ private[sql] object SqlFrom:
   private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
     val name = SqlNames.column(column)
     val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-    if found < 0 then throw ScarletFailure.user(s"column $name is not in the table")
+    if found < 0 then throw ScarletFailure.user(SqlNear.missingColumn(name, fields.map(_.name)))
     else found
 
   private[sql] def hasJoins(plain: PlainSelect): Boolean =
