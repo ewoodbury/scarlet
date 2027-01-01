@@ -624,6 +624,9 @@ private[sql] object SqlGroup:
     case flag: (OrExpression | NotExpression | IsNullExpression) =>
       val (built, ordinal) = havingBool(flag, frame, pre, at)
       built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    case value: BooleanValue =>
+      if value.getValue then frame else SqlParams.nothing(frame)
+    case _: NullValue => SqlParams.nothing(frame)
     case other => compare(other, frame, pre, at)
 
   /** A bool column. Nested AND and OR use the same three-valued compute as WHERE. */
@@ -644,6 +647,9 @@ private[sql] object SqlGroup:
     case not: NotExpression =>
       val (built, ordinal) = havingBool(not.getExpression, frame, pre, at)
       built.bind(ColumnExpr.Not(ordinal))
+    case value: BooleanValue =>
+      frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
+    case _: NullValue => SqlParams.unknownBool(frame)
     case other => compareBool(other, frame, pre, at)
 
   private def compareBool(
