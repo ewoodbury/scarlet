@@ -13,11 +13,31 @@ import com.ewoodbury.scarlet.core.internal.Check.require
  * `capacity` is the number of rows the bitmap can describe. A column may use a shorter live
  * `length`.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] final class Validity private (val words: Array[Long], val capacity: Int):
+
+  // The words are never mutated after this instance is built, so the answer for one `live`
+  // prefix is computed once and reused. Callers ask again and again for the same column, and
+  // a full scan of an all-null bitmap is the expensive case.
+  private var cachedLive: Int = -1
+  private var cachedAny: Boolean = false
 
   def isValid(row: Int): Boolean =
     require(row >= 0 && row < capacity, s"row $row outside validity capacity $capacity")
     Validity.isSet(words, row)
+
+  /**
+   * True when any row in `[0, live)` is set. The answer for a given `live` is cached on this
+   * instance; bits at `live` and beyond are ignored. Use [[Validity.anySet]] on a raw array when
+   * there is no instance to cache on.
+   */
+  def anySet(live: Int): Boolean =
+    if cachedLive == live then cachedAny
+    else
+      val found = Validity.anySet(words, live)
+      cachedLive = live
+      cachedAny = found
+      found
 
 private[scarlet] object Validity:
 
