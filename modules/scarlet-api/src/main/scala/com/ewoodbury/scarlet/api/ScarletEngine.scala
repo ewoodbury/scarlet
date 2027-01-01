@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, EngineOptionsAccess, ScarletFailure}
 
 /**
  * An isolated, closeable engine: one immutable
@@ -146,7 +146,7 @@ object ScarletEngine:
 
   /** Creates an engine with these options. It owns its pools. */
   def create(options: EngineOptions): ScarletEngine =
-    ScarletEngineAccess(EngineConfig(threadPoolSize = options.threads))
+    ScarletEngineAccess(EngineOptionsAccess.config(options))
 
   /**
    * Creates an engine that borrows `executor` for row tasks. The pool keeps running after

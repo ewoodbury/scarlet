@@ -24,6 +24,10 @@ import com.ewoodbury.scarlet.core.internal.*
  * starting past the limit is decoded: a `limit 1` read never touches a corrupt later group. A
  * batch that decodes fewer rows than its group (a pushed predicate) releases the difference, so
  * the next group may still be claimed.
+ *
+ * Decoding ahead is a help, not a need. A group that finds no memory waits until it is the next
+ * one to deliver and no other is being decoded, and is then decoded once more. Only when that
+ * finds no memory either does the read fail.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[parquet] final class ParallelParquetBatches private[parquet] (
@@ -69,6 +73,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   // Both are guarded by `lock`.
   private var reservedRows: Long = 0L
   private var inFlight: Int = 0
+  // Those of them that found no memory and wait for their turn; guarded by `lock`.
+  private var refused: Int = 0
   private val limitReached = new AtomicBoolean(false)
   // The memory budget, captured on the consumer thread in `start`.
   private val memoryLimit = new AtomicReference[Option[Long]](None)
@@ -308,7 +314,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
             case _: InterruptedException =>
               Thread.currentThread().interrupt()
           waitFor()
-        else if nextClaim.get() >= nextExpected.get() + 2 * running then
+        else if refused > 0 || nextClaim.get() >= nextExpected.get() + 2 * running then
           try changed.await()
           catch
             case _: InterruptedException =>
@@ -327,10 +333,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   ) // The reader waits for this thread, so it must hear of any end.
   private def decodeOne(groups: ParquetScan.Groups, group: Int, failed: WorkerFailure): Unit =
     try
-      val reader = groups.of(group)
-      val batch =
+      def decoded(): Option[Vector[WideInput]] =
         ParquetGroupDecode.batchFor(
-          reader,
+          groups.of(group),
           group - groups.first,
           schema,
           indices,
@@ -339,6 +344,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           bloomColumn,
           compares,
         )
+      val batch =
+        try decoded()
+        catch case _: MemoryLimitExceededException if hasTurn(group) => decoded()
       lock.lock()
       val overLimit =
         try
@@ -378,6 +386,22 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           releaseReservation(group, 0L)
           changed.signalAll()
         finally lock.unlock()
+
+  /**
+   * Waits until `group` is the next one to deliver and no other is being decoded. False when the
+   * read ends before that.
+   */
+  private def hasTurn(group: Int): Boolean =
+    lock.lock()
+    try
+      refused += 1
+      changed.signalAll()
+      def ended = stopping.get() || closedFlag.get() || failedBy(group)
+      while !ended && (nextExpected.get() < group || inFlight > refused) do changed.await()
+      refused -= 1
+      changed.signalAll()
+      !ended
+    finally lock.unlock()
 
   /** Called with [[lock]] held: gives back the rows a finished group did not deliver. */
   private def releaseReservation(group: Int, delivered: Long): Unit =

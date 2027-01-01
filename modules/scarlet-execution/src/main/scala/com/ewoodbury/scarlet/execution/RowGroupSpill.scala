@@ -62,11 +62,9 @@ private[execution] object RowGroupSpill:
         files.foreach(finish(store, _, level + 1))
     try
       SpillPublish.using("group") {
-        SpillStore.withSpill(
-          SpillStore.directory(conf),
-          conf.spillMaxFiles,
-          conf.spillMaxBytes,
-        )(store => split(store, batches.iterator, 0).foreach(finish(store, _, 0)))
+        SpillStore.withSpill(conf)(store =>
+          split(store, batches.iterator, 0).foreach(finish(store, _, 0)),
+        )
       }
       val groups = results.batches.filter(_.length > 0)
       (outFields, if groups.isEmpty then none else ColumnBatches.concat(groups))
@@ -89,11 +87,7 @@ private[execution] object RowGroupSpill:
     if !measures.forall(LocalGroup.mergeable(fields, _)) then fold(batches)
     else
       val conf = query.conf
-      SpillStore.withSpill(
-        SpillStore.directory(conf),
-        conf.spillMaxFiles,
-        conf.spillMaxBytes,
-      ) { store =>
+      SpillStore.withSpill(conf) { store =>
         val writer = store.openPacked(none.schema)
         val file =
           try

@@ -35,7 +35,25 @@ limit fails the query with `MemoryLimitExceededException`. Materializing a resul
 with `collect()` goes through the same memory account, so a large `collect()` near
 the limit can be refused the same way.
 
-## Spill settings
+## Turning spill on
+
+```scala
+val spill = SpillOptions(maxBytes = 50L << 30, directory = Path.of("/data/scarlet"))
+val engine = ScarletEngine.create(EngineOptions(threads = 8, spill = Some(spill)))
+```
+
+In Java: `EngineOptions.builder().spillTo(directory, maxBytes).build()`.
+
+- `maxBytes` is the most disk space that all queries of the engine may use at once. A query that
+  needs more fails with a `ScarletResourceException` that names the setting, and leaves no files.
+- `directory` is made when it is missing. The default is `java.io.tmpdir/scarlet-spill`.
+- A query starts to spill when what it could write out takes half of the memory pool, or earlier
+  when less than a quarter of the pool is free.
+- A sort or a window over a file writes sorted parts while it reads, so the file may be larger than
+  the heap. What the query returns has to fit in memory. So do the rows of a join or a group that
+  is then sorted or ranked. Otherwise the query fails with `MemoryLimitExceededException`.
+
+## Internal spill settings
 
 Spill settings live on `EngineConfig` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/internal/EngineConfig.scala`)
 and default as follows:
@@ -56,12 +74,10 @@ must be `> 0`, and `spillBudgetBytes` must be `>= 0`.
 
 Spill files are written to `<id>.<pid>.tmp`, fsynced, then moved atomically to
 `<id>.<pid>.spill`, and deleted when the store closes, on success and on failure.
-Opening a store sweeps temp files and files left by a dead process. Because file
-names carry the process id and the sweep removes files whose pid is not alive,
-**containers must not share a spill directory**: two containers commonly run as
-pid 1, and one process's sweep can remove another's live files. Give each
-container its own `spillDirectory`, or leave the default, which is per-host
-`java.io.tmpdir`.
+Each process keeps its files in its own folder under the spill directory, with a lock file that
+it holds. Opening a store removes the folders whose lock is free, so what a killed process left is
+cleaned up by the next one. Processes and containers can share a spill directory if its file system
+supports file locks.
 
 ## Which operators spill
 

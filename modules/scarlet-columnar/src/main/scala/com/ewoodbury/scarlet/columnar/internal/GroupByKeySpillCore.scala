@@ -85,7 +85,7 @@ private[scarlet] abstract class GroupByKeySpillCore[K, V, G]:
     val morsels = ColumnBatches.slice(bucket, batchSize)
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       morsels.foldLeft(emptyGroups) { (accumulator, morsel) =>
         val prepared = prepare(morsel)
         val rows = prepared.length.toLong

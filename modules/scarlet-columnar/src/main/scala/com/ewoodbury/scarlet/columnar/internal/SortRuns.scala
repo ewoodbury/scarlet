@@ -49,7 +49,11 @@ private[scarlet] final class SortRuns(
 
   private def write(rows: Vector[ColumnBatch], parallelism: Int): SpillFile =
     holds(runBytes)
-    val sorted = WideOrder.sort(rows, keys, parallelism)
+    // A few rows of many are found faster than all are sorted.
+    val few = limit.toLong * SortRuns.RowsPerKept <= rows.iterator.map(_.length.toLong).sum
+    val sorted =
+      if few then WideOrder.top(rows, keys, limit, parallelism)
+      else WideOrder.sort(rows, keys, parallelism)
     val kept = math.min(sorted.length, limit)
     val written = file { writer =>
       var from = 0
@@ -164,6 +168,9 @@ private[scarlet] final class SortRuns(
 
 private[scarlet] object SortRuns:
 
+  /** A limit under one row in so many keeps the best rows instead of sorting all of them. */
+  private val RowsPerKept = 4L
+
   /** The current batch of one run and the next row in it. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class Cursor(run: SpillFile, val index: Int, keys: Vector[SortKey]):
@@ -171,6 +178,7 @@ private[scarlet] object SortRuns:
     private lazy val batches = run.batches()
     private var opened = false
     private val descending = keys.iterator.map(_.descending).toArray
+    private val nullsFirst = keys.iterator.map(_.nullsFirst).toArray
     private var columns = Array.empty[Column]
     private var current = Option.empty[ColumnBatch]
     var row: Int = 0
@@ -202,22 +210,30 @@ private[scarlet] object SortRuns:
       var key = 0
       var order = 0
       while key < columns.length && order == 0 do
-        order = compare(columns(key), row, other.columns(key), other.row, descending(key))
+        order = compare(
+          columns(key),
+          row,
+          other.columns(key),
+          other.row,
+          descending(key),
+          nullsFirst(key),
+        )
         key += 1
       if order != 0 then order < 0 else index < other.index
 
     def close(): Unit = if opened then batches.close()
 
-  /** A null comes after every value in both directions. */
+  /** A null comes after every value in both directions, or before them with `nullsFirst`. */
   private[columnar] def compare(
       left: Column,
       leftRow: Int,
       right: Column,
       rightRow: Int,
       descending: Boolean,
+      nullsFirst: Boolean = false,
   ): Int =
     val present = left.isValid(leftRow)
-    if present != right.isValid(rightRow) then if present then -1 else 1
+    if present != right.isValid(rightRow) then if present == nullsFirst then 1 else -1
     else if !present then 0
     else
       val order = values(left, leftRow, right, rightRow)

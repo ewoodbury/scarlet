@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
 import com.ewoodbury.scarlet.core.internal.Check.require
+import com.ewoodbury.scarlet.core.internal.MemoryLimit
 
 /**
  * The bytes that all queries of a process may hold together. Each running query takes what its
@@ -91,7 +92,7 @@ private[scarlet] final class MemoryPool(val capacity: Long, patience: Long):
 private[scarlet] object MemoryPool:
 
   /** The one public setting: a share of the heap such as `50%`, or a size such as `512m`. */
-  val Property = "scarlet.memory.limit"
+  val Property: String = MemoryLimit.Property
 
   /** What a query takes at once, so that few reservations reach the pool. */
   val Step: Long = 1L << 20
@@ -112,32 +113,9 @@ private[scarlet] object MemoryPool:
 
   /** The pool every query of this process shares. Reads [[Property]] once, at the first query. */
   lazy val shared: MemoryPool =
-    val heap = Runtime.getRuntime.maxMemory
-    new MemoryPool(
-      Option(System.getProperty(Property)).fold(heap / 2L)(limitOf(_, heap)),
-      Patience,
-    )
+    new MemoryPool(MemoryLimit.configured, Patience)
 
-  /** The bytes that `text` asks for, of a heap of `heap` bytes. */
-  def limitOf(text: String, heap: Long): Long =
-    val Share = """(\d{1,3})\s*%""".r
-    val Size = """(\d{1,18})\s*([kKmMgG]?)[bB]?""".r
-    val bytes = text.trim match
-      case Share(percent) => BigInt(heap) * BigInt(percent) / 100
-      case Size(count, unit) =>
-        val shift = unit.toLowerCase(java.util.Locale.ROOT) match
-          case "k" => 10
-          case "m" => 20
-          case "g" => 30
-          case _ => 0
-        BigInt(count) << shift
-      case _ => BigInt(0)
-    if bytes <= 0 || bytes > heap then
-      throw new IllegalArgumentException(
-        s"$Property must be a share of the heap such as 50% or a size such as 512m, more than " +
-          s"zero and at most the heap of $heap bytes, got '$text'",
-      )
-    bytes.toLong
+  def limitOf(text: String, heap: Long): Long = MemoryLimit.limitOf(text, heap)
 
   private def refused(capacity: Long, wanted: Long, why: String): MemoryLimitExceededException =
     MemoryLimitExceededException.of(
