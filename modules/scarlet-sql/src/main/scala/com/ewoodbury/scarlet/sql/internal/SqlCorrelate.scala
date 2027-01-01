@@ -85,6 +85,83 @@ private[sql] object SqlCorrelate:
       frame.copy(rows = open.except(unknown, all = true))
     else frame.copy(rows = hits)
 
+  /**
+   * Correlated `IN` and `NOT IN` as a boolean column, one row per outer row. The filtered inner
+   * rows are grouped by the correlation key once for the row count and the present count, and once
+   * by `(correlation, selected)` pairs for the match. Both summaries left-join onto the outer
+   * rows: a pair joins only when both keys match, and a pair is unique on both, so the second join
+   * still emits one row per outer row. The value is true on a match, unknown when the linked set
+   * is non-empty and the outer value is null or the set holds a null, and false otherwise;
+   * `NOT IN` negates it, keeping unknown unknown.
+   */
+  def membershipBool(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      outerColumn: Int,
+      selected: Int,
+      outerKey: Int,
+      innerKey: Int,
+      isNot: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    SqlFrom.requireJoinKey(
+      SqlConvert.kindAt(frame, outerKey),
+      SqlConvert.kindAt(filtered, innerKey),
+    )
+    SqlFrom.requireJoinKey(
+      SqlConvert.kindAt(frame, outerColumn),
+      SqlConvert.kindAt(filtered, selected),
+    )
+    val width = SqlConvert.schema(frame).size
+    val stats =
+      filtered.rows
+        .groupColumns(Vector(innerKey), Vector(Measure.Present(selected)))
+        .projectColumns(Vector((0, "link"), (1, "inCount"), (2, "inPresent")))
+    val withStats = SqlRel.leftJoin(frame.rows, stats, Vector(outerKey), Vector(0))
+    val countAt = width
+    val presentAt = width + 1
+    val base = frame.copy(rows = withStats)
+    val (counted, countNull) = base.bind(ColumnExpr.IsNull(countAt))
+    val (first, hasAny) = counted.bind(ColumnExpr.Not(countNull))
+    val (second, poison) = first.bind(ColumnExpr.Compare(CompareOp.Gt, countAt, presentAt))
+    val (third, matched) =
+      if innerKey == selected then (second, hasAny)
+      else
+        val pairs = alignedPairs(filtered.rows, innerKey, selected, frame, outerColumn)
+        val joined =
+          SqlRel.leftJoin(
+            second.rows,
+            pairs,
+            Vector(outerKey, outerColumn),
+            Vector(0, 1),
+          )
+        val (withPair, pairNull) =
+          second
+            .copy(rows = joined)
+            .bind(ColumnExpr.IsNull(SqlConvert.fieldsOf(joined).size - 1))
+        withPair.bind(ColumnExpr.Not(pairNull))
+    val (fourth, xNull) = third.bind(ColumnExpr.IsNull(outerColumn))
+    val (fifth, unknown) = SqlParams.unknownBool(fourth)
+    val (poisoned, undecidedSide) = fifth.bind(ColumnExpr.Or(xNull, poison))
+    val (sixth, undecided) = poisoned.bind(ColumnExpr.And(hasAny, undecidedSide))
+    val (seventh, maybe) = sixth.bind(ColumnExpr.And(undecided, unknown))
+    val (eighth, flag) = seventh.bind(ColumnExpr.Or(matched, maybe))
+    if isNot then eighth.bind(ColumnExpr.Not(flag)) else (eighth, flag)
+
+  /** Distinct `(correlation, selected)` pairs, with the selected column cast to the outer kind. */
+  private def alignedPairs(
+      rows: Dataset[Row],
+      innerKey: Int,
+      selected: Int,
+      frame: SqlConvert.Frame,
+      outerColumn: Int,
+  ): Dataset[Row] =
+    val pairs = pairRows(rows, innerKey, selected)
+    val kind = SqlConvert.kindAt(frame, outerColumn)
+    if SqlConvert.fieldsOf(pairs).lift(1).exists(_.kind != kind) then
+      val casted = SqlRel.compute(pairs, ColumnExpr.Cast(1, kind), "n#cast")
+      casted.projectColumns(Vector((0, "k"), (2, "n")))
+    else pairs
+
   /** Distinct `(correlation, selected)` pairs. One column is grouped once and projected twice. */
   private def pairRows(
       rows: Dataset[Row],
