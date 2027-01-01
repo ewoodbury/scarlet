@@ -66,7 +66,9 @@ class TestFirstQueryClasses extends AnyFlatSpec with Matchers:
       .filter(_.startsWith(Own))
       .filterNot(_.startsWith(Own + "sql.FirstQueryProgram"))
 
-  "a plain first query" should "load few classes, and none for joins, windows, or spilling" in {
+  "a plain first query" should "load few classes" in {
+    // A plain group-by still verifies against join/window/spill code (Executor, PhysicalPlanner),
+    // so class names cannot be forbidden; the counts below are the guard.
     val all = loaded(preload = false)
     val (lambdas, named) = all.partition(_.contains("/"))
     info(s"${named.size} classes and ${lambdas.size} lambdas")
