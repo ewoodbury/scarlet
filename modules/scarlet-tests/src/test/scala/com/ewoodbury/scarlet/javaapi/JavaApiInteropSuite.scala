@@ -43,6 +43,10 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
     JavaApiInteropTest.preparedSqlBindsWithoutReparsing()
   }
 
+  test("refuses an empty table builder as a user failure") {
+    JavaApiInteropTest.emptyBuilderRefusesAsUserFailure()
+  }
+
   test("exposes a time column as Long micros in cursor batches and rows") {
     ExecutionModuleSupport.initialize()
     val fields = Vector(

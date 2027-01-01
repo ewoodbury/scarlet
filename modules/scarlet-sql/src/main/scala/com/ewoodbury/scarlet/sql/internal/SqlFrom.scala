@@ -201,7 +201,8 @@ private[sql] object SqlFrom:
         case None => ()
     val on = splitOn(join, chain, rightName, rightFields)
     val (taken, still) =
-      if outer(join) then (Nil, pending) else SqlComputedKey.partition(pending, place)
+      if outer(join) then (Nil, pending)
+      else here(pending, chain, rightName, rightFields, place)
     val linked = linkOn(
       chain,
       join,
@@ -331,7 +332,7 @@ private[sql] object SqlFrom:
                   .getOrElse(SqlConvert.unsupported(join))
                 (equation, pending.patch(chosen._2, Nil, 1), right, rightFields)
             val place = (column: Column) => placed(column, chain, rightName, fields)
-            val (taken, rest) = SqlComputedKey.partition(kept, place)
+            val (taken, rest) = here(kept, chain, rightName, fields, place)
             (
               linkOn(
                 chain,
@@ -378,6 +379,22 @@ private[sql] object SqlFrom:
       eq => equiKeys(eq, chain, rightName, rightFields),
       together(leftFields, rightFields),
     )
+
+  /**
+   * The equalities of `parts` that this inner join can test, then the rest. They are tested right
+   * above it, where the join can use them as keys too. After the next join it is too late: one key
+   * of few values may have made far too many rows by then.
+   */
+  private def here(
+      parts: List[Expression],
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+      place: Column => Option[(Boolean, Int)],
+  ): (List[Expression], List[Expression]) =
+    val (computed, others) = SqlComputedKey.partition(parts, place)
+    val (plain, rest) = others.partition(linksTables(_, chain, rightName, rightFields))
+    (computed ::: plain, rest)
 
   private def together(left: Vector[ColumnField], right: Vector[ColumnField])(
       pair: (Int, Int),
