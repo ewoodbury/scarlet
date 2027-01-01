@@ -154,7 +154,9 @@ private[execution] object RowBoundary:
       f: Iterator[A] => Iterator[B],
       query: QueryContext,
   ): Seq[Partition[B]] =
-    tailChild(source, query).map(part => Partition(IterUtil.iterableOf(f(part.data.iterator))))
+    tailChild(source, query).map(part =>
+      Partition(IterUtil.iterableOf(f(Stage.watched(part.data.iterator)))),
+    )
 
   private def tailChild[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] = plan match
     case source: Plan.Source[A] => source.partitions
@@ -283,7 +285,7 @@ private[execution] object RowBoundary:
 
   /** One output per decoded row. This runs only after [[matched]] agreed with the row executor. */
   private def applyMap[A, B](rows: Iterable[A], f: A => B): Vector[B] =
-    rows.iterator.map(f).toVector
+    Stage.watched(rows.iterator).map(f).toVector
 
   /**
    * One output pair per decoded pair. The key is the decoded key.
@@ -292,7 +294,7 @@ private[execution] object RowBoundary:
    * the mapped value the same way.
    */
   private def applyMapValues[K, V, B](rows: Iterable[(K, V)], f: V => B): Vector[(K, B)] =
-    rows.iterator.map { case (key, value) => (key, f(value)) }.toVector
+    Stage.watched(rows.iterator).map { case (key, value) => (key, f(value)) }.toVector
 
   /**
    * One output pair per value the function yields. The key is the decoded key.
@@ -304,9 +306,12 @@ private[execution] object RowBoundary:
       rows: Iterable[(K, V)],
       f: V => IterableOnce[B],
   ): Vector[(K, B)] =
-    rows.iterator.flatMap { case (key, value) =>
-      f(value).iterator.map(out => (key, out))
-    }.toVector
+    Stage
+      .watched(rows.iterator)
+      .flatMap { case (key, value) =>
+        f(value).iterator.map(out => (key, out))
+      }
+      .toVector
 
   /**
    * A child whose sources are numeric arrays and which is not a join.

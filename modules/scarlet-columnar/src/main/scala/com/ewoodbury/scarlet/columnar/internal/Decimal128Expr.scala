@@ -43,6 +43,8 @@ private[columnar] object Decimal128Expr:
         multiply(exact(at(left)), exact(at(right)), precision, scale, length)
       case (ColumnExpr.Div(left, right), ColumnKind.Decimal(precision, scale)) =>
         divide(exact(at(left)), exact(at(right)), precision, scale, length)
+      case (ColumnExpr.Mean(sum, count), ColumnKind.Float64) =>
+        DecimalMean.column(at(sum), at(count), length)
       case (ColumnExpr.Compare(op, left, right), _) if whole(at(left)) && whole(at(right)) =>
         compare(op, exact(at(left)), exact(at(right)), length)
       case (ColumnExpr.Round(input, digits), ColumnKind.Decimal(precision, scale)) =>

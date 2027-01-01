@@ -240,7 +240,8 @@ private[sql] object SqlConvert:
       else
         val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
         if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
-        def group(list: PlainSelect): Prepared = SqlGroup.prepare(list, ordinals, exprs, keyed)
+        def group(list: PlainSelect): Prepared =
+          SqlGroup.prepare(list, ordinals, exprs, keyed, once = true)
         SqlGroupScope.prepare(plain, keyed, ordinals, exprs)(group).getOrElse(group(plain))
     SqlFinish.finish(plain, groupNames(plain, prepared, scoped))
 

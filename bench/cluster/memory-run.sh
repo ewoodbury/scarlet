@@ -251,8 +251,9 @@ query_seconds() {
   awk '
     /^QUERY_S / { q[++n] = $2 }
     /Run Time/ {
-      for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]/) {
-        t = $i
+      # Only the elapsed time. The line also gives user and sys, which are CPU time.
+      for (i = 1; i < NF; i++) if ($i == "real") {
+        t = $(i + 1)
         gsub(/[^0-9.]/, "", t)
         if (t != "") q[++n] = t
       }
@@ -269,8 +270,9 @@ warm_median() {
   awk '
     /^QUERY_S / { q[++n] = $2 }
     /Run Time/ {
-      for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]/) {
-        t = $i
+      # Only the elapsed time. The line also gives user and sys, which are CPU time.
+      for (i = 1; i < NF; i++) if ($i == "real") {
+        t = $(i + 1)
         gsub(/[^0-9.]/, "", t)
         if (t != "") q[++n] = t
       }

@@ -92,7 +92,7 @@ private[sql] object SqlGroupingSets:
       val omitted = resolved.indices.toSet.diff(set.toSet)
       val (callPlain, callKeyed, callOrdinals, callResolved) =
         rewriteGrouping(plain, keyed, ordinals, resolved, groupings, set)
-      SqlGroup.prepare(callPlain, callOrdinals, callResolved, callKeyed, omitted)
+      SqlGroup.prepare(callPlain, callOrdinals, callResolved, callKeyed, omitted, once = true)
     }
     prepareds.map {
       case SqlConvert.Prepared.Rows(rows, spec, _) => SqlRel.project(rows, spec)

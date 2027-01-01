@@ -31,23 +31,24 @@ private[scarlet] object MemoryScope:
     finally scoped.set(previous)
 
 /**
- * What one owner has reserved, which it moves up and down as its arrays grow and go. One thread
- * uses it. [[close]] gives everything back.
+ * What one owner has reserved, which it moves up and down as its arrays grow and go. The workers
+ * of one operator may share it. [[close]] gives everything back.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] final class Reservation(scope: Option[MemoryScope]):
   private var held = 0L
 
-  def bytes: Long = held
+  def bytes: Long = synchronized(held)
 
-  def set(bytes: Long): Unit =
+  def set(bytes: Long): Unit = synchronized {
     scope.foreach { memory =>
       if bytes > held then { val _ = memory.reserve(bytes - held) }
       else if bytes < held then { val _ = memory.release(held - bytes) }
       // Not reached when the limit refuses the growth, so what was held stays right.
       held = bytes
     }
+  }
 
-  def add(bytes: Long): Unit = set(held + bytes)
+  def add(bytes: Long): Unit = synchronized(set(held + bytes))
 
   def close(): Unit = set(0L)
