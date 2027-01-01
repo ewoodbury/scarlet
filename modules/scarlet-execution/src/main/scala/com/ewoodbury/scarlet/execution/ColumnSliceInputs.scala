@@ -21,9 +21,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Each field is gathered once: batch values are scattered straight into the final array, and the
  * presence array is built from the validity words only when some row is null. A single batch whose
  * value array has no spare capacity is handed to the owned builder as-is, since the column never
- * mutates its arrays after publication. Fully present columns share the action's
- * [[PresenceCache]] all-true presence array and skip the validity scan; the cache remembers only
- * the most recent length, so alternating lengths re-allocate.
+ * mutates its arrays after publication. Fully present columns share the action's [[PresenceCache]]
+ * all-true presence array and skip the validity scan; the cache remembers only the most recent
+ * length, so alternating lengths re-allocate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object ColumnSliceInputs:
