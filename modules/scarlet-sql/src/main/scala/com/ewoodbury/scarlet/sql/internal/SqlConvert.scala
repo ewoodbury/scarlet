@@ -643,14 +643,6 @@ private[sql] object SqlConvert:
         unwrap(expression) match
           case _: JdbcParameter =>
             throw ScarletFailure.unsupported("a sql parameter is not supported in GROUP BY")
-          case _: Division =>
-            val (bound, ordinal) = SqlExpr.computed(expression, frame)
-            kindAt(bound, ordinal) match
-              case ColumnKind.Float64 | ColumnKind.Float32 =>
-                throw ScarletFailure.unsupported(
-                  "a group key with / is a float, which is not supported. Use // to divide whole numbers",
-                )
-              case _ => checkKeyKind(bound, ordinal)
           case _ =>
             val (bound, ordinal) = SqlExpr.computed(expression, frame)
             val kind = kindAt(bound, ordinal)
