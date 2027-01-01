@@ -107,6 +107,40 @@ final class TestWindowFramesNulls1053 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
+  "rank" should "skip after a tie, dense_rank should not" in {
+    // A tie followed by a larger value separates the two: rank goes 1, 2, 2, 4
+    // while dense_rank goes 1, 2, 2, 3. The fixture above has no ties at all.
+    val ties: Map[String, Dataset[Row]] = Map(
+      "t" -> DatasetPlans.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(1, 2, 3, 4)),
+          WideInput.ints("v", Array(10, 20, 20, 30)),
+        ),
+        1,
+      ),
+    )
+    val _ = agreePaths(
+      "select id, rank() over (order by v) as r from t order by id",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(2)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(4)),
+      ),
+      ties,
+    )
+    val _ = agreePaths(
+      "select id, dense_rank() over (order by v) as r from t order by id",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(2)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(3)),
+      ),
+      ties,
+    )
+  }
+
   "rank with a tiebreak" should "be unique within a partition" in {
     val _ = agreePaths(
       "select id, rank() over (partition by g order by v, id) as r from t order by id",

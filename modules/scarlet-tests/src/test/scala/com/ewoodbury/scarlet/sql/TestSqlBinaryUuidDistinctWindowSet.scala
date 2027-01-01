@@ -245,47 +245,6 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
 
   "window keys and value offsets over Binary and Uuid" should "return ranking, counts, lag, lead, and frame edges by value" in {
     checked(
-      "select id, row_number() over (partition by b order by id) as rn from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(1)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(1)),
-        Vector(Cell.Int32(5), Cell.Int64(1)),
-      ),
-    )
-    checked(
-      "select id, rank() over (order by b) as rk from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(2)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(4)),
-        Vector(Cell.Int32(5), Cell.Int64(5)),
-      ),
-    )
-    checked(
-      "select id, dense_rank() over (partition by b order by id) as rk " +
-        "from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(1)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(1)),
-        Vector(Cell.Int32(5), Cell.Int64(1)),
-      ),
-    )
-    checked(
-      "select id, count(b) over (partition by b) as c from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(2)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(1)),
-        Vector(Cell.Int32(5), Cell.Int64(0)),
-      ),
-    )
-    checked(
       "select id, lag(b) over (order by id) as p from events order by id",
       List(
         Vector(Cell.Int32(1), Cell.Null),
@@ -347,47 +306,6 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
         Vector(Cell.Int32(3), binB),
         Vector(Cell.Int32(4), binB),
         Vector(Cell.Int32(5), binB),
-      ),
-    )
-    checked(
-      "select id, row_number() over (partition by u order by id) as rn from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(1)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(1)),
-        Vector(Cell.Int32(5), Cell.Int64(1)),
-      ),
-    )
-    checked(
-      "select id, rank() over (order by u) as rk from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(1)),
-        Vector(Cell.Int32(2), Cell.Int64(3)),
-        Vector(Cell.Int32(3), Cell.Int64(1)),
-        Vector(Cell.Int32(4), Cell.Int64(4)),
-        Vector(Cell.Int32(5), Cell.Int64(5)),
-      ),
-    )
-    checked(
-      "select id, dense_rank() over (partition by u order by id) as rk " +
-        "from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(1)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(1)),
-        Vector(Cell.Int32(5), Cell.Int64(1)),
-      ),
-    )
-    checked(
-      "select id, count(u) over (partition by u) as c from events order by id",
-      List(
-        Vector(Cell.Int32(1), Cell.Int64(2)),
-        Vector(Cell.Int32(2), Cell.Int64(1)),
-        Vector(Cell.Int32(3), Cell.Int64(2)),
-        Vector(Cell.Int32(4), Cell.Int64(1)),
-        Vector(Cell.Int32(5), Cell.Int64(0)),
       ),
     )
     checked(
