@@ -97,10 +97,7 @@ private[execution] object WideOrderSpill:
   ): Seq[Partition[Row]] =
     val runs = reduce(store, start, op, fields, conf, metrics, queryId)
     if runs.isEmpty then WideOrderSupport.packed(Iterator.empty[Row], fields)
-    else if runs.size == 1 then
-      runs.headOption match
-        case None => WideOrderSupport.packed(Iterator.empty[Row], fields)
-        case Some(file) => streamFile(file, fields)
+    else if runs.size == 1 then streamFile(runs(0), fields)
     else streamMerge(runs, op, fields)
 
   private def reduce(
@@ -198,16 +195,7 @@ private[execution] object WideOrderSpill:
       val leftover = buffer.result()
       if leftover.nonEmpty then writer.write(encode(leftover, fields))
     finally cursors.foreach(_.close())
-    writer
-      .finish()
-      .map { file =>
-        val bytes = fileSize(file)
-        metrics.spillPublished(bytes)
-        file
-      }
-      .getOrElse {
-        throw new IllegalStateException("sort spill merge wrote no batches")
-      }
+    publish(writer, metrics, "sort spill merge wrote no batches")
 
   private def writeRun(
       store: SpillStore,
@@ -222,16 +210,21 @@ private[execution] object WideOrderSpill:
     rows.grouped(batchSize).foreach { chunk =>
       if chunk.nonEmpty then writer.write(encode(chunk, fields))
     }
+    publish(writer, metrics, "sort spill run wrote no batches")
+
+  /** Finishes a writer, reports its size, and refuses a run that published no batches. */
+  private def publish(
+      writer: SpillWriter,
+      metrics: MetricsSink,
+      reason: String,
+  ): SpillFile =
     writer
       .finish()
       .map { file =>
-        val bytes = fileSize(file)
-        metrics.spillPublished(bytes)
+        metrics.spillPublished(fileSize(file))
         file
       }
-      .getOrElse {
-        throw new IllegalStateException("sort spill run wrote no batches")
-      }
+      .getOrElse(throw new IllegalStateException(reason))
 
   private def openCursor(file: SpillFile, fields: Vector[ColumnField]): Option[Cursor] =
     val batches = file.batches()
