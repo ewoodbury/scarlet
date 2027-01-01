@@ -35,11 +35,15 @@ private[parquet] object ParquetFormat:
 
   /** The Parquet Encoding name, for clear refusals. */
   def encodingName(encoding: Int): String = encoding match
+    case Plain => "PLAIN"
+    case PlainDictionary => "PLAIN_DICTIONARY"
+    case Rle => "RLE"
+    case BitPacked => "BIT_PACKED"
     case DeltaBinaryPacked => "DELTA_BINARY_PACKED"
     case DeltaLengthByteArray => "DELTA_LENGTH_BYTE_ARRAY"
     case DeltaByteArray => "DELTA_BYTE_ARRAY"
+    case RleDictionary => "RLE_DICTIONARY"
     case ByteStreamSplit => "BYTE_STREAM_SPLIT"
-    case Rle => "RLE"
     case other => s"encoding $other"
 
   // Compression codecs this module reads and writes.
