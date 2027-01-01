@@ -69,6 +69,8 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   private def narrowed(flow: Flow, steps: Vector[Step]): Flow = flow match
     case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, pipe.narrow(steps))
     case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, pipe.narrow(steps))
+    case Flow.Deferred(join, left, right, pipe) =>
+      Flow.Deferred(join, left, right, pipe.narrow(steps))
     case Flow.Ready(parts) =>
       Flow.Ready(query.memory.holding(ExecutorBounded.batchesOf(parts)) {
         ExecutorBounded.narrowSlices(parts, steps, query)
@@ -96,7 +98,7 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
           case (JoinSide.Held(rows, leftRoom), JoinSide.Held(found, rightRoom)) =>
             leftRoom.close()
             rightRoom.close()
-            Flow.Ready(Executor.joined(join, rows, found, query))
+            heldJoin(join, rows, found)
           case _ =>
             // A side that is still in memory is written now.
             val wanted = if join.outer then None else wantedBy(right)
@@ -181,7 +183,10 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
       case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, hashed(pipe))
       case Flow.Ready(parts) =>
         room.close()
-        Flow.Ready(Executor.joined(join, filter(parts), found, query))
+        heldJoin(join, filter(parts), found)
+      case deferred: Flow.Deferred =>
+        room.close()
+        Flow.Ready(Executor.joined(join, filter(collected(deferred)), found, query))
 
   private def paired(
       join: Tree.Join,
@@ -192,6 +197,40 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   ): Flow =
     val pairs = new PairJoin(join, left, right, leftFields, rightFields, query)
     Flow.Paired(pairs, ChunkPipe.of(pairs.fields))
+
+  /**
+   * Both sides are in memory. With spilling on, the pairs are read one batch at a time. Without
+   * it, they are built as one result, which is what a tight limit is expected to refuse.
+   */
+  private def heldJoin(
+      join: Tree.Join,
+      left: Seq[Partition[ColumnSlice]],
+      right: Seq[Partition[ColumnSlice]],
+  ): Flow =
+    if query.conf.spillEnabled then deferred(join, left, right)
+    else Flow.Ready(Executor.joined(join, left, right, query))
+
+  /** Both sides are in memory. The pairs are read later, one batch at a time. */
+  private def deferred(
+      join: Tree.Join,
+      left: Seq[Partition[ColumnSlice]],
+      right: Seq[Partition[ColumnSlice]],
+  ): Flow =
+    Flow.Deferred(
+      join,
+      left,
+      right,
+      ChunkPipe.of(
+        ColumnJoin.outputFields(
+          left,
+          right,
+          join.leftKey,
+          join.rightKey,
+          join.keep,
+          join.sides.others,
+        ),
+      ),
+    )
 
   /** The columns of a left side of `width` columns that its join reads. */
   private def leftColumns(join: Tree.Join, width: Int): Vector[Int] =
@@ -287,6 +326,26 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
     case Flow.Scanned(_, parts, pipe) => scanned(parts, pipe, sink)
     case Flow.Paired(pairs, pipe) =>
       spread(pairs.pairs, pairs.together, pipe, sink)((pair, out) => pairs.run(pair)(out))
+    case Flow.Deferred(join, left, right, pipe) =>
+      val worker = new Worker(pipe, sink)
+      val inputs =
+        ExecutorBounded.batchesOf(left).iterator ++ ExecutorBounded.batchesOf(right).iterator
+      try
+        query.memory.holding(inputs) {
+          ColumnJoin.each(
+            left,
+            right,
+            join.leftKey,
+            join.rightKey,
+            join.broadcast,
+            join.outer,
+            query,
+            join.keep,
+            join.sides.others,
+          )(batch => { val _ = worker.add(batch, 0) })
+        }
+        worker.rows.finish()
+      finally worker.rows.close()
     case Flow.Ready(rows) =>
       val batches = ExecutorBounded.batchesOf(rows).toVector
       query.memory.holding(batches.iterator) {
@@ -362,7 +421,7 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   private def collected(flow: Flow): Seq[Partition[ColumnSlice]] = flow match
     case Flow.Ready(parts) => parts
     case Flow.Scanned(_, parts, pipe) => StreamedJoin.collected(parts, pipe, query)
-    case Flow.Paired(_, _) =>
+    case Flow.Paired(_, _) | Flow.Deferred(_, _, _, _) =>
       val sink = new CollectSink(flow.fields)
       into(flow, sink)
       sink.result
@@ -372,17 +431,50 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
       case Flow.Ready(parts) => (0, parts)
       case Flow.Scanned(scan, parts, pipe) =>
         StreamedJoin.finished(scan, parts, pipe, pieces, query)
-      case joined: Flow.Paired =>
-        val (steps, rest) = StreamedJoin.split(pieces)
-        val narrow = pieces.size - rest.size
-        val flow = narrowed(joined, steps)
-        val having = Executor.leadingFilters(rest.drop(1))
-        rest.headOption.flatMap(SpilledGroup.of(flow.fields, _, having, query)) match
-          case Some(group) =>
-            val _ = owning(group)
-            into(flow, group)
-            (narrow + 1, group.result())
-          case None => (narrow, collected(flow))
+      case joined: Flow.Paired => foldJoined(joined, pieces)
+      case deferred: Flow.Deferred => foldJoined(deferred, pieces)
+
+  /** Runs the leading narrow steps of `pieces`, then a group, one batch at a time. */
+  private def foldJoined(flow: Flow, pieces: Vector[Piece]): (Int, Seq[Partition[ColumnSlice]]) =
+    val (steps, rest) = StreamedJoin.split(pieces)
+    val narrow = pieces.size - rest.size
+    val narrowedFlow = narrowed(flow, steps)
+    val having = Executor.leadingFilters(rest.drop(1))
+    rest.headOption.flatMap(SpilledGroup.of(narrowedFlow.fields, _, having, query)) match
+      case Some(group) =>
+        val _ = owning(group)
+        into(narrowedFlow, group)
+        (narrow + 1, group.result())
+      case None => (narrow, collected(narrowedFlow))
+
+  /** The number of rows `tree` gives. Each batch is counted and then dropped. */
+  private def countTree(tree: Tree): Long = countFlow(open(tree))
+
+  private def countFlow(flow: Flow): Long = flow match
+    case Flow.Ready(parts) =>
+      ExecutorBounded.batchesOf(parts).iterator.map(_.length.toLong).sum
+    case other =>
+      val sink = new CountSink
+      into(other, sink)
+      sink.total
+
+  /** Adds row counts and keeps none of the batches. */
+  private final class CountSink extends RowSink:
+    private val totalRows = new java.util.concurrent.atomic.AtomicLong
+
+    def total: Long = totalRows.get()
+
+    def open(elsewhere: HeldBytes.Arrays): RowSink.Worker = new RowSink.Worker:
+      private val rows = new java.util.concurrent.atomic.AtomicLong
+
+      def add(batch: ColumnBatch, at: Int): Unit =
+        val _ = at
+        val _ = rows.addAndGet(batch.length.toLong)
+
+      def finish(): Unit =
+        val _ = totalRows.addAndGet(rows.get())
+
+      def close(): Unit = ()
 
 private[execution] object SpilledJoin:
 
@@ -401,10 +493,27 @@ private[execution] object SpilledJoin:
     /** Rows in memory. */
     case Ready(parts: Seq[Partition[ColumnSlice]])
 
+    /** A join of two in-memory sides whose output has not been built yet. */
+    case Deferred(
+        join: Tree.Join,
+        left: Seq[Partition[ColumnSlice]],
+        right: Seq[Partition[ColumnSlice]],
+        pipe: ChunkPipe,
+    )
+
     def fields: Vector[ColumnField] = this match
       case Scanned(_, _, pipe) => pipe.fields
       case Paired(_, pipe) => pipe.fields
+      case Deferred(_, _, _, pipe) => pipe.fields
       case Ready(parts) => ColumnSlices.fields(parts, "wide join side has no schema")
+
+  /**
+   * How many rows `tree` gives when spilling is on, counting each batch as it arrives. None when
+   * `tree` is not a join tree, or spilling is off and the ordinary count should run.
+   */
+  def countRows(tree: Tree, query: QueryContext): Option[Long] =
+    if !query.conf.spillEnabled || !joins(tree) then None
+    else Some(within(query)(_.countTree(JoinLiveness.annotate(tree))))
 
   /** The rows of a tree of joins, or None when `tree` is not one. */
   def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
