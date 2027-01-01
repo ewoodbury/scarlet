@@ -16,9 +16,11 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * decimal to double; a decimal of more than 18 digits, as a sum is, to a shorter one. A string
  * casts to int, long, real, double, or `decimal(p, s)`: spaces, a sign, a fraction, and an
  * exponent follow DuckDB, and a fraction rounds half away from zero. Invalid text and a value that
- * does not fit fail. Float and double cast to `decimal(p, s)` the same way. Float or decimal to an
- * integer is refused, because the kernel drops the fraction toward zero and DuckDB rounds.
- * Temporal conversions: a string to DATE, TIMESTAMP, or TIME parses `YYYY-MM-DD`,
+ * does not fit fail. Float and double cast to `decimal(p, s)` the same way. Float or double to an
+ * integer rounds half to even on the exact binary value; a decimal to an integer rounds half away
+ * from zero on the exact value; either rounds first and then refuses a value that does not fit,
+ * naming the value and the kind, and a NaN or an infinity refuses the same way. Temporal
+ * conversions: a string to DATE, TIMESTAMP, or TIME parses `YYYY-MM-DD`,
  * `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`, or `HH:MM:SS[.ffffff]`; DATE to TIMESTAMP is midnight;
  * TIMESTAMP to DATE truncates toward its day, flooring before the epoch; DATE, TIMESTAMP, or TIME
  * to varchar formats, and a date year outside 0001..9999 has no text; a temporal cast to itself is
@@ -38,8 +40,9 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
  * sign; the value is evaluated here, with the same rounding and range rules the kernel applies. A
  * non-literal operand runs as [[ColumnExpr.TryCast]], so a bad value in a column becomes null for
- * that row on every path. A column of float, double, or decimal to an integer rounds ties to even;
- * a numeric literal to an integer rounds half away from zero, as DuckDB does.
+ * that row on every path. A float or double column to an integer rounds ties to even on the exact
+ * binary value, a decimal column rounds half away from zero, and a numeric literal to an integer
+ * rounds half away from zero, as DuckDB does.
  */
 private[sql] object SqlCast:
 
@@ -252,15 +255,19 @@ private[sql] object SqlCast:
       catch case _: IllegalArgumentException | _: ArithmeticException => None
 
   private def numericTo(lit: ColumnLiteral, to: ColumnKind): Option[ColumnLiteral] =
+    // A float literal rounds ties to even on the exact binary value; a decimal rounds half away.
+    val mode = lit match
+      case ColumnLiteral.Float32(_) | ColumnLiteral.Float64(_) => java.math.RoundingMode.HALF_EVEN
+      case _ => java.math.RoundingMode.HALF_UP
     exactOf(lit).flatMap { value =>
       to match
         case ColumnKind.Int32 =>
           tryToBigDecimal(value) { exact =>
-            exact.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+            exact.setScale(0, mode).intValueExact()
           }.map(ColumnLiteral.Int32.apply)
         case ColumnKind.Int64 =>
           tryToBigDecimal(value) { exact =>
-            exact.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+            exact.setScale(0, mode).longValueExact()
           }.map(ColumnLiteral.Int64.apply)
         case ColumnKind.Float32 => Some(ColumnLiteral.Float32(value.doubleValue.toFloat))
         case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.doubleValue))
@@ -422,6 +429,8 @@ private[sql] object SqlCast:
     case (ColumnKind.Utf8, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Float32 | ColumnKind.Float64, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Int32 | ColumnKind.Int64) => true
+    case (ColumnKind.Float32 | ColumnKind.Float64, ColumnKind.Int32 | ColumnKind.Int64) => true
+    case (ColumnKind.Decimal(_, _), ColumnKind.Int32 | ColumnKind.Int64) => true
     case (
           ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64,
           ColumnKind.Float32 | ColumnKind.Float64,

@@ -101,7 +101,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     )
   }
 
-  it should "cast between a long and a decimal toward zero" in {
+  it should "cast a decimal to a long, rounding half away from zero" in {
     val ints = WideColumns(Vector(WideInput.ints("n", Array(5, -1))))
     val widened = computed(ints, ColumnExpr.Cast(0, ColumnKind.Decimal(4, 2)), "money")
     widened.map(row => Check.last(row.cells)) shouldBe Vector(
@@ -112,9 +112,9 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     val narrowed = computed(money, ColumnExpr.Cast(0, ColumnKind.Int64), "whole")
     narrowed
       .map(row => Check.last(row.cells)) shouldBe Vector(
-      Cell.Int64(1L),
+      Cell.Int64(2L),
+      Cell.Int64(-2L),
       Cell.Int64(-1L),
-      Cell.Int64(0L),
     )
   }
 

@@ -160,12 +160,10 @@ private[scarlet] object FusedUserCalls:
         case (ColumnKind.Float32, ColumnKind.Float64) => Some(14)
         case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => Some(15)
         case (ColumnKind.Int32, ColumnKind.Int64) => Some(21)
-        case (ColumnKind.Float64, ColumnKind.Int64) => Some(23)
-        case (ColumnKind.Float32, ColumnKind.Int64) => Some(24)
-        case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(25)
         case (ColumnKind.Int64, ColumnKind.Int32) => Some(32)
-        case (ColumnKind.Float64, ColumnKind.Int32) => Some(33)
-        case (ColumnKind.Float32, ColumnKind.Int32) => Some(34)
+        // Float, double, and decimal to an integer round half to even or half away from zero and
+        // refuse a value that does not fit; the fused templates only truncate, so decline and let
+        // the narrow and wide kernels run the cast.
         case _ => None
     }
 

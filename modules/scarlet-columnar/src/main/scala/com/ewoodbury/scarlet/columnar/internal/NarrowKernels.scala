@@ -222,8 +222,8 @@ private[columnar] object NarrowKernels:
     val double = java.lang.Double.longBitsToDouble(bits)
     (from, to) match
       case (I | L, D) => java.lang.Double.doubleToRawLongBits(bits.toDouble)
-      case (D, I) => double.toInt.toLong
-      case (D, _) => double.toLong
+      case (D, I) => CastRounding.toInt(double).toLong
+      case (D, _) => CastRounding.toLong(double)
       case (L, I) if bits < Int.MinValue || bits > Int.MaxValue => refuseCastOverflow()
       case (_, I) => bits.toInt.toLong
       case _ => bits
@@ -479,11 +479,28 @@ private[columnar] object NarrowKernels:
               s.ints(d)(r) = value.toInt,
           )
       case (L, _) => s => each1(s, a, r => s.doubles(d)(r) = s.longs(a)(s.off(a) + r).toDouble)
-      case (D, I) => s => each1(s, a, r => s.ints(d)(r) = s.doubles(a)(s.off(a) + r).toInt)
-      case (D, _) => s => each1(s, a, r => s.longs(d)(r) = s.doubles(a)(s.off(a) + r).toLong)
-      case (F, I) => s => each1(s, a, r => s.ints(d)(r) = s.floats(a)(s.off(a) + r).toInt)
-      case (F, L) => s => each1(s, a, r => s.longs(d)(r) = s.floats(a)(s.off(a) + r).toLong)
+      case (D, I) =>
+        s => each1(s, a, r => s.ints(d)(r) = CastRounding.toInt(s.doubles(a)(s.off(a) + r)))
+      case (D, L) =>
+        s => each1(s, a, r => s.longs(d)(r) = CastRounding.toLong(s.doubles(a)(s.off(a) + r)))
+      case (D, _) => s => each1(s, a, r => s.doubles(d)(r) = s.doubles(a)(s.off(a) + r))
+      case (F, I) =>
+        s =>
+          each1(s, a, r => s.ints(d)(r) = CastRounding.toInt(s.floats(a)(s.off(a) + r).toDouble))
+      case (F, L) =>
+        s =>
+          each1(s, a, r => s.longs(d)(r) = CastRounding.toLong(s.floats(a)(s.off(a) + r).toDouble))
       case (F, _) => s => each1(s, a, r => s.doubles(d)(r) = s.floats(a)(s.off(a) + r).toDouble)
+      case (M, I) =>
+        s =>
+          each1(s, a, r => s.ints(d)(r) = DecimalRules.roundToInt(s.longs(a)(s.off(a) + r), scale))
+      case (M, L) =>
+        s =>
+          each1(
+            s,
+            a,
+            r => s.longs(d)(r) = DecimalRules.roundToLong(s.longs(a)(s.off(a) + r), scale),
+          )
       case (_, L) =>
         s => each1(s, a, r => s.longs(d)(r) = DecimalRules.toLong(s.longs(a)(s.off(a) + r), scale))
       case _ =>
