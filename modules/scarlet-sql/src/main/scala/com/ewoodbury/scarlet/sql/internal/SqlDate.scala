@@ -311,13 +311,13 @@ private[sql] object SqlDate:
   /**
    * A count and a unit from an interval. `interval 1 day` and `interval '1' day` carry the unit in
    * the kind; DuckDB's `interval '1 hour'` carries it inside the quoted parameter, with no kind. A
-   * zero count only counts for days, as before.
+   * zero count counts for every unit.
    */
   private def intervalCount(interval: IntervalExpression): Option[(Int, String)] =
     val parameter = interval.getParameter
     val kind = interval.getIntervalType
     if parameter == null then None
-    else if kind != null then countOf(parameter, kind).map(count => (count, kind))
+    else if kind != null then countOf(parameter).map(count => (count, kind))
     else
       val text = unquoted(parameter).split("\\s+").toVector
       text match
@@ -325,8 +325,7 @@ private[sql] object SqlDate:
             if digits.nonEmpty && digits.length <= 4 &&
               digits.forall(ch => ch >= '0' && ch <= '9') =>
           val value = Integer.parseInt(digits)
-          val dayKind = unit.equalsIgnoreCase("day") || unit.equalsIgnoreCase("days")
-          if value == 0 && !dayKind then None else Some((value, unit))
+          Some((value, unit))
         case _ => None
 
   private def step(day: Int, count: Int, kind: String, subtract: Boolean): Found =
@@ -388,14 +387,10 @@ private[sql] object SqlDate:
         Found.Stamp(next.toLong * MicrosPerDay + (micros - day.toLong * MicrosPerDay))
       case other => other
 
-  private def countOf(parameter: String, kind: String): Option[Int] =
+  private def countOf(parameter: String): Option[Int] =
     val text = unquoted(parameter)
     val digits = text.nonEmpty && text.length <= 4 && text.forall(ch => ch >= '0' && ch <= '9')
-    if !digits then None
-    else
-      val value = Integer.parseInt(text)
-      val dayKind = kind != null && (kind.equalsIgnoreCase("day") || kind.equalsIgnoreCase("days"))
-      if value == 0 && !dayKind then None else Some(value)
+    if digits then Some(Integer.parseInt(text)) else None
 
   private def unquoted(parameter: String): String =
     if parameter.length >= 2 && parameter.charAt(0) == '\'' &&
