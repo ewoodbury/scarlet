@@ -85,8 +85,6 @@ final class TestStringToTemporalCasts1152 extends AnyFlatSpec with SqlBatch with
   }
 
   "try_cast of a string column to date" should "null invalid dates and keep valid ones" in {
-    // Ids 3 (date-time) and 5 (spaces) are pending below: DuckDB takes the date part and
-    // trims, Scarlet returns Null for both in the column path.
     dates(
       "select id, try_cast(s as date) from t where id in (1, 2, 4, 6, 7, 8, 9, 10) order by id",
       List(

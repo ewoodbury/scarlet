@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * grouped derived tables — through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle.
  * `ORDER BY` on an unaliased computed expression is refused by name (an alias or ordinal works);
  * `length` returns `Int32` in Scarlet against DuckDB's `Int64`, pinned with `samePaths`. `n / 10`
- * uses Scarlet's integer division, pinned with `samePaths`. `n - n` has no `ORDER BY`, and DuckDB
+ * divides as a Float64, like DuckDB. `n - n` has no `ORDER BY`, and DuckDB
  * returns those rows in either order, so the pin is Scarlet's order and the same values. A grouped
  * select listing a computed key plus `count(*)` agrees with DuckDB, as do grouped inners that omit
  * the key (1134). `extract(year ...)`, string joins and grouped-computed derived tables are
