@@ -12,9 +12,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Assignment 1178: string concatenation (`||` and `CONCAT`) in group keys, join keys and
  * `ORDER BY`, with NULLs, numbers, dates and empty strings, through [[SqlQueryCheck.agreePaths]]
- * against the DuckDB oracle. `CONCAT` as a grouping key works (it skips NULL arguments, so a NULL
- * `s` lands in the `!` group); `||` as a grouping key and `CONCAT` of a date are refused by name;
- * both are join keys of an inner join. `||` in a select list ordered by alias, and `DISTINCT` over
+ * against the DuckDB oracle. Both `CONCAT` and `||` work as grouping keys (`CONCAT` skips NULL
+ * arguments, so a NULL `s` lands in the `!` group; `||` propagates NULL); `CONCAT` of a date is
+ * still refused by name; both are join keys of an inner join. `||` in a select list ordered by alias, and `DISTINCT` over
  * `||` ordered by ordinal, agree with DuckDB. Plain `||`/`CONCAT` select-list behavior is covered
  * by 1041; string functions in group/join keys by 1124.
  */
@@ -200,28 +200,16 @@ final class TestConcatGroupKeys1178 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "concatenation as a group key" should "be refused by name" in {
-    // DuckDB groups on these; Scarlet only takes CONCAT as a group key.
-    refusedAtCollect(
+  "concatenation as a group key" should "agree with DuckDB" in {
+    Vector(
       "select s || '!' as v, count(*) as c from t group by s || '!' order by v",
-      "that SQL syntax is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select s || n as v, count(*) as c from t group by s || n order by v",
-      "that SQL syntax is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select s || '-' || s as v, count(*) as c from t group by s || '-' || s order by v",
-      "that SQL syntax is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select s || '!' as v, sum(n) as tot from t group by s || '!' order by v",
-      "that SQL syntax is not supported",
-      tables,
-    )
+    ).foreach(sql => withClue(sql)(duckPaths(sql, tables)))
+  }
+
+  "concatenation of a date as a group key" should "still be refused by name" in {
     refusedAtCollect(
       "select concat(s, d) as v, count(*) as c from t group by concat(s, d) order by v",
       "concat of Date is not supported",

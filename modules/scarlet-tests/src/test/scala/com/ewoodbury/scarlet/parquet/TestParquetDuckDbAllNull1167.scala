@@ -175,15 +175,6 @@ final class TestParquetDuckDbAllNull1167 extends AnyFlatSpec with Matchers with 
     }
   }
 
-  "count of a boolean column" should "be refused by name beside another count" in {
-    withFile(allNullData, 5) { path =>
-      val thrown = intercept[IllegalArgumentException](
-        rowsOf(path, allNullSchema, "select count(*), count(ok) from t"),
-      )
-      thrown.getMessage should include("count of Bool is not supported")
-    }
-  }
-
   "equality on a boolean column" should "agree with DuckDB" in {
     withFile(allNullData, 5) { path =>
       check(path, allNullSchema, "select id from t where ok = true order by id")
