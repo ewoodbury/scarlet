@@ -63,6 +63,13 @@ test-spill: ## Run the spill suites and bench in a forked JVM with a 128 MB heap
 test-parity-scale: ## Run 1e5/1e6 wide parity pins (nightly/manual CI, not the PR gates)
 	sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.PlanParityScale"
 
+# Checked-query corpus (assignment 1567): every case is compared against
+# DuckDB, computing the expected rows with DuckDB itself. Both suites are
+# small and run in the PR gates too; this target is the nightly entry point.
+.PHONY: test-corpus
+test-corpus: ## Run the full checked-query corpus against DuckDB (nightly/manual CI)
+	sbt "scarlet-tests/testOnly com.ewoodbury.scarlet.sql.TestCheckedQueryCorpusFast com.ewoodbury.scarlet.sql.TestCheckedQueryCorpus"
+
 # C4 concurrency + memory-pressure stress harness (assignment 1493; nightly job 1437).
 # The harness is a `main`, not a suite, and scarlet-bench sets `Test / test := {}`, so it stays
 # out of the default test run and the PR gates. Run one JVM at a time. Exits 2 when any round
