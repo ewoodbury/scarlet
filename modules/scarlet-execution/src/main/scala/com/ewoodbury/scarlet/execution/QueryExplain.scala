@@ -94,6 +94,12 @@ private[execution] object QueryExplain:
       case key: JoinKey =>
         (pad + "JoinKey") +: (key.ordinal +: key.more).toList.map(pad + "  " + _)
       case function: UserFunction => List(pad + function.name)
+      // A collection of plans recurses; any other collection holds data or varies per run, so
+      // it renders as its size only, never as a nested `::` tree or a class name.
+      case iterable: Iterable[?] if iterable.nonEmpty && iterable.forall(isPlan) =>
+        iterable.toList.flatMap((field: Any) => lines(field, depth))
+      case iterable: Iterable[?] if iterable.nonEmpty =>
+        List(pad + s"<${iterable.size} items>")
       case product: Product if product.productArity > 0 =>
         val fields: List[Any] = product.productIterator.toList
         (pad + product.productPrefix) +: fields.flatMap((field: Any) => lines(field, depth + 1))
@@ -104,8 +110,6 @@ private[execution] object QueryExplain:
       case double: Double => List(pad + double.toString)
       case text: String => List(pad + "\"" + text + "\"")
       case char: Char => List(pad + char.toString)
-      case plans: Iterable[?] if plans.nonEmpty && plans.forall(isPlan) =>
-        plans.toList.flatMap((field: Any) => lines(field, depth))
       case other => List(pad + opaque(other))
 
   /** User function names in a plan, in first-seen order, without duplicates. */
