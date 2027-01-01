@@ -22,6 +22,9 @@ private[scarlet] final class ScarletLogger(name: String):
 
   def error(message: => String): Unit = log(Level.ERROR, message)
 
+  def error(message: => String, thrown: Throwable): Unit =
+    if underlying.isLoggable(Level.ERROR) then underlying.log(Level.ERROR, message, thrown)
+
   private def log(level: Level, message: => String): Unit =
     if underlying.isLoggable(level) then underlying.log(level, message)
 
