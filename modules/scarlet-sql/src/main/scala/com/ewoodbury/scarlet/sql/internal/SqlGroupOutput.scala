@@ -124,6 +124,11 @@ private[sql] object SqlGroupOutput:
       val source = bound.source.getOrElse(SqlGroup.refused())
       val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")
       (SqlGroup.Piece.Avg(source, label), rest, avgs + 1)
+    case SqlConvert.Aggregate.Spread(_, sample, root) =>
+      val stem = SqlConvert.spreadLabel(sample, root)
+      val (ordinal, left) = take(rest, stem)
+      val column = fields.lift(ordinal).map(_.name).getOrElse(stem)
+      (SqlGroup.Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
 
   /** The `stem` measure of this source, not one an average ahead of it asked for. */
   private def takeOf(

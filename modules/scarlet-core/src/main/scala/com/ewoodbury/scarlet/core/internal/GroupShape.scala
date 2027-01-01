@@ -89,7 +89,9 @@ private[scarlet] object GroupShape:
   private def earlierDistinct(measures: Vector[Measure]): Boolean =
     measures.dropRight(1).exists {
       case Measure.Distinct(_) => true
-      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => false
+      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
+          Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+        false
     }
 
   private def listed(
@@ -137,6 +139,8 @@ private[scarlet] object GroupShape:
     case Measure.Max(_) => "max"
     case Measure.Distinct(_) => "distinct"
     case Measure.Present(_) => "present"
+    case Measure.StdDev(_, sample) => if sample then "stddev_samp" else "stddev_pop"
+    case Measure.Variance(_, sample) => if sample then "var_samp" else "var_pop"
 
   private def measureKind(fields: Vector[ColumnField], measure: Measure): Option[ColumnKind] =
     fieldAt(fields, ordinalOf(measure)).flatMap { field =>
@@ -148,6 +152,8 @@ private[scarlet] object GroupShape:
           if distinctKind(field.kind) then Some(ColumnKind.Int64) else None
         case Measure.Present(_) =>
           if presentKind(field.kind) then Some(ColumnKind.Int64) else None
+        case Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          if numericKind(field.kind) then Some(ColumnKind.Float64) else None
     }
 
   private def ordinalOf(measure: Measure): Int = measure match
@@ -156,6 +162,8 @@ private[scarlet] object GroupShape:
     case Measure.Max(ordinal) => ordinal
     case Measure.Distinct(ordinal) => ordinal
     case Measure.Present(ordinal) => ordinal
+    case Measure.StdDev(ordinal, _) => ordinal
+    case Measure.Variance(ordinal, _) => ordinal
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     fields.lift(ordinal)
@@ -193,6 +201,12 @@ private[scarlet] object GroupShape:
         ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
     case ColumnKind.Bool => false
+
+  private def numericKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Decimal(_, _) =>
+      true
+    case _ => false
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false

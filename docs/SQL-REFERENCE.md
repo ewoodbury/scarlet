@@ -397,7 +397,10 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   (`SqlPred.scala:190-193`).
 - **CAST.** Numeric conversions the kernel runs and that agree with DuckDB: int and long among
   themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
-  decimal to double (`SqlCast.scala:13-16`, `:74-94`). Temporal conversions: a string to `DATE`
+  decimal to double; float or double to an integer, rounding half to even on the exact binary
+  value; decimal to an integer, rounding half away from zero on the exact value — either rounds
+  first and then refuses a value that does not fit, naming the value and the kind, and a NaN or
+  an infinity refuses the same way (`SqlCast.scala:13-20`, `:74-94`). Temporal conversions: a string to `DATE`
   or `TIMESTAMP` parses `YYYY-MM-DD` and `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`; `DATE` to `TIMESTAMP`
   is midnight; `TIMESTAMP` to `DATE` truncates toward its day, flooring before the epoch; `DATE`
   or `TIMESTAMP` to varchar formats, and a year outside 0001..9999 has no text; a temporal cast
@@ -408,10 +411,9 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   `true`/`false`, identity, the I/O text forms, and null stays null (`SqlCast.scala:21-23`,
   `:41-43`, `:55`, `:75-79`, `:93`). A decimal target must name precision and scale, at most 18
   digits (`SqlCast.scala:25`, `:62-63`, `:66-72`). A decimal of more than 18 digits, as a sum is,
-  casts to a shorter decimal; a value that does not fit fails. Refused: float or decimal to an integer (the
-  kernel drops the fraction toward zero, DuckDB rounds), float or decimal to varchar, a sized
+  casts to a shorter decimal; a value that does not fit fails. Refused: float or decimal to varchar, a sized
   varchar, a boolean target, a `FORMAT` clause, and any conversion the kernel does not run —
-  each names the node (`SqlCast.scala:15-16`, `:23-25`, `:36`, `:39`, `:46`, `:64`, `:72`).
+  each names the node (`SqlCast.scala:15-20`, `:23-25`, `:36`, `:39`, `:46`, `:64`, `:72`).
 
 ## Scalar function catalog
 

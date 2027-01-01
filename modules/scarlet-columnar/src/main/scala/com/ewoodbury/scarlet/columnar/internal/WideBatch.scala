@@ -639,7 +639,7 @@ private[scarlet] object WideBatch:
       case (LogicalType.Nested(held), kind: ColumnKind.Nested) => held == kind
       case _ => false
 
-  private[columnar] def cellAt(
+  private[scarlet] def cellAt(
       batch: ColumnBatch,
       fields: Vector[ColumnField],
       ordinal: Int,

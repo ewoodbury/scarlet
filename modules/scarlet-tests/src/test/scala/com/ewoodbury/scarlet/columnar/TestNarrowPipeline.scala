@@ -409,20 +409,35 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
         WideBatch.encode(source),
         steps,
       )
-    // Double casts still use Java's saturating conversions.
+    // A NaN, an infinity, or a value past the target refuses instead of saturating.
+    for steps <- List(
+        Vector(Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int32), "di")),
+        Vector(Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int64), "dl")),
+      )
+    do
+      the[IllegalArgumentException] thrownBy NarrowPipeline.run(
+        source.fields,
+        WideBatch.encode(source),
+        steps,
+      )
+    // In-range doubles round half to even, like DuckDB.
+    val safeDoubles = Array(2.5, -2.5, 3.5, 0.5, 2.9)
+    val safeSource = WideColumns(Vector(WideInput.doubles("d", safeDoubles)))
     val (fields, batch) = NarrowPipeline.run(
-      source.fields,
-      WideBatch.encode(source),
+      safeSource.fields,
+      WideBatch.encode(safeSource),
       Vector(
-        Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int32), "di"),
-        Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int64), "dl"),
+        Step.Compute(ColumnExpr.Cast(0, ColumnKind.Int32), "di"),
+        Step.Compute(ColumnExpr.Cast(0, ColumnKind.Int64), "dl"),
       ),
     )
-    WideBatch.decode(batch, fields).map(_.cells.drop(3)) shouldBe doubles.indices.toVector.map {
-      r =>
-        val d = doubles(r)
-        Vector(Cell.Int32(d.toInt), Cell.Int64(d.toLong))
-    }
+    WideBatch.decode(batch, fields).map(_.cells.drop(1)) shouldBe Vector(
+      Vector(Cell.Int32(2), Cell.Int64(2L)),
+      Vector(Cell.Int32(-2), Cell.Int64(-2L)),
+      Vector(Cell.Int32(4), Cell.Int64(4L)),
+      Vector(Cell.Int32(0), Cell.Int64(0L)),
+      Vector(Cell.Int32(3), Cell.Int64(3L)),
+    )
     // In-range int and long casts narrow as before.
     val safe = WideColumns(
       Vector(WideInput.longs("l", Array(1L, -2L, 3_000_000_000L / 1000L))),

@@ -165,7 +165,7 @@ private[scarlet] object WideTryCastSources:
     new java.math.BigDecimal(value).setScale(0, java.math.RoundingMode.HALF_EVEN).intValueExact()
 
   def roundedInt(value: java.math.BigDecimal): Int =
-    value.setScale(0, java.math.RoundingMode.HALF_EVEN).intValueExact()
+    value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
 
   def roundedLong(value: Double): Long =
     new java.math.BigDecimal(value)
@@ -173,7 +173,7 @@ private[scarlet] object WideTryCastSources:
       .longValueExact()
 
   def roundedLong(value: java.math.BigDecimal): Long =
-    value.setScale(0, java.math.RoundingMode.HALF_EVEN).longValueExact()
+    value.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
 
   def scaledDouble(value: Double, precision: Int, scale: Int): Long =
     if (java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value)) then

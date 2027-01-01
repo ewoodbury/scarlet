@@ -594,7 +594,7 @@ private[scarlet] object ColumnExpr:
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
       DecimalRules.check(precision, scale)
       Some(to)
-    case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(ColumnKind.Int64)
+    case (ColumnKind.Decimal(_, _), ColumnKind.Int32 | ColumnKind.Int64) => Some(to)
     // A shorter decimal keeps its own kind: only a sum and a column beside one are resized.
     case (ColumnKind.Decimal(from, _), ColumnKind.Decimal(precision, scale))
         if DecimalRules.cap(from, precision) > DecimalRules.MaxPrecision =>
@@ -620,6 +620,7 @@ private[scarlet] object ColumnExpr:
         ) =>
       Some(ColumnKind.Utf8)
     case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time) => Some(to)
+    case (ColumnKind.Utf8, ColumnKind.Bool) | (ColumnKind.Bool, ColumnKind.Bool) => Some(to)
     case (ColumnKind.Date, ColumnKind.Timestamp) => Some(to)
     case (ColumnKind.Timestamp, ColumnKind.Date) => Some(to)
     case (ColumnKind.Date, ColumnKind.Date) | (ColumnKind.Timestamp, ColumnKind.Timestamp) |

@@ -119,7 +119,7 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     )
     computed(table, ColumnExpr.Cast(1, ColumnKind.Int32), "n")
       .map(row => Check.last(row.cells)) shouldBe Vector(
-      Cell.Int32(1),
+      Cell.Int32(2),
     )
   }
 

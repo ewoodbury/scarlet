@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL CAST of a column or expression reuses ColumnExpr.Cast. Results match optimize off, the row
@@ -135,15 +134,25 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     }
   }
 
-  "cast of a decimal to an integer" should "name the node" in {
-    val asInt = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select cast(price as int) from prices", prices)
-    }
-    val asBigint = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select cast(price as bigint) from prices", prices)
-    }
-    asInt.getMessage should include("CAST")
-    asBigint.getMessage should include("CAST")
+  "cast of a decimal to an integer" should "round half away from zero" in {
+    agreePaths(
+      "select k, cast(price as int) as v from prices order by k",
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(2)),
+        Vector(Cell.Int32(2), Cell.Int32(3)),
+        Vector(Cell.Int32(3), Cell.Int32(2)),
+      ),
+      prices,
+    ) should include("WideCompute")
+    agreePaths(
+      "select k, cast(price as bigint) as v from prices order by k",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2L)),
+        Vector(Cell.Int32(2), Cell.Int64(3L)),
+        Vector(Cell.Int32(3), Cell.Int64(2L)),
+      ),
+      prices,
+    ) should include("WideCompute")
   }
 
   private def mixed: Map[String, Dataset[Row]] =
