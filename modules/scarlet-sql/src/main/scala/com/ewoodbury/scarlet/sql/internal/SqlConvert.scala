@@ -647,8 +647,9 @@ private[sql] object SqlConvert:
             val kind = kindAt(bound, ordinal)
             unwrap(expression) match
               case _: Addition | _: Subtraction
-                  if kind == ColumnKind.Date || kind == ColumnKind.Timestamp ||
-                    kind == ColumnKind.Time =>
+                  if SqlCommaLink.columnsIn(expression).nonEmpty &&
+                    (kind == ColumnKind.Date || kind == ColumnKind.Timestamp ||
+                      kind == ColumnKind.Time) =>
                 throw ScarletFailure.unsupported(s"group key $kind is not supported")
               case _ => checkKeyKind(bound, ordinal)
 
