@@ -174,10 +174,10 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "a CASE key on both sides" should "be refused" in {
-    refused(
-      "select a.id, b.rid from l as a left join r as b on case when a.id is null then -1 else a.id end = case when b.rid is null then -1 else b.rid end",
-      "that SQL syntax",
+  "a CASE key on both sides" should "agree with DuckDB" in {
+    // Each side reads one input, so both become keys. A null id is -1, and it matches a null rid.
+    duckPaths(
+      "select a.id, b.rid from l as a left join r as b on case when a.id is null then -1 else a.id end = case when b.rid is null then -1 else b.rid end order by 1, 2",
       tables,
     )
   }
@@ -196,10 +196,9 @@ class TestCaseJoinKeys974 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "a COALESCE key on both sides" should "be refused" in {
-    refused(
-      "select a.id, b.rid from l as a left join r as b on coalesce(a.id, -1) = coalesce(b.rid, -1)",
-      "that SQL syntax",
+  "a COALESCE key on both sides" should "agree with DuckDB" in {
+    duckPaths(
+      "select a.id, b.rid from l as a left join r as b on coalesce(a.id, -1) = coalesce(b.rid, -1) order by 1, 2",
       tables,
     )
   }

@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets
 import java.sql.{Connection, DriverManager}
 import java.util.concurrent.TimeUnit
 
+import scala.util.control.NonFatal
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -46,7 +48,7 @@ object JoinMemoryProgram1510:
       case failure: OutOfMemoryError =>
         println(s"OOM ${failure.getMessage}")
         System.exit(3)
-      case failure: Throwable =>
+      case NonFatal(failure) =>
         println(s"ERROR ${failure.getClass.getName}: ${failure.getMessage}")
         System.exit(1)
 
