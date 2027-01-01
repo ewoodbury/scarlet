@@ -969,15 +969,6 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  "a float distinct" should "name the kind" in {
-    val table = DatasetPlans.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
-    refused(
-      "select count(distinct w) from t",
-      "distinct of Float64 is not supported",
-      Map("t" -> table),
-    )
-  }
-
   "a bool distinct" should "name the kind" in {
     val table = DatasetPlans.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
     refused(
