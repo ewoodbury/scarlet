@@ -383,7 +383,7 @@ object RandomSweep1495:
     val rows = Vector.tabulate(rng.nextInt(6))(_ => (day(), 1 + rng.nextInt(3)))
     val literal = datePool(rng.nextInt(datePool.length))
     val sql = rng.nextInt(6) match
-      case 0 => s"select d, count(*) as c from t group by d"
+      case 0 => "select d, count(*) as c from t group by d"
       case 1 => s"select d, n from t where d >= date '$literal'"
       case 2 => s"select d, count(*) as c from t where d >= cast('$literal' as date) group by d"
       case 3 => s"select d + interval ${1 + rng.nextInt(10)} day as d2, n from t"
