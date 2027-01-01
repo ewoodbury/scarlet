@@ -16,11 +16,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  *
  * Column rounding to a whole number now rounds ties to even, as DuckDB does for a column
  * (`WideTryCastSources`); a numeric literal rounds half away from zero, as DuckDB does there.
-<<<<<<< HEAD
  * Shapes pinned as named refusals (`CAST is not supported`): an integer to BOOLEAN, DOUBLE to
- * INTEGER/VARCHAR, and CAST inside GROUP BY. One shape is pinned pending: a date-only literal cast
- * to TIMESTAMP, which Scarlet returns as int64 seconds where DuckDB returns a timestamp. DuckDB
- * expected rows for both are recorded in the assignment's `## Results`.
+ * INTEGER/VARCHAR, and CAST inside GROUP BY. A date-only literal cast to TIMESTAMP agrees with
+ * DuckDB.
  */
 final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 

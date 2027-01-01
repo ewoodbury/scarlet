@@ -13,7 +13,6 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  *
  * Numeric conversions that the kernel already runs and that agree with DuckDB: int and long among
  * themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
-<<<<<<< HEAD
  * decimal to double; a decimal of more than 18 digits, as a sum is, to a shorter one. A string
  * casts to int, long, real, double, or `decimal(p, s)`: spaces, a sign, a fraction, and an
  * exponent follow DuckDB, and a fraction rounds half away from zero. Invalid text and a value that
