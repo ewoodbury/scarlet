@@ -346,11 +346,9 @@ final class TestTimestampDateMixing1106 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a cast in a grouping key" should "be refused by name" in {
-    // DuckDB groups by the calendar date.
-    refusedAtCollect(
+  "a cast in a grouping key" should "agree with DuckDB" in {
+    duckPaths(
       "select cast(ts as date) as dd, count(*) from events group by dd order by dd",
-      "CAST is not supported",
       tables,
     )
   }

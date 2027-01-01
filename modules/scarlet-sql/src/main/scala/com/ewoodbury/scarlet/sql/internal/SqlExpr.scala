@@ -55,6 +55,7 @@ private[sql] object SqlExpr:
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
       case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
+      case value: BooleanValue => frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
       case parameter: JdbcParameter => SqlParams.project(parameter, frame)
       case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
       case value: SignedExpression => signedSide(value, frame)
@@ -193,7 +194,7 @@ private[sql] object SqlExpr:
   private def plainAggregate(name: String): Boolean =
     SqlString.named(name, "count") || SqlString.named(name, "sum") ||
       SqlString.named(name, "min") || SqlString.named(name, "max") ||
-      SqlString.named(name, "avg")
+      SqlString.named(name, "avg") || SqlConvert.spreadOf(name).isDefined
 
   private[sql] def dateTrunc(function: Function): Boolean =
     SqlString.named(function.getName, "date_trunc")

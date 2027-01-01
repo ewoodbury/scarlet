@@ -179,6 +179,8 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     case Measure.Max(s) => s
     case Measure.Present(s) => s
     case Measure.Distinct(s) => fail(s"model has no Distinct, got $s")
+    case Measure.StdDev(s, _) => s
+    case Measure.Variance(s, _) => s
 
   private def less(left: Val, right: Val): Boolean = (left, right) match
     case (Val.Num(a), Val.Num(b)) => a < b
@@ -243,6 +245,8 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
           case Measure.Max(_) => acc.maxs(at)
           case Measure.Present(_) => Some(Val.Num(acc.present(at)))
           case Measure.Distinct(_) => fail("model has no Distinct")
+          case Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+            fail("model has no spread")
       }
     }.toVector
 

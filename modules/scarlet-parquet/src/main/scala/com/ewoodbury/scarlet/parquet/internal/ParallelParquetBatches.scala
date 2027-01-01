@@ -27,7 +27,8 @@ import com.ewoodbury.scarlet.core.internal.*
  *
  * Decoding ahead is a help, not a need. A group that finds no memory waits until it is the next
  * one to deliver and no other is being decoded, and is then decoded once more. Only when that
- * finds no memory either does the read fail.
+ * finds no memory either does the read fail. Under a memory limit, what is decoded ahead also
+ * stays within a quarter of it, so that the rest is left for whoever reads the rows.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[parquet] final class ParallelParquetBatches private[parquet] (
@@ -83,6 +84,10 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   // The groups in [[arrived]], which are reserved until the reader of this takes them.
   private val sizes = new HashMap[Int, Long]()
   private val waiting = new AtomicReference(new Reservation(None))
+  // Their bytes, and those of the largest group so far, at first a guess from the footer. Both are
+  // guarded by `lock`.
+  private var aheadBytes: Long = 0L
+  private var largest: Long = 1L
 
   private def running: Int = room.get().fold(workers)(_.workers)
 
@@ -173,7 +178,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
       val expected = nextExpected.get()
       arrived.remove(expected) match
         case Some(batch) =>
-          waiting.get().add(-Option(sizes.remove(expected)).getOrElse(0L))
+          val size = Option(sizes.remove(expected)).getOrElse(0L)
+          aheadBytes -= size
+          waiting.get().add(-size)
           release(expected)
           batch
         case None => throw new NoSuchElementException("no more batches")
@@ -222,6 +229,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
                 .map(group => group.numRows * indices.size.toLong * 16L + 64L)
                 .foldLeft(1L)(math.max),
             )
+            largest = perGroup
             val byLimit = math.max(1L, max / (2L * perGroup)).toInt
             math.min(workers, byLimit)
           case None => workers
@@ -314,7 +322,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
             case _: InterruptedException =>
               Thread.currentThread().interrupt()
           waitFor()
-        else if refused > 0 || nextClaim.get() >= nextExpected.get() + 2 * running then
+        else if refused > 0 || nextClaim.get() >= nextExpected.get() + 2 * running || crowded()
+        then
           try changed.await()
           catch
             case _: InterruptedException =>
@@ -327,6 +336,15 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           Some(group)
       waitFor()
     finally lock.unlock()
+
+  /**
+   * Called with [[lock]] held: whether one more group would be too much to decode ahead under the
+   * memory limit. The group that is delivered next is never ahead.
+   */
+  private def crowded(): Boolean =
+    nextClaim.get() > nextExpected.get() && memoryLimit.get().exists { max =>
+      aheadBytes + (inFlight + 1L) * largest > max / 4L
+    }
 
   @scala.annotation.nowarn(
     "id=E235",
@@ -371,6 +389,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
                 val size = batch.fold(0L)(WideArrays.bytes)
                 waiting.get().add(size)
                 sizes.put(group, size)
+                aheadBytes += size
+                largest = math.max(largest, size)
                 arrived.put(group, batch)
                 changed.signalAll()
               None

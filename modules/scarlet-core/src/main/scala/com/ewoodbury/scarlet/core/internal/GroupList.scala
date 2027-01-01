@@ -4,6 +4,26 @@ import scala.collection.mutable
 
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 
+/** One Welford accumulator: count, running mean, and sum of squared differences. */
+private[scarlet] final case class SpreadState(count: Long, mean: Double, m2: Double):
+  def merge(other: SpreadState): SpreadState =
+    if count == 0L then other
+    else if other.count == 0L then this
+    else
+      val total = count + other.count
+      val delta = other.mean - mean
+      val combinedMean = mean + delta * (other.count.toDouble / total.toDouble)
+      val combinedM2 =
+        m2 + other.m2 + delta * delta * (count.toDouble * other.count.toDouble / total.toDouble)
+      SpreadState(total, combinedMean, combinedM2)
+
+  def cell(sample: Boolean, root: Boolean): Cell =
+    if count < (if sample then 2L else 1L) then Cell.Null
+    else
+      val variance = m2 / (if sample then (count - 1).toDouble else count.toDouble)
+      val result = if root then math.sqrt(variance) else variance
+      if result == 0.0 then Cell.Float64(0.0) else Cell.Float64(result)
+
 /**
  * Group a key list and a measure list in first-seen order.
  *
@@ -27,12 +47,12 @@ private[scarlet] object GroupList:
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
-      rows: Iterable[Vector[Cell]],
+      rows: IterableOnce[Vector[Cell]],
   ): Vector[Vector[Cell]] =
     val groups = mutable.LinkedHashMap.empty[Key, Acc]
     if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size))
     val indexed = measures.zipWithIndex
-    rows.foreach { row =>
+    rows.iterator.foreach { row =>
       val acc = groups.getOrElseUpdate(keyOf(row, keys, fields), new Acc(measures.size))
       acc.count += 1L
       indexed.foreach { (measure, index) =>
@@ -44,6 +64,20 @@ private[scarlet] object GroupList:
         value(acc, index, measure, fields)
       }
     }.toVector
+
+  /** The Welford state of each spread measure over one group. */
+  private[scarlet] def spreadStates(
+      measures: Vector[Measure],
+      rows: IterableOnce[Vector[Cell]],
+  ): Vector[SpreadState] =
+    val acc = new Acc(measures.size)
+    val indexed = measures.zipWithIndex
+    rows.iterator.foreach { row =>
+      indexed.foreach { (measure, index) =>
+        addSpread(acc, index, cellAt(row, ordinalOf(measure)))
+      }
+    }
+    measures.indices.map(index => acc.spreadState(index)).toVector
 
   /**
    * One pass over the key columns: the first-seen display cells and the canonical identity cells,
@@ -127,6 +161,7 @@ private[scarlet] object GroupList:
       case Measure.Max(_) => addMax(acc, index, cell)
       case Measure.Distinct(_) => addDistinct(acc, index, cell, fields, measure)
       case Measure.Present(_) => addPresent(acc, index, cell, fields, measure)
+      case Measure.StdDev(_, _) | Measure.Variance(_, _) => addSpread(acc, index, cell)
 
   private def addSum(acc: Acc, index: Int, cell: Cell): Unit = cell match
     case Cell.Null => ()
@@ -204,6 +239,18 @@ private[scarlet] object GroupList:
       val kind = fieldKind(fields, measure)
       throw new IllegalArgumentException(s"count of $kind is not supported")
 
+  private def addSpread(acc: Acc, index: Int, cell: Cell): Unit = cell match
+    case Cell.Null => ()
+    case Cell.Int32(value) => acc.addSpread(index, value.toDouble)
+    case Cell.Int64(value) => acc.addSpread(index, value.toDouble)
+    case Cell.Float64(value) => acc.addSpread(index, value)
+    case Cell.Float32(value) => acc.addSpread(index, value.toDouble)
+    case Cell.Decimal(_, scale, value) =>
+      acc.addSpread(index, DecimalRules.toDouble(value, scale))
+    case Cell.WideDecimal(_, scale, value) =>
+      acc.addSpread(index, new java.math.BigDecimal(value, scale).doubleValue())
+    case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
   private def value(acc: Acc, index: Int, measure: Measure, fields: Vector[ColumnField]): Cell =
     val kind = fieldKind(fields, measure)
     measure match
@@ -212,6 +259,8 @@ private[scarlet] object GroupList:
       case Measure.Max(_) => acc.max(index, kind)
       case Measure.Distinct(_) => Cell.Int64(acc.distinctCount(index))
       case Measure.Present(_) => Cell.Int64(acc.present(index))
+      case Measure.StdDev(_, sample) => acc.spread(index, sample, root = true)
+      case Measure.Variance(_, sample) => acc.spread(index, sample, root = false)
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -219,6 +268,8 @@ private[scarlet] object GroupList:
     case Measure.Max(ordinal) => ordinal
     case Measure.Distinct(ordinal) => ordinal
     case Measure.Present(ordinal) => ordinal
+    case Measure.StdDev(ordinal, _) => ordinal
+    case Measure.Variance(ordinal, _) => ordinal
 
   private def fieldKind(fields: Vector[ColumnField], measure: Measure): ColumnKind =
     val ordinal = ordinalOf(measure)
@@ -259,6 +310,31 @@ private[scarlet] object GroupList:
     private val textMin = Array.fill(width)("")
     private val textMax = Array.fill(width)("")
     private val distinct = Array.fill(width)(mutable.HashSet.empty[Cell])
+    private val spreadCounts = Array.fill(width)(0L)
+    private val spreadMeans = Array.fill(width)(0.0)
+    private val spreadM2s = Array.fill(width)(0.0)
+
+    def spreadState(index: Int): SpreadState =
+      SpreadState(spreadCounts(index), spreadMeans(index), spreadM2s(index))
+
+    def addSpread(index: Int, value: Double): Unit =
+      val next = spreadCounts(index) + 1L
+      val mean = spreadMeans(index)
+      val delta = value - mean
+      val updatedMean = if spreadCounts(index) == 0L then value else mean + delta / next.toDouble
+      val delta2 = value - updatedMean
+      val m2 = if spreadCounts(index) == 0L then 0.0 else spreadM2s(index) + delta * delta2
+      spreadCounts(index) = next
+      spreadMeans(index) = updatedMean
+      spreadM2s(index) = m2
+
+    def spread(index: Int, sample: Boolean, root: Boolean): Cell =
+      val count = spreadCounts(index)
+      if count < (if sample then 2L else 1L) then Cell.Null
+      else
+        val variance = spreadM2s(index) / (if sample then (count - 1).toDouble else count.toDouble)
+        val result = if root then math.sqrt(variance) else variance
+        if result == 0.0 then Cell.Float64(0.0) else Cell.Float64(result)
 
     def addLong(index: Int, value: Long): Unit =
       if !seen(index) then seen(index) = true

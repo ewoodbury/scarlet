@@ -62,7 +62,7 @@ private[scarlet] object WideGroupList:
           fields,
           keys,
           measures,
-          batches.flatMap(batch => read(batch, fields, keys, measures)),
+          batches.iterator.flatMap(batch => read(batch, fields, keys, measures).iterator),
         )
         (out, write(out, folded))
       }
@@ -157,7 +157,7 @@ private[scarlet] object WideGroupList:
   ): Option[(Vector[ColumnField], ColumnBatch)] =
     if keys.size > 1 || measures.isEmpty then None
     else if measures.exists {
-        case Measure.Distinct(_) => true
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => true
         case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => false
       }
     then None
@@ -196,7 +196,9 @@ private[scarlet] object WideGroupList:
       }
       val noTextSum = !measures.exists {
         case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
-        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
+            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          false
       }
       val keyOk = keys.isEmpty || keyKind.exists {
         case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
@@ -221,7 +223,9 @@ private[scarlet] object WideGroupList:
     val present = sources.map { at =>
       measures.exists {
         case Measure.Present(source) => source == at
-        case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+        case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
+            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          false
       }
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
@@ -389,8 +393,8 @@ private[scarlet] object WideGroupList:
         case Measure.Min(_) => 2
         case Measure.Max(_) => 3
         case Measure.Present(_) => 4
-        case Measure.Distinct(_) =>
-          throw new IllegalArgumentException("distinct is not an averaged group")
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          throw new IllegalArgumentException("measure is not an averaged group")
       built(side)(at)
     }
     val columns = keys ++ (count +: picked)
@@ -443,7 +447,11 @@ private[scarlet] object WideGroupList:
         case _ => false
       }
     then None
-    else if measures.exists { case Measure.Distinct(_) => true; case _ => false } then None
+    else if measures.exists {
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+        case _ => false
+      }
+    then None
     else
       val sources = measures.map(_.source).distinct
       val kinds = sources.map(at => fields.lift(at).map(_.kind))
@@ -458,7 +466,9 @@ private[scarlet] object WideGroupList:
       }
       val noTextSum = !measures.exists {
         case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
-        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
+            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          false
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
         kind match
@@ -525,7 +535,11 @@ private[scarlet] object WideGroupList:
     }
     val rows = batches.map(_.length).sum
     if keys.size < 2 || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
-      !tags.forall(_.isDefined)
+      !tags.forall(_.isDefined) ||
+      measures.exists {
+        case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+        case _ => false
+      }
     then None
     else
       val sources = measures.map(_.source).distinct
@@ -553,7 +567,9 @@ private[scarlet] object WideGroupList:
       }
       val noTextSum = !measures.exists {
         case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
-        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
+            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          false
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
         kind match
@@ -578,7 +594,9 @@ private[scarlet] object WideGroupList:
     val present = sources.map { at =>
       measures.exists {
         case Measure.Present(source) => source == at
-        case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+        case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
+            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          false
       }
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
@@ -668,7 +686,7 @@ private[scarlet] object WideGroupList:
             case Measure.Min(_) => 2
             case Measure.Max(_) => 3
             case Measure.Present(_) => 4
-            case Measure.Distinct(_) => -1
+            case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => -1
           built(side)(at)
       columns(keysCount(table) + 1 + picked) = column
       picked += 1
@@ -677,7 +695,7 @@ private[scarlet] object WideGroupList:
     new ColumnBatch(listed.map(_.logicalType), listed, n)
 
   private def keysCount(table: MultiKeys): Int = table.width
-  private def read(
+  private[scarlet] def read(
       batch: ColumnBatch,
       fields: Vector[ColumnField],
       keys: Vector[Int],
@@ -691,7 +709,10 @@ private[scarlet] object WideGroupList:
       }.toVector
     }
 
-  private def write(fields: Vector[ColumnField], rows: Vector[Vector[Cell]]): ColumnBatch =
+  private[scarlet] def write(
+      fields: Vector[ColumnField],
+      rows: Vector[Vector[Cell]],
+  ): ColumnBatch =
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
       WideInput.ofCells(
         ColumnField(s"c$ordinal", field.kind),

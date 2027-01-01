@@ -158,6 +158,9 @@ private[execution] object ColumnGroup:
         spilled(batches, fields, keys, measures(fields), query)(
           reserving(fields, query)(kernel(_, fields, measures(fields))),
         )
+      else if rows > 0L && spillsSpread(batches, fields, keys, measures(fields), query) then
+        val (outFields, groups) = fold(batches, fields)
+        splitDone(batches, keys, outFields, groups, query)
       else if rows > 0L then
         ClusteredGroup.rows(batches, keys, query)(fold(_, fields)).getOrElse {
           LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
@@ -171,6 +174,27 @@ private[execution] object ColumnGroup:
       else
         val (outFields, empty) = fold(batches, fields)
         Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
+
+  /** Whether a spread group has to go through files as whole groups. */
+  private def spillsSpread(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Boolean =
+    query.memory.enabled && keys.distinct.size == keys.size &&
+      keys.forall(LocalGroup.groups(fields, _)) &&
+      measures.exists {
+        case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+        case _ => false
+      } &&
+      query.memory.shouldSpill(
+        WideGroupSpill.retainedBytes(
+          math.min(batches.iterator.map(_.length.toLong).sum, Int.MaxValue.toLong).toInt,
+          fields.size,
+        ),
+      )
 
   /** Whether a group of `batches` has to go through files, and can as partial groups. */
   private def spills(

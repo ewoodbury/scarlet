@@ -53,6 +53,7 @@ private[scarlet] object WideCast:
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
       case ColumnKind.Time => timeTarget(column, length)
+      case ColumnKind.Bool => boolTarget(column, length)
       case ColumnKind.Binary =>
         column match
           case values: BinaryColumn => values
@@ -157,6 +158,36 @@ private[scarlet] object WideCast:
     case other =>
       throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to time")
 
+  /**
+   * A BOOLEAN target reads a BOOLEAN column as itself and parses a string column as
+   * `true`/`false`, `t`/`f`, `1`/`0`, `yes`/`no`, `y`/`n`, in any case. A null slot stays null;
+   * any other text names the text.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def boolTarget(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Byte](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = if (boolOf(column, row)) 1 else 0
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(live), length)
+
+  private def boolOf(column: Column, row: Int): Boolean = column match
+    case values: BoolColumn => values.values(row) != 0
+    case texts: DictUtf8Column =>
+      BoolText
+        .parse(texts.texts(texts.codes(row)))
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"${texts.texts(texts.codes(row))} is not a BOOLEAN, expected true, false, t, f, 1, 0, " +
+              "yes, no, y, or n",
+          ),
+        )
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to boolean")
+
   private val MicrosPerDay = 86_400_000_000L
 
   // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
@@ -260,7 +291,7 @@ private[scarlet] object WideCast:
     val out = new Array[Int](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = intOf(textAt(column, row))
+      if (live(row)) then out(row) = intFrom(column, row)
       row += 1
     }
     Int32Column.of(out, Validity.packed(live), length)
@@ -271,7 +302,37 @@ private[scarlet] object WideCast:
     val out = new Array[Long](length)
     var row = 0
     while (row < length) {
-      if (live(row)) then out(row) = longOf(textAt(column, row))
+      if (live(row)) then out(row) = longFrom(column, row)
       row += 1
     }
     Int64Column.of(out, Validity.packed(live), length)
+
+  /**
+   * An int from any numeric or text source, rounding a float half to even and a decimal half away.
+   */
+  private def intFrom(column: Column, row: Int): Int = column match
+    case values: Int32Column => values.values(row)
+    case values: Int64Column =>
+      try Math.toIntExact(values.values(row))
+      catch
+        case _: ArithmeticException =>
+          throw new IllegalArgumentException(s"${values.values(row)} does not fit in an INT32")
+    case values: Float32Column => CastRounding.toInt(values.values(row).toDouble)
+    case values: Float64Column => CastRounding.toInt(values.values(row))
+    case values: DecimalColumn => DecimalRules.roundToInt(values.values(row), values.scale)
+    case texts: DictUtf8Column => intOf(texts.texts(texts.codes(row)))
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+
+  /**
+   * A long from any numeric or text source, rounding a float half to even and a decimal half away.
+   */
+  private def longFrom(column: Column, row: Int): Long = column match
+    case values: Int32Column => values.values(row).toLong
+    case values: Int64Column => values.values(row)
+    case values: Float32Column => CastRounding.toLong(values.values(row).toDouble)
+    case values: Float64Column => CastRounding.toLong(values.values(row))
+    case values: DecimalColumn => DecimalRules.roundToLong(values.values(row), values.scale)
+    case texts: DictUtf8Column => longOf(texts.texts(texts.codes(row)))
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")

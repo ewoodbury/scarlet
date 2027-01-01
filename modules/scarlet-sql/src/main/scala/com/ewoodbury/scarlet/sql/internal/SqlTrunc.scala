@@ -8,8 +8,9 @@ import com.ewoodbury.scarlet.core.internal.*
 /**
  * `TRUNC(x)` and `TRUNC(x, d)` with a literal `d`, truncating toward zero. The result keeps the
  * input kind: an int or long drops the digits below `10^d` (nothing when `d` is not negative), a
- * float scales, truncates through an int64, and unscales, and a decimal truncates through an int64
- * at the target scale and rebuilds the decimal. Other kinds and non-literal `d` are refused.
+ * float scales, truncates toward zero with floor or ceil by sign, and unscales, and a decimal
+ * truncates the same way at the target scale and rebuilds the decimal. Other kinds and non-literal
+ * `d` are refused.
  */
 private[sql] object SqlTrunc:
 
@@ -109,10 +110,9 @@ private[sql] object SqlTrunc:
     val (scaled, scaledAt) =
       if d >= 0 then withFactor.bind(ColumnExpr.Mul(ordinal, at))
       else withFactor.bind(ColumnExpr.Div(ordinal, at))
-    val (truncated, truncatedAt) = scaled.bind(ColumnExpr.Cast(scaledAt, ColumnKind.Int64))
-    val (back, backAt) = truncated.bind(ColumnExpr.Cast(truncatedAt, kind))
-    if d >= 0 then back.bind(ColumnExpr.Div(backAt, at))
-    else back.bind(ColumnExpr.Mul(backAt, at))
+    val (truncated, truncatedAt) = truncTowardZero(scaled, scaledAt)
+    if d >= 0 then truncated.bind(ColumnExpr.Div(truncatedAt, at))
+    else truncated.bind(ColumnExpr.Mul(truncatedAt, at))
 
   /**
    * A decimal cut to scale `t = max(0, d)`, keeping `precision`. `x` scaled by `10^t` truncates
@@ -129,7 +129,9 @@ private[sql] object SqlTrunc:
     val (withFactor, factor) =
       frame.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(t + 1, 0, pow10(t))))
     val (scaled, scaledAt) = withFactor.bind(ColumnExpr.Mul(ordinal, factor))
-    val (truncated, truncatedAt) = scaled.bind(ColumnExpr.Cast(scaledAt, ColumnKind.Int64))
+    // Floor or ceil to scale 0 is exact, so the cast to int64 below only sees whole values.
+    val (whole, wholeAt) = truncTowardZero(scaled, scaledAt)
+    val (truncated, truncatedAt) = whole.bind(ColumnExpr.Cast(wholeAt, ColumnKind.Int64))
     val (withQ, q) =
       if d >= 0 then (truncated, truncatedAt)
       else
@@ -142,5 +144,17 @@ private[sql] object SqlTrunc:
     else
       val (withUnit, unit) = withQ.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(1, t, 1L)))
       withUnit.bind(ColumnExpr.Mul(q, unit))
+
+  /** The value toward zero: floor when it is not negative, ceil when it is. A null stays null. */
+  private def truncTowardZero(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (signed, signAt) = frame.bind(ColumnExpr.Sign(ordinal))
+    val (withZero, zeroAt) = signed.bind(ColumnExpr.Lit(ColumnLiteral.Int32(0)))
+    val (negative, negAt) = withZero.bind(ColumnExpr.Compare(CompareOp.Lt, signAt, zeroAt))
+    val (floored, floorAt) = negative.bind(ColumnExpr.Floor(ordinal))
+    val (ceiled, ceilAt) = floored.bind(ColumnExpr.Ceil(ordinal))
+    ceiled.bind(ColumnExpr.Case(negAt, Some(ceilAt), Some(floorAt)))
 
   private def pow10(n: Int): Long = if n <= 0 then 1L else 10L * pow10(n - 1)

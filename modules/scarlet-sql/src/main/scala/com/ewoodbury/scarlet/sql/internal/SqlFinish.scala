@@ -343,7 +343,19 @@ private[sql] object SqlFinish:
 
   private def aggregate(function: Function): Boolean =
     Option(function.getName).exists { name =>
-      Set("count", "sum", "min", "max", "avg")(name.toLowerCase(Locale.ROOT))
+      Set(
+        "count",
+        "sum",
+        "min",
+        "max",
+        "avg",
+        "stddev",
+        "stddev_samp",
+        "stddev_pop",
+        "variance",
+        "var_samp",
+        "var_pop",
+      )(name.toLowerCase(Locale.ROOT))
     }
 
   private def applySort(

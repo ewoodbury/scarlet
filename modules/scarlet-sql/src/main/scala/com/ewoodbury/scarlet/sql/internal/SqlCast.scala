@@ -6,7 +6,13 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.statement.create.table.ColDataType
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{
+  BoolText,
+  ColumnExpr,
+  ColumnLiteral,
+  DateRule,
+  DecimalRules,
+}
 
 /**
  * `CAST` of a column or expression onto the existing [[ColumnExpr.Cast]] compute.
@@ -16,9 +22,11 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * decimal to double; a decimal of more than 18 digits, as a sum is, to a shorter one. A string
  * casts to int, long, real, double, or `decimal(p, s)`: spaces, a sign, a fraction, and an
  * exponent follow DuckDB, and a fraction rounds half away from zero. Invalid text and a value that
- * does not fit fail. Float and double cast to `decimal(p, s)` the same way. Float or decimal to an
- * integer is refused, because the kernel drops the fraction toward zero and DuckDB rounds.
- * Temporal conversions: a string to DATE, TIMESTAMP, or TIME parses `YYYY-MM-DD`,
+ * does not fit fail. Float and double cast to `decimal(p, s)` the same way. Float or double to an
+ * integer rounds half to even on the exact binary value; a decimal to an integer rounds half away
+ * from zero on the exact value; either rounds first and then refuses a value that does not fit,
+ * naming the value and the kind, and a NaN or an infinity refuses the same way. Temporal
+ * conversions: a string to DATE, TIMESTAMP, or TIME parses `YYYY-MM-DD`,
  * `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`, or `HH:MM:SS[.ffffff]`; DATE to TIMESTAMP is midnight;
  * TIMESTAMP to DATE truncates toward its day, flooring before the epoch; DATE, TIMESTAMP, or TIME
  * to varchar formats, and a date year outside 0001..9999 has no text; a temporal cast to itself is
@@ -27,19 +35,21 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * [[SqlDate]]. `CAST` to an unsized varchar (`text`, `string`) runs for int, long, bool, string,
  * decimal, date, timestamp, and time: digits, `true`/`false`, identity, the decimal's scale, the
  * I/O text forms, and null stays null. Float to varchar stays refused, because DuckDB prints it
- * differently. `BINARY`, `BYTEA`, and `UUID` targets are the identity for a column of that kind
- * only: a string literal or another kind is refused, and no cast from text to binary or uuid runs.
- * A sized varchar, boolean, or a conversion the kernel does not run names the node. A `decimal`
- * target must name precision and scale, at most 18 digits. A `NULL` operand is a typed null of the
- * target kind, for every target `kindOf` recognizes; a target it does not recognize, such as a
- * sized varchar or a boolean, stays refused.
+ * differently. A string casts to boolean: `true`, `false`, `t`, `f`, `1`, `0`, `yes`, `no`, `y`,
+ * `n` in any case; anything else fails. `BINARY`, `BYTEA`, and `UUID` targets are the identity for
+ * a column of that kind only: a string literal or another kind is refused, and no cast from text
+ * to binary or uuid runs. A sized varchar or a conversion the kernel does not run names the node.
+ * A `decimal` target must name precision and scale, at most 18 digits. A `NULL` operand is a typed
+ * null of the target kind, for every target `kindOf` recognizes; a target it does not recognize,
+ * such as a sized varchar, stays refused.
  *
  * `TRY_CAST` is the same cast, except a value that does not parse or does not fit becomes a typed
  * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
  * sign; the value is evaluated here, with the same rounding and range rules the kernel applies. A
  * non-literal operand runs as [[ColumnExpr.TryCast]], so a bad value in a column becomes null for
- * that row on every path. A column of float, double, or decimal to an integer rounds ties to even;
- * a numeric literal to an integer rounds half away from zero, as DuckDB does.
+ * that row on every path. A float or double column to an integer rounds ties to even on the exact
+ * binary value, a decimal column rounds half away from zero, and a numeric literal to an integer
+ * rounds half away from zero, as DuckDB does.
  */
 private[sql] object SqlCast:
 
@@ -87,7 +97,8 @@ private[sql] object SqlCast:
   private def evaluatedTarget(to: ColumnKind): Boolean =
     to match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+          ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+          ColumnKind.Bool =>
         true
       case _ => false
 
@@ -190,6 +201,7 @@ private[sql] object SqlCast:
           .orElse(DateRule.parseDay(body).map(_.toLong * 86_400_000_000L))
           .map(ColumnLiteral.Timestamp.apply)
       case ColumnKind.Time => DateRule.parseTime(body).map(ColumnLiteral.Time.apply)
+      case ColumnKind.Bool => BoolText.parse(text).map(ColumnLiteral.Bool.apply)
       case _ => None
 
   /** A whole number as an exact decimal: a hex integer, or digits with underscores dropped. */
@@ -252,15 +264,19 @@ private[sql] object SqlCast:
       catch case _: IllegalArgumentException | _: ArithmeticException => None
 
   private def numericTo(lit: ColumnLiteral, to: ColumnKind): Option[ColumnLiteral] =
+    // A float literal rounds ties to even on the exact binary value; a decimal rounds half away.
+    val mode = lit match
+      case ColumnLiteral.Float32(_) | ColumnLiteral.Float64(_) => java.math.RoundingMode.HALF_EVEN
+      case _ => java.math.RoundingMode.HALF_UP
     exactOf(lit).flatMap { value =>
       to match
         case ColumnKind.Int32 =>
           tryToBigDecimal(value) { exact =>
-            exact.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+            exact.setScale(0, mode).intValueExact()
           }.map(ColumnLiteral.Int32.apply)
         case ColumnKind.Int64 =>
           tryToBigDecimal(value) { exact =>
-            exact.setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+            exact.setScale(0, mode).longValueExact()
           }.map(ColumnLiteral.Int64.apply)
         case ColumnKind.Float32 => Some(ColumnLiteral.Float32(value.doubleValue.toFloat))
         case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.doubleValue))
@@ -322,6 +338,22 @@ private[sql] object SqlCast:
       case _: StringValue => true
       case _ => false
 
+  /**
+   * The cast operand. A boolean literal becomes a bool column here, so `CAST(true AS varchar)` and
+   * `CAST(true AS boolean)` run. Other expressions use the text or expression path.
+   */
+  private def operand(
+      inner: Expression,
+      to: ColumnKind,
+      frame: SqlConvert.Frame,
+      literalText: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(inner) match
+      case value: BooleanValue =>
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
+      case _ if to == ColumnKind.Utf8 || literalText => SqlString.sideText(inner, frame)
+      case _ => SqlExpr.side(inner, frame)
+
   private def textColumn(
       cast: CastExpression,
       inner: Expression,
@@ -332,9 +364,7 @@ private[sql] object SqlCast:
     if (to == ColumnKind.Binary || to == ColumnKind.Uuid) && literalText then
       SqlConvert.unsupported(cast)
     // A quoted literal is text. The cast parses it. Date-shaped literals still fold above.
-    val (placed, ordinal) =
-      if to == ColumnKind.Utf8 || literalText then SqlString.sideText(inner, frame)
-      else SqlExpr.side(inner, frame)
+    val (placed, ordinal) = operand(inner, to, frame, literalText)
     val from = SqlConvert.kindAt(placed, ordinal)
     (from, to) match
       case (short: ColumnKind.Decimal, target: ColumnKind.Decimal) =>
@@ -354,9 +384,7 @@ private[sql] object SqlCast:
         case Some(bound) => bound
         case None =>
           val literalText = stringLiteral(inner)
-          val (placed, ordinal) =
-            if to == ColumnKind.Utf8 || literalText then SqlString.sideText(inner, frame)
-            else SqlExpr.side(inner, frame)
+          val (placed, ordinal) = operand(inner, to, frame, literalText)
           val from = SqlConvert.kindAt(placed, ordinal)
           if !tryAllowed(from, to) then SqlConvert.unsupported(cast)
           placed.bind(ColumnExpr.TryCast(ordinal, to))
@@ -372,7 +400,8 @@ private[sql] object SqlCast:
           to == ColumnKind.Int32 || to == ColumnKind.Int64
         case ColumnKind.Decimal(_, _) =>
           to == ColumnKind.Int32 || to == ColumnKind.Float32 || to.isInstanceOf[ColumnKind.Decimal]
-        case ColumnKind.Bool => to == ColumnKind.Int32 || to == ColumnKind.Int64
+        case ColumnKind.Bool =>
+          to == ColumnKind.Int32 || to == ColumnKind.Int64 || to == ColumnKind.Bool
         case _ => false)
 
   private def kindOf(typ: ColDataType): Option[ColumnKind] =
@@ -387,6 +416,7 @@ private[sql] object SqlCast:
         case "real" | "float4" | "float" => Some(ColumnKind.Float32)
         case "double" | "float8" | "double precision" => Some(ColumnKind.Float64)
         case "date" => Some(ColumnKind.Date)
+        case "boolean" | "bool" => Some(ColumnKind.Bool)
         case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
         case "time" | "time without time zone" => Some(ColumnKind.Time)
         case "binary" | "bytea" if !sized => Some(ColumnKind.Binary)
@@ -422,12 +452,16 @@ private[sql] object SqlCast:
     case (ColumnKind.Utf8, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Float32 | ColumnKind.Float64, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Int32 | ColumnKind.Int64) => true
+    case (ColumnKind.Float32 | ColumnKind.Float64, ColumnKind.Int32 | ColumnKind.Int64) => true
+    case (ColumnKind.Decimal(_, _), ColumnKind.Int32 | ColumnKind.Int64) => true
     case (
           ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64,
           ColumnKind.Float32 | ColumnKind.Float64,
         ) =>
       true
     case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time) => true
+    case (ColumnKind.Utf8, ColumnKind.Bool) => true
+    case (ColumnKind.Bool, ColumnKind.Bool) => true
     case (ColumnKind.Date, ColumnKind.Timestamp) => true
     case (ColumnKind.Timestamp, ColumnKind.Date) => true
     case (ColumnKind.Date, ColumnKind.Date) => true
