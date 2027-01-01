@@ -59,7 +59,7 @@ class TestDirectScatterMemoryLimit1526 extends AnyFlatSpec with Matchers:
       MemoryScope.using(Some(account(1L)))(scatter)
   }
 
-  "an empty scatter" should "succeed under a generous limit and keep no rows" in {
+  "an empty scatter" should "succeed under a 1-byte limit, estimating zero" in {
     val empty = DirectScatter.directPublish(Vector(BatchCodec.stringIntPairs(Seq.empty)), 4, 1)(route)
-    MemoryScope.using(Some(account(1L << 40)))(empty).map(_.length).sum shouldBe 0
+    MemoryScope.using(Some(account(1L)))(empty).map(_.length).sum shouldBe 0
   }

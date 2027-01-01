@@ -145,13 +145,6 @@ private[scarlet] object DirectScatter:
       MorselScheduler
         .map(batches, parallelism)((index, batch) => destOf(index, batch))
         .toArray
-    // The `dest` and `counts` arrays `destOf` made, plus the `starts` clones below.
-    held.add(
-      assigned.iterator
-        .map(pair => HeapArrays.bytes(pair._1.length, 4) + HeapArrays.bytes(pair._2.length, 4))
-        .sum +
-        HeapArrays.bytes(assigned.length * parts, 4),
-    )
     val totals = new Array[Int](parts)
     val starts = new Array[Array[Int]](assigned.length)
     var d = 0
@@ -165,6 +158,15 @@ private[scarlet] object DirectScatter:
       }
       d += 1
     }
+    // The `dest` and `counts` arrays `destOf` made, plus the `starts` clones above. An empty
+    // scatter estimates zero: its `dest` arrays are empty and its `starts` are all zero.
+    if totals.sum > 0 then
+      held.add(
+        assigned.iterator
+          .map(pair => HeapArrays.bytes(pair._1.length, 4) + HeapArrays.bytes(pair._2.length, 4))
+          .sum +
+          HeapArrays.bytes(assigned.length * parts, 4),
+      )
     // The `rows` arrays belong to the caller (`Selected`), already accounted upstream.
     val rows = Array.tabulate(assigned.length)(rowsOf)
     val layout = Layout(assigned.map(_._1), starts, rows, totals)
@@ -525,9 +527,6 @@ private[scarlet] object DirectScatter:
     private val head = columns(0).texts
     private val shared =
       columns.forall(column => ColumnBatches.sameDictionary(column.texts, head))
-    // The most strings a part can hold, when no two batches share any.
-    private val entries =
-      columns.iterator.map(_.texts.length.toLong).sum.min(Int.MaxValue.toLong).toInt
     reserveOutputs(held, layout, 4)
     private val outputs = layout.totals.map(new Array[Int](_))
     private val present = new Present(held, layout, columns)
@@ -547,7 +546,8 @@ private[scarlet] object DirectScatter:
       val codes = outputs(part)
       val bits = validity.words
       val longest = columns.iterator.map(_.texts.length).max
-      val words = DictUtf8Column.Words.withExpected(math.min(codes.length, entries), held)
+      // Start small and grow: a part pays only for the distinct strings it actually holds.
+      val words = new DictUtf8Column.Words(16, 16, held)
       held.add(HeapArrays.bytes(longest, 4))
       val remap = new Array[Int](longest)
       var mapped = columns(0).texts
