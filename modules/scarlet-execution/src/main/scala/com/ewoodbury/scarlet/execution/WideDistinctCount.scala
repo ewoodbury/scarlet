@@ -16,21 +16,20 @@ private[execution] object WideDistinctCount:
     WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         // The group runs in the scan and on every worker. Its keys are the distinct values.
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp if grouped(op, ordinal).isDefined =>
+        // The staged group batches are held, so their arrays count while the keys are read.
+        // Texts stay on the direct path: the group table for long texts is not counted.
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp
+            if grouped(op, ordinal).isDefined =>
           grouped(op, ordinal).map { group =>
-            Executor.batches(group, query).iterator.map(presentKeys).sum
+            val batches = Executor.batches(group, query)
+            query.memory.holding(batches.iterator) { batches.iterator.map(presentKeys).sum }
           }
+        // WideDistinct.count reserves each set size as it grows, so no
+        // one-shot estimate is made here. The staged batches are held as well.
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
             ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           val batches = Executor.batches(op, query)
-          val rows = batches.iterator.map(_.length.toLong).sum
-          val width = batches.headOption.map(_.columns.length).getOrElse(1)
-          val estimate = WideOrderSpill.retainedBytes(
-            math.min(rows, Int.MaxValue.toLong).toInt,
-            math.max(width, 1),
-          )
-          Some(query.memory.withReservation(estimate) {
+          Some(query.memory.holding(batches.iterator) {
             WideDistinct.count(batches, ordinal, kind)
           })
         case _ => None
