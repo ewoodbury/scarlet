@@ -4,8 +4,8 @@ import ColumnKernel.{Float64Map, Float64Predicate}
 
 /**
  * Sum kernels of [[Float64Pipeline]]: `sumFF` through `sumPPPP`, plus `sumFiltered` and
- * `sumProjected`. Moved verbatim from `Float64Pipeline` (1013); accumulation order and NULL
- * handling are unchanged. `Float64Pipeline` forwards its `sum*` entry points here.
+ * `sumProjected`. `Float64Pipeline` forwards its `sum*` entry points here; accumulation order and
+ * NULL handling follow the kernel contract on [[Float64Pipeline]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object Float64SumPipeline:
