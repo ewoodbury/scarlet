@@ -370,6 +370,7 @@ private[scarlet] object NarrowPipeline:
       case ColumnExpr.Sub(left, right) => exact(left, right)
       case ColumnExpr.Mul(left, right) => exact(left, right)
       case ColumnExpr.Div(left, right) => arithmetic(left, right)
+      case ColumnExpr.Rem(left, right) => arithmetic(left, right)
       case ColumnExpr.Compare(CompareOp.Like | CompareOp.Unlike, _, _) => false
       case ColumnExpr.Compare(_, left, right) => arithmetic(left, right)
       case ColumnExpr.And(left, right) => at(left) == B && at(right) == B
