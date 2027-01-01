@@ -103,8 +103,9 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | Inner equi-join (`JOIN ... ON a = b`) | supported | `SqlFrom.scala:148-159`, `:211-254` |
 | `LEFT [OUTER]` equi-join | supported; unmatched left rows survive | `SqlFrom.scala:230-234` |
 | `RIGHT [OUTER]`/`FULL [OUTER]` equi-join | supported; unmatched rows of that side, or of both, survive | `SqlOuterJoin.scala` |
-| `CROSS`/`SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala` |
-| Comma join (`FROM a, b` with where equalities) | supported; the equalities are consumed, not re-applied | `SqlFrom.scala:161-209`, `:42-45` |
+| `CROSS JOIN`, and an inner join `ON` a condition without an equality | supported: every pair of rows is tested | `SqlFrom.scala` |
+| `SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala` |
+| Comma join (`FROM a, b`) | supported; a where equality is the key and is not applied again | `SqlFrom.scala:161-209`, `:42-45` |
 | `ON` with two or more equalities | supported; the columns are one key together | `JoinKey.scala` |
 | Join key of any kind but int, long, decimal, date, timestamp, time, text, binary, or uuid | refused | `SqlFrom.scala:226-229`, `:418-422` |
 | `WHERE` comparisons, `AND`, `OR`, `NOT` | supported | `SqlPred.scala:21-30`, `:56-81` |
@@ -197,7 +198,7 @@ copy of it when the statement names it or selects `*` (`SqlReads.scala`).
   text, a binary, or a uuid: `a join key must be an int, ...` (`SqlFrom.scala:226-229`, `:418-422`).
 - A comma join consumes one where-clause equality and does not apply it again; a comma table with
   no equality waits, and a later comma table that does connect joins first (`SqlFrom.scala:27`,
-  `:161-209`). An `OR` whose every arm holds the same comma equality joins on it
+  `:161-209`). One that nothing connects is paired with every row, as by `CROSS JOIN`. An `OR` whose every arm holds the same comma equality joins on it
   (`SqlFrom.scala:30-31`, `:528-544`).
 - Joining the same table name twice is `table <name> is already joined` (`SqlFrom.scala:155-156`).
 - Each input keeps its own columns, and its alias, or its table name, is the qualifier; an
