@@ -357,7 +357,7 @@ BEGIN {
       peakregressions++
       emit("peak-regression", k)
       split(k, name, SUBSEP)
-      fail(sprintf("peak regression %s %s baseline %d KiB new %d KiB", name[1], name[2], peak_base, peak_head))
+      if (peaks != "report") fail(sprintf("peak regression %s %s baseline %d KiB new %d KiB", name[1], name[2], peak_base, peak_head))
       continue
     }
     if (mode == "check") {

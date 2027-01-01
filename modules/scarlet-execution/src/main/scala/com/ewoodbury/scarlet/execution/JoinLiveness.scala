@@ -94,19 +94,24 @@ private[execution] object JoinLiveness:
       kept <- requiredBelow(rest, Some(names.size), required)
       select <- selecting(names, kept)
       after <- remapPieces(rest, Some(names.size), kept)
-    yield first ++ (select +: after)
+    yield fused(first, select) ++ after
     found.getOrElse(pieces)
 
+  /** `pieces` and then `step`, in one pass with the last of them when that is a narrow one. */
+  private def fused(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
+    case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
+    case _ => pieces :+ Piece.Narrow(Vector(step))
+
   /** A step that keeps the columns `kept` of `names`. None when those are all, or not in there. */
-  private def selecting(names: Vector[String], kept: Set[Int]): Option[Piece] =
+  private def selecting(names: Vector[String], kept: Set[Int]): Option[Step] =
     val spec = kept.toVector.sorted.flatMap(at => names.lift(at).map((at, _)))
     Option.when(spec.size == kept.size && spec.nonEmpty && spec.size < names.size) {
-      Piece.Narrow(Vector(Step.Project(spec)))
+      Step.Project(spec)
     }
 
-  private def chained(input: Tree, piece: Piece): Tree = input match
-    case Tree.Chain(below, pieces) => Tree.Chain(below, pieces :+ piece)
-    case _ => Tree.Chain(input, Vector(piece))
+  private def chained(input: Tree, step: Step): Tree = input match
+    case Tree.Chain(below, pieces) => Tree.Chain(below, fused(pieces, step))
+    case _ => Tree.Chain(input, fused(Vector.empty, step))
 
   /** The names of the columns that `tree` gives, where no kinds are needed to tell. */
   private def namesOf(tree: Tree): Option[Vector[String]] = tree match

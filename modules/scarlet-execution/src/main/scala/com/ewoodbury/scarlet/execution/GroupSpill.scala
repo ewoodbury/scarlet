@@ -9,9 +9,10 @@ import com.ewoodbury.scarlet.columnar.internal.*
  * [[SpillParts]] splits on the keys. Each part is then read back and merged on its own. A part
  * that still does not fit is written once more, split on other bits of the hash.
  *
- * The rows are partial groups, or rows as they were read when `folded` is given, which makes a
- * partial group of a batch of them. `merge` makes one batch of partial groups of several. `wanted`
- * gives the rows of a batch of finished groups that the query still needs.
+ * The rows are partial groups, or rows as they were read. [[addRaw]] makes partial groups of those
+ * before it writes them when that leaves few of them, and otherwise after they are read back.
+ * `merge` makes one batch of partial groups of several. `wanted` gives the rows of a batch of
+ * finished groups that the query still needs.
  */
 @SuppressWarnings(
   Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -23,7 +24,12 @@ private[execution] final class GroupSpill(
     query: QueryContext,
 ) extends AutoCloseable:
 
-  private final class Rows(val parts: SpillParts, val folded: Option[ColumnBatch => ColumnBatch])
+  /** `before` folds rows before they are written, and `after` when they are read back. */
+  private final class Rows(
+      val parts: SpillParts,
+      val before: Option[GroupSpill.Fold],
+      val after: Option[GroupSpill.Fold],
+  )
 
   private var store = Option.empty[SpillStore]
   private var rows = Option.empty[Rows]
@@ -33,23 +39,32 @@ private[execution] final class GroupSpill(
 
   /** Writes partial groups, whose first columns are the keys. */
   def add(partials: Iterable[ColumnBatch]): Unit =
-    opened(Vector.range(0, keys), None).parts match
-      case parts => partials.foreach(parts.add)
+    val parts = opened(new Rows(_, None, None), Vector.range(0, keys)).parts
+    partials.foreach(parts.add)
 
   /** Writes rows with the keys at `at`. One group writes all its rows with this, or none. */
-  def addRaw(batches: Iterable[ColumnBatch], at: Vector[Int])(
-      folded: ColumnBatch => ColumnBatch,
-  ): Unit =
-    opened(at, Some(folded)).parts match
-      case parts => batches.foreach(parts.add)
+  def addRaw(batches: Iterable[ColumnBatch], at: Vector[Int])(fold: GroupSpill.Fold): Unit =
+    val runs = GroupSpill.runs(batches)
+    runs.headOption.foreach { first =>
+      val into = synchronized {
+        rows.getOrElse {
+          // The first rows tell for all of them, since a file holds rows of one kind.
+          if fold(first).length.toLong * GroupSpill.MinShrink <= GroupSpill.rowsOf(first) then
+            opened(new Rows(_, Some(fold), None), Vector.range(0, keys))
+          else opened(new Rows(_, None, Some(fold)), at)
+        }
+      }
+      into.before match
+        case Some(folded) => runs.foreach(run => into.parts.add(folded(run)))
+        case None => runs.foreach(_.foreach(into.parts.add))
+    }
 
-  private def opened(at: Vector[Int], folded: Option[ColumnBatch => ColumnBatch]): Rows =
+  private def opened(make: SpillParts => Rows, at: Vector[Int]): Rows =
     synchronized {
       rows.getOrElse {
-        val conf = query.conf
-        val files = SpillStore.open(conf)
+        val files = SpillStore.open(query.conf)
         store = Some(files)
-        val made = new Rows(new SpillParts(files, at, 0), folded)
+        val made = make(new SpillParts(files, at, 0))
         rows = Some(made)
         made
       }
@@ -63,7 +78,7 @@ private[execution] final class GroupSpill(
         val files = publish(rows.parts)
         query
           .mapMorsels(files, together(files)) { (_, file) =>
-            finishPart(store, file, rows.folded, 0, results)
+            finishPart(store, file, rows.after, 0, results)
           }
           .flatten
       finally results.close()
@@ -86,14 +101,14 @@ private[execution] final class GroupSpill(
   private def finishPart(
       store: SpillStore,
       file: SpillFile,
-      folded: Option[ColumnBatch => ColumnBatch],
+      folded: Option[GroupSpill.Fold],
       level: Int,
       results: Results,
   ): Vector[ColumnBatch] =
     val part = new Part(store, level)
     try
       val batches = file.batches()
-      try batches.foreach(batch => part.add(folded.fold(batch)(_(batch))))
+      try batches.foreach(batch => part.add(folded.fold(batch)(_(Vector(batch)))))
       finally batches.close()
       file.delete()
       part.finish() match
@@ -203,6 +218,25 @@ private[execution] final class GroupSpill(
   def close(): Unit = synchronized(store).foreach(_.close())
 
 private[execution] object GroupSpill:
+
+  /** Makes one partial group of each key that the rows have. */
+  type Fold = Vector[ColumnBatch] => ColumnBatch
+
+  /** Rows are folded before they are written when that leaves one of this many, or fewer. */
+  private val MinShrink = 4L
+
+  /** Rows that are folded at once. */
+  private val FoldRows = 65536
+
+  private def rowsOf(run: Vector[ColumnBatch]): Long = run.iterator.map(_.length.toLong).sum
+
+  /** `batches` in runs of about [[FoldRows]] rows. */
+  private def runs(batches: Iterable[ColumnBatch]): Vector[Vector[ColumnBatch]] =
+    val live = batches.iterator.filter(_.length > 0).toVector
+    val starts = live.scanLeft(0L)(_ + _.length)
+    live.zip(starts).groupBy((_, start) => start / FoldRows).toVector.sortBy(_._1).map {
+      (_, run) => run.map(_._1)
+    }
 
   /** Partial groups that one merge takes at least. */
   private val MergeRows = 65536
