@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * NULL (which never matches, so the `IS NULL` arm decides). Every agreeing query runs through
  * [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. A `CASE` returning a decimal literal is
  * pinned with `samePaths`: Scarlet carries it as a `Decimal(11, 1)` while the DuckDB oracle
- * reports a narrower decimal, though the values agree. A `CASE` inside a `HAVING` aggregate, a
- * `CASE` in a filter, and a `CASE` returning booleans are refused by name, with DuckDB's expected
- * rows recorded. Simple nested `CASE` in a join key is covered by 974 and mixed Int32/Int64
+ * reports a narrower decimal, though the values agree. A `CASE` inside a `HAVING` aggregate and a
+ * `CASE` in a filter are refused by name, with DuckDB's expected rows recorded. A `CASE`
+ * returning booleans agrees since 887 bound boolean literals. Simple nested `CASE` in a join key is covered by 974 and mixed Int32/Int64
  * branches by 840.
  */
 final class TestNestedCase1120 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -324,11 +324,20 @@ final class TestNestedCase1120 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     )
   }
 
-  "a case" should "refuse boolean branches" in {
-    // DuckDB returns true, false, false, true, true, true, true, true.
-    refused(
+  "a case" should "return boolean branches" in {
+    // DuckDB returns true, false, false, true, true, true, true, true (the NULL-key row last).
+    // Boolean literal branches bind since 887 (CAST between boolean and text).
+    agree(
       "select k, case when v > 40 then true when v > 15 then false else true end from t order by k",
-      "that SQL syntax is not supported",
-      tables,
+      List(
+        row(Cell.Int32(1), Cell.Bool(true)),
+        row(Cell.Int32(2), Cell.Bool(false)),
+        row(Cell.Int32(3), Cell.Bool(false)),
+        row(Cell.Int32(4), Cell.Bool(true)),
+        row(Cell.Int32(5), Cell.Bool(true)),
+        row(Cell.Int32(6), Cell.Bool(true)),
+        row(Cell.Int32(7), Cell.Bool(true)),
+        row(Cell.Null, Cell.Bool(true)),
+      ),
     )
   }
