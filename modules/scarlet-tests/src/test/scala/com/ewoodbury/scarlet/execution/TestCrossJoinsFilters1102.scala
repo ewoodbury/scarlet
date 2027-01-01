@@ -11,11 +11,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Assignment 1102: `CROSS JOIN` and comma-separated `FROM` lists with `WHERE` filters that turn
  * them into equi or range joins, empty sides, single-row sides, and aggregates over the product.
- * `CROSS JOIN` itself is refused by name in lead-owned `SqlFrom`; those shapes are pinned with
- * [[SqlQueryCheck.refused]] and DuckDB's answers recorded. The comma form only lowers when a
- * `WHERE` equi predicate ties the two tables together (`SqlFrom.commaOpened`); those counts are
- * compared with DuckDB through a local `scalarLong` over the same three paths plus the DuckDB
- * oracle, and non-equi comma forms are pinned the same way.
+ * Every form is compared with DuckDB.
  */
 final class TestCrossJoinsFilters1102 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -62,71 +58,46 @@ final class TestCrossJoinsFilters1102 extends AnyFlatSpec with SqlBatch with Sql
 
   // ----- CROSS JOIN: refused by name in SqlFrom.step -----
 
-  "a bare cross join" should "stay refused by name: DuckDB returns the 12-row product" in {
-    refused(
-      "select a.id, b.id from a cross join b order by a.id, b.id",
-      "JOIN is not supported",
-      tables,
-    )
+  "a bare cross join" should "return the 12-row product" in {
+    duckPaths("select a.id, b.id from a cross join b order by a.id, b.id", tables)
   }
 
-  "a cross join with an equi filter" should "stay refused by name: DuckDB returns (1,3), (2,1), (4,2)" in {
-    refused(
-      "select a.id, b.id from a cross join b where a.k = b.k order by a.id, b.id",
-      "JOIN is not supported",
-      tables,
-    )
+  "a cross join with an equi filter" should "return (1,3), (2,1), (4,2)" in {
+    duckPaths("select a.id, b.id from a cross join b where a.k = b.k order by a.id, b.id", tables)
   }
 
-  "a cross join with a range filter" should "stay refused by name: DuckDB returns (1,1), (1,2), (2,2)" in {
-    refused(
-      "select a.id, b.id from a cross join b where a.k < b.k order by a.id, b.id",
-      "JOIN is not supported",
-      tables,
-    )
+  "a cross join with a range filter" should "return (1,1), (1,2), (2,2)" in {
+    duckPaths("select a.id, b.id from a cross join b where a.k < b.k order by a.id, b.id", tables)
   }
 
-  "a cross join with a not-equal filter" should "stay refused by name: DuckDB returns 9 rows" in {
-    refused(
-      "select a.id, b.id from a cross join b where a.k <> b.k order by a.id, b.id",
-      "JOIN is not supported",
-      tables,
-    )
+  "a cross join with a not-equal filter" should "return 9 rows" in {
+    duckPaths("select a.id, b.id from a cross join b where a.k <> b.k order by a.id, b.id", tables)
   }
 
-  "a cross join with a single-row side" should "stay refused by name: DuckDB returns 4 rows" in {
-    refused(
-      "select a.id, c.id from a cross join c order by a.id, c.id",
-      "JOIN is not supported",
-      tables,
-    )
+  "a cross join with a single-row side" should "return 4 rows" in {
+    duckPaths("select a.id, c.id from a cross join c order by a.id, c.id", tables)
   }
 
-  "a cross join with an empty right side" should "stay refused by name: DuckDB returns no rows" in {
-    refused(
+  "a cross join with an empty right side" should "return no rows" in {
+    duckPaths(
       "select a.id, b.id from a cross join b where b.w > 10000 order by a.id, b.id",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "a cross join count" should "stay refused by name: DuckDB returns 12" in {
-    refused("select count(*) from a cross join b", "JOIN is not supported", tables)
+  "a cross join count" should "return 12" in {
+    duckValue("select count(*) from a cross join b", tables)
   }
 
-  "a cross join group" should "stay refused by name: DuckDB returns (1,3), (2,3), (3,3), (4,3)" in {
-    refused(
-      "select a.k, count(*) from a cross join b group by a.k order by a.k",
-      "JOIN is not supported",
-      tables,
-    )
+  "a cross join group" should "return (1,3), (2,3), (3,3), (4,3)" in {
+    duckPaths("select a.k, count(*) from a cross join b group by a.k order by a.k", tables)
   }
 
   // ----- comma form: only an equi predicate between the tables lowers -----
 
-  "a bare comma-form count" should "stay refused by name: DuckDB returns 12" in {
+  "a bare comma-form count" should "return 12" in {
     // No equi predicate: SqlFrom.commaOpened takes no plain product.
-    refused("select count(*) from a, b", "JOIN is not supported", tables)
+    duckValue("select count(*) from a, b", tables)
   }
 
   "a comma-form equi count" should "count the three matching pairs" in {
@@ -141,52 +112,44 @@ final class TestCrossJoinsFilters1102 extends AnyFlatSpec with SqlBatch with Sql
     scalarLong("select count(*) from a, b where a.k = b.k and b.w <= 200", 2L)
   }
 
-  "a comma-form range count" should "stay refused by name: DuckDB returns 3" in {
-    refused("select count(*) from a, b where a.k < b.k", "JOIN is not supported", tables)
+  "a comma-form range count" should "return 3" in {
+    duckValue("select count(*) from a, b where a.k < b.k", tables)
   }
 
-  "a comma-form not-equal count" should "stay refused by name: DuckDB returns 9" in {
-    refused("select count(*) from a, b where a.k <> b.k", "JOIN is not supported", tables)
+  "a comma-form not-equal count" should "return 9" in {
+    duckValue("select count(*) from a, b where a.k <> b.k", tables)
   }
 
-  "a comma-form both-sides count" should "stay refused by name: DuckDB returns 6" in {
-    refused(
-      "select count(*) from a, b where a.v >= 20 and b.w <= 200",
-      "JOIN is not supported",
-      tables,
-    )
+  "a comma-form both-sides count" should "return 6" in {
+    duckValue("select count(*) from a, b where a.v >= 20 and b.w <= 200", tables)
   }
 
-  "a comma-form or count" should "stay refused by name: DuckDB returns 6" in {
-    refused("select count(*) from a, b where a.k = 1 or b.k = 1", "JOIN is not supported", tables)
+  "a comma-form or count" should "return 6" in {
+    duckValue("select count(*) from a, b where a.k = 1 or b.k = 1", tables)
   }
 
-  "a comma-form single-row count" should "stay refused by name: DuckDB returns 4" in {
-    refused("select count(*) from a, c", "JOIN is not supported", tables)
+  "a comma-form single-row count" should "return 4" in {
+    duckValue("select count(*) from a, c", tables)
   }
 
   "a comma-form single-row equi count" should "be one" in {
     scalarLong("select count(*) from a, c where a.k = c.k", 1L)
   }
 
-  "a comma-form empty right count" should "stay refused by name: DuckDB returns 0" in {
-    refused("select count(*) from a, b where b.w > 10000", "JOIN is not supported", tables)
+  "a comma-form empty right count" should "return 0" in {
+    duckValue("select count(*) from a, b where b.w > 10000", tables)
   }
 
-  "a comma-form empty left count" should "stay refused by name: DuckDB returns 0" in {
-    refused("select count(*) from a, b where a.v > 1000", "JOIN is not supported", tables)
+  "a comma-form empty left count" should "return 0" in {
+    duckValue("select count(*) from a, b where a.v > 1000", tables)
   }
 
-  "a comma-form distinct count" should "stay refused by name: DuckDB returns 4" in {
-    refused("select count(distinct a.k) from a, b", "JOIN is not supported", tables)
+  "a comma-form distinct count" should "return 4" in {
+    duckValue("select count(distinct a.k) from a, b", tables)
   }
 
-  "a comma-form group" should "stay refused by name: DuckDB returns (1,3), (2,3), (3,3), (4,3)" in {
-    refused(
-      "select a.k, count(*) from a, b group by a.k order by a.k",
-      "JOIN is not supported",
-      tables,
-    )
+  "a comma-form group" should "return (1,3), (2,3), (3,3), (4,3)" in {
+    duckPaths("select a.k, count(*) from a, b group by a.k order by a.k", tables)
   }
 
   "a comma-form projection with aliases" should "match DuckDB" in {

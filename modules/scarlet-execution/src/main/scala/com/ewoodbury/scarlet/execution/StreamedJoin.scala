@@ -270,7 +270,12 @@ private[execution] object StreamedJoin:
       if span.group != group then
         join()
         group = span.group
-      val out = pipe.run(align(inputs, span.rows))
+      @SuppressWarnings(Array("org.wartremover.warts.Var"))
+      var free = addRows(pipe.run(align(inputs, span.rows)))
+      while pipe.more do free = addRows(pipe.next()) && free
+      free
+
+    private def addRows(out: ColumnBatch): Boolean =
       if out.length == 0 then
         pipe.reuse()
         true

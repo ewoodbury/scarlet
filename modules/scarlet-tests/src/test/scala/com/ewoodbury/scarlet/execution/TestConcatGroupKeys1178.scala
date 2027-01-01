@@ -13,10 +13,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1178: string concatenation (`||` and `CONCAT`) in group keys, join keys and
  * `ORDER BY`, with NULLs, numbers, dates and empty strings, through [[SqlQueryCheck.agreePaths]]
  * against the DuckDB oracle. `CONCAT` as a grouping key works (it skips NULL arguments, so a NULL
- * `s` lands in the `!` group); `||` as a grouping or join key and `CONCAT` of a date are refused
- * by name. `||` in a select list ordered by alias, and `DISTINCT` over `||` ordered by ordinal,
- * agree with DuckDB. Plain `||`/`CONCAT` select-list behavior is covered by 1041; string functions
- * in group/join keys by 1124.
+ * `s` lands in the `!` group); `||` as a grouping key and `CONCAT` of a date are refused by name;
+ * both are join keys of an inner join. `||` in a select list ordered by alias, and `DISTINCT` over
+ * `||` ordered by ordinal, agree with DuckDB. Plain `||`/`CONCAT` select-list behavior is covered
+ * by 1041; string functions in group/join keys by 1124.
  */
 final class TestConcatGroupKeys1178 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -189,8 +189,19 @@ final class TestConcatGroupKeys1178 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "concatenation as a group or join key" should "be refused by name" in {
-    // DuckDB groups and joins on these; Scarlet only takes CONCAT as a group key.
+  "concatenation as a join key" should "agree with DuckDB" in {
+    duckPaths(
+      "select t.k from t join other on s || '!' = other.os order by t.k",
+      tables,
+    )
+    duckPaths(
+      "select t.k from t join other on concat(s, '!') = other.os order by t.k",
+      tables,
+    )
+  }
+
+  "concatenation as a group key" should "be refused by name" in {
+    // DuckDB groups on these; Scarlet only takes CONCAT as a group key.
     refusedAtCollect(
       "select s || '!' as v, count(*) as c from t group by s || '!' order by v",
       "that SQL syntax is not supported",
@@ -214,16 +225,6 @@ final class TestConcatGroupKeys1178 extends AnyFlatSpec with SqlBatch with SqlQu
     refusedAtCollect(
       "select concat(s, d) as v, count(*) as c from t group by concat(s, d) order by v",
       "concat of Date is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select t.k from t join other on s || '!' = other.os order by t.k",
-      "that SQL syntax is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select t.k from t join other on concat(s, '!') = other.os order by t.k",
-      "that SQL syntax is not supported",
       tables,
     )
   }

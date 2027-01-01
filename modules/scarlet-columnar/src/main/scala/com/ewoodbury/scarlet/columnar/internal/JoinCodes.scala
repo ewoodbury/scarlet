@@ -21,15 +21,25 @@ private[columnar] final class JoinCodes private (
 ):
   /** The matching rows: of the build side, of the probe side, and how many. */
   def matches(probe: ColumnBatch, keys: Vector[Int]): (Array[Int], Array[Int], Int) =
+    coded(probe, keys)
+      .fold((Array.emptyIntArray, Array.emptyIntArray, 0))(table.writeIndices)
+
+  /** The most build rows that have one key. */
+  def most: Int = table.most
+
+  /** How many build rows each row of `probe` matches. */
+  def counts(probe: ColumnBatch, keys: Vector[Int]): Array[Int] =
+    coded(probe, keys).fold(new Array[Int](probe.length))(table.counts)
+
+  private def coded(probe: ColumnBatch, keys: Vector[Int]): Option[Int64Column] =
     val codes = parts.zip(keys).map((part, key) => part.of(ColumnKernel.columnAt(probe, key)))
-    val whole = codes.drop(1).zip(merges.map(Option(_)) :+ None).foldLeft(codes.headOption) {
+    codes.drop(1).zip(merges.map(Option(_)) :+ None).foldLeft(codes.headOption) {
       case (done, (next, merge)) =>
         done.map { first =>
           val both = JoinCodes.packed(first, next)
           merge.fold(both)(_.of(both))
         }
     }
-    whole.fold((Array.emptyIntArray, Array.emptyIntArray, 0))(table.writeIndices)
 
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[columnar] object JoinCodes:

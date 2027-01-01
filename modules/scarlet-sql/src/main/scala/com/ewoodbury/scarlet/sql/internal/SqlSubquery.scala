@@ -524,7 +524,7 @@ private[sql] object SqlSubquery:
         val built = kept.projectColumns(Vector((0, keyName)))
         frame.copy(rows = SqlRel.join(frame.rows, built, outerColumn, 0))
 
-  private def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
+  private[sql] def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
     val flagged = rows.compute(ColumnExpr.IsNull(ordinal), "hasNullFlag")
     val flag = WideFields
       .known(flagged.plan)

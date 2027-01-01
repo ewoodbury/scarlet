@@ -38,6 +38,14 @@ select t.id, u.v from t join u on t.id = u.id and t.v = u.v order by t.id
 select t.id, u.v from t join u on t.k = u.k and t.v < u.v order by t.id, u.v
 ```
 
+An inner join needs no equality. Each row then meets every row of the other table, so keep one side
+small:
+
+```sql
+select t.id, u.v from t cross join u order by t.id, u.v
+select t.id, u.v from t join u on t.v < u.v order by t.id, u.v
+```
+
 ## WHERE and expressions
 
 Comparisons, `BETWEEN`, `IN`, `IS NULL`, `NOT`, and arithmetic:
@@ -99,6 +107,7 @@ expressions:
 select id from t where id in (select id from u)
 select id, v from t where v > (select avg(v) from t)
 select id from t where exists (select 1 from u where u.id = t.id)
+select id from t where v > 30 or exists (select 1 from u where u.id = t.id)
 select * from (select id, k from t) d where d.k > 1
 with c as (select id, k from t) select id from c where k > 1
 ```
@@ -181,10 +190,4 @@ select t.id from t left join u on t.id = u.id and t.v < u.v
 
 A condition in the `ON` of an outer join that names both sides, other than equal columns, is
 refused: `JOIN is not supported`. An inner join takes it.
-
-```sql
-select id from t cross join u
-```
-
-Cross joins are refused: `JOIN is not supported`.
 

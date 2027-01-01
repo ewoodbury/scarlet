@@ -94,6 +94,7 @@ private[sql] object SqlExpr:
       case not: NotExpression => SqlPred.condition(not, frame)
       case between: Between => SqlPred.condition(between, frame)
       case in: InExpression => SqlPred.condition(in, frame)
+      case exists: ExistsExpression => SqlExists.asBool(exists, frame)
       case _: EqualsTo | _: NotEqualsTo | _: GreaterThan | _: GreaterThanEquals | _: MinorThan |
           _: MinorThanEquals =>
         SqlPred.condition(expr, frame)

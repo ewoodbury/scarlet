@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
- * `EXTRACT` and `date_trunc` as `GROUP BY` keys, join keys, and filters, across month, year,
- * and leap-day boundaries, with null dates, duplicate join keys, and an empty input, verified
- * with [[SqlQueryCheck.agreePaths]] against DuckDB. `date_trunc` supports only `'minute'` on a
+ * `EXTRACT` and `date_trunc` as `GROUP BY` keys, join keys, and filters, across month, year, and
+ * leap-day boundaries, with null dates, duplicate join keys, and an empty input, verified with
+ * [[SqlQueryCheck.agreePaths]] against DuckDB. `date_trunc` supports only `'minute'` on a
  * timestamp (or int64 epoch), so other units stay refused by name.
  */
 final class TestExtractDateTruncGrouping1054 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -239,36 +239,33 @@ final class TestExtractDateTruncGrouping1054 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "join on extract(year, month)" should "stay refused, in SqlFrom" in {
+  "join on extract(year, month)" should "agree with DuckDB" in {
     // DuckDB returns 16 pairs: (1,1),(1,6),(1,8),(2,3),(2,9),(3,2),(4,4),(6,1),(6,6),(6,8),
     // (7,7),(8,1),(8,6),(8,8),(9,3),(9,9). SqlFrom.splitOn refuses a two-condition equi-join.
-    refused(
+    duckPaths(
       "select ev.id, ref.rid from ev join ref " +
         "on extract(year from ev.d) = extract(year from ref.rd) " +
         "and extract(month from ev.d) = extract(month from ref.rd) order by ev.id, ref.rid",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "join on extract(dow)" should "stay refused, in SqlFrom" in {
+  "join on extract(dow)" should "agree with DuckDB" in {
     // DuckDB returns the same 16 pairs as the year/month join (weekdays align with the dates).
     // SqlFrom.equiKeys takes no EXTRACT key.
-    refused(
+    duckPaths(
       "select ev.id, ref.rid from ev join ref on extract(dow from ev.d) = extract(dow from ref.rd) " +
         "order by ev.id, ref.rid",
-      "that SQL syntax is not supported",
       tables,
     )
   }
 
-  "join on date_trunc('minute')" should "stay refused, in SqlFrom" in {
+  "join on date_trunc('minute')" should "agree with DuckDB" in {
     // DuckDB returns 9 pairs: (1,1),(2,3),(2,9),(3,2),(4,4),(6,1),(7,7),(8,8),(9,2).
     // SqlFrom.equiKeys takes no date_trunc key.
-    refused(
+    duckPaths(
       "select ev.id, ref.rid from ev join ref " +
         "on date_trunc('minute', ev.ts) = date_trunc('minute', ref.rts) order by ev.id, ref.rid",
-      "that SQL syntax is not supported",
       tables,
     )
   }

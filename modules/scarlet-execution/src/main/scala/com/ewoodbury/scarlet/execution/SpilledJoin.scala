@@ -295,7 +295,12 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
 
     /** True when no array of `batch` is read again. */
     def add(batch: ColumnBatch, at: Int): Boolean =
-      val out = runner.run(batch)
+      @SuppressWarnings(Array("org.wartremover.warts.Var"))
+      var free = addRows(runner.run(batch), at)
+      while runner.more do free = addRows(runner.next(), at) && free
+      free
+
+    private def addRows(out: ColumnBatch, at: Int): Boolean =
       if out.length == 0 then
         runner.reuse()
         true

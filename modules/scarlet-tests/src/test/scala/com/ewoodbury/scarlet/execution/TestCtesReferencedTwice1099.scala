@@ -250,22 +250,20 @@ final class TestCtesReferencedTwice1099 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a cte joined with an inequality condition" should "be refused by name" in {
+  "a cte joined with an inequality condition" should "agree with DuckDB" in {
     // DuckDB returns (3), (3).
-    refused(
+    duckPaths(
       "with a as (select k, sum(v) as tot from t group by k) " +
         "select x.k from a x join a y on x.k <> y.k where x.tot > 50 and y.tot < 50 order by x.k",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "two references to one cte" should "refuse a comma join" in {
+  "two references to one cte" should "agree with DuckDB" in {
     // DuckDB returns (3), (3), (NULL), (NULL).
-    refused(
+    duckPaths(
       "with a as (select k, sum(v) as tot from t group by k) " +
         "select x.k from a x, a y where x.tot > 50 and y.tot < 50 order by x.k",
-      "JOIN is not supported",
       tables,
     )
   }
