@@ -13,10 +13,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * path, DuckDB). Only `<>` residuals (handled by `SqlExists.keep`) and inner-column residuals
  * (filtered before the exists step) already agree. `<`, `<=`, `>`, `BETWEEN`, `OR` and scaled
  * residuals are refused by name (`exists needs one outer column`): carrying the comparison
- * operator through needs `SqlFrom.existsFrame`, which is reserved. Inner joins, derived tables,
- * aggregates with `HAVING`, and `EXISTS` under an outer `OR` are refused by name in the binder.
- * DuckDB-expected rows for the refused forms are listed in the assignment's Results. NULLs, empty
- * inputs, and duplicate keys are included.
+ * operator through needs `SqlFrom.existsFrame`, which is reserved. Inner joins, derived tables
+ * and aggregates with `HAVING` are refused by name in the binder; `EXISTS` under an outer `OR`
+ * agrees when the residual is an equality. DuckDB-expected rows for the refused forms are listed
+ * in the assignment's Results. NULLs, empty inputs, and duplicate keys are included.
  */
 final class TestExistsInequalityResiduals994 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -206,11 +206,30 @@ final class TestExistsInequalityResiduals994 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "exists" should "refuse an OR at the outer level" in {
+  "exists" should "refuse an inequality residual inside an OR" in {
+    // The refusal is caused by the inner inequality residual `b.v < a.amt`, not by the
+    // outer OR: an equality residual under the same OR agrees with DuckDB (see below).
     refused(
       "select a.id from a where exists " +
         "(select 1 from b where b.k = a.k and b.v < a.amt) or a.amt > 28 order by a.id",
       "exists needs one outer column",
+      tables,
+    )
+  }
+
+  it should "agree with DuckDB for an equality residual inside an OR" in {
+    agreePaths(
+      "select a.id from a where exists " +
+        "(select 1 from b where b.k = a.k) or a.amt > 28 order by a.id",
+      List(
+        Vector(Cell.Int32(1)),
+        Vector(Cell.Int32(2)),
+        Vector(Cell.Int32(3)),
+        Vector(Cell.Int32(4)),
+        Vector(Cell.Int32(5)),
+        Vector(Cell.Int32(6)),
+        Vector(Cell.Int32(7)),
+      ),
       tables,
     )
   }
