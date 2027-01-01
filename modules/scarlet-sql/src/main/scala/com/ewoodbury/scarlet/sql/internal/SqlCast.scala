@@ -333,8 +333,8 @@ private[sql] object SqlCast:
       case _ => false
 
   /**
-   * The cast operand. A boolean literal binds here so `CAST(true AS varchar)` and
-   * `CAST(true AS boolean)` run. A boolean literal outside `CAST` stays refused.
+   * The cast operand. A boolean literal becomes a bool column here, so `CAST(true AS varchar)` and
+   * `CAST(true AS boolean)` run. Other expressions use the text or expression path.
    */
   private def operand(
       inner: Expression,

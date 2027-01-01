@@ -14,9 +14,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. A `CASE` returning a decimal literal is
  * pinned with `samePaths`: Scarlet carries it as a `Decimal(11, 1)` while the DuckDB oracle
  * reports a narrower decimal, though the values agree. A `CASE` inside a `HAVING` aggregate and a
- * `CASE` in a filter are refused by name, with DuckDB's expected rows recorded. A `CASE`
- * returning booleans agrees since 887 bound boolean literals. Simple nested `CASE` in a join key is covered by 974 and mixed Int32/Int64
- * branches by 840.
+ * `CASE` in a filter are refused by name, with DuckDB's expected rows recorded. A `CASE` returning
+ * booleans agrees since 887 bound boolean literals. Simple nested `CASE` in a join key is covered
+ * by 974 and mixed Int32/Int64 branches by 840.
  */
 final class TestNestedCase1120 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
