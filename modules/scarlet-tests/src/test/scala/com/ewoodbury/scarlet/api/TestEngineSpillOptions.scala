@@ -24,9 +24,10 @@ import com.ewoodbury.scarlet.core.internal.{
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * Public EngineOptions and SpillOptions: the default engine stays at four threads with spilling
- * off, a SpillOptions installs one shared per-engine cap and directory, the cap holds across two
- * stores at once and refuses cleanly with no files left, and the directory is made when missing.
+ * Public EngineOptions and SpillOptions: the default engine has four threads with spilling on
+ * under one shared per-engine cap, a SpillOptions installs that cap and directory, the cap holds
+ * across two stores at once and refuses cleanly with no files left, and the directory is made when
+ * missing.
  */
 class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -40,21 +41,60 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
     EngineConfig.set(originalConf)
     ()
 
-  "EngineOptions defaults" should "keep four threads and spilling off" in {
+  "EngineOptions defaults" should "keep four threads and turn spilling on" in {
+    // 1435: spill is on by default, under one shared cap a quarter of the temp directory's
+    // free space, between 256 MiB and 8 GiB.
     val engine = ScarletEngine.create()
     try
       val conf = ScarletEngineAccess.conf(engine)
       conf.threadPoolSize shouldBe 4
-      conf.spillEnabled shouldBe false
-      conf.spillBudget.isEmpty shouldBe true
-      conf.spillDirectory shouldBe ""
+      conf.spillEnabled shouldBe true
+      conf.spillBudget.map(_.maxBytes) shouldBe defined
+      conf.spillBudget.get.maxBytes should be >= (256L * 1024L * 1024L)
+      conf.spillBudget.get.maxBytes should be <= (8L * 1024L * 1024L * 1024L)
       val defaultOptions = EngineOptions()
       defaultOptions.threads shouldBe 4
-      defaultOptions.spill shouldBe Option.empty[SpillOptions]
+      defaultOptions.spill shouldBe defined
+      defaultOptions.spill.get.directory shouldBe
+        Path.of(System.getProperty("java.io.tmpdir"), "scarlet-spill")
     finally engine.close()
   }
 
-  it should "validate threads and spill arguments" in {
+  it should "turn spilling off when spill is None" in {
+    val conf = EngineOptionsAccess.config(EngineOptions(spill = None))
+    conf.spillEnabled shouldBe false
+    conf.spillBudget.isEmpty shouldBe true
+  }
+
+  "a query without an engine" should "use the shared cap and spill only when memory is short" in {
+    // Another suite may have set the configuration of this process.
+    val conf = EngineConfig.processDefault
+    conf.spillEnabled shouldBe true
+    conf.spillBudget shouldBe defined
+    conf.spillBudgetBytes shouldBe ScarletEngineAccess
+      .conf(ScarletEngine.create())
+      .spillBudgetBytes
+  }
+
+  "scarlet.spill=false" should "turn off the default, and keep a spill folder that was named" in {
+    val before = Option(System.getProperty("scarlet.spill"))
+    try
+      System.setProperty("scarlet.spill", "false")
+      EngineOptions().spill.isEmpty shouldBe true
+      EngineOptions(threads = 2).spill.isEmpty shouldBe true
+      com.ewoodbury.scarlet.javaapi.EngineOptions.builder().build()
+      EngineOptionsAccess.config(EngineOptions()).spillEnabled shouldBe false
+      EngineOptions(spill = Some(SpillOptions(1L << 20))).spill shouldBe defined
+      System.setProperty("scarlet.spill", "maybe")
+      (the[IllegalArgumentException] thrownBy EngineOptions()).getMessage should include(
+        "scarlet.spill must be true or false",
+      )
+    finally
+      val _ =
+        before.fold(System.clearProperty("scarlet.spill"))(System.setProperty("scarlet.spill", _))
+  }
+
+  "EngineOptions" should "validate threads and spill arguments" in {
     an[IllegalArgumentException] should be thrownBy EngineOptions(threads = 0)
     an[IllegalArgumentException] should be thrownBy EngineOptions(threads = -1)
     an[IllegalArgumentException] should be thrownBy SpillOptions(maxBytes = 0L)

@@ -747,12 +747,13 @@ private[execution] object RunColumns:
   private val LongPairSchema = Vector(LogicalType.Int64, LogicalType.Int64)
 
   /**
-   * `order by value desc, key limit count` over two int columns right after the scan's narrow
-   * pass, selecting only those two columns, folds in that pass: each scan piece feeds its
-   * survivors to the typed take heap ([[IntTopN.Best]]) and nothing is copied out. Equal ranks are
-   * equal pairs, so the order matches the staged sort. A null key or value, or fewer than
-   * [[FoldRows]] scan rows, is None and the staged sort and limit run. Without a select above the
-   * limit, the narrow pass itself must end with only those two columns.
+   * `order by value desc, key limit count offset skip` over two int columns right after the scan's
+   * narrow pass, selecting only those two columns, folds in that pass: each scan piece feeds its
+   * survivors to the typed take heap ([[IntTopN.Best]]) and nothing is copied out. The caller
+   * passes `count + skip` and drops the first `skip` rows of the result. Equal ranks are equal
+   * pairs, so the order matches the staged sort. A null key or value, or fewer than [[FoldRows]]
+   * scan rows, is None and the staged sort and limit run. Without a select above the limit, the
+   * narrow pass itself must end with only those two columns.
    */
   private[execution] def foldTop(
       scan: PhysicalOp.Scan,

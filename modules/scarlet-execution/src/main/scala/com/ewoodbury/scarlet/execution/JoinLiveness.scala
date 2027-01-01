@@ -141,8 +141,8 @@ private[execution] object JoinLiveness:
 
   /**
    * `join` with the pairs of columns, one from each input, that the first steps above it keep only
-   * when they are equal. An outer join keeps rows that such a filter has yet to see, so it has
-   * only the pairs it came with.
+   * when they are equal, added to the pairs the plan already named. An outer join keeps rows that
+   * such a filter has yet to see, so it has only the pairs it came with.
    */
   private def paired(join: Tree.Join, pieces: Vector[Piece]): Tree.Join =
     val found = for
@@ -150,44 +150,47 @@ private[execution] object JoinLiveness:
       if !join.outer
       case Piece.Narrow(all) <- pieces.headOption
     yield
-      val steps = all.takeWhile {
-        case Step.Project(_) => false
-        case _ => true
-      }
       val width = leftNames.size
       val total = width + rightNames.size - 1
-      val computed = steps.collect { case Step.Compute(expr, _) => expr }
-      steps
-        .collect { case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
-          equalSides(at - total, computed, width, total)
-        }
-        .flatten
-        .distinct
-        .map { (left, output) =>
-          val right = output - width
-          (left, if right >= join.rightKey then right + 1 else right)
-        }
-    join.copy(sides = join.sides.copy(others = found.getOrElse(join.sides.others)))
+      val start = (Vector.tabulate(total)(Made.Joined(_)): Vector[Made], Vector.empty[(Int, Int)])
+      val (_, pairs) = all.foldLeft(start) { case ((columns, pairs), step) =>
+        step match
+          case Step.Compute(expr, _) => (columns :+ Made.Computed(expr, columns), pairs)
+          case Step.Project(spec) =>
+            (spec.map((at, _) => columns.lift(at).getOrElse(Made.Unknown)), pairs)
+          case Step.Filter(at, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
+            (columns, pairs ++ columns.lift(at).toVector.flatMap(equalSides(_, width)))
+          case Step.Filter(_, _) => (columns, pairs)
+      }
+      pairs.distinct.map { (left, output) =>
+        val right = output - width
+        (left, if right >= join.rightKey then right + 1 else right)
+      }
+    val discovered = found.getOrElse(Vector.empty[(Int, Int)])
+    join.copy(sides = join.sides.copy(others = (join.sides.others ++ discovered).distinct))
 
   /**
-   * The columns that are equal, one left of `width` and one right of it, wherever the computed
-   * column `at` is true.
+   * What a column above a join is: one that the join gave, or computed from the ones before it.
    */
-  private def equalSides(
-      at: Int,
-      computed: Vector[ColumnExpr],
-      width: Int,
-      total: Int,
-  ): Vector[(Int, Int)] =
-    computed.lift(at) match
-      case Some(ColumnExpr.And(a, b)) if a < at + total && b < at + total =>
-        equalSides(a - total, computed, width, total) ++
-          equalSides(b - total, computed, width, total)
-      case Some(ColumnExpr.Compare(CompareOp.Eq, a, b)) =>
-        val (low, high) = (a min b, a max b)
-        if low < width && high >= width && high < total then Vector((low, high))
-        else Vector.empty[(Int, Int)]
-      case _ => Vector.empty[(Int, Int)]
+  private enum Made:
+    case Joined(at: Int)
+    case Computed(expr: ColumnExpr, from: Vector[Made])
+    case Unknown
+
+  /**
+   * The joined columns that are equal, one left of `width` and one right of it, wherever `made` is
+   * true.
+   */
+  private def equalSides(made: Made, width: Int): Vector[(Int, Int)] = made match
+    case Made.Computed(ColumnExpr.And(a, b), from) =>
+      Vector(a, b).flatMap(from.lift(_)).flatMap(equalSides(_, width))
+    case Made.Computed(ColumnExpr.Compare(CompareOp.Eq, a, b), from) =>
+      (from.lift(a), from.lift(b)) match
+        case (Some(Made.Joined(x)), Some(Made.Joined(y)))
+            if (x min y) < width && (x max y) >= width =>
+          Vector((x min y, x max y))
+        case _ => Vector.empty[(Int, Int)]
+    case _ => Vector.empty[(Int, Int)]
 
   /**
    * Passes `wanted` to the join only together with pieces rewritten onto the compact ordinals. An

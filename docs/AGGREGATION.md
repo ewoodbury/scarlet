@@ -121,7 +121,7 @@ fold emits first-seen key order (`WideGroupList.scala:8-12`; `GroupList.scala:3-
 first-seen only inside its partition (`PhysicalOp.scala:220-221`, `:232-235`). Do not rely on a
 cross-partition key order or on a sorted order.
 
-Spill is opt-in and off by default: `spillEnabled` defaults to `false` and `spillBudgetBytes`
+Spill is on by default: `spillEnabled` defaults to `true` and `spillBudgetBytes`
 defaults to 64 MiB (`EngineConfig.scala:73`, `:106`). `ColumnSpill.group` estimates retained bytes
 from rows and width; with spill off or an estimate at or under the query's budget it runs the
 in-memory fold under a memory reservation and writes nothing. Over budget, `RowGroupSpill` splits

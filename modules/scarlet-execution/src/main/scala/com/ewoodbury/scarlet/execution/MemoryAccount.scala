@@ -14,9 +14,9 @@ import com.ewoodbury.scarlet.core.internal.{HeapArrays, MemoryScope, WideArrays,
  *
  * Spill is decided here: a reservation is refused (and the operator may spill) only when
  * [[enabled]] is true and `used + estimate` is over [[budgetBytes]]. [[enabled]] follows
- * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]], which stays false by default,
- * so the default path never spills. Reservations are still tracked so a later operator on the same
- * query sees the live working set.
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]], which defaults to true, so
+ * the default path spills when a reservation would pass the budget. Reservations are still tracked
+ * so a later operator on the same query sees the live working set.
  *
  * When [[memoryLimitBytes]] is set, a reservation that takes the accounted working set over the
  * limit fails the query with [[com.ewoodbury.scarlet.core.MemoryLimitExceededException]], which

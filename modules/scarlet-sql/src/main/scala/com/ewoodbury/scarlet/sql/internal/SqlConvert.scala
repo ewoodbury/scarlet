@@ -1063,6 +1063,10 @@ private[sql] object SqlConvert:
     def input: Vector[ColumnField] = width.fold(schema(this))(schema(this).take)
 
     def bind(expr: ColumnExpr): (Frame, Int) =
+      userMask.fold((this, expr))(SqlGuard.masked(this, expr, _)) match
+        case (ready, safe) => ready.append(safe)
+
+    private def append(expr: ColumnExpr): (Frame, Int) =
       // A table, or a side of a join, may have a column of that name.
       val fields = schema(this)
       val free = if fields.exists(_.name == s"e$next") then freeName(fields) else next

@@ -107,7 +107,21 @@ private[scarlet] final class TextGather(rows: Int, room: Long => Unit = _ => ())
 
   def add(text: String): Int =
     val encoded = text.getBytes(StandardCharsets.UTF_8)
-    add(encoded, 0, encoded.length)
+    if paired(text) then add(encoded, 0, encoded.length)
+    else
+      if strings eq null then toStrings()
+      addString(text)
+
+  /** False when `text` has half of a surrogate pair, which has no UTF-8 form. */
+  private def paired(text: String): Boolean =
+    var at = 0
+    var good = true
+    while good && at < text.length do
+      if Character.isSurrogate(text.charAt(at)) then
+        good = Character.isSupplementaryCodePoint(text.codePointAt(at))
+        at += 1
+      at += 1
+    good
 
   private def append(source: Array[Byte], from: Int, length: Int, hash: Int, slot: Int): Int =
     val at = starts(count)

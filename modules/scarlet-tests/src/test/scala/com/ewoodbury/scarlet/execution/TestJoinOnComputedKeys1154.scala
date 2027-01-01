@@ -11,9 +11,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1154: joins on computed keys — one-sided arithmetic, case functions, casts between
  * int and long, and `COALESCE` of a key, inner and left, with NULLs and duplicate keys. The plain
  * equi join agrees through [[SqlQueryCheck.agreePaths]] (optimize on and off, the row path, and
- * the DuckDB oracle). An inner join on a computed key agrees with DuckDB too, and a left join on
- * one is refused by name (`that SQL syntax is not supported`), with DuckDB's answer recorded in
- * the test name.
+ * the DuckDB oracle). An inner or left join on a computed key agrees with DuckDB too.
  *
  * Fixture `l(id, k, s)`: (1,1,'A'),(2,2,'B'),(3,3,'a'),(4,NULL,'C'),(5,2,'B'),(6,4,'D');
  * `r(k, lg, s)`: (2,2,'a'),(3,3,'b'),(4,4,'c'),(5,5,'d'),(NULL,6,'e'),(2,7,'A'); `e(k)`: empty.
@@ -95,18 +93,16 @@ final class TestJoinOnComputedKeys1154 extends AnyFlatSpec with SqlBatch with Sq
     duckPaths("select l.id, r.k from l join r on coalesce(l.k, 0) = r.k order by l.id, r.k", input)
   }
 
-  "a left join on k + 1" should "stay refused: DuckDB returns (1,2),(1,2),(2,3),(3,4),(4,null),(5,3),(6,5)" in {
-    refused(
+  "a left join on k + 1" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select l.id, r.k from l left join r on l.k + 1 = r.k order by l.id, r.k",
-      "that SQL syntax",
       input,
     )
   }
 
-  "a left join on lower(s)" should "stay refused: DuckDB returns (1,2),(2,3),(3,2),(4,4),(5,3),(6,5)" in {
-    refused(
+  "a left join on lower(s)" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select l.id, r.k from l left join r on lower(l.s) = r.s order by l.id",
-      "that SQL syntax",
       input,
     )
   }
@@ -115,10 +111,9 @@ final class TestJoinOnComputedKeys1154 extends AnyFlatSpec with SqlBatch with Sq
     duckPaths("select l.id, r.k from l join r on l.k + 10 = r.k order by l.id", input)
   }
 
-  "a left join on k + 10" should "stay refused: DuckDB returns all six left rows with null r.k" in {
-    refused(
+  "a left join on k + 10" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select l.id, r.k from l left join r on l.k + 10 = r.k order by l.id",
-      "that SQL syntax",
       input,
     )
   }

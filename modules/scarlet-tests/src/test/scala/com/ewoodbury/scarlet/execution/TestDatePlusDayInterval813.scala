@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * A date literal plus a day interval, matching DuckDB. Scarlet keeps the date as an int32 day
  * count, so the tests compare calendar dates with `extract(year ...)`, `extract(month ...)`, and
  * `extract(day ...)` on both paths. DuckDB returns a timestamp for the sum; the calendar parts
- * agree. Quoted counts, the plural `days`, and a zero count work; month and week intervals keep
- * today's refusals.
+ * agree. Quoted counts, the plural `days`, and a zero count work; a zero month count keeps the
+ * date, and nonzero month and week intervals keep today's refusals.
  */
 class TestDatePlusDayInterval813 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -73,12 +73,17 @@ class TestDatePlusDayInterval813 extends AnyFlatSpec with SqlBatch with SqlQuery
     agreePaths(sql, expected, tables) should include("WideCompute")
   }
 
-  "zero months" should "stay refused" in {
-    refused(
-      "select date '2024-03-05' + interval 0 month from w",
-      "that interval is not supported",
-      tables,
+  "zero months" should "keep the date, matching DuckDB" in {
+    val sql =
+      """select k, extract(year from date '2024-03-05' + interval 0 month) as y,
+        |extract(month from date '2024-03-05' + interval 0 month) as m,
+        |extract(day from date '2024-03-05' + interval 0 month) as d from w order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(2024), Cell.Int32(3), Cell.Int32(5)),
+      Vector(Cell.Int32(2), Cell.Int32(2024), Cell.Int32(3), Cell.Int32(5)),
+      Vector(Cell.Int32(3), Cell.Int32(2024), Cell.Int32(3), Cell.Int32(5)),
     )
+    agreePaths(sql, expected, tables) should include("WideCompute")
   }
 
   "a week interval" should "stay refused" in {

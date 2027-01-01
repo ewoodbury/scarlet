@@ -134,7 +134,7 @@ what the defaults do, not so it can set them.
 | `columnarExecution` | `true` | When true, `Int` and `(Int, Int)` plans run on the columnar kernels. |
 | `optimize` | `true` | When true, the bound relation is simplified before the wide plan is rebuilt. |
 | `columnarBatchSize` | `8192` | Rows per morsel on the columnar path. |
-| `spillEnabled` | `false` | When true, an over-budget bucket or build spills to disk instead of staying in memory. Spill is off by default. |
+| `spillEnabled` | `true` | When true, an over-budget bucket or build spills to disk instead of staying in memory. Spill is on by default; `EngineOptions(spill = None)` or `-Dscarlet.spill=false` turns it off. |
 | `spillBudgetBytes` | `64 MiB` | Byte budget for one bucket, build table, or sorted side before spill or sub-partitioning. |
 | `spillDirectory` | `""` | Empty selects the spill store default, `java.io.tmpdir/scarlet-spill`, outside the repository. |
 | `spillMaxFiles` | `1024` | Exclusive cap on files one spill store may publish. |
