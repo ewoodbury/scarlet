@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import java.nio.charset.StandardCharsets
-
 import com.ewoodbury.scarlet.core.BinaryBytes
 
 import ParquetBufferWrites.*
@@ -227,7 +225,7 @@ private[parquet] object ParquetPageValues:
           typed.add(values(index)),
         )
       case (ParquetFormat.TypeByteArray, Dictionary.Strings(entries), typed: Utf8Buffer) =>
-        val values = entries.all
+        val values = entries.texts
         if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
         else
           emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
@@ -239,7 +237,7 @@ private[parquet] object ParquetPageValues:
         )
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: Utf8Buffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(new String(values(index), StandardCharsets.UTF_8)),
+          typed.add(values(index), 0, values(index).length),
         )
       case (ParquetFormat.TypeFixed, Dictionary.Uuids(msbs, lssbs), typed: UuidBuffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
@@ -361,9 +359,9 @@ private[parquet] object ParquetPageValues:
           case typed: Utf8Buffer =>
             forPlain(buffer, levels, allPresent, nonNull) {
               val length = cursor.littleEndian(4).toInt
-              val value = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
+              val from = cursor.position
               cursor.advance(length)
-              typed.add(value)
+              typed.add(cursor.bytes, from, from + length)
             }
           case _ => addText(where, buffer, "")
       case ParquetFormat.TypeFixed =>

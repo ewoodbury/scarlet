@@ -92,6 +92,9 @@ private[columnar] object JoinCodes:
   private def partOf(column: Column, held: Reservation): Part = column match
     case words: DictUtf8Column => new Worded(new TextCodes(words, held))
     case other =>
+      other match
+        case _: (Int32Column | DateColumn) => held.add(other.length * 8L)
+        case _ => ()
       val values = longs(other)
       if narrow(values) then new Plain(values) else new Ranked(new LongCodes(values, held))
 

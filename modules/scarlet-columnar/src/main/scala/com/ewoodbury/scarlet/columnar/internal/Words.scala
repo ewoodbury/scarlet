@@ -18,9 +18,19 @@ import com.ewoodbury.scarlet.core.internal.{
  *
  * While every entry comes from a dictionary of UTF-8 bytes, an entry is only a reference into that
  * dictionary, and no text is copied. The first string that arrives turns the entries into strings.
+ *
+ * `room` gets the bytes of each array before it is made. The strings are the caller's.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
-private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
+private[columnar] final class Words(
+    initialSlots: Int,
+    initialEntries: Int,
+    room: Reservation = new Reservation(None),
+):
+  room.add(
+    HeapArrays.bytes(initialSlots, 4) + HeapArrays.bytes(initialEntries, 4) +
+      HeapArrays.bytes(initialEntries, HeapArrays.Reference),
+  )
   private var slots = new Array[Int](initialSlots)
   private var mask = slots.length - 1
   private var size = 0
@@ -95,7 +105,10 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
       code = slots(slot) - 1
     if code >= 0 then code
     else
-      if size == strings.length then strings = Arrays.copyOf(strings, strings.length * 2)
+      if size == strings.length then
+        room.add(HeapArrays.bytes(size * 2, HeapArrays.Reference))
+        strings = Arrays.copyOf(strings, size * 2)
+        room.add(-HeapArrays.bytes(size, HeapArrays.Reference))
       strings(size) = text
       added(slot, hash)
 
@@ -103,6 +116,8 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
   def intern(texts: Texts, at: Int, hash: Int): Int =
     if size == 0 && texts.encoded && (refs eq null) then
       strings = null
+      // In place of the strings, which had a reference for each entry.
+      room.add(HeapArrays.bytes(hashes.length, 8 - HeapArrays.Reference))
       refs = new Array[Long](hashes.length)
       leaves = new Array[Texts](4)
     if (refs eq null) || !texts.encoded then intern(texts(at), hash)
@@ -115,7 +130,10 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
         code = slots(slot) - 1
       if code >= 0 then code
       else
-        if size == refs.length then refs = Arrays.copyOf(refs, size * 2)
+        if size == refs.length then
+          room.add(HeapArrays.bytes(size * 2, 8))
+          refs = Arrays.copyOf(refs, size * 2)
+          room.add(-HeapArrays.bytes(size, 8))
         refs(size) = refOf(texts, at)
         added(slot, hash)
 
@@ -139,7 +157,10 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     ((places(leaf) - 1).toLong << 32) | (ref & 0xffffffffL)
 
   private def added(slot: Int, hash: Int): Int =
-    if size == hashes.length then hashes = Arrays.copyOf(hashes, hashes.length * 2)
+    if size == hashes.length then
+      room.add(HeapArrays.bytes(size * 2, 4))
+      hashes = Arrays.copyOf(hashes, size * 2)
+      room.add(-HeapArrays.bytes(size, 4))
     hashes(size) = hash
     size += 1
     slots(slot) = size
@@ -161,9 +182,12 @@ private[columnar] final class Words(initialSlots: Int, initialEntries: Int):
     mixed ^ (mixed >>> 16)
 
   private def growSlots(): Unit =
+    val before = HeapArrays.bytes(slots.length, 4)
+    room.add(before * 2L)
     val grown = allocateSlots(slots.length * 2)
     mask = grown.length - 1
     slots = grown
+    room.add(-before)
     place()
 
   /**
@@ -235,10 +259,13 @@ private[columnar] object Words:
   def empty: Words = new Words(16, 16)
 
   /** Pre-sized open-addressing table for roughly `expected` distinct strings. */
-  def withExpected(expected: Int): Words =
+  def withExpected(expected: Int): Words = withExpected(expected, new Reservation(None))
+
+  /** [[withExpected]], with every array reserved with `room`, which the caller closes. */
+  def withExpected(expected: Int, room: Reservation): Words =
     val capped = math.min(math.max(16, expected), 1 << 16)
     val targetSlots = math.min(1 << 17, math.max(16, nextPow2(capped * 2)))
-    new Words(targetSlots, capped)
+    new Words(targetSlots, capped, room)
 
   private def nextPow2(n: Int): Int =
     val v = Integer.highestOneBit(math.max(1, n - 1)) << 1

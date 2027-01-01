@@ -82,9 +82,21 @@ private[parquet] object ParquetChunkDecode:
     val totalRows = math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
     if totalRows > 0 then
       val handed = new GroupPass.Handed(consumer, group)
-      GroupPass
-        .of(reader, group, schema.toArray, indices, predicate, bloom, bloomLeaf, compares, handed)
-        .run()
+      try
+        GroupPass
+          .of(
+            reader,
+            group,
+            schema.toArray,
+            indices,
+            predicate,
+            bloom,
+            bloomLeaf,
+            compares,
+            handed,
+          )
+          .run()
+      finally reader.building.close()
 
   private[parquet] def conjuncts(predicate: TablePredicate): Vector[TablePredicate] =
     predicate match

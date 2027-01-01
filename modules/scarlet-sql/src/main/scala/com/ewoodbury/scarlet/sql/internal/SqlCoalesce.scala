@@ -115,7 +115,12 @@ private[sql] object SqlCoalesce:
     val (rightPresentFrame, rightPresent) = rightNullFrame.bind(ColumnExpr.Not(rightNull))
     val (bothFrame, both) = rightPresentFrame.bind(ColumnExpr.And(leftPresent, rightPresent))
     val (condFrame, cond) = bothFrame.bind(ColumnExpr.And(both, eqAt))
-    condFrame.bind(ColumnExpr.Case(cond, None, Some(leftCol)))
+    // Two decimals are compared at one size, and the result keeps the size of the first.
+    val kinds = (SqlConvert.kindAt(rightFrame, leftOrd), SqlConvert.kindAt(rightFrame, rightOrd))
+    val result = kinds match
+      case (_: ColumnKind.Decimal, _: ColumnKind.Decimal) => leftOrd
+      case _ => leftCol
+    condFrame.bind(ColumnExpr.Case(cond, None, Some(result)))
 
   /** A string literal binds through `textOf`. Every other argument uses [[SqlExpr.side]]. */
   private def sideOrText(
@@ -192,6 +197,11 @@ private[sql] object SqlCoalesce:
             castArm(frame, left, right, ColumnKind.Float64, castLeft = true)
           case (ColumnKind.Float64, ColumnKind.Int64) =>
             castArm(frame, left, right, ColumnKind.Float64, castLeft = false)
+          case (one: ColumnKind.Decimal, other: ColumnKind.Decimal) if one != other =>
+            val target = SqlDecimal.both(one, other)
+            val (first, resized) = SqlDecimal.resize(frame, left, one, target)
+            val (second, also) = SqlDecimal.resize(first, right, other, target)
+            (second, Some(resized), Some(also))
           case _ => (frame, thenArm, elseArm)
       case _ => (frame, thenArm, elseArm)
 

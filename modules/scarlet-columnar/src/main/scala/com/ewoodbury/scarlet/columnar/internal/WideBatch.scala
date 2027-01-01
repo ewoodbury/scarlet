@@ -196,7 +196,6 @@ private[scarlet] object WideBatch:
   /** Selects columns in `ordinals` order. Names stay with the caller. */
   def project(batch: ColumnBatch, ordinals: Vector[Int]): ColumnBatch =
     require(ordinals.nonEmpty, "project needs a column")
-    require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
     val columns = ordinals.map(columnAt(batch, _))
     new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
 
@@ -487,15 +486,18 @@ private[scarlet] object WideBatch:
    * more to index than the rows do to intern, so it takes the text path.
    */
   private def utf8Column(column: WideUtf8): DictUtf8Column =
-    column.coded.filter(view => Utf8Codes.indexes(view.texts.length, column.length)) match
-      case Some(view) =>
-        DictCode
-          .share(view, column.present, column.length, column.fullyPresent)
-          .getOrElse(
-            DictCode.recode(view, column.present, column.length, column.fullyPresent),
-          )
-      case None =>
-        DictCode.encode(column.values, column.present, column.length, column.fullyPresent)
+    // What is made on the way is reserved. The caller reserves the column.
+    val held = new Reservation(MemoryScope.current)
+    val (length, whole) = (column.length, column.fullyPresent)
+    try
+      column.coded.filter(view => Utf8Codes.indexes(view.texts.length, length)) match
+        case Some(view) =>
+          held.add(view.hashes.unmade)
+          DictCode
+            .share(view, column.present, length, whole)
+            .getOrElse(DictCode.recode(view, column.present, length, whole, held))
+        case None => DictCode.encode(column.values, column.present, length, whole, held)
+    finally held.close()
 
   // The encode walks the rows twice by index; while loops avoid iterator allocations.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

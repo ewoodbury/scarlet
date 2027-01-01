@@ -36,8 +36,6 @@ private[execution] object WidePack:
   def checked(spec: Vector[(Int, String)]): Unit =
     require(spec.nonEmpty, "project needs a column")
     require(spec.forall(_._2.nonEmpty), "column name must not be empty")
-    val ordinals = spec.map(_._1)
-    require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
 
   /** Drop, reorder, or rename columns of one already-produced partition. */
   def keep(part: Partition[Row], spec: Vector[(Int, String)]): Partition[Row] =

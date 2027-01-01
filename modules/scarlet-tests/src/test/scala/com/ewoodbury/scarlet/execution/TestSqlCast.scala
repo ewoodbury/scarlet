@@ -79,14 +79,14 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ) should include("WideCompute")
   }
 
-  "a date literal cast" should "still fold to a day count" in {
+  "a date literal cast" should "be a date" in {
     val sql = "select k, cast('2020-01-02' as date) as day from nums order by k"
     val (columnar, _) = samePaths(sql, nums)
     val days = columnar.flatMap(_.lift(1)).distinct
     days.size shouldBe 1
     days.headOption match
-      case Some(_: Cell.Int32) => succeed
-      case other => fail(s"expected an Int32 date, got $other")
+      case Some(_: Cell.Date) => succeed
+      case other => fail(s"expected a date, got $other")
   }
 
   "cast to varchar" should "print an int and keep a null" in {

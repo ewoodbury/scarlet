@@ -189,12 +189,8 @@ final class TestStringToTemporalCasts1152 extends AnyFlatSpec with SqlBatch with
     )
   }
 
-  "a cast to date in WHERE" should "stay refused: DuckDB returns id 1 for id = 1" in {
-    refusedAtCollect(
-      "select id from t where id = 1 and cast(s as date) = date '2024-02-29'",
-      "does not apply",
-      input,
-    )
+  "a cast to date in WHERE" should "agree with DuckDB" in {
+    duckPaths("select id from t where id = 1 and cast(s as date) = date '2024-02-29'", input)
   }
 
   "try_cast of a bad literal to date" should "null it" in {

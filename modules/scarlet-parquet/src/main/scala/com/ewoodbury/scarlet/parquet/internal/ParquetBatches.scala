@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The sequential chunked Parquet read: an iterator of column batches, one per row group, in the
@@ -37,6 +37,8 @@ private[parquet] final class ParquetBatches private[parquet] (
 
   private val groups = scan.reader(onDecode)
   private var pending: Option[Vector[WideInput]] = None
+  // What `pending` takes.
+  private val waiting = new Reservation(MemoryScope.current)
   private var nextGroup = 0
   private var closed = false
   private var exhausted = false
@@ -51,6 +53,7 @@ private[parquet] final class ParquetBatches private[parquet] (
     pending match
       case Some(batch) =>
         pending = None
+        waiting.close()
         batch
       case None => throw new NoSuchElementException("no more batches")
 
@@ -58,6 +61,7 @@ private[parquet] final class ParquetBatches private[parquet] (
     if !closed then
       closed = true
       pending = None
+      waiting.close()
       groups.close()
       scan.close()
 
@@ -69,10 +73,10 @@ private[parquet] final class ParquetBatches private[parquet] (
       else
         val group = nextGroup
         nextGroup += 1
-        val batch =
-          try
-            val reader = groups.of(group)
-            ParquetGroupDecode.batchFor(
+        try
+          val reader = groups.of(group)
+          ParquetGroupDecode
+            .batchFor(
               reader,
               group - groups.first,
               schema,
@@ -82,9 +86,12 @@ private[parquet] final class ParquetBatches private[parquet] (
               bloomColumn,
               compares,
             )
-          catch
-            case NonFatal(error) =>
-              // A malformed page can surface as a bounds or buffer error; still release the file.
-              close()
-              throw error
-        batch.foreach(found => pending = Some(found))
+            .foreach { found =>
+              waiting.set(WideArrays.bytes(found))
+              pending = Some(found)
+            }
+        catch
+          case NonFatal(error) =>
+            // A malformed page can surface as a bounds or buffer error; still release the file.
+            close()
+            throw error

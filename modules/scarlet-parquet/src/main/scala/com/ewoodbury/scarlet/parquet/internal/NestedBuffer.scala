@@ -190,8 +190,7 @@ private final class NestedLeaf(shape: NestedShape.Leaf):
         throw ScarletFailure.user(s"$at: the file ends inside a page")
       header.pageType match
         case ParquetFormat.DictionaryPage =>
-          val stored = file.readPage(chunk.codec, page, header, at)
-          dictionary = Some(file.readDictionary(at, leaf, stored, header.numValues))
+          dictionary = Some(file.dictionaryAt(chunk.codec, page, header, leaf, at))
         case ParquetFormat.DataPage =>
           dataPage(at, file.readPage(chunk.codec, page, header, at), header, dictionary)
           remaining -= header.numValues

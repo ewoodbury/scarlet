@@ -44,8 +44,27 @@ private[execution] object ScanInputs:
           Some(WideInput.ownedNullableBools(field.name, source.values, source.present))
         case source: WideUtf8
             if source.length == batch.length && source.present.length == batch.length =>
-          Some(
-            WideInput.ownedCodedStrings(field.name, source.values, source.present, source.coded),
-          )
+          source.coded match
+            case Some(view) if source.held.length != source.length =>
+              Some(
+                WideInput.codedText(
+                  field.name,
+                  view,
+                  source.held,
+                  source.present,
+                  source.fullyPresent,
+                ),
+              )
+            case coded =>
+              Some(
+                WideInput.ownedCodedStrings(
+                  field.name,
+                  source.values,
+                  source.present,
+                  coded,
+                  source.fullyPresent,
+                  source.textBytes,
+                ),
+              )
         case _ => None
     else None

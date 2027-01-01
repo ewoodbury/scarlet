@@ -667,11 +667,10 @@ private[execution] object Executor:
         )
     }
 
-  /** Distinct in-range ordinals. Names can repeat, as those of two joined tables do. */
+  /** In-range ordinals. One can repeat, and so can a name, as those of two joined tables do. */
   private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
     spec.nonEmpty &&
-      spec.forall((ordinal, name) => name.nonEmpty && ordinal >= 0 && ordinal < fields.size) &&
-      spec.map(_._1).distinct.size == spec.size
+      spec.forall((ordinal, name) => name.nonEmpty && ordinal >= 0 && ordinal < fields.size)
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)
@@ -908,20 +907,24 @@ private[execution] object Executor:
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val Tree.Join(left, right, _, _, _, outer, _, _) = join
+    val filters = new Reservation(Some(query.memory))
     val (probeParts, buildParts) =
-      JoinFilters.leftFirst(join, query) match
-        case Some(target) =>
-          val leftParts = eval(left, query)
-          JoinFilters.intoRight(target, leftParts, join.leftKey)
-          (leftParts, evalHolding(leftParts, right, query))
-        case None =>
-          if outer then
+      try
+        JoinFilters.leftFirst(join, query) match
+          case Some(target) =>
             val leftParts = eval(left, query)
+            JoinFilters.intoRight(target, leftParts, join.leftKey, filters)
             (leftParts, evalHolding(leftParts, right, query))
-          else
-            val buildParts = eval(right, query)
-            val filter = JoinFilters.intoLeft(join, buildParts, join.rightKey, query)
-            (filter(evalHolding(buildParts, left, query)), buildParts)
+          case None =>
+            if outer then
+              val leftParts = eval(left, query)
+              (leftParts, evalHolding(leftParts, right, query))
+            else
+              val buildParts = eval(right, query)
+              val filter =
+                JoinFilters.intoLeft(join, buildParts, join.rightKey, query, filters)
+              (filter(evalHolding(buildParts, left, query)), buildParts)
+      finally filters.close()
     joined(join, probeParts, buildParts, query)
 
   /** The join of two sides that are in memory. */

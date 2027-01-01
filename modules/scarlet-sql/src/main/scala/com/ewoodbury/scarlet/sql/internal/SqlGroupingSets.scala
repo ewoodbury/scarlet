@@ -18,10 +18,11 @@ import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * `GROUP BY GROUPING SETS (...)`, `ROLLUP(...)`, and `CUBE(...)` lower to one grouped query per
- * grouping set, combined with `UNION ALL`. A key a set leaves out is NULL in that set's rows.
- * Duplicate sets keep their duplicates, as in DuckDB. Plain `GROUP BY` never reaches here. A
- * top-level `GROUPING(...)` select item is rewritten per set to a bound constant key holding that
- * set's 0/1 (or bit-mask) value, so `SqlGroup` sees a plain key.
+ * grouping set, combined with `UNION ALL`, so each set reads the table, or runs the join, again
+ * and nothing is held between them. A key a set leaves out is NULL in that set's rows. Duplicate
+ * sets keep their duplicates, as in DuckDB. Plain `GROUP BY` never reaches here. A top-level
+ * `GROUPING(...)` select item is rewritten per set to a bound constant key holding that set's 0/1
+ * (or bit-mask) value, so `SqlGroup` sees a plain key.
  */
 private[sql] object SqlGroupingSets:
 
@@ -54,8 +55,7 @@ private[sql] object SqlGroupingSets:
       grouped: GroupByElement,
       scoped: SqlConvert.Frame,
   ): SqlConvert.Prepared =
-    if SqlFrom.hasJoins(plain) then
-      throw ScarletFailure.user("grouping sets over a join are not supported")
+    refuseTwinKeys(listOf(grouped).flatMap(expand) ++ setsOf(grouped).flatten, scoped)
     val (plainList, groupingSets) = (listOf(grouped), setsOf(grouped))
     val (keyed, ordinals, resolved) = keys(plain, grouped, scoped)
     def indexOf(source: Expression): Int =
@@ -111,6 +111,27 @@ private[sql] object SqlGroupingSets:
           SqlConvert.identitySpec(fields),
           SqlConvert.Origin.Grouped(scoped),
         )
+
+  /**
+   * An inner join keeps one column for its two equal keys, so a set could not leave out one of
+   * them and keep the other.
+   */
+  private def refuseTwinKeys(keys: List[Expression], scoped: SqlConvert.Frame): Unit =
+    val columns = keys.map(SqlConvert.unwrap).collect { case column: Column => column }
+    val twins = columns.combinations(2).exists {
+      case List(a, b) =>
+        val tables = List(a, b).flatMap(column => Option(column.getTable)).map(_.getName)
+        val apart = !a.getColumnName.equalsIgnoreCase(b.getColumnName) ||
+          (tables match
+            case List(x: String, y: String) => !x.equalsIgnoreCase(y)
+            case _ => false)
+        apart && SqlConvert.plainColumn(a, scoped) == SqlConvert.plainColumn(b, scoped)
+      case _ => false
+    }
+    if twins then
+      throw ScarletFailure.unsupported(
+        "grouping sets over both keys of an inner join are not supported",
+      )
 
   /** A top-level `GROUPING(...)` select item, with each argument resolved to a key index. */
   private final case class GroupingCall(at: Int, args: List[Int])

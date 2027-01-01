@@ -18,6 +18,16 @@ private[scarlet] object KeyRanges:
   final class Shared private[KeyRanges] (lows: Array[Long], highs: Array[Long]):
     def isEmpty: Boolean = lows.length == 0
 
+    /** Whether `range` has no key in common but its least and its greatest one. */
+    private[KeyRanges] def atEndsOf(range: Range): Boolean =
+      var at = firstTo(range.low)
+      var fits = true
+      while fits && at < lows.length && lows(at) <= range.high do
+        val key = lows(at)
+        fits = key == highs(at) && (key == range.low || key == range.high)
+        at += 1
+      fits
+
     def contains(key: Long): Boolean = holds(firstTo(key), key)
 
     /** The first range that does not end before `key`, or how many there are. */
@@ -123,6 +133,16 @@ private[scarlet] object KeyRanges:
       lows += low
       highs += high
     new Shared(lows.result(), highs.result())
+
+  /** The least and the greatest key of `range`, as keys that other batches may have too. */
+  def ends(range: Range): Shared =
+    val keys = if range.low == range.high then Array(range.low) else Array(range.low, range.high)
+    new Shared(keys, keys)
+
+  /** Whether any key in two of `ranges` is the least or the greatest key of each that has it. */
+  def meetAtEnds(ranges: Vector[Range]): Boolean =
+    val held = shared(ranges)
+    ranges.forall(held.atEndsOf)
 
   /** Rows whose key is in one batch only, then rows whose key is absent or shared. */
   def split(batch: ColumnBatch, key: Int, shared: Shared): (ColumnBatch, ColumnBatch) =

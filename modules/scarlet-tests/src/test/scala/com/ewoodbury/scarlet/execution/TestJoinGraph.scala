@@ -97,6 +97,33 @@ final class TestJoinGraph extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       queries.foreach(sql => withClue(sql)(duckPaths(sql, input)))
     }
 
+  "More inputs than the full search covers" should "match DuckDB" in {
+    // The second key of `pair` and of `y` is what keeps the rows few.
+    val dims = Vector("da", "db", "nat").flatMap(name => Vector.tabulate(3)(n => s"$name $name$n"))
+    val keys = Vector("da", "db").flatMap { name =>
+      val id = if name == "da" then "a" else "b"
+      Vector.tabulate(3)(n => s"$name$n.${id}_id = fact.f_$id")
+    } ++ Vector("da0.a_n = nat0.n_id", "db1.b_n = nat1.n_id", "da2.a_n = nat2.n_id")
+    val from = (Vector("fact", "fact y", "pair", "ord") ++ dims).mkString(", ")
+    val where = (keys ++ Vector(
+      "y.f_o = fact.f_o",
+      "y.f_a = fact.f_a",
+      "p_a = fact.f_a",
+      "p_b = fact.f_b",
+      "o_id = fact.f_o",
+      "nat0.n_w <> nat1.n_w",
+      "fact.f_v < y.f_v + 90",
+    )).mkString(" and ")
+    Vector(3, 17).foreach { seed =>
+      val input = tables(seed)
+      Vector(
+        s"select nat0.n_w as l, count(*) as c, sum(p_c + y.f_v) as v from $from where $where group by nat0.n_w order by l",
+        s"select nat1.n_w as l, da1.a_w as r, count(*) as c from $from where $where and da0.a_n = 2 group by nat1.n_w, da1.a_w order by l, r",
+        s"select count(*) as c, sum(p_c) as v from $from where $where and da0.a_n = 77",
+      ).foreach(sql => withClue(sql)(duckPaths(sql, input)))
+    }
+  }
+
   "A filter that can throw" should "not see a row an earlier join drops" in {
     def ints(columns: (String, Array[Int])*): Dataset[Row] =
       DatasetPlans.ofColumns(columns.map(WideInput.ints(_, _)).toVector, 1)

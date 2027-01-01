@@ -95,5 +95,5 @@ class TestTextFunctionErrors1265 extends AnyFlatSpec with Matchers:
           case QueryResult.Value(_, _) => fail("expected rows")
         fail("expected refusal")
       catch case e: IllegalArgumentException => e
-    e.getMessage shouldBe "Len(1) does not apply to [Int32,Binary]"
+    e.getMessage shouldBe "Len does not apply to Binary"
   }
