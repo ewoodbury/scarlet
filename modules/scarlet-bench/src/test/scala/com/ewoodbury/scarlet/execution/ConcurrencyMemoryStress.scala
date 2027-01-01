@@ -31,8 +31,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * one Scarlet engine under constrained JVM heaps (e.g. -Xmx1g, -Xmx2g) with spill off (default),
  * mixing in mid-flight cancellations, short timeouts, and throwing user functions.
  *
- * Every completed query is verified against precomputed DuckDB reference answers. After each
- * round, checks:
+ * Every completed query is verified against precomputed DuckDB reference answers. An ordered
+ * `LIMIT` that cuts through a tie group is accepted when both results validate against the
+ * key-augmented tie reference (`ProfileCompare.tieWindow`), not just when they match row for
+ * row. After each round, checks:
  *   1. MemoryPool.shared.usedBytes == 0 and MemoryPool.shared.running == 0
  *   2. No unexpected thread leaks
  *   3. No leaked temp files in java.io.tmpdir
@@ -268,7 +270,7 @@ object ConcurrencyMemoryStress:
       s"Loaded ${tpchQueries.size} TPC-H SF1 queries + ${ClickBenchQueries.size} ClickBench 1M queries = ${allQueries.size} total",
     )
 
-    val (refs, schemas) = precomputeDuckDb(tpchDir, hitsPath, allQueries)
+    val (refs, tieRefs, schemas) = precomputeDuckDb(tpchDir, hitsPath, allQueries)
     System.gc()
     val allValid = allQueries.filter(q => refs.contains(q.id))
     val validQueries =
@@ -312,6 +314,7 @@ object ConcurrencyMemoryStress:
           timeoutSec = timeoutSec,
           queries = validQueries,
           refs = refs,
+          tieRefs = tieRefs,
           engine = engine,
           functions = functions,
           tables = tables,
@@ -362,6 +365,7 @@ object ConcurrencyMemoryStress:
       timeoutSec: Int,
       queries: Vector[NamedQuery],
       refs: Map[String, Vector[Vector[String]]],
+      tieRefs: Map[String, Vector[Vector[String]]],
       engine: ScarletEngine,
       functions: SqlFunctions,
       tables: Map[String, Dataset[Row]],
@@ -411,7 +415,7 @@ object ConcurrencyMemoryStress:
       val callable = new Callable[TaskOutcome]:
         override def call(): TaskOutcome =
           startGate.await()
-          executeOne(slot, kind, q, delayMs, refs, engine, functions, tables, cancelScheduler)
+          executeOne(slot, kind, q, delayMs, refs, tieRefs, engine, functions, tables, cancelScheduler)
       futures(slot) = driverPool.submit(callable)
     }
     startGate.countDown()
@@ -506,6 +510,7 @@ object ConcurrencyMemoryStress:
       q: NamedQuery,
       delayMs: Int,
       refs: Map[String, Vector[Vector[String]]],
+      tieRefs: Map[String, Vector[Vector[String]]],
       engine: ScarletEngine,
       functions: SqlFunctions,
       tables: Map[String, Dataset[Row]],
@@ -557,7 +562,29 @@ object ConcurrencyMemoryStress:
               ordered = false,
             ))
           else ProfileCompare.rowsAgree(rows, expected, ordered = q.ordered)
+        // An ordered LIMIT may cut through a tie group; any pick from the boundary group is
+        // a valid answer, not a wrong one. `tieWindow` checks both results against the
+        // key-augmented reference, so a wrong pick outside the tie group still fails.
+        val tieOk =
+          if q.hasLimit && q.ordered && !ok then
+            tieRefs.get(q.id).flatMap { ref =>
+              for
+                (limit, offset) <- ProfileCompare.limitOffset(q.sql)
+                keys = ProfileCompare.orderItems(q.sql)
+                if keys.nonEmpty
+              yield ProfileCompare.tieWindow(
+                rows,
+                expected,
+                ref,
+                rows.headOption.orElse(expected.headOption).map(_.length).getOrElse(0),
+                keys.length,
+                limit,
+                offset,
+              )
+            }.getOrElse(false)
+          else false
         if ok then TaskOutcome(slot, q.id, kind, "MATCH", ms, s"${rows.size} rows")
+        else if tieOk then TaskOutcome(slot, q.id, kind, "MATCH", ms, s"${rows.size} rows (tie-limit)")
         else
           val firstDiff = rows.zip(expected).indexWhere((got, exp) => got != exp)
           val atDiff =
@@ -708,7 +735,7 @@ object ConcurrencyMemoryStress:
       tpchDir: Path,
       hitsPath: Path,
       queries: Vector[NamedQuery],
-  ): (Map[String, Vector[Vector[String]]], Map[String, Vector[ColumnField]]) =
+  ): (Map[String, Vector[Vector[String]]], Map[String, Vector[Vector[String]]], Map[String, Vector[ColumnField]]) =
     Class.forName("org.duckdb.DuckDBDriver")
     val conn = DriverManager.getConnection("jdbc:duckdb:")
     try
@@ -752,7 +779,18 @@ object ConcurrencyMemoryStress:
             println(s"Skipping ${q.id} (DuckDB failed): ${e.getMessage}")
             None
       }.toMap
-      (refs, schemas)
+      val tieRefs = queries.flatMap { q =>
+        if q.hasLimit && q.ordered then
+          ProfileCompare.tieReferenceSql(q.sql).flatMap { referenceSql =>
+            try Some(q.id -> duckRows(conn, referenceSql))
+            catch
+              case e: Exception =>
+                println(s"Skipping tie reference for ${q.id} (DuckDB failed): ${e.getMessage}")
+                None
+          }
+        else None
+      }.toMap
+      (refs, tieRefs, schemas)
     finally conn.close()
 
   private def duckRows(conn: Connection, sql: String): Vector[Vector[String]] =
