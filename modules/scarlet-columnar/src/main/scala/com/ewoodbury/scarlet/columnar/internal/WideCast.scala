@@ -53,6 +53,7 @@ private[scarlet] object WideCast:
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
       case ColumnKind.Time => timeTarget(column, length)
+      case ColumnKind.Bool => boolTarget(column, length)
       case ColumnKind.Binary =>
         column match
           case values: BinaryColumn => values
@@ -156,6 +157,39 @@ private[scarlet] object WideCast:
         )
     case other =>
       throw ScarletFailure.unsupported(s"cannot cast ${other.logicalType} to time")
+
+  /**
+   * A BOOLEAN target reads a BOOLEAN column as itself and parses a string column as
+   * `true`/`false`, `t`/`f`, `1`/`0`, `yes`/`no`, in any case. A null slot stays null; any other
+   * text names the text.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def boolTarget(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Byte](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = if (boolOf(column, row)) 1 else 0
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(live), length)
+
+  private def boolOf(column: Column, row: Int): Boolean = column match
+    case values: BoolColumn => values.values(row) != 0
+    case texts: DictUtf8Column =>
+      val parsed =
+        texts.texts(texts.codes(row)).toLowerCase(java.util.Locale.ROOT) match
+          case "true" | "t" | "1" | "yes" => Some(true)
+          case "false" | "f" | "0" | "no" => Some(false)
+          case _ => None
+      parsed.getOrElse(
+        throw new IllegalArgumentException(
+          s"${texts.texts(texts.codes(row))} is not a BOOLEAN, expected true, false, t, f, 1, 0, " +
+            "yes, or no",
+        ),
+      )
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to boolean")
 
   private val MicrosPerDay = 86_400_000_000L
 
