@@ -53,7 +53,7 @@ private[scarlet] object JoinSpill:
       require(batchSize > 0, s"batch size must be positive, got $batchSize")
       val directory = SpillStore.directory(conf)
       lastDirectory.set(directory.toString)
-      SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+      SpillStore.withSpill(conf) { store =>
         val buildParts = exchange(build, parts, parallelism)
         val probeParts = exchange(probe, parts, parallelism)
         val files = buildParts.map(part => spillPartition(store, part, batchSize))

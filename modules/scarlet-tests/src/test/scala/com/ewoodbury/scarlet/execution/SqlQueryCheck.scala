@@ -85,6 +85,15 @@ trait SqlQueryCheck extends Matchers:
     sameRows(columnar, DuckConformance.query(sql, input, dates)) shouldBe true
     (columnar, shape)
 
+  /** One value, or rows, that [[duckPaths]] would compare. */
+  final def duckValue(sql: String, input: Map[String, Dataset[Row]]): Unit =
+    Sql.run(sql, input) match
+      case QueryResult.Value(Some(found), _) =>
+        val one = List(Vector(Cell.Int64(found.toString.toLong)))
+        sameRows(one, DuckConformance.query(sql, input)) shouldBe true
+      case _ =>
+        val _ = duckPaths(sql, input)
+
   final def rows(
       sql: String,
       input: Map[String, Dataset[Row]],

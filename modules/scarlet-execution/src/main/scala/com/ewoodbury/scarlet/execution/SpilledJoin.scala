@@ -295,7 +295,12 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
 
     /** True when no array of `batch` is read again. */
     def add(batch: ColumnBatch, at: Int): Boolean =
-      val out = runner.run(batch)
+      @SuppressWarnings(Array("org.wartremover.warts.Var"))
+      var free = addRows(runner.run(batch), at)
+      while runner.more do free = addRows(runner.next(), at) && free
+      free
+
+    private def addRows(out: ColumnBatch, at: Int): Boolean =
       if out.length == 0 then
         runner.reuse()
         true
@@ -442,7 +447,7 @@ private[execution] object SpilledJoin:
 
   private[execution] def store(query: QueryContext): SpillStore =
     val conf = query.conf
-    SpillStore.open(SpillStore.directory(conf), conf.spillMaxFiles, conf.spillMaxBytes)
+    SpillStore.open(conf)
 
   /** Ends the files of `parts` and counts them. */
   private[execution] def published(

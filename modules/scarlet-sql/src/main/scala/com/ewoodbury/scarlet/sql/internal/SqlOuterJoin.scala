@@ -5,7 +5,7 @@ import scala.jdk.CollectionConverters.*
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.{Column, Table}
-import net.sf.jsqlparser.statement.select.{FromItem, Join, ParenthesedSelect, PlainSelect}
+import net.sf.jsqlparser.statement.select.Join
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
@@ -103,12 +103,12 @@ private[sql] object SqlCommaLink:
   /** A column appended on the left so the join can see it, then removed. */
   private[sql] val marker: String = "$comma"
 
-  /** A comma join has no ON clause and is not outer, cross, semi, natural, or apply. */
+  /** A comma or a CROSS JOIN: no ON clause, and not outer, semi, natural, or apply. */
   private[sql] def commaJoin(join: Join): Boolean =
     val expressions = join.getOnExpressions
     val missing = expressions == null || expressions.isEmpty
-    missing && join.isSimple && join.getRightItem != null && !join.isRight && !join.isFull &&
-    !join.isCross && !join.isSemi && !join.isNatural && !join.isApply
+    missing && (join.isSimple || join.isCross) && join.getRightItem != null && !join.isRight &&
+    !join.isFull && !join.isSemi && !join.isNatural && !join.isApply
 
   private[sql] final case class Linked(
       equation: EqualsTo,
@@ -154,7 +154,10 @@ private[sql] object SqlCommaLink:
       case Some(key) => dropAppended(joined, key)
       case None => joined
 
-  /** Attaches a one-row input. The constant keys used to pair the rows are not in the result. */
+  /**
+   * Every row of `chain` with every row of `right`. The constant keys used to pair the rows are
+   * not in the result.
+   */
   def attach(
       chain: SqlFrom.Chain,
       rightName: String,
@@ -182,15 +185,6 @@ private[sql] object SqlCommaLink:
       ),
       sides = sides,
     )
-
-  /** True when `item` is an ungrouped aggregate, which SQL defines as one row. */
-  def oneRow(item: FromItem): Boolean =
-    item match
-      case select: ParenthesedSelect =>
-        val plain = select.getPlainSelect
-        plain != null && plain.getGroupBy == null && plain.getHaving == null &&
-        plain.getLimit == null && aggregated(plain)
-      case _ => false
 
   private[sql] def columnsIn(expr: Expression): List[Column] =
     if expr == null then Nil
@@ -359,7 +353,3 @@ private[sql] object SqlCommaLink:
       ),
       sides = sides,
     )
-
-  private def aggregated(plain: PlainSelect): Boolean =
-    val items = plain.getSelectItems
-    items != null && items.asScala.exists(item => SqlConvert.aggregate(item).isDefined)

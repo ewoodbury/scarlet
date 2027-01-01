@@ -439,7 +439,8 @@ private[sql] object SqlSubquery:
   ): (Vector[(Int, Int)], Vector[Expression]) =
     if where == null then (Vector.empty[(Int, Int)], Vector.empty[Expression])
     else
-      SqlFrom.conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
+      val parts = SqlFrom.linkedConjuncts(where, outer, inner)
+      parts.foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
         case ((found, rest), part) =>
           if nested(part) then
             if reachesOuter(part, outer, inner) then
@@ -524,7 +525,7 @@ private[sql] object SqlSubquery:
         val built = kept.projectColumns(Vector((0, keyName)))
         frame.copy(rows = SqlRel.join(frame.rows, built, outerColumn, 0))
 
-  private def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
+  private[sql] def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
     val flagged = rows.compute(ColumnExpr.IsNull(ordinal), "hasNullFlag")
     val flag = WideFields
       .known(flagged.plan)

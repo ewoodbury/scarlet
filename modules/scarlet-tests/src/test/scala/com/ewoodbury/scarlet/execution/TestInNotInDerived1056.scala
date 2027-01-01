@@ -226,13 +226,11 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "IN over a filtered CTE OR a filter" should "stay refused, in SqlIn.asBool" in {
-    // DuckDB returns ids 2, 3, 5, 6, 7 (IN true for k = 2; v > 35 rescues 3, 6, 7). SqlIn.asBool
-    // refuses an IN subquery used as a boolean inside OR.
-    refused(
+  "IN over a filtered CTE OR a filter" should "keep rows that pass either" in {
+    // DuckDB returns ids 2, 3, 5, 6, 7 (IN true for k = 2; v > 35 rescues 3, 6, 7).
+    duckPaths(
       "with f as (select k, v from s where v > 15) " +
         "select id from o where k in (select k from f) or v > 35 order by id",
-      "a parenthesized query is not supported",
       tables,
     )
   }
@@ -246,12 +244,11 @@ final class TestInNotInDerived1056 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "NOT IN over a filtered CTE OR an id" should "stay refused, in SqlIn.asBool" in {
+  "NOT IN over a filtered CTE OR an id" should "keep rows that pass either" in {
     // DuckDB returns ids 1, 3, 4, 6, 8.
-    refused(
+    duckPaths(
       "with f as (select k, v from s where v > 15 and k is not null) " +
         "select id from o where k not in (select k from f) or id = 3 order by id",
-      "a parenthesized query is not supported",
       tables,
     )
   }

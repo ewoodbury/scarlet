@@ -75,6 +75,12 @@ private[scarlet] object LongHashJoin:
     /** Whether no two build rows have one key. */
     def unique: Boolean = table.unique
 
+    /** The most build rows that have one key. */
+    def most: Int = table.most
+
+    /** How many build rows each row of `probeKeys` matches. */
+    def counts(probeKeys: Int64Column): Array[Int] = table.counts(probeKeys)
+
     def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
       if (probeKeys.length == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else table.writeIndices(probeKeys)
@@ -110,6 +116,10 @@ private[scarlet] object LongHashJoin:
     private val buildAllPresent: Boolean = Validity.livePresent(keyWords, rows)
     private var uniqueKeys: Boolean = true
     def unique: Boolean = uniqueKeys
+    private var mostRows: Int = 1
+    def most: Int = mostRows
+    // The rows of the chain that starts at a row. Empty unless a hash table has a key twice.
+    private var chainRows: Array[Int] = Array.emptyIntArray
     private var intKeys: Boolean = false
     private var keyMin: Int = 0
     // A dense int range is addressed by `key - keyMin`, and a wider one by the rank of the key
@@ -193,6 +203,52 @@ private[scarlet] object LongHashJoin:
           if (!uniqueKeys) then buildDenseChains()
         else insertInt()
       else insertLong()
+      if (next.length > 0 && denseOffsets.length == 0) then countChains()
+
+    /** A row links to an earlier one, so that one is counted first. */
+    private def countChains(): Unit =
+      held.add(rows * 4L)
+      val sizes = new Array[Int](rows)
+      var row = 0
+      while (row < rows) do
+        val earlier = next(row)
+        val size = if earlier < 0 then 1 else sizes(earlier) + 1
+        sizes(row) = size
+        if size > mostRows then mostRows = size
+        row += 1
+      chainRows = sizes
+
+    def counts(probeKeys: Int64Column): Array[Int] =
+      val found = new Array[Int](probeKeys.length)
+      val values = probeKeys.values
+      val words = probeKeys.validity.words
+      var row = 0
+      while (row < found.length) do
+        if Validity.isSet(words, row) then found(row) = countOf(values(row))
+        row += 1
+      found
+
+    private def countOf(key: Long): Int =
+      if intKeys then
+        if key != key.toInt.toLong then 0
+        else if denseSlots.length > 0 then
+          val index = place(key.toInt)
+          if index < 0 then 0
+          else if denseOffsets.length > 0 then denseOffsets(index + 1) - denseOffsets(index)
+          else if denseSlots(index) >= 0 then 1
+          else 0
+        else
+          var slot = ColumnHash.mix(key.toInt) & mask
+          while (packedSlots(slot) != 0L && packedSlots(slot).toInt != key.toInt) do
+            slot = (slot + 1) & mask
+          chainOf((packedSlots(slot) >>> 32).toInt - 1)
+      else
+        var slot = slotOfLong(key)
+        while (head(slot) != -1 && slotKey(slot) != key) do slot = (slot + 1) & mask
+        chainOf(head(slot))
+
+    private def chainOf(first: Int): Int =
+      if first < 0 then 0 else if chainRows.length == 0 then 1 else chainRows(first)
 
     private def insertDense(): Unit =
       val slots = denseSlots
@@ -229,6 +285,7 @@ private[scarlet] object LongHashJoin:
           row += 1
       var key = 0
       while (key < span) do
+        if offsets(key + 1) > mostRows then mostRows = offsets(key + 1)
         offsets(key + 1) += offsets(key)
         slots(key) = offsets(key)
         key += 1

@@ -63,6 +63,26 @@ test-spill: ## Run the spill suites and bench in a forked JVM with a 128 MB heap
 test-parity-scale: ## Run 1e5/1e6 wide parity pins (nightly/manual CI, not the PR gates)
 	sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.PlanParityScale"
 
+# C4 concurrency + memory-pressure stress harness (assignment 1493; nightly job 1437).
+# The harness is a `main`, not a suite, and scarlet-bench sets `Test / test := {}`, so it stays
+# out of the default test run and the PR gates. Run one JVM at a time. Exits 2 when any round
+# records a hard failure (OOM, wrong answer, hang, unexpected error, pool or temp leak, or a
+# failed health check). Defaults reproduce the C4 run I shape (1 GiB heap, torture, 50
+# concurrent, seed 20269000) at the default 50% pool; set C4_POOL=85% for run I itself.
+C4_HEAP ?= 1g
+C4_POOL ?= 50%
+C4_WORKLOAD ?= torture
+C4_CONCURRENCY ?= 50
+C4_ROUNDS ?= 3
+C4_SEED ?= 20269000
+C4_TIMEOUT_SEC ?= 180
+C4_TPCH_DIR ?= /workspace/checkpoint-bench/data/tpch-sf-1.0
+C4_HITS_PATH ?= /workspace/checkpoint-bench/data/click/hits1m.parquet
+
+.PHONY: stress-c4
+stress-c4: ## Run the C4 concurrency + memory-pressure stress harness (not a PR gate)
+	sbt -J-Xmx$(C4_HEAP) -Dscarlet.memory.limit=$(C4_POOL) "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.ConcurrencyMemoryStress --workload $(C4_WORKLOAD) --concurrency $(C4_CONCURRENCY) --rounds $(C4_ROUNDS) --seed $(C4_SEED) --round-timeout-sec $(C4_TIMEOUT_SEC) --tpch-dir $(C4_TPCH_DIR) --hits-path $(C4_HITS_PATH)"
+
 .PHONY: help
 help: ## Display this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)

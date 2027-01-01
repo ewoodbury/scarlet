@@ -103,8 +103,9 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | Inner equi-join (`JOIN ... ON a = b`) | supported | `SqlFrom.scala:148-159`, `:211-254` |
 | `LEFT [OUTER]` equi-join | supported; unmatched left rows survive | `SqlFrom.scala:230-234` |
 | `RIGHT [OUTER]`/`FULL [OUTER]` equi-join | supported; unmatched rows of that side, or of both, survive | `SqlOuterJoin.scala` |
-| `CROSS`/`SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala` |
-| Comma join (`FROM a, b` with where equalities) | supported; the equalities are consumed, not re-applied | `SqlFrom.scala:161-209`, `:42-45` |
+| `CROSS JOIN`, and an inner join `ON` a condition without an equality | supported: every pair of rows is tested | `SqlFrom.scala` |
+| `SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala` |
+| Comma join (`FROM a, b`) | supported; a where equality is the key and is not applied again | `SqlFrom.scala:161-209`, `:42-45` |
 | `ON` with two or more equalities | supported; the columns are one key together | `JoinKey.scala` |
 | Join key of any kind but int, long, decimal, date, timestamp, time, text, binary, or uuid | refused | `SqlFrom.scala:226-229`, `:418-422` |
 | `WHERE` comparisons, `AND`, `OR`, `NOT` | supported | `SqlPred.scala:21-30`, `:56-81` |
@@ -116,7 +117,7 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | `NOT IN (SELECT ...)` | supported with the null rules below | `SqlSubquery.scala:302-326` |
 | `BETWEEN` / `NOT BETWEEN` | supported | `SqlBetween.scala:30-38`, `:69-75` |
 | `IS NULL` / `IS NOT NULL` | supported | `SqlPred.scala:75-77`, `:233-241` |
-| `EXISTS` / `NOT EXISTS` | supported: one equi key plus at most one `<>` of another outer column | `SqlPred.scala:29`, `:50`, `SqlFrom.scala:429-483`, `SqlExists.scala:31-54` |
+| `EXISTS` / `NOT EXISTS` | supported: no outer column, any number of equalities with outer columns, or one equality and one `<>` | `SqlPred.scala:29`, `:50`, `SqlFrom.scala:429-483`, `SqlExists.scala:31-54` |
 | Scalar subquery beside a comparison | supported: the value it returns, uncorrelated | `SqlPred.scala:164-178`, `SqlScalar.scala:26-51` |
 | Scalar subquery in a projection | supported; zero rows are null | `SqlExpr.scala:54-59`, `SqlScalar.scala:32-35`, `:87-98` |
 | Equality-correlated scalar subquery | supported: grouped and joined back | `SqlCorrelate.scala:21-50`, `:134-166` |
@@ -197,7 +198,7 @@ copy of it when the statement names it or selects `*` (`SqlReads.scala`).
   text, a binary, or a uuid: `a join key must be an int, ...` (`SqlFrom.scala:226-229`, `:418-422`).
 - A comma join consumes one where-clause equality and does not apply it again; a comma table with
   no equality waits, and a later comma table that does connect joins first (`SqlFrom.scala:27`,
-  `:161-209`). An `OR` whose every arm holds the same comma equality joins on it
+  `:161-209`). One that nothing connects is paired with every row, as by `CROSS JOIN`. An `OR` whose every arm holds the same comma equality joins on it
   (`SqlFrom.scala:30-31`, `:528-544`).
 - Joining the same table name twice is `table <name> is already joined` (`SqlFrom.scala:155-156`).
 - Each input keeps its own columns, and its alias, or its table name, is the qualifier; an
@@ -339,6 +340,10 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
 - **Pairs.** `(a, b) IN ((1, 2), (3, 4))` and `(a, b) IN (SELECT x, y ...)` with exactly two
   produced columns (`SqlIn.scala:87-104`, `SqlSubquery.scala:46-64`). A null in either inner key
   makes `NOT IN` match nothing (`SqlSubquery.scala:62`).
+- **Inside `OR`, `NOT`, `CASE` and the select list.** `EXISTS` and `IN (SELECT ...)` of one key are
+  boolean columns there. `IN` is unknown on a miss when the outer key is null or the subquery has a
+  null, and false when the subquery is empty (`SqlExists.scala`). `EXISTS` with a `<>`, a pair of
+  keys, and an `IN` that refers to the outer row are refused there.
 - **EXISTS.** One equi-join key, one inner group per key so a repeated match does not multiply the
   outer row, and at most one `<>` of another outer column using the distinct inner values
   (`SqlFrom.scala:424-428`, `:457-483`). The inner select may not carry `DISTINCT`, joins,

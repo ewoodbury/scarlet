@@ -93,10 +93,9 @@ final class TestSetOpGroupCorrelated936 extends AnyFlatSpec with SqlBatch with S
   // SELECT-list subquery forms are refused by name: EXISTS and IN over a subquery are bound
   // only as WHERE predicates (see the two tests after these). The correlated count(*) below is
   // supported since assignment 981, so it pins the DuckDB values instead of a refusal.
-  "exists" should "be refused in a select list" in {
-    refused(
+  "exists" should "agree with DuckDB" in {
+    duckPaths(
       "select s.id, exists (select * from other o where o.k = s.k) as hit from sales s",
-      "EXISTS is not supported",
       tables,
     )
   }
@@ -115,12 +114,8 @@ final class TestSetOpGroupCorrelated936 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "in" should "be refused in a select list over a subquery" in {
-    refused(
-      "select s.id, s.k in (select o.k from other o) as hit from sales s",
-      "a parenthesized query is not supported",
-      tables,
-    )
+  "in" should "agree with DuckDB" in {
+    duckPaths("select s.id, s.k in (select o.k from other o) as hit from sales s", tables)
   }
 
   "exists" should "be false for a null correlation key in a filter" in {

@@ -31,8 +31,8 @@ private[scarlet] final class SpillWriter private[columnar] (
     SpillStore.naming(store.directory)(inner.write(batch))
     val size = channel.position()
     val fresh = size - counted
-    counted = size
     store.wrote(fresh)
+    counted = size
     batches += 1
     rows += batch.length
 
@@ -52,18 +52,18 @@ private[scarlet] final class SpillWriter private[columnar] (
         inner.finish()
         channel.close()
         val size = Files.size(temporary)
-        uncount()
         try Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
         catch
           case thrown: Throwable =>
             val _ = Files.deleteIfExists(temporary)
             throw thrown
         val file =
-          try store.publishFinished(destination, inner.tags, size)
+          try store.publishFinished(destination, inner.tags, size, counted)
           catch
             case thrown: Throwable =>
               val _ = Files.deleteIfExists(destination)
               throw thrown
+        counted = 0L
         finished = true
         Some(file)
       catch

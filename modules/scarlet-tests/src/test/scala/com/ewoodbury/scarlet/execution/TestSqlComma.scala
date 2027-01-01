@@ -1,16 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.sql.Sql
 
 /** A comma join uses one where-clause equality and drops that right key. */
-class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
+class TestSqlComma extends AnyFlatSpec with SqlBatch with SqlQueryCheck with SqlFixtureCells:
 
   "a comma join" should "keep the European parts" in {
     run(
@@ -58,14 +56,11 @@ class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtu
     ) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
   }
 
-  "a comma join without an equality" should "name the join" in {
-    val failed = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select part.partkey from part, region where region.name = 'EU'",
-        tables,
-      )
-    }
-    failed.getMessage should include("JOIN")
+  "a comma join without an equality" should "pair every row" in {
+    duckPaths(
+      "select part.partkey from part, region where region.name = 'EU' order by part.partkey",
+      tables,
+    )
   }
 
   /** Columnar and row. The statement's order is the assertion. */

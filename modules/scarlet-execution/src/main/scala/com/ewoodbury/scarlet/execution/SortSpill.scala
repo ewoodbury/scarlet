@@ -43,6 +43,59 @@ private[execution] object SortSpill:
           finally results.close()
       finally own.close()
 
+  /** What the rows added so far take while they are sorted, with the sorted copy. */
+  final class Cost(keys: Vector[SortKey]):
+    private val held = new HeldBytes
+    private val texts = new java.util.IdentityHashMap[Texts, Texts]
+    private var rows = 0L
+    private var strings = 0L
+
+    def add(batch: ColumnBatch): Unit =
+      held.add(batch)
+      rows += batch.length
+      strings += keyStrings(Vector(batch), keys, texts)
+
+    def bytes: Long = 2L * held.total + rows * (9L * keys.size + 8L) + strings
+
+  /**
+   * Gives the first `limit` rows of `pieces` in order, a batch at a time. Each piece is sorted
+   * into a file before the next is asked for. Whoever makes the pieces reserves what sorting them
+   * takes.
+   */
+  def merged(
+      pieces: Iterator[Vector[ColumnBatch]],
+      schema: IndexedSeq[LogicalType],
+      keys: Vector[SortKey],
+      limit: Int,
+      query: QueryContext,
+  )(emit: ColumnBatch => Unit): Unit =
+    val conf = query.conf
+    val ahead = pieces.buffered
+    val rows = ahead.headOption.fold(0L)(rowsOf)
+    val own = new SpillReservation(query.memory)
+    val batchRows = math.min(
+      math.max(rows / conf.spillFanIn, LeastRows.toLong),
+      math.max(conf.columnarBatchSize, 1).toLong,
+    )
+    try
+      SpillPublish.using("sort") {
+        SpillStore.withSpill(conf) { store =>
+          val runs = new SortRuns(
+            store,
+            schema,
+            keys,
+            batchRows.toInt,
+            0L,
+            limit,
+            file => query.metrics.spillPublished(file.size),
+            own.set,
+            () => query.token.foreach(_.throwIfCancelled()),
+          )
+          runs.sort(ahead, math.max(conf.threadPoolSize, 1), conf.spillFanIn)(emit)
+        }
+      }
+    finally own.close()
+
   /** Sorts through files, and gives `emit` the rows a batch at a time, in order. */
   def each(input: Vector[ColumnBatch], keys: Vector[SortKey], query: QueryContext)(
       emit: ColumnBatch => Unit,
@@ -62,11 +115,15 @@ private[execution] object SortSpill:
 
   /** A value and a flag for each key of a row, two row numbers, and the strings of text keys. */
   private def orderBytes(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
-    rowsOf(input) * (9L * keys.size + 8L) + keyStrings(input, keys)
-
-  /** What the sort adds for text keys, which it compares as strings. */
-  private def keyStrings(input: Vector[ColumnBatch], keys: Vector[SortKey]): Long =
     val texts = new java.util.IdentityHashMap[Texts, Texts]
+    rowsOf(input) * (9L * keys.size + 8L) + keyStrings(input, keys, texts)
+
+  /** What the sort adds for text keys that are not in `texts`. It compares them as strings. */
+  private def keyStrings(
+      input: Vector[ColumnBatch],
+      keys: Vector[SortKey],
+      texts: java.util.IdentityHashMap[Texts, Texts],
+  ): Long =
     input.iterator
       .flatMap(batch => keys.flatMap(key => batch.columns.lift(key.ordinal)).map((batch, _)))
       .collect {
@@ -93,11 +150,7 @@ private[execution] object SortSpill:
     val batchRows =
       math.min(math.max(runRows / conf.spillFanIn, LeastRows), math.max(conf.columnarBatchSize, 1))
     SpillPublish.using("sort") {
-      SpillStore.withSpill(
-        SpillStore.directory(conf),
-        conf.spillMaxFiles,
-        conf.spillMaxBytes,
-      ) { store =>
+      SpillStore.withSpill(conf) { store =>
         val runs = new SortRuns(
           store,
           input.headOption.fold(Vector.empty[LogicalType])(_.schema.toVector),

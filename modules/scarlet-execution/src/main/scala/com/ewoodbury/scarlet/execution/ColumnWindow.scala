@@ -44,6 +44,27 @@ private[execution] object ColumnWindow:
       Seq(Partition(rows.map(WideColumnExchange.ColumnSlice(out, _))))
     }
 
+  /**
+   * [[rank]] over the rows of a scan that did not fit, which come in order. The steps of `after`
+   * run on each batch of the result, so that rows they drop are never held.
+   */
+  def overSorted(
+      rows: StreamedSort.Sorted,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+      after: Vector[Executor.Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val out = rows.fields ++ calls.map(call => WindowFn.fieldOf(call, rows.fields))
+    val fields = ExecutorBounded.emptyOf(out, after).fields
+    val made =
+      WindowSpill.overSorted(rows.schema, rows.each, partitions, keys, calls, frame, query) {
+        batch => ExecutorBounded.applied(WideColumnExchange.ColumnSlice(out, batch), after).batch
+      }
+    Seq(Partition(made.map(WideColumnExchange.ColumnSlice(fields, _))))
+
   /** Rank hash-partitioned buckets in parallel, then restore driver order. `None` keeps driver. */
   private def partitioned(
       batches: Seq[ColumnBatch],

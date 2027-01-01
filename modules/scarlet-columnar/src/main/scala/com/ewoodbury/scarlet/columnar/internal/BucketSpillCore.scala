@@ -49,7 +49,7 @@ private[columnar] final class BucketSpillCore:
     val parts = SpillStore.splitCount(bucket.length, estimated, conf)
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       val split = partitionAll(bucket, parts, parallelism)
       // One morsel at a time: publish, read back, reduce, delete. The store holds at most one
       // file, so `spillMaxFiles` is not a function of the row count. The sub-partitioned pieces

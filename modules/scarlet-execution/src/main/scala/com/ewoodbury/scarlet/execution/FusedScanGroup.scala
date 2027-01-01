@@ -428,34 +428,40 @@ private[execution] object FusedScanGroup:
 
             /** True when no array of `inputs` is read again. */
             def addChunk(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
-              val (count, group) = (span.rows, span.group)
+              val count = span.rows
               if count == 0 then false
               else
                 val batch = align(inputs, count)
-                val post = pipeline.run(batch)
-                if post.length == 0 then true
-                else
-                  // A worker's next row group is far from its last. Folding them apart keeps the
-                  // key range of each partial table narrow.
-                  if group != pendingGroup then
-                    if mode.get() == ModeClustered then flushPending()
-                    pendingGroup = group
-                  pending += post
-                  pendingRows += post.length
-                  pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)
-                  pendingEnds += (group.toLong << 32) | (span.last.toLong & 0xffffffffL)
-                  open match
-                    case Some(table) if pending.sizeIs == 1 =>
-                      // The table takes what it keeps out of the rows, so their arrays are free.
-                      clearPending()
-                      feed(table, post)
-                      pipeline.reuse()
-                      true
-                    case _ =>
-                      val free = pipeline.keep()
-                      pendingHeld.add(post)
-                      hold()
-                      free
+                @SuppressWarnings(Array("org.wartremover.warts.Var"))
+                var free = addRows(pipeline.run(batch), span)
+                while pipeline.more do free = addRows(pipeline.next(), span) && free
+                free
+
+            private def addRows(post: ColumnBatch, span: ChunkSpan): Boolean =
+              val group = span.group
+              if post.length == 0 then true
+              else
+                // A worker's next row group is far from its last. Folding them apart keeps the
+                // key range of each partial table narrow.
+                if group != pendingGroup then
+                  if mode.get() == ModeClustered then flushPending()
+                  pendingGroup = group
+                pending += post
+                pendingRows += post.length
+                pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)
+                pendingEnds += (group.toLong << 32) | (span.last.toLong & 0xffffffffL)
+                open match
+                  case Some(table) if pending.sizeIs == 1 =>
+                    // The table takes what it keeps out of the rows, so their arrays are free.
+                    clearPending()
+                    feed(table, post)
+                    pipeline.reuse()
+                    true
+                  case _ =>
+                    val free = pipeline.keep()
+                    pendingHeld.add(post)
+                    hold()
+                    free
 
             private def openTable(): Option[OpenGroup] = OpenGroup.of(postFields, keys, measures)
 
