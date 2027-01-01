@@ -18,9 +18,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * value and a decimal half away from zero, as DuckDB does (`WideTryCastSources`); a numeric
  * literal rounds half away from zero, as DuckDB does there.
  * Shapes pinned as named refusals (`CAST is not supported`): an integer to BOOLEAN and DOUBLE to
- * VARCHAR. CAST inside GROUP BY binds like any other cast. One shape is pinned pending: a
- * date-only literal cast to TIMESTAMP, which Scarlet returns as int64 seconds where DuckDB
- * returns a timestamp. DuckDB expected rows for both are recorded in the assignment's `## Results`.
+ * VARCHAR. CAST inside GROUP BY binds like any other cast. A date-only literal cast to TIMESTAMP
+ * returns the timestamp, as DuckDB does.
  */
 final class TestCastStringsNumbers1075 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
