@@ -332,6 +332,22 @@ private[sql] object SqlCast:
       case _: StringValue => true
       case _ => false
 
+  /**
+   * The cast operand. A boolean literal binds here so `CAST(true AS varchar)` and
+   * `CAST(true AS boolean)` run. A boolean literal outside `CAST` stays refused.
+   */
+  private def operand(
+      inner: Expression,
+      to: ColumnKind,
+      frame: SqlConvert.Frame,
+      literalText: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(inner) match
+      case value: BooleanValue =>
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
+      case _ if to == ColumnKind.Utf8 || literalText => SqlString.sideText(inner, frame)
+      case _ => SqlExpr.side(inner, frame)
+
   private def textColumn(
       cast: CastExpression,
       inner: Expression,
@@ -342,9 +358,7 @@ private[sql] object SqlCast:
     if (to == ColumnKind.Binary || to == ColumnKind.Uuid) && literalText then
       SqlConvert.unsupported(cast)
     // A quoted literal is text. The cast parses it. Date-shaped literals still fold above.
-    val (placed, ordinal) =
-      if to == ColumnKind.Utf8 || literalText then SqlString.sideText(inner, frame)
-      else SqlExpr.side(inner, frame)
+    val (placed, ordinal) = operand(inner, to, frame, literalText)
     val from = SqlConvert.kindAt(placed, ordinal)
     (from, to) match
       case (short: ColumnKind.Decimal, target: ColumnKind.Decimal) =>
@@ -364,9 +378,7 @@ private[sql] object SqlCast:
         case Some(bound) => bound
         case None =>
           val literalText = stringLiteral(inner)
-          val (placed, ordinal) =
-            if to == ColumnKind.Utf8 || literalText then SqlString.sideText(inner, frame)
-            else SqlExpr.side(inner, frame)
+          val (placed, ordinal) = operand(inner, to, frame, literalText)
           val from = SqlConvert.kindAt(placed, ordinal)
           if !tryAllowed(from, to) then SqlConvert.unsupported(cast)
           placed.bind(ColumnExpr.TryCast(ordinal, to))

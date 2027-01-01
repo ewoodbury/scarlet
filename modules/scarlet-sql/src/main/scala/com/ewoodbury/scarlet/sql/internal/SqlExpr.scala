@@ -55,7 +55,6 @@ private[sql] object SqlExpr:
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
       case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
-      case value: BooleanValue => frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
       case parameter: JdbcParameter => SqlParams.project(parameter, frame)
       case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
       case value: SignedExpression => signedSide(value, frame)
