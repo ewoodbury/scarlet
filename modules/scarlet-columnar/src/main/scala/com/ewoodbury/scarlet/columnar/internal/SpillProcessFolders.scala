@@ -65,7 +65,9 @@ private[columnar] object SpillProcessFolders:
       val name = path.getFileName.toString
       if Files.isDirectory(path) && name != own.getFileName.toString then
         if name.startsWith("proc-") && !ofThisProcess(path, name) then sweepOne(path)
-        else if name.startsWith(".creating-") && abandoned(path) then quietly(deleteTree(path))
+        else if name.startsWith(".creating-") then
+          if Files.exists(path.resolve(LockName)) then sweepOne(path)
+          else if abandoned(path) then quietly(deleteTree(path))
     }
 
   /**

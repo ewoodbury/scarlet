@@ -126,6 +126,16 @@ These are `private[scarlet]` (or private nested): a host outside `com.ewoodbury.
 reference them, but their supertypes are public, so a catch or an `isInstanceOf` on the supertype
 observes them.
 
+### `SpillFailure` and `SpillFileFailure` — observe as `ScarletResourceException`
+
+A disk write or folder failure while spilling throws a private `SpillFailure`, which is an
+`IOException`, a `ScarletResourceException`, and `NonRetryable`. A spill file that cannot be
+opened or read because its folder or file disappeared throws a private `SpillFileFailure`, which is
+an `IllegalArgumentException`, a `ScarletResourceException`, and `NonRetryable`. Both messages
+name the spill folder or file and say how to choose another folder or turn spilling off. A query
+that never spills does not create or check the spill folder. `MemoryLimitExceededException`,
+`SpillLimitExceededException`, and a spill cap refusal also implement `ScarletResourceException`.
+
 ### `SpillHotKeyException` — observe as `IllegalArgumentException`
 
 `private[scarlet] final class SpillHotKeyException(message: String) extends IllegalArgumentException(message) with NonRetryable`
