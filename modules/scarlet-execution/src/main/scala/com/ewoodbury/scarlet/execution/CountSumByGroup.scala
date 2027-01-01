@@ -299,11 +299,6 @@ private[execution] object CountSumByGroup:
       rows,
     )
 
-  /**
-   * The merged `(key, count, sum)` as the published triple per shuffle bucket: the key column
-   * stays the bucket's own dictionary column, zero-copy, and the sum's nulls — a key whose values
-   * were all null — become the zero the contract documents.
-   */
   /** The sum column with a null — a key whose values were all null — as the documented zero. */
   private def zeroedSums(sums: Int64Column): Int64Column =
     val sumValues = Array.tabulate(sums.length) { row =>
