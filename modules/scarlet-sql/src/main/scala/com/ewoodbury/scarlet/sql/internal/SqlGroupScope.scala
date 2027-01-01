@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import java.util.Locale
+
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
@@ -29,7 +31,15 @@ import com.ewoodbury.scarlet.sql.internal.SqlConvert.{Frame, Origin, Prepared}
 private[sql] object SqlGroupScope:
 
   /** Rows that hold one column for each of `keys`, then one for each of `calls`. */
-  final case class Groups(input: Frame, keys: Vector[Expression], calls: Vector[Expression]):
+  final case class Groups(
+      input: Frame,
+      keys: Vector[Expression],
+      calls: Vector[Expression],
+      aliases: Map[String, Int] = Map.empty,
+  ):
+
+    /** The ordinal of a select-list alias copied onto the grouped rows, by lower-case name. */
+    def alias(name: String): Option[Int] = aliases.get(name.toLowerCase(Locale.ROOT))
 
     /** The column of an aggregate, or of a key that is more than a column. */
     def find(expr: Expression): Option[Int] =

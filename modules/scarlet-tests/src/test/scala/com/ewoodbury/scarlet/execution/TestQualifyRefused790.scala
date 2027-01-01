@@ -8,9 +8,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * `QUALIFY` is refused, not ignored: filtering on a window result is not lowered yet, and
- * returning every row would differ from DuckDB. Without `QUALIFY`, window and plain selects still
- * match DuckDB.
+ * `QUALIFY` filters above the window (1601). A scalar select with `QUALIFY` is still refused, and
+ * without `QUALIFY`, window and plain selects still match DuckDB.
  */
 class TestQualifyRefused790 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -28,22 +27,20 @@ class TestQualifyRefused790 extends AnyFlatSpec with SqlBatch with SqlQueryCheck
   private val qualifyWindow =
     "select k, i from w qualify row_number() over (order by k) = 1"
 
-  it should "refuse a QUALIFY on a window predicate" in {
-    refused(qualifyWindow, "is not supported", tables)
+  it should "keep the first row with a QUALIFY on a window predicate" in {
+    duckPaths(qualifyWindow, tables)
   }
 
-  it should "refuse a QUALIFY on a select-list alias" in {
-    refused(
+  it should "keep the second row with a QUALIFY on a select-list alias" in {
+    duckPaths(
       "select k, row_number() over (order by k) as rn from w qualify rn = 2 order by k",
-      "is not supported",
       tables,
     )
   }
 
-  it should "refuse a QUALIFY on a running sum" in {
-    refused(
+  it should "keep positive running sums with a QUALIFY on a running sum" in {
+    duckPaths(
       "select k, i, sum(i) over (order by k) as running from w qualify running > 0 order by k",
-      "is not supported",
       tables,
     )
   }
@@ -52,18 +49,16 @@ class TestQualifyRefused790 extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     refused("select sum(i) from w qualify sum(i) > 0", "is not supported", tables)
   }
 
-  it should "refuse a QUALIFY inside a derived table" in {
-    refused(
+  it should "keep the first row with a QUALIFY inside a derived table" in {
+    duckPaths(
       "select k, i from (select k, i from w qualify row_number() over (order by k) = 1) as s order by k",
-      "is not supported",
       tables,
     )
   }
 
-  it should "refuse a QUALIFY in a union arm" in {
-    refused(
+  it should "keep the first row with a QUALIFY in a union arm" in {
+    duckPaths(
       "select k from w qualify row_number() over (order by k) = 1 union all select k from w",
-      "is not supported",
       tables,
     )
   }
