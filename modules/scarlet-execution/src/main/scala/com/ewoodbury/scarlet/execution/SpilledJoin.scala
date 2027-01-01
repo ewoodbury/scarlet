@@ -63,7 +63,8 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   /** The steps of a piece the `narrow` guard already admitted; anything else is a bug. */
   private def stepsOf(piece: Piece): Vector[Step] = piece match
     case Piece.Narrow(steps) => steps
-    case other => throw new IllegalStateException(s"narrow chain carries a non-Narrow piece: $other")
+    case other =>
+      throw new IllegalStateException(s"narrow chain carries a non-Narrow piece: $other")
 
   private def narrowed(flow: Flow, steps: Vector[Step]): Flow = flow match
     case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, pipe.narrow(steps))
