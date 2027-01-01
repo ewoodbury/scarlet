@@ -217,7 +217,7 @@ private[scarlet] object SortMergeRuns:
     lastDirectory.set(directory.toString)
     val fanIn = conf.spillFanIn
     require(fanIn >= 2, s"spillFanIn must be >= 2, got $fanIn")
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       val (leftPresent, leftNulls) = splitNullKeys(left)
       val (rightPresent, rightNulls) =
         if (preserveRight) then splitNullKeys(right) else (right, ColumnBatches.emptyIntPairs)
@@ -245,7 +245,7 @@ private[scarlet] object SortMergeRuns:
     lastDirectory.set(directory.toString)
     val fanIn = conf.spillFanIn
     require(fanIn >= 2, s"spillFanIn must be >= 2, got $fanIn")
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+    SpillStore.withSpill(conf) { store =>
       val leftRuns = SortMergeRunWrites.writeRuns(store, left, batchSize)
       val rightRuns = SortMergeRunWrites.writeRuns(store, right, batchSize)
       val leftFile = SortMergeRunWrites.reduce(store, leftRuns, fanIn, batchSize)

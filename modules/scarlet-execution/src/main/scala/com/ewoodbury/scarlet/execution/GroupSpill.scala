@@ -47,11 +47,7 @@ private[execution] final class GroupSpill(
     synchronized {
       rows.getOrElse {
         val conf = query.conf
-        val files = SpillStore.open(
-          SpillStore.directory(conf),
-          conf.spillMaxFiles,
-          conf.spillMaxBytes,
-        )
+        val files = SpillStore.open(conf)
         store = Some(files)
         val made = new Rows(new SpillParts(files, at, 0), folded)
         rows = Some(made)

@@ -71,11 +71,7 @@ private[execution] object WindowSpill:
       query: QueryContext,
   ): Unit =
     val conf = query.conf
-    SpillStore.withSpill(
-      SpillStore.directory(conf),
-      conf.spillMaxFiles,
-      conf.spillMaxBytes,
-    ) { store =>
+    SpillStore.withSpill(conf) { store =>
       val writer = store.openPacked(input.headOption.fold(IndexedSeq.empty)(_.schema))
       val file = SpillPublish.using("window") {
         try

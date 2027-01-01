@@ -6,7 +6,7 @@ import java.util.concurrent.ExecutorService
 import com.ewoodbury.scarlet.api.ScarletEngine as Engine
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.Row as CoreRow
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, EngineOptionsAccess}
 import com.ewoodbury.scarlet.javaapi.internal.{
   EngineOptionsHandles,
   QueryOptionsHandles,
@@ -43,13 +43,14 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
    * deterministic row order. Fails with `IllegalStateException` after [[close]].
    */
   def collect(table: Table): Array[Row] =
-    Row.fromBatches(engine.collectColumns(TableHandles.collection(table)))
+    engine.collect(TableHandles.collection(table)).toArray.map(row => Row.fromCore(row))
 
   /** Like [[collect]], with per-query `options` applied to this action only. */
   def collect(table: Table, options: QueryOptions): Array[Row] =
-    Row.fromBatches(
-      engine.collectColumns(TableHandles.collection(table), QueryOptionsHandles.options(options)),
-    )
+    engine
+      .collect(TableHandles.collection(table), QueryOptionsHandles.options(options))
+      .toArray
+      .map(row => Row.fromCore(row))
 
   /**
    * Action: opens a closeable [[Cursor]] over `table`'s result partitions as columnar [[Batch]]
@@ -113,7 +114,7 @@ object ScarletEngine:
   /** Creates an engine with `options`; it owns its pools. */
   def create(options: EngineOptions): ScarletEngine =
     val core = EngineOptionsHandles.options(options)
-    new ScarletEngine(ScarletEngineAccess(EngineConfig(threadPoolSize = core.threads)))
+    new ScarletEngine(ScarletEngineAccess(EngineOptionsAccess.config(core)))
 
   /**
    * Creates an engine that borrows `executor`: its row tasks run on that pool and the pool keeps

@@ -65,19 +65,31 @@ private[scarlet] final class SpillStore private (
     val directory: Path,
     val maxFiles: Int,
     val maxBytes: Long,
+    sharedBudget: Option[com.ewoodbury.scarlet.core.internal.SpillBudget],
 ) extends AutoCloseable:
 
   private val published = new AtomicReference(Vector.empty[SpillStore.Stored])
   private val closed = new java.util.concurrent.atomic.AtomicBoolean(false)
 
-  locally {
-    require(maxFiles > 0, s"maxFiles must be > 0, got $maxFiles")
-    require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
+  require(maxFiles > 0, s"maxFiles must be > 0, got $maxFiles")
+  require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
+
+  private val process: SpillProcessFolders.Entry =
     SpillStore.naming(directory) {
       SpillStore.createPrivate(directory)
-      sweep(SpillStore.processAlive)
+      SpillProcessFolders.retain(directory)
     }
-    SpillJobs.register(this)
+
+  private val workDirectory: Path = process.directory
+
+  locally {
+    try
+      SpillStore.naming(directory)(sweep(SpillStore.processAlive))
+      SpillJobs.register(this)
+    catch
+      case NonFatal(thrown) =>
+        SpillProcessFolders.release(process)
+        throw thrown
   }
 
   def write(batches: Vector[ColumnBatch]): SpillFile =
@@ -127,7 +139,9 @@ private[scarlet] final class SpillStore private (
           val _ = Files.deleteIfExists(temporary)
           throw thrown
       val size = Files.size(temporary)
-      try checkByteCap(records, size)
+      try
+        checkByteCap(records, size)
+        reserveShared(size)
       catch
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)
@@ -136,6 +150,7 @@ private[scarlet] final class SpillStore private (
       catch
         case thrown: Throwable =>
           val _ = Files.deleteIfExists(temporary)
+          releaseShared(size)
           throw thrown
       try
         val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
@@ -144,6 +159,7 @@ private[scarlet] final class SpillStore private (
           try
             val _ = Files.deleteIfExists(destination)
           catch case _: IOException => ()
+          releaseShared(size)
           throw thrown
       SpillPublish.note(size)
       new SpillFile(destination, tags, forget)
@@ -154,7 +170,7 @@ private[scarlet] final class SpillStore private (
   private def temporaryPaths(): (Path, Path) =
     val pid = ProcessHandle.current().pid
     val id = UUID.randomUUID.toString
-    (directory.resolve(s"$id.$pid.tmp"), directory.resolve(s"$id.$pid.spill"))
+    (workDirectory.resolve(s"$id.$pid.tmp"), workDirectory.resolve(s"$id.$pid.spill"))
 
   private def discard(channel: FileChannel, temporary: Path): Unit =
     try channel.close()
@@ -167,21 +183,47 @@ private[scarlet] final class SpillStore private (
 
   private def checkByteCap(records: Vector[SpillStore.Stored], size: Long): Unit =
     val used = records.foldLeft(0L)((total, record) => total + record.bytes)
-    if (used >= maxBytes || size >= maxBytes - used) then
-      throw new IllegalStateException(s"spill maxBytes cap is $maxBytes")
+    val over =
+      if sharedBudget.isEmpty then used >= maxBytes || size >= maxBytes - used
+      else used > maxBytes || size > maxBytes - used
+    if over then
+      throw com.ewoodbury.scarlet.core.internal.SpillLimitExceededException.maxBytes(
+        maxBytes,
+        math.min(Long.MaxValue, used + math.max(size, 0L)),
+      )
+
+  private def reserveShared(bytes: Long): Unit =
+    sharedBudget.foreach { budget =>
+      if !budget.reserve(bytes) then
+        throw com.ewoodbury.scarlet.core.internal.SpillLimitExceededException.maxBytes(
+          budget.maxBytes,
+          budget.usedBytes,
+        )
+    }
+
+  private def releaseShared(bytes: Long): Unit =
+    sharedBudget.foreach(_.release(bytes))
 
   /** Drops one published file and frees its share of the caps. */
   private def forget(location: Path): Unit =
-    // Untrack only after the file is gone. A failed delete keeps the record so `close` can retry
-    // and the caps still count the bytes.
-    val _ = Files.deleteIfExists(location)
-    val _ = published.updateAndGet(current => current.filterNot(_.path == location))
+    synchronized {
+      // Untrack only after the file is gone. A failed delete keeps the record so `close` can retry
+      // and the caps still count the bytes.
+      published.get.find(_.path == location) match
+        case Some(record) =>
+          val _ = Files.deleteIfExists(location)
+          val _ = published.updateAndGet(current => current.filterNot(_.path == location))
+          releaseShared(record.bytes)
+        case None =>
+          val _ = Files.deleteIfExists(location)
+    }
 
   /**
    * Deletes temp files and spill files whose process is gone. The constructor calls this with the
    * operating system's liveness check before any write.
    */
   def sweep(pidIsAlive: Long => Boolean): Unit = synchronized {
+    SpillProcessFolders.sweepFree(directory, workDirectory)
     val removed = SpillStore.listFiles(directory).filter { path =>
       Files.isRegularFile(path) &&
       SpillStore.pidOf(path.getFileName.toString).exists { pid =>
@@ -195,8 +237,12 @@ private[scarlet] final class SpillStore private (
         true
       catch case NonFatal(_) => false
     }.toSet
+    val before = published.get
     val _ =
       published.updateAndGet(current => current.filterNot(record => gone.contains(record.path)))
+    before
+      .filter(record => gone.contains(record.path))
+      .foreach(record => releaseShared(record.bytes))
   }
 
   /** Deletes every file this store has published. A second call is a no-op. */
@@ -247,9 +293,24 @@ private[scarlet] final class SpillStore private (
   private val unpublished = new java.util.concurrent.atomic.AtomicLong(0L)
 
   /** Counts bytes that an open writer wrote, and refuses them past the cap. */
-  private[columnar] def wrote(bytes: Long): Unit =
-    val open = unpublished.addAndGet(bytes)
-    if bytes > 0L then checkByteCap(published.get, open)
+  // Refund the bytes even on Error before rethrowing, so the cap stays exact.
+  @nowarn("id=E235")
+  private[columnar] def wrote(bytes: Long): Unit = synchronized {
+    if bytes > 0L then
+      val records = published.get
+      val open = unpublished.addAndGet(bytes)
+      try
+        checkByteCap(records, open)
+        reserveShared(bytes)
+      catch
+        case thrown: Throwable =>
+          val _ = unpublished.addAndGet(-bytes)
+          throw thrown
+    else if bytes < 0L then
+      val released = -bytes
+      val _ = unpublished.addAndGet(-released)
+      releaseShared(released)
+  }
 
   private def pendingAdd(writer: SpillWriter): Unit =
     val _ = pending.updateAndGet(_ :+ writer)
@@ -267,6 +328,7 @@ private[scarlet] final class SpillStore private (
       val records = published.get
       checkFileCap(records)
       checkByteCap(records, size)
+      reserveShared(size)
       val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
       SpillPublish.note(size)
       new SpillFile(destination, tags, forget)
@@ -275,11 +337,12 @@ private[scarlet] final class SpillStore private (
   def close(): Unit =
     SpillJobs.unregister(this)
     // From here on no writer opens and no file is published, so nothing is missed.
-    val (writers, records) = synchronized {
-      closed.set(true)
+    val (writers, records, firstClose) = synchronized {
+      val first = closed.compareAndSet(false, true)
       (
         pending.getAndSet(Vector.empty[SpillWriter]),
         published.getAndSet(Vector.empty[SpillStore.Stored]),
+        first,
       )
     }
     // One file that cannot be deleted must not keep the others.
@@ -290,8 +353,10 @@ private[scarlet] final class SpillStore private (
     records.foreach { record =>
       try
         val _ = Files.deleteIfExists(record.path)
+        releaseShared(record.bytes)
       catch case NonFatal(_) => ()
     }
+    if firstClose then SpillProcessFolders.release(process)
 
 private[scarlet] object SpillStore:
 
@@ -324,7 +389,7 @@ private[scarlet] object SpillStore:
     else Seq.empty
 
   /** `rw-------` for a new temp spill file; empty when POSIX is unavailable. */
-  private def fileAttributes: Seq[FileAttribute[java.util.Set[PosixFilePermission]]] =
+  private[columnar] def fileAttributes: Seq[FileAttribute[java.util.Set[PosixFilePermission]]] =
     if posixSupported then
       Seq(
         PosixFilePermissions.asFileAttribute(
@@ -356,7 +421,7 @@ private[scarlet] object SpillStore:
         throw new SpillFailure(s"cannot write spill files in $directory: $failed", failed)
 
   /** Opens `temporary` `CREATE_NEW` for writing; `rw-------` at creation on POSIX. */
-  private def openPrivateTemporary(temporary: Path): FileChannel =
+  private[columnar] def openPrivateTemporary(temporary: Path): FileChannel =
     FileChannel.open(
       temporary,
       java.util.Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
@@ -394,12 +459,22 @@ private[scarlet] object SpillStore:
    * per-query spill caps: those replace the given caps for stores this thread opens, with the same
    * exclusive-upper-bound semantics.
    */
+  def open(conf: EngineConfig): SpillStore =
+    val options = QueryOptions.current
+    new SpillStore(
+      directory(conf),
+      QueryOptionsAccess.spillMaxFiles(options).getOrElse(conf.spillMaxFiles),
+      QueryOptionsAccess.spillMaxBytes(options).getOrElse(conf.spillMaxBytes),
+      conf.spillBudget,
+    )
+
   def open(directory: Path, maxFiles: Int, maxBytes: Long): SpillStore =
     val options = QueryOptions.current
     new SpillStore(
       directory,
       QueryOptionsAccess.spillMaxFiles(options).getOrElse(maxFiles),
       QueryOptionsAccess.spillMaxBytes(options).getOrElse(maxBytes),
+      None,
     )
 
   def open(directory: Path): SpillStore =
@@ -420,6 +495,14 @@ private[scarlet] object SpillStore:
   /** Same cleanup as [[withSpill]], with explicit caps. */
   def withSpill[A](dir: Path, maxFiles: Int, maxBytes: Long)(body: SpillStore => A): A =
     val store = open(dir, maxFiles, maxBytes)
+    try body(store)
+    finally store.close()
+
+  /**
+   * Opens a store for `conf`, including its shared budget when it has one, and closes it after.
+   */
+  def withSpill[A](conf: EngineConfig)(body: SpillStore => A): A =
+    val store = open(conf)
     try body(store)
     finally store.close()
 
@@ -491,15 +574,28 @@ private[scarlet] object SpillStore:
       try Some(java.lang.Long.parseLong(digits))
       catch case _: NumberFormatException => None
 
-  /** Lists the files in a spill directory. Tests use this to assert cleanup. */
-  private[scarlet] def listForTest(directory: Path): Vector[Path] = listFiles(directory)
+  /** Lists the files under a spill root, excluding process lock files. Tests use this. */
+  private[scarlet] def listForTest(directory: Path): Vector[Path] =
+    if !Files.isDirectory(directory) then Vector.empty[Path]
+    else
+      listFiles(directory)
+        .flatMap { path =>
+          if Files.isDirectory(path) then listForTest(path)
+          else if path.getFileName.toString != SpillProcessFolders.LockName then Vector(path)
+          else Vector.empty[Path]
+        }
+        .sortBy(_.toString)
 
   private def listFiles(directory: Path): Vector[Path] =
     if (!Files.isDirectory(directory)) then Vector.empty
     else
-      val stream = Files.newDirectoryStream(directory)
-      try stream.iterator().asScala.toVector
-      finally stream.close()
+      try
+        val stream = Files.newDirectoryStream(directory)
+        try stream.iterator().asScala.toVector
+        finally stream.close()
+      catch
+        case _: java.nio.file.NoSuchFileException => Vector.empty[Path]
+        case _: java.nio.file.NotDirectoryException => Vector.empty[Path]
 
 /** The disk refused to take a spill file. Trying again at once does not help. */
 private[scarlet] final class SpillFailure(message: String, cause: IOException)
