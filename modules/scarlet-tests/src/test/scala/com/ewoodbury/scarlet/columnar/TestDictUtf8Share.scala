@@ -35,7 +35,8 @@ class TestDictUtf8Share extends AnyFlatSpec with Matchers:
 
   it should "be refused when an entry repeats" in {
     val view = new Utf8Codes(Array(0, 1), Array("a", new String("a")))
-    DictCode.share(view, Array(true, true), 2, fullyPresent = true).isEmpty shouldBe true
+    DictCode.share(view, Array(true, true), 2, fullyPresent = true) shouldBe
+      Option.empty[DictUtf8Column]
   }
 
   it should "join back into one column without a new dictionary" in {
