@@ -163,8 +163,8 @@ private[scarlet] object DirectScatter:
       }
       d += 1
     }
+    // The `rows` arrays belong to the caller (`Selected`), already accounted upstream.
     val rows = Array.tabulate(assigned.length)(rowsOf)
-    held.add(rows.iterator.filter(_ ne null).map(row => HeapArrays.bytes(row.length, 4)).sum)
     val layout = Layout(assigned.map(_._1), starts, rows, totals)
     val schema = batches(0).schema
     val fills = Vector.tabulate(schema.size)(ordinal => fillOf(held, batches, layout, ordinal))

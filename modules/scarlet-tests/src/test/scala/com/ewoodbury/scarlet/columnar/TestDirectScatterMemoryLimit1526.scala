@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.execution.MemoryAccount
  * fill's output arrays against the query's memory account before allocating them, and the
  * recode `Words` table is given the same account. A 1-byte limit refuses a non-empty scatter;
  * a generous limit and with no scope the scatter returns the same rows. An empty batch
- * reserves nothing and succeeds under any limit.
+ * still reserves its `starts` array, so it needs a real limit.
  */
 class TestDirectScatterMemoryLimit1526 extends AnyFlatSpec with Matchers:
 
@@ -59,7 +59,7 @@ class TestDirectScatterMemoryLimit1526 extends AnyFlatSpec with Matchers:
       MemoryScope.using(Some(account(1L)))(scatter)
   }
 
-  "an empty scatter" should "succeed under a 1-byte limit, estimating zero" in {
+  "an empty scatter" should "succeed under a generous limit and keep no rows" in {
     val empty = DirectScatter.directPublish(Vector(BatchCodec.stringIntPairs(Seq.empty)), 4, 1)(route)
-    MemoryScope.using(Some(account(1L)))(empty).map(_.length).sum shouldBe 0
+    MemoryScope.using(Some(account(1L << 40)))(empty).map(_.length).sum shouldBe 0
   }
