@@ -79,8 +79,8 @@ class TestEngineSpillOptions extends AnyFlatSpec with Matchers with BeforeAndAft
     val before = Option(System.getProperty("scarlet.spill"))
     try
       System.setProperty("scarlet.spill", "false")
-      EngineOptions().spill shouldBe None
-      EngineOptions(threads = 2).spill shouldBe None
+      EngineOptions().spill.isEmpty shouldBe true
+      EngineOptions(threads = 2).spill.isEmpty shouldBe true
       com.ewoodbury.scarlet.javaapi.EngineOptions.builder().build()
       EngineOptionsAccess.config(EngineOptions()).spillEnabled shouldBe false
       EngineOptions(spill = Some(SpillOptions(1L << 20))).spill shouldBe defined
