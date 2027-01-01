@@ -321,12 +321,9 @@ final class TestDifferentialStringFunctions1361
     )
   }
 
-  "trim as a GROUP BY key" should "be refused by name" in {
-    // Finding: a string-function expression as a GROUP BY key is refused with "that SQL syntax
-    // is not supported"; DuckDB groups the trimmed values ("" count 2, "hi" count 2, ...).
-    refused(
+  "trim as a GROUP BY key" should "agree, grouping the trimmed values" in {
+    val _ = duckPaths(
       "select trim(s), count(*) from t group by trim(s) order by 1 nulls last",
-      "that SQL syntax is not supported",
       tables,
     )
   }

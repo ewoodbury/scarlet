@@ -5,13 +5,8 @@ import java.util.Locale
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.arithmetic.{
-  Addition,
-  Division,
-  IntegerDivision,
-  Multiplication,
-  Subtraction,
-}
+import net.sf.jsqlparser.expression.operators.arithmetic.*
+import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
@@ -639,28 +634,32 @@ private[sql] object SqlConvert:
         case _ => None
     case _ => None
 
-  /** A column key stays put. A date literal is one compute. Arithmetic appends, then groups. */
+  /** A column key stays put. Any other expression is computed, then grouped as one column. */
   private def keyOrdinal(expression: Expression, frame: Frame): (Frame, Int) =
     plainColumn(expression, frame) match
       case Some(ordinal) => checkKeyKind(frame, ordinal)
       case None =>
-        val bare = unwrap(expression)
-        val (bound, ordinal) = bare match
+        unwrap(expression) match
           case _: JdbcParameter =>
             throw ScarletFailure.unsupported("a sql parameter is not supported in GROUP BY")
-          case extract: ExtractExpression => SqlExpr.extractOf(extract, frame)
-          case function: Function if SqlExpr.dateTrunc(function) =>
-            SqlExpr.truncMinute(function, frame)
-          case searched: CaseExpression => SqlCase.bind(searched, frame)
-          case cast: CastExpression => SqlCast.bind(cast, frame)
-          case _: ArrayExpression | _: RowGetExpression => SqlExpr.side(bare, frame)
-          case function: Function if SqlExpr.scalar(function) =>
-            SqlExpr.side(function, frame)
+          case _: Division =>
+            val (bound, ordinal) = SqlExpr.computed(expression, frame)
+            kindAt(bound, ordinal) match
+              case ColumnKind.Float64 | ColumnKind.Float32 =>
+                throw ScarletFailure.unsupported(
+                  "a group key with / is a float, which is not supported. Use // to divide whole numbers",
+                )
+              case _ => checkKeyKind(bound, ordinal)
           case _ =>
-            if SqlDate.binds(bare) || constantKey(bare) then keyLeaf(bare, frame)
-            else if !referencesColumn(bare) then unsupported(bare)
-            else arithmeticKey(bare, frame)
-        checkKeyKind(bound, ordinal)
+            val (bound, ordinal) = SqlExpr.computed(expression, frame)
+            val kind = kindAt(bound, ordinal)
+            unwrap(expression) match
+              case _: Addition | _: Subtraction
+                  if SqlCommaLink.columnsIn(expression).nonEmpty &&
+                    (kind == ColumnKind.Date || kind == ColumnKind.Timestamp ||
+                      kind == ColumnKind.Time) =>
+                throw ScarletFailure.unsupported(s"group key $kind is not supported")
+              case _ => checkKeyKind(bound, ordinal)
 
   private def checkKeyKind(frame: Frame, ordinal: Int): (Frame, Int) =
     kindAt(frame, ordinal) match
@@ -669,54 +668,6 @@ private[sql] object SqlConvert:
           ColumnKind.Uuid =>
         (frame, ordinal)
       case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
-
-  private def arithmeticKey(expr: Expression, frame: Frame): (Frame, Int) = expr match
-    case add: Addition => binaryKey(add, frame, ColumnExpr.Add.apply)
-    case sub: Subtraction => binaryKey(sub, frame, ColumnExpr.Sub.apply)
-    case mul: Multiplication => binaryKey(mul, frame, ColumnExpr.Mul.apply)
-    case div: IntegerDivision => binaryKey(div, frame, ColumnExpr.Div.apply)
-    case _: Division =>
-      throw ScarletFailure.unsupported(
-        "a group key with / is a float, which is not supported. Use // to divide whole numbers",
-      )
-    case other => unsupported(other)
-
-  private def binaryKey(
-      expr: BinaryExpression,
-      frame: Frame,
-      op: (Int, Int) => ColumnExpr,
-  ): (Frame, Int) =
-    SqlExpr.bindBinary(expr, frame, op, keyLeaf)
-
-  private def keyLeaf(expr: Expression, frame: Frame): (Frame, Int) = unwrap(expr) match
-    case _: JdbcParameter =>
-      throw ScarletFailure.unsupported("a sql parameter is not supported in a GROUP BY key")
-    case column: Column =>
-      val ordinal = columnOrdinal(frame, column)
-      kindAt(frame, ordinal) match
-        case ColumnKind.Int32 | ColumnKind.Int64 => (frame, ordinal)
-        case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
-    case value: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(value.getValue)))
-    case value: SignedExpression if value.getSign == '-' =>
-      value.getExpression match
-        case inner: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-inner.getValue)))
-        case other => unsupported(other)
-    case value: StringValue => SqlExpr.side(value, frame)
-    case other => SqlDate.bindLiteral(other, frame).getOrElse(arithmeticKey(other, frame))
-
-  private def constantKey(expr: Expression): Boolean = unwrap(expr) match
-    case _: LongValue => true
-    case signed: SignedExpression if signed.getSign == '-' =>
-      signed.getExpression match
-        case _: LongValue => true
-        case _ => false
-    case _ => false
-
-  private def referencesColumn(expr: Expression): Boolean = unwrap(expr) match
-    case _: Column => true
-    case binary: BinaryExpression =>
-      referencesColumn(binary.getLeftExpression) || referencesColumn(binary.getRightExpression)
-    case _ => false
 
   private[sql] def selectsKey(
       expr: Expression,
@@ -738,6 +689,11 @@ private[sql] object SqlConvert:
           sameColumn(leftColumn, rightColumn, frame)
         case (leftValue: LongValue, rightValue: LongValue) =>
           leftValue.getValue == rightValue.getValue
+        case (leftValue: BooleanValue, rightValue: BooleanValue) =>
+          leftValue.getValue == rightValue.getValue
+        case (_: NullValue, _: NullValue) => true
+        case (leftValue: DoubleValue, rightValue: DoubleValue) =>
+          leftValue.getValue == rightValue.getValue
         case (leftSigned: SignedExpression, rightSigned: SignedExpression) =>
           leftSigned.getSign == rightSigned.getSign && sameExpression(
             leftSigned.getExpression,
@@ -754,13 +710,44 @@ private[sql] object SqlConvert:
           val leftValue = leftText.getValue
           val rightValue = rightText.getValue
           leftValue != null && rightValue != null && leftValue.equals(rightValue)
-        case (leftCast: CastExpression, rightCast: CastExpression)
-            if (leftCast.isDate && rightCast.isDate) ||
-              (leftCast.isTimeStamp && rightCast.isTimeStamp) ||
-              (leftCast.isTime && rightCast.isTime) =>
+        case (leftCast: CastExpression, rightCast: CastExpression) =>
           val leftInner = leftCast.getLeftExpression
           val rightInner = rightCast.getLeftExpression
+          val leftType = Option(leftCast.getColDataType).map(String.valueOf)
+          val rightType = Option(rightCast.getColDataType).map(String.valueOf)
+          leftType.isDefined && leftType == rightType &&
+          leftInner != null && rightInner != null &&
+          sameExpression(leftInner, rightInner, frame)
+        case (leftChoice: CaseExpression, rightChoice: CaseExpression) =>
+          sameCase(leftChoice, rightChoice, frame)
+        case (leftEquals: EqualsTo, rightEquals: EqualsTo) =>
+          sameBinary(leftEquals, rightEquals, frame)
+        case (leftEquals: NotEqualsTo, rightEquals: NotEqualsTo) =>
+          sameBinary(leftEquals, rightEquals, frame)
+        case (leftGreater: GreaterThan, rightGreater: GreaterThan) =>
+          sameBinary(leftGreater, rightGreater, frame)
+        case (leftGreater: GreaterThanEquals, rightGreater: GreaterThanEquals) =>
+          sameBinary(leftGreater, rightGreater, frame)
+        case (leftLess: MinorThan, rightLess: MinorThan) =>
+          sameBinary(leftLess, rightLess, frame)
+        case (leftLess: MinorThanEquals, rightLess: MinorThanEquals) =>
+          sameBinary(leftLess, rightLess, frame)
+        case (leftAnd: AndExpression, rightAnd: AndExpression) =>
+          sameBinary(leftAnd, rightAnd, frame)
+        case (leftOr: OrExpression, rightOr: OrExpression) =>
+          sameBinary(leftOr, rightOr, frame)
+        case (leftNot: NotExpression, rightNot: NotExpression) =>
+          val leftInner = leftNot.getExpression
+          val rightInner = rightNot.getExpression
           leftInner != null && rightInner != null && sameExpression(leftInner, rightInner, frame)
+        case (leftNull: IsNullExpression, rightNull: IsNullExpression) =>
+          leftNull.isNot == rightNull.isNot && leftNull.isUseNotNull == rightNull.isUseNotNull &&
+          sameExpression(leftNull.getLeftExpression, rightNull.getLeftExpression, frame)
+        case (leftLike: LikeExpression, rightLike: LikeExpression) =>
+          leftLike.isNot == rightLike.isNot &&
+          leftLike.getLikeKeyWord == rightLike.getLikeKeyWord &&
+          sameExpression(leftLike.getLeftExpression, rightLike.getLeftExpression, frame) &&
+          sameExpression(leftLike.getRightExpression, rightLike.getRightExpression, frame)
         case (leftInterval: IntervalExpression, rightInterval: IntervalExpression) =>
           val leftType = leftInterval.getIntervalType
           val rightType = rightInterval.getIntervalType
@@ -820,15 +807,42 @@ private[sql] object SqlConvert:
         case _ => false
       units && columns
 
-  /** Only `+`, `-`, `*`, and `/` compare structurally; other binary operators do not. */
+  /** Arithmetic and text concatenation compare by operator and both sides. */
   private def arithmetic(expr: BinaryExpression): Boolean = expr match
-    case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: IntegerDivision =>
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: IntegerDivision |
+        _: Modulo | _: Concat =>
       true
     case _ => false
 
   private def sameBinary(left: BinaryExpression, right: BinaryExpression, frame: Frame): Boolean =
     sameExpression(left.getLeftExpression, right.getLeftExpression, frame) &&
       sameExpression(left.getRightExpression, right.getRightExpression, frame)
+
+  private def sameCase(
+      left: CaseExpression,
+      right: CaseExpression,
+      frame: Frame,
+  ): Boolean =
+    val leftSwitch = left.getSwitchExpression
+    val rightSwitch = right.getSwitchExpression
+    val switches =
+      if leftSwitch == null || rightSwitch == null then leftSwitch == null && rightSwitch == null
+      else sameExpression(leftSwitch, rightSwitch, frame)
+    val leftWhen: Vector[WhenClause] =
+      Option(left.getWhenClauses).map(_.asScala.toVector).getOrElse(Vector.empty[WhenClause])
+    val rightWhen: Vector[WhenClause] =
+      Option(right.getWhenClauses).map(_.asScala.toVector).getOrElse(Vector.empty[WhenClause])
+    val arms = leftWhen.size == rightWhen.size && leftWhen.zip(rightWhen).forall { case (l, r) =>
+      l != null && r != null &&
+      sameExpression(l.getWhenExpression, r.getWhenExpression, frame) &&
+      sameExpression(l.getThenExpression, r.getThenExpression, frame)
+    }
+    val leftElse = left.getElseExpression
+    val rightElse = right.getElseExpression
+    val els =
+      if leftElse == null || rightElse == null then leftElse == null && rightElse == null
+      else sameExpression(leftElse, rightElse, frame)
+    switches && arms && els
 
   private[sql] def plainColumn(expr: Expression, frame: Frame): Option[Int] = unwrap(expr) match
     case column: Column => Some(columnOrdinal(frame, column))
