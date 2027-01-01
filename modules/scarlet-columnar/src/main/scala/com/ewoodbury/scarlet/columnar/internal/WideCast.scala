@@ -160,8 +160,8 @@ private[scarlet] object WideCast:
 
   /**
    * A BOOLEAN target reads a BOOLEAN column as itself and parses a string column as
-   * `true`/`false`, `t`/`f`, `1`/`0`, `yes`/`no`, in any case. A null slot stays null; any other
-   * text names the text.
+   * `true`/`false`, `t`/`f`, `1`/`0`, `yes`/`no`, `y`/`n`, in any case. A null slot stays null;
+   * any other text names the text.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def boolTarget(column: Column, length: Int): Column =
@@ -177,17 +177,14 @@ private[scarlet] object WideCast:
   private def boolOf(column: Column, row: Int): Boolean = column match
     case values: BoolColumn => values.values(row) != 0
     case texts: DictUtf8Column =>
-      val parsed =
-        texts.texts(texts.codes(row)).toLowerCase(java.util.Locale.ROOT) match
-          case "true" | "t" | "1" | "yes" => Some(true)
-          case "false" | "f" | "0" | "no" => Some(false)
-          case _ => None
-      parsed.getOrElse(
-        throw new IllegalArgumentException(
-          s"${texts.texts(texts.codes(row))} is not a BOOLEAN, expected true, false, t, f, 1, 0, " +
-            "yes, or no",
-        ),
-      )
+      BoolText
+        .parse(texts.texts(texts.codes(row)))
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"${texts.texts(texts.codes(row))} is not a BOOLEAN, expected true, false, t, f, 1, 0, " +
+              "yes, no, y, or n",
+          ),
+        )
     case other =>
       throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to boolean")
 

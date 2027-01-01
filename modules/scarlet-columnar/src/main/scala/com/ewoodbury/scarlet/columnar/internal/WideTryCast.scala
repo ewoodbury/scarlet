@@ -288,10 +288,10 @@ private[scarlet] object WideTryCast:
         val ok = new Array[Boolean](texts.dictionary.length)
         var entry = 0
         while (entry < texts.dictionary.length) {
-          texts.dictionary(entry).toLowerCase(java.util.Locale.ROOT) match
-            case "true" | "t" | "1" | "yes" => values(entry) = 1; ok(entry) = true
-            case "false" | "f" | "0" | "no" => ok(entry) = true
-            case _ => ()
+          BoolText.parse(texts.dictionary(entry)).foreach { value =>
+            values(entry) = if value then 1 else 0
+            ok(entry) = true
+          }
           entry += 1
         }
         val out = new Array[Byte](length)

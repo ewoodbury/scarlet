@@ -6,7 +6,13 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.statement.create.table.ColDataType
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{
+  BoolText,
+  ColumnExpr,
+  ColumnLiteral,
+  DateRule,
+  DecimalRules,
+}
 
 /**
  * `CAST` of a column or expression onto the existing [[ColumnExpr.Cast]] compute.
@@ -29,11 +35,11 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * [[SqlDate]]. `CAST` to an unsized varchar (`text`, `string`) runs for int, long, bool, string,
  * decimal, date, timestamp, and time: digits, `true`/`false`, identity, the decimal's scale, the
  * I/O text forms, and null stays null. Float to varchar stays refused, because DuckDB prints it
- * differently. A string casts to boolean: `true`, `false`, `t`, `f`, `1`, `0`, `yes`, `no` in any
- * case; anything else fails. `BINARY`, `BYTEA`, and `UUID` targets are the identity for a column
- * of that kind only: a string literal or another kind is refused, and no cast from text to binary
- * or uuid runs. A sized varchar or a conversion the kernel does not run names the node. A
- * `decimal` target must name precision and scale, at most 18 digits. A `NULL` operand is a typed
+ * differently. A string casts to boolean: `true`, `false`, `t`, `f`, `1`, `0`, `yes`, `no`, `y`,
+ * `n` in any case; anything else fails. `BINARY`, `BYTEA`, and `UUID` targets are the identity for
+ * a column of that kind only: a string literal or another kind is refused, and no cast from text
+ * to binary or uuid runs. A sized varchar or a conversion the kernel does not run names the node.
+ * A `decimal` target must name precision and scale, at most 18 digits. A `NULL` operand is a typed
  * null of the target kind, for every target `kindOf` recognizes; a target it does not recognize,
  * such as a sized varchar, stays refused.
  *
@@ -195,14 +201,7 @@ private[sql] object SqlCast:
           .orElse(DateRule.parseDay(body).map(_.toLong * 86_400_000_000L))
           .map(ColumnLiteral.Timestamp.apply)
       case ColumnKind.Time => DateRule.parseTime(body).map(ColumnLiteral.Time.apply)
-      case ColumnKind.Bool => boolText(text).map(ColumnLiteral.Bool.apply)
-      case _ => None
-
-  /** Boolean text, in any case: `true`/`t`/`1`/`yes`, `false`/`f`/`0`/`no`. */
-  private def boolText(body: String): Option[Boolean] =
-    body.toLowerCase(Locale.ROOT) match
-      case "true" | "t" | "1" | "yes" => Some(true)
-      case "false" | "f" | "0" | "no" => Some(false)
+      case ColumnKind.Bool => BoolText.parse(text).map(ColumnLiteral.Bool.apply)
       case _ => None
 
   /** A whole number as an exact decimal: a hex integer, or digits with underscores dropped. */
