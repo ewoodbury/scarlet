@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 /**
  * `EXTRACT` and `date_trunc` as `GROUP BY` keys, join keys, and filters, across month, year, and
  * leap-day boundaries, with null dates, duplicate join keys, and an empty input, verified with
- * [[SqlQueryCheck.agreePaths]] against DuckDB. `date_trunc` supports only `'minute'` on a
- * timestamp (or int64 epoch), so other units stay refused by name.
+ * [[SqlQueryCheck.agreePaths]] against DuckDB. `date_trunc` to a day, month, or year agrees with
+ * DuckDB. `'minute'` on a date stays refused.
  */
 final class TestExtractDateTruncGrouping1054 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -339,17 +339,16 @@ final class TestExtractDateTruncGrouping1054 extends AnyFlatSpec with SqlBatch w
     )
   }
 
-  "date_trunc('day')" should "stay refused by name" in {
-    // DuckDB truncates 2024-02-29 to 2024-02-29; Scarlet's date_trunc only takes 'minute'.
-    refused("select date_trunc('day', d) as m from ev", "not supported", tables)
+  "date_trunc('day')" should "agree with DuckDB" in {
+    duckPaths("select id, date_trunc('day', d) as m from ev order by id", tables)
   }
 
-  "date_trunc('month')" should "stay refused by name" in {
-    refused("select date_trunc('month', d) as m from ev", "not supported", tables)
+  "date_trunc('month')" should "agree with DuckDB" in {
+    duckPaths("select id, date_trunc('month', d) as m from ev order by id", tables)
   }
 
-  "date_trunc('year')" should "stay refused by name" in {
-    refused("select date_trunc('year', ts) as m from ev", "not supported", tables)
+  "date_trunc('year')" should "agree with DuckDB" in {
+    duckPaths("select id, date_trunc('year', ts) as m from ev order by id", tables)
   }
 
   "date_trunc('minute') on a date" should "stay refused by name" in {

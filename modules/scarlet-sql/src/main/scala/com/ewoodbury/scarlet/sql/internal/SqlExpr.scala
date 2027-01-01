@@ -63,9 +63,15 @@ private[sql] object SqlExpr:
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue.replace("''", "'"))))
       case cast: CastExpression => SqlCast.bind(cast, frame)
       case add: Addition =>
-        SqlDate.bindLiteral(add, frame).getOrElse(SqlDateMath.add(add, frame))
+        SqlDate
+          .bindLiteral(add, frame)
+          .orElse(SqlInterval.bind(add, frame))
+          .getOrElse(SqlDateMath.add(add, frame))
       case sub: Subtraction =>
-        SqlDate.bindLiteral(sub, frame).getOrElse(SqlDateMath.subtract(sub, frame))
+        SqlDate
+          .bindLiteral(sub, frame)
+          .orElse(SqlInterval.bind(sub, frame))
+          .getOrElse(SqlDateMath.subtract(sub, frame))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => divide(div, frame)
       case div: IntegerDivision => divideWhole(div, frame)
@@ -206,16 +212,36 @@ private[sql] object SqlExpr:
     SqlConvert.scalarFunction(function)
     val args = SqlConvert.arguments(function)
     if args.size != 2 then SqlConvert.unsupported(function)
-    args.headOption match
-      case Some(text: StringValue) if text.getValue.equalsIgnoreCase("minute") => ()
+    val unit = args.headOption match
+      case Some(text: StringValue) => text.getValue.toLowerCase(Locale.ROOT)
       case Some(other) => SqlConvert.unsupported(other)
       case None => SqlConvert.unsupported(function)
     val column = args.drop(1).headOption.getOrElse(SqlConvert.unsupported(function))
     val (placed, ordinal) = side(column, frame)
-    SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
-        placed.bind(ColumnExpr.TruncMinute(ordinal))
-      case other => throw ScarletFailure.unsupported(s"minute of $other is not supported")
+    val kind = SqlConvert.kindAt(placed, ordinal)
+    unit match
+      case "minute" =>
+        kind match
+          case ColumnKind.Int64 | ColumnKind.Timestamp =>
+            placed.bind(ColumnExpr.TruncMinute(ordinal))
+          case other => throw ScarletFailure.unsupported(s"minute of $other is not supported")
+      case "day" => truncDate(placed, ordinal, kind, DateUnits.Day)
+      case "week" => truncDate(placed, ordinal, kind, DateUnits.Week)
+      case "month" => truncDate(placed, ordinal, kind, DateUnits.Month)
+      case "quarter" => truncDate(placed, ordinal, kind, DateUnits.Quarter)
+      case "year" => truncDate(placed, ordinal, kind, DateUnits.Year)
+      case _ => SqlConvert.unsupported(args.headOption.getOrElse(function))
+
+  private def truncDate(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      kind: ColumnKind,
+      unit: Int,
+  ): (SqlConvert.Frame, Int) =
+    kind match
+      case ColumnKind.Date | ColumnKind.Timestamp =>
+        frame.bind(ColumnExpr.TruncDate(ordinal, unit))
+      case other => throw ScarletFailure.unsupported(s"date_trunc of $other is not supported")
 
   private[sql] def exactHost(function: Function): Boolean =
     val name = function.getName

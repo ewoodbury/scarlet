@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{DateRule, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{DateRule, DateUnits, ScarletFailure}
 
 /**
  * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear.
@@ -129,6 +129,108 @@ private[scarlet] object WideDate:
       row += 1
     }
     DateColumn.of(out, Validity.pack(count, at => present(at)), count)
+
+  /** A date or timestamp moved by a literal interval. A null stays null. */
+  def step(column: Column, count: Int, unit: Int, subtract: Boolean, rows: Int): Column =
+    column match
+      case dates: DateColumn if calendar(unit) =>
+        stampsOut(
+          rows,
+          dates.isValid,
+          row => shiftDay(dates.values(row), count, unit, subtract).map(DateRule.midnightMicros),
+        )
+      case dates: DateColumn if clock(unit) =>
+        stampsOut(
+          rows,
+          dates.isValid,
+          row => shiftDayToStamp(dates.values(row), count, unit, subtract),
+        )
+      case stamps: TimestampColumn =>
+        stampsOut(
+          rows,
+          stamps.isValid,
+          row => shiftStamp(stamps.values(row), count, unit, subtract),
+        )
+      case other =>
+        throw ScarletFailure.unsupported(s"an interval of ${other.logicalType} is not supported")
+
+  /** `date_trunc` to a day, week, month, quarter, or year. A null stays null. */
+  def trunc(column: Column, unit: Int, rows: Int): Column =
+    column match
+      case dates: DateColumn =>
+        stampsOut(
+          rows,
+          dates.isValid,
+          row => truncDay(dates.values(row), unit).map(DateRule.midnightMicros),
+        )
+      case stamps: TimestampColumn =>
+        stampsOut(rows, stamps.isValid, row => truncStamp(stamps.values(row), unit))
+      case other =>
+        throw ScarletFailure.unsupported(s"date_trunc of ${other.logicalType} is not supported")
+
+  private def calendar(unit: Int): Boolean =
+    unit == DateUnits.Day || unit == DateUnits.Month || unit == DateUnits.Year
+
+  private def clock(unit: Int): Boolean =
+    unit == DateUnits.Hour || unit == DateUnits.Minute || unit == DateUnits.Second
+
+  private def stampsOut(
+      rows: Int,
+      valid: Int => Boolean,
+      at: Int => Option[Long],
+  ): TimestampColumn =
+    val out = new Array[Long](rows)
+    val present = new Array[Boolean](rows)
+    var row = 0
+    while row < rows do
+      if valid(row) then
+        at(row) match
+          case Some(micros) =>
+            present(row) = true
+            out(row) = micros
+          case None =>
+            throw ScarletFailure.user("that interval is outside the supported years")
+      row += 1
+    TimestampColumn.of(out, Validity.pack(rows, at => present(at)), rows)
+
+  private def shiftDay(day: Int, count: Int, unit: Int, subtract: Boolean): Option[Int] =
+    val signed = if subtract then -count else count
+    unit match
+      case DateUnits.Day => Some(DateRule.minusDays(day, -signed))
+      case DateUnits.Month => DateRule.shiftMonths(day, signed)
+      case DateUnits.Year => DateRule.shiftMonths(day, signed * 12)
+      case _ => None
+
+  private def shiftDayToStamp(day: Int, count: Int, unit: Int, subtract: Boolean): Option[Long] =
+    Some(DateRule.midnightMicros(day) + signedMicros(count, unit, subtract))
+
+  private def shiftStamp(micros: Long, count: Int, unit: Int, subtract: Boolean): Option[Long] =
+    val signed = if subtract then -count else count
+    unit match
+      case DateUnits.Day | DateUnits.Hour | DateUnits.Minute | DateUnits.Second =>
+        Some(micros + signedMicros(count, unit, subtract))
+      case DateUnits.Month => shiftStampMonths(micros, signed)
+      case DateUnits.Year => shiftStampMonths(micros, signed * 12)
+      case _ => None
+
+  private def shiftStampMonths(micros: Long, months: Int): Option[Long] =
+    val day = DateRule.floorDay(micros)
+    DateRule.shiftMonths(day, months).map { next =>
+      DateRule.midnightMicros(next) + (micros - DateRule.midnightMicros(day))
+    }
+
+  private def signedMicros(count: Int, unit: Int, subtract: Boolean): Long =
+    val magnitude = count.toLong * (unit match
+      case DateUnits.Day => MicrosPerDay
+      case DateUnits.Hour => 3600L * MicrosPerSecond
+      case DateUnits.Minute => 60L * MicrosPerSecond
+      case _ => MicrosPerSecond)
+    if subtract then -magnitude else magnitude
+
+  private def truncDay(day: Int, unit: Int): Option[Int] = DateRule.truncDay(day, unit)
+
+  private def truncStamp(micros: Long, unit: Int): Option[Long] =
+    DateRule.truncDay(DateRule.floorDay(micros), unit).map(DateRule.midnightMicros)
 
   private val MicrosPerSecond = 1_000_000L
 

@@ -133,6 +133,10 @@ private[scarlet] object WideExpr:
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>
         WideEpoch.truncate(at(batch, input), length)
+      case ColumnExpr.DateStep(input, count, unit, subtract) =>
+        WideDate.step(at(batch, input), count, unit, subtract, length)
+      case ColumnExpr.TruncDate(input, unit) =>
+        WideDate.trunc(at(batch, input), unit, length)
       case ColumnExpr.Year(input) =>
         WideDate.year(at(batch, input), length)
       case ColumnExpr.Month(input) =>
