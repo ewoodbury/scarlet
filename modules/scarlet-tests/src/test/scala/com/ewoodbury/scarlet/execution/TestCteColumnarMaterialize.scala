@@ -88,7 +88,8 @@ class TestCteColumnarMaterialize extends AnyFlatSpec with SqlBatch with SqlQuery
       "with bad as (select id // 0 as id from t) " +
         "select a.id from bad a join bad b on a.id = b.id"
     Sql.explain(sql, tables).nonEmpty shouldBe true
-    intercept[Exception](Sql.run(sql, tables))
+    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables))
+    thrown.getMessage should include("divide by zero")
   }
 
 end TestCteColumnarMaterialize
