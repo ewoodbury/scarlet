@@ -1,6 +1,8 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 /** Binary and uuid key matching for [[WideJoin]]: hash by value, compare on probe. */
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation}
+
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideJoinMatches:
 
@@ -12,18 +14,22 @@ private[scarlet] object WideJoinMatches:
   ): (Array[Int], Array[Int], Int) =
     val probeColumn = binaryAt(probe, probeKey)
     val buildColumn = binaryAt(build, buildKey)
-    matchKeys(
-      build.length,
-      probe.length,
-      buildColumn,
-      probeColumn,
-      binaryPresent,
-      binaryHash,
-      binaryPresent,
-      binaryHash,
-      binaryAt,
-      binaryAt,
-    )
+    val room = new Reservation(MemoryScope.current)
+    try
+      matchKeys(
+        room,
+        build.length,
+        probe.length,
+        buildColumn,
+        probeColumn,
+        binaryPresent,
+        binaryHash,
+        binaryPresent,
+        binaryHash,
+        binaryAt,
+        binaryAt,
+      )
+    finally room.close()
 
   def uuidMatches(
       probe: ColumnBatch,
@@ -33,18 +39,22 @@ private[scarlet] object WideJoinMatches:
   ): (Array[Int], Array[Int], Int) =
     val probeColumn = uuidAt(probe, probeKey)
     val buildColumn = uuidAt(build, buildKey)
-    matchKeys(
-      build.length,
-      probe.length,
-      buildColumn,
-      probeColumn,
-      uuidPresent,
-      uuidHash,
-      uuidPresent,
-      uuidHash,
-      uuidAt,
-      uuidAt,
-    )
+    val room = new Reservation(MemoryScope.current)
+    try
+      matchKeys(
+        room,
+        build.length,
+        probe.length,
+        buildColumn,
+        probeColumn,
+        uuidPresent,
+        uuidHash,
+        uuidPresent,
+        uuidHash,
+        uuidAt,
+        uuidAt,
+      )
+    finally room.close()
 
   private inline def binaryPresent(column: BinaryColumn, row: Int): Boolean =
     column.isValid(row)
@@ -66,6 +76,7 @@ private[scarlet] object WideJoinMatches:
    * closure is created per row.
    */
   private inline def matchKeys[B, P](
+      room: Reservation,
       buildLength: Int,
       probeLength: Int,
       buildColumn: B,
@@ -99,6 +110,7 @@ private[scarlet] object WideJoinMatches:
           else slot = (slot + 1) & mask
       row += 1
     var outCapacity = math.max(16, probeLength)
+    room.add(outCapacity.toLong * 8L)
     var buildOut = new Array[Int](outCapacity)
     var probeOut = new Array[Int](outCapacity)
     var count = 0
@@ -115,7 +127,9 @@ private[scarlet] object WideJoinMatches:
             var buildRow = existing
             while buildRow >= 0 do
               if count == outCapacity then
+                val before = outCapacity
                 outCapacity = ColumnHash.doubled(outCapacity)
+                room.add(outCapacity.toLong * 8L - before.toLong * 8L)
                 buildOut = java.util.Arrays.copyOf(buildOut, outCapacity)
                 probeOut = java.util.Arrays.copyOf(probeOut, outCapacity)
               buildOut(count) = buildRow
