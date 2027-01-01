@@ -303,7 +303,7 @@ private[scarlet] object WideBatch:
       case (c: DictUtf8Column, ColumnKind.Utf8) =>
         val texts = c.texts
         val codes = c.codes
-        if texts.length <= length && texts.length <= 65536 then
+        if texts.length <= length then
           val cached = new Array[Cell](texts.length)
           if dense then
             new CellReader:

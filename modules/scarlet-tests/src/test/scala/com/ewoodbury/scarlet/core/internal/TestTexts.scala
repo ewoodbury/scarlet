@@ -155,6 +155,57 @@ final class TestTexts extends AnyFlatSpec with Matchers:
     gather.take()._1.encoded shouldBe true
   }
 
+  it should "keep half of a surrogate pair, which has no bytes" in {
+    val gather = new TextGather(4)
+    val rows = Vector("a", "b\ud800", "?", "b?", "b\ud83d\ude00", "\udc00\ud800")
+    val codes = rows.map(gather.add)
+    val (texts, _) = gather.take()
+    codes.map(texts(_)) shouldBe rows
+  }
+
+  private def heap(texts: Texts): Long =
+    var sum = 0L
+    texts.visit((_, bytes) => sum += bytes)
+    sum
+
+  "a large dictionary of bytes" should "keep none of the strings it makes" in {
+    val values = Vector.tabulate(20000)(i => s"text é $i")
+    val texts = page(values.map(_.getBytes(utf8)))
+    val picked =
+      Texts.pick(Array(texts), values.indices.map(_.toLong).toArray, values.size, ascii = false)
+    Seq(texts, picked).foreach { large =>
+      val before = heap(large)
+      values.indices.foreach(code => large(code) shouldBe values(code))
+      large.keeps shouldBe false
+      heap(large) shouldBe before
+      large.made(values.size.toLong) should be > values.size * 48L
+    }
+    texts.all.toVector shouldBe values
+    (texts.all eq texts.all) shouldBe true
+    texts.made(5L) shouldBe 0L
+  }
+
+  it should "share its strings with readers that hold them" in {
+    val values = Vector.tabulate(20000)(i => s"text é $i")
+    val texts = page(values.map(_.getBytes(utf8)))
+    val before = heap(texts)
+    val own = texts.keeping
+    values.indices.foreach(code => own(code) shouldBe values(code))
+    (own(7) eq own(7)) shouldBe true
+    // The copy has the strings, and the dictionary of the batches has none.
+    heap(texts) shouldBe before
+    texts.shared(7) shouldBe values(7)
+    (texts.shared(7) eq texts.shared(7)) shouldBe true
+    (texts.shared(7) eq own(7)) shouldBe false
+  }
+
+  "a small dictionary of bytes" should "make each string once" in {
+    val texts = page(Vector("a", "bé").map(_.getBytes(utf8)))
+    texts.keeps shouldBe true
+    (texts(1) eq texts(1)) shouldBe true
+    texts(1) shouldBe "bé"
+  }
+
   "texts of a page" should "agree with the strings" in {
     val random = new Random(15)
     val values = Vector.fill(500)(text(random, 20)).distinct
@@ -183,6 +234,8 @@ final class TestTexts extends AnyFlatSpec with Matchers:
         Seq(texts, dense, strings, picked).foreach { right =>
           left.same(code, right, code) shouldBe true
           left.same(code, right, other) shouldBe (code == other)
+          math.signum(left.compareTo(code, right, other)) shouldBe
+            math.signum(TextRule.compare(values(code), values(other)))
         }
       }
     }
@@ -223,6 +276,8 @@ final class TestTexts extends AnyFlatSpec with Matchers:
         i <- values.indices
         j <- values.indices
       do
-        math.signum(repr.compare(i, j)) shouldBe math.signum(TextRule.compare(values(i), values(j)))
+        math.signum(repr.compare(i, j)) shouldBe math.signum(
+          TextRule.compare(values(i), values(j)),
+        )
     }
   }

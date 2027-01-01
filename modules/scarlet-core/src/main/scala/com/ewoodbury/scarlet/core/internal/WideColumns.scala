@@ -290,22 +290,23 @@ private[scarlet] final class WideUtf8 private[scarlet] (
 
   private def strings(view: Utf8Codes): Array[String] =
     // Rows with one code share one string, unless the dictionary is far longer than the column.
+    // Columns of one dictionary share them too. This column holds them either way.
     val shared = Utf8Codes.indexes(view.texts.length, length)
     val out = new Array[String](length)
     var row = 0
     while row < length do
       out(row) =
         if !present(row) then ""
-        else if shared then view.texts(view.codes(row))
-        else view.texts.fresh(view.codes(row))
+        else if shared then view.texts.shared(view.codes(row))
+        else view.texts(view.codes(row))
       row += 1
     out
 
-  /** The string of a present row, which is not kept when it has to be made. */
+  /** The string of a present row, which this column does not keep when it has to be made. */
   private[scarlet] def text(row: Int): String =
     val found = made
     if found ne null then found(row)
-    else coded.fold(values(row))(view => view.texts.fresh(view.codes(row)))
+    else coded.fold(values(row))(view => view.texts(view.codes(row)))
 
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(text(row)) else Cell.Null
