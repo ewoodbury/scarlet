@@ -119,9 +119,10 @@ final class TestDifferentialCastFiltersDerived1299 extends AnyFlatSpec with SqlQ
   }
 
   "a decimal column cast to bigint grouped" should "match DuckDB" in {
-    // Pending: cast(d as bigint) is refused by name in SqlCast ("CAST is not supported").
-    // DuckDB truncates each decimal to a bigint (70, 20, 60, 0, -3, 15, 70, 1).
-    pending
+    duckPaths(
+      "select v, count(*) from (select cast(d as bigint) as v from t) x group by v order by v",
+      input,
+    )
   }
 
   "a count over a derived try_cast table" should "match DuckDB" in {
