@@ -135,8 +135,9 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     val prepared = Sql.prepare("select id from items where id = ?")
     val before = SqlParse.parserCalls
     val described = prepared.explain(tables, Seq(SqlParam.Int(1)))
-    described.nonEmpty shouldBe true
-    prepared.explain(tables, Seq(SqlParam.Int(2))).nonEmpty shouldBe true
+    described should include("plan:")
+    described should include("path:")
+    prepared.explain(tables, Seq(SqlParam.Int(2))) should include("plan:")
     SqlParse.parserCalls shouldBe before
   }
 
