@@ -155,7 +155,11 @@ private[sql] object SqlFrom:
     // A right or full join keeps rows that a filter below it would seem to have no match for.
     val open = !later.exists(turned)
     val rightItem = join.getRightItem
+    val using = SqlUsing.equations(chain, join)
     if rightItem == null then SqlConvert.unsupported(join)
+    else if using.nonEmpty then
+      val (linked, pending) = link(chain, join, tables, rest, open && !outer(join), using)
+      (SqlUsing.dropRight(linked, SqlUsing.names(join)), pending)
     else if missingOn(join) then
       if (join.isSimple || join.isCross) && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
@@ -176,12 +180,13 @@ private[sql] object SqlFrom:
       tables: Map[String, Dataset[Row]],
       rest: List[Expression],
       push: Boolean,
+      supplied: List[Expression] = Nil,
   ): (Chain, List[Expression]) =
     val rightItem = join.getRightItem
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
-    val onParts = conjuncts(onOf(join))
+    val onParts = if supplied.isEmpty then conjuncts(onOf(join)) else supplied
     val spans = onParts.exists(linksTables(_, chain, rightName, rightFields))
     if !outer(join) && !spans then
       return (unkeyed(chain, join, tables, rightItem, onParts ::: pushed), pending)
@@ -199,7 +204,7 @@ private[sql] object SqlFrom:
       ) match
         case Some(linked) => return (linked, pending)
         case None => ()
-    val on = splitOn(join, chain, rightName, rightFields)
+    val on = splitOn(join, chain, rightName, rightFields, onParts)
     val (taken, still) =
       if outer(join) then (Nil, pending)
       else here(pending, chain, rightName, rightFields, place)
@@ -478,8 +483,9 @@ private[sql] object SqlFrom:
       chain: Chain,
       rightName: String,
       rightFields: Vector[ColumnField],
+      supplied: List[Expression],
   ): On =
-    val parts = conjuncts(onOf(join))
+    val parts = if supplied.isEmpty then conjuncts(onOf(join)) else supplied
     val (links, rest) = parts.partition(linksTables(_, chain, rightName, rightFields))
     val equations = links.flatMap(equationOf)
     val chosen = equations
