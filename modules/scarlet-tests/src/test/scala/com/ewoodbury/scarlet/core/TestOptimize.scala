@@ -879,3 +879,44 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Pushable.safe(opaque, fields, None) shouldBe false
     Expr.opaque(Expr.Call(ColumnExpr.Add(0, 1), Vector(opaque, Expr.Col(1)))) shouldBe true
   }
+
+  private val window = Rel.Window(
+    scan,
+    Vector(0),
+    Vector(SortKey(1, descending = false)),
+    Vector(WindowCall(WindowFn.RowNumber, "r")),
+    WindowFrame.wholePartition,
+  )
+
+  "a filter on a window partition key" should "move below the window" in {
+    Optimize.simplify(Rel.Filter(window, column = 0, greater)) shouldBe
+      Rel.Window(
+        Rel.Filter(scan, column = 0, greater),
+        Vector(0),
+        Vector(SortKey(1, descending = false)),
+        Vector(WindowCall(WindowFn.RowNumber, "r")),
+        WindowFrame.wholePartition,
+      )
+  }
+
+  "a filter on another window column" should "stay above the window" in {
+    val onKey = Rel.Filter(window, column = 1, greater)
+    Optimize.simplify(onKey) shouldBe onKey
+    val onCall = Rel.Filter(window, column = 2, greater)
+    Optimize.simplify(onCall) shouldBe onCall
+  }
+
+  "a partition-key filter under another filter" should "still move below the window" in {
+    val both = Rel.Filter(Rel.Filter(window, column = 1, greater), column = 0, greater)
+    Optimize.simplify(both) shouldBe Rel.Filter(
+      Rel.Window(
+        Rel.Filter(scan, column = 0, greater),
+        Vector(0),
+        Vector(SortKey(1, descending = false)),
+        Vector(WindowCall(WindowFn.RowNumber, "r")),
+        WindowFrame.wholePartition,
+      ),
+      column = 1,
+      greater,
+    )
+  }
