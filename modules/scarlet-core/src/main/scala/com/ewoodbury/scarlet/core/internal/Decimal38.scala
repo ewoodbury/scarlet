@@ -24,9 +24,6 @@ private[scarlet] object Decimal38:
   private val powerHighs: Array[Long] = powers.map(highOf)
   private val powerLows: Array[Long] = powers.map(_.longValue)
 
-  private val LongMin = BigInteger.valueOf(Long.MinValue)
-  private val LongMax = BigInteger.valueOf(Long.MaxValue)
-
   def pow10(digits: Int): BigInteger =
     require(digits >= 0 && digits <= MaxPrecision, s"decimal power $digits")
     powers(digits)
@@ -111,11 +108,6 @@ private[scarlet] object Decimal38:
       DecimalRules.compare(a, leftScale, b, rightScale)
     case _ => valueOf(left).compareTo(valueOf(right))
 
-  /** The exact sum of two decimal cells of one scale. */
-  def addCells(left: Cell, right: Cell): Cell =
-    val total = valueOf(left).add(valueOf(right))
-    cell(MaxPrecision, total.scale, total.unscaledValue)
-
   private def valueOf(cell: Cell): BigDecimal =
     decimalOf(cell).getOrElse(throw new IllegalArgumentException(s"$cell is not a decimal"))
 
@@ -151,8 +143,3 @@ private[scarlet] object Decimal38:
   def compare(left: BigInteger, leftScale: Int, right: BigInteger, rightScale: Int): Int =
     val scale = math.max(leftScale, rightScale)
     rescale(left, scale - leftScale).compareTo(rescale(right, scale - rightScale))
-
-  /** `value` as a long, or None when a long does not hold it. */
-  def asLong(value: BigInteger): Option[Long] =
-    if value.compareTo(LongMin) >= 0 && value.compareTo(LongMax) <= 0 then Some(value.longValue)
-    else None

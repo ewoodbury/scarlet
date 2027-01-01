@@ -127,12 +127,6 @@ private[scarlet] final class UserFunction(
   val resultKind: ColumnKind =
     result.kindOf(resultDecimal)
 
-  /** True when any parameter is a Java primitive. A primitive null never reaches the handle. */
-  def hasPrimitiveParameter: Boolean = arguments.exists(_.primitive)
-
-  /** True when every parameter is a Java primitive (vacuously true for a zero-argument call). */
-  def allPrimitiveParameters: Boolean = arguments.forall(_.primitive)
-
   /** Error text with the function name and original cause, preserving [[Error]]. */
   def failure(cause: Throwable): Throwable =
     cause match
@@ -164,13 +158,6 @@ private[scarlet] final class UserFunction(
       case (UserType.Binary, ColumnKind.Binary) => Some(ColumnKind.Binary)
       case (UserType.Uuid, ColumnKind.Uuid) => Some(ColumnKind.Uuid)
       case _ => None
-
-  /** The label used in argument-refusal text. */
-  def expectedLabel: String = arguments.map(_.label).mkString("(", ", ", ")")
-
-  /** True when `actual` has to be cast before the call. */
-  def needsCast(index: Int, actual: ColumnKind): Boolean =
-    argumentTarget(index, actual).exists(target => target != actual)
 
   // The per-function loop is cached with this function object, so the hidden class and the
   // application class loader it belongs to can be collected when the set and its plans are gone.
