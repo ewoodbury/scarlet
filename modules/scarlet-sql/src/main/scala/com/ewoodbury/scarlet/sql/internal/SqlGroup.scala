@@ -104,7 +104,7 @@ private[sql] object SqlGroup:
     val placedAt = placed(aligned, retainedKeys.size)
     val places = positions.flatMap((index, to) => keyOrdinals.lift(index).map(_ -> to))
     val at = keyedAt(placedAt, bounds, slots, fields, positions).copy(places = places)
-    val pieces =
+    val (pieces, explicit) =
       SqlGroupOutput.outputPieces(
         slots,
         bounds,
@@ -118,7 +118,7 @@ private[sql] object SqlGroup:
     val sums = sumArguments(bounds ++ havingBounds, at)
     val summed = grouped.copy(rows = SqlTotals.reuse(plain, grouped, sums))
     val (averaged, spec, havingAt) =
-      SqlGroupOutput.attachAvgs(summed, pieces, at, bounds.flatMap(lowOf).toMap)
+      SqlGroupOutput.attachAvgs(summed, pieces, at, bounds.flatMap(lowOf).toMap, explicit)
     val filtered = applyHaving(plain, averaged, boundFrame, havingAt)
     SqlConvert.Prepared.Rows(filtered.rows, spec, SqlConvert.Origin.Grouped(frame))
 

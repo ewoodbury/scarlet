@@ -129,7 +129,7 @@ private[sql] object SqlExists:
    * Appends whether a row's keys, given as pairs of an outer and an inner ordinal, are together in
    * one inner row. A null key is in none.
    */
-  private def matched(
+  private[sql] def matched(
       frame: SqlConvert.Frame,
       rows: Dataset[Row],
       links: Vector[(Int, Int)],

@@ -247,8 +247,8 @@ private[columnar] object DictCode:
     "org.wartremover.warts.MutableDataStructures",
   ),
 )
-private[columnar] final class DictIntern:
-  private val words = DictUtf8Column.Words.empty
+private[columnar] final class DictIntern(room: Reservation = new Reservation(None)):
+  private val words = new Words(16, 16, room)
 
   // The last few dictionaries [[idsOf]] mapped, and the ids found so far for each.
   private val mapped = new Array[Texts](DictIntern.Remembered)
