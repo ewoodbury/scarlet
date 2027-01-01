@@ -4,17 +4,9 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnLiteral, WideInput}
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  Float32Column,
-  Float64Column,
-  Int32Column,
-  Int64Column,
-  Validity,
-  WideMembers,
-}
 
 /**
  * Assignment 1596 (P5): IN lists, EXCEPT, INTERSECT and DISTINCT on a single int or long key
