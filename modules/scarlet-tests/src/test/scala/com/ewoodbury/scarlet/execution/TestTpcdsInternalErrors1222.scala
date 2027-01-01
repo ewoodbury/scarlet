@@ -100,15 +100,13 @@ final class TestTpcdsInternalErrors1222 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "a CTE self-join with an offset key" should "refuse by name" in {
-    refused(
+  "a CTE self-join with an offset key" should "agree with DuckDB" in {
+    duckPaths(
       "with cte as (select yr, sum(v) as tot from s group by yr) select a.yr, b.tot from cte a join cte b on b.yr = a.yr + 1 order by 1",
-      "that SQL syntax is not supported",
       input,
     )
-    refused(
-      "with cte as (select d.yr as yr, s.v as v from s join d on d.yr = s.yr) select a.yr, b.v from cte a, cte b where b.yr = a.yr + 1 order by 1",
-      "JOIN is not supported",
+    duckPaths(
+      "with cte as (select d.yr as yr, s.v as v from s join d on d.yr = s.yr) select a.yr, b.v from cte a, cte b where b.yr = a.yr + 1 order by 1, 2",
       input,
     )
   }

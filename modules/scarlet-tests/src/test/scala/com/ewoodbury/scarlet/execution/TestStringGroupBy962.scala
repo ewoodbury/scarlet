@@ -142,18 +142,16 @@ class TestStringGroupBy962 extends AnyFlatSpec with SqlBatch with SqlFixtureChec
     )
   }
 
-  "upper as a join key" should "be refused: expression keys are not equi-join keys" in {
-    refused(
+  "upper as a join key" should "agree with DuckDB" in {
+    duckPaths(
       "select l.id, l.name, r.tag from words l join tags r on upper(l.name) = upper(r.name) order by 1, 3",
-      "that SQL syntax is not supported",
       tables,
     )
   }
 
-  "|| as a join key" should "be refused like any expression join key" in {
-    refused(
+  "|| as a join key" should "agree with DuckDB" in {
+    duckPaths(
       "select l.id, l.name, r.tag from words l join suffixes r on l.name || '_x' = r.key order by 1",
-      "that SQL syntax is not supported",
       tables,
     )
   }

@@ -171,18 +171,16 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
       "select a.k, a.v, b.p from a join b on a.k = b.k and (a.v < b.p or a.v > b.p) order by a.k, a.v, b.p",
       tables,
     )
-    refused(
+    duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k and a.v > b.p or a.k = b.k and a.v < b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
 
-  "an inner join with OR between the key and an equality" should "be refused by name" in {
+  "an inner join with OR between the key and an equality" should "agree with DuckDB" in {
     // DuckDB returns 12 rows, including the (6, 60, NULL) pair matched on the key alone.
-    refused(
+    duckPaths(
       "select a.k, a.v, b.p from a join b on a.k = b.k or a.v = b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
       tables,
     )
   }
@@ -217,13 +215,9 @@ final class TestJoinsOnInequalities1094 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a join with no equality key" should "be refused by name" in {
+  "a join with no equality key" should "agree with DuckDB" in {
     // DuckDB returns 29 rows: every a row against every b row with a.v < b.p.
-    refused(
-      "select a.k, a.v, b.p from a join b on a.v < b.p order by a.k, a.v, b.p",
-      "JOIN is not supported",
-      tables,
-    )
+    duckPaths("select a.k, a.v, b.p from a join b on a.v < b.p order by a.k, a.v, b.p", tables)
   }
 
   "a join against an empty right side with a cross-column inequality" should "agree, and refuse it in a left join" in {

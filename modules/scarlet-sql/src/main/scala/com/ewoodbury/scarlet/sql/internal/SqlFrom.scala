@@ -151,14 +151,13 @@ private[sql] object SqlFrom:
   ): (Chain, List[Expression]) =
     if SqlUnnest.called(join) then
       return (SqlUnnest.linked(chain, join, rest ++ later.flatMap(SqlUnnest.onOf)), rest)
-    if join.isCross || join.isSemi || join.isNatural || join.isApply then
-      SqlConvert.unsupported(join)
+    if join.isSemi || join.isNatural || join.isApply then SqlConvert.unsupported(join)
     // A right or full join keeps rows that a filter below it would seem to have no match for.
     val open = !later.exists(turned)
     val rightItem = join.getRightItem
     if rightItem == null then SqlConvert.unsupported(join)
     else if missingOn(join) then
-      if join.isSimple && open then comma(chain, join, tables, rightItem, rest)
+      if (join.isSimple || join.isCross) && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
     else link(chain, join, tables, rest, open && !outer(join))
 
@@ -182,6 +181,9 @@ private[sql] object SqlFrom:
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
+    if !outer(join) && !conjuncts(onOf(join)).exists(linksTables(_, chain, rightName, rightFields))
+    then
+      return (unkeyed(chain, join, tables, rightItem, conjuncts(onOf(join)) ::: pushed), pending)
     val on = splitOn(join, chain, rightName, rightFields)
     val linked = linkOn(
       chain,
@@ -193,6 +195,27 @@ private[sql] object SqlFrom:
       on.copy(filters = on.filters ::: pushed),
     )
     (linked, pending)
+
+  /**
+   * An inner join whose ON clause has no equality of two columns. It is the join of a comma list
+   * with the clause as its filter.
+   */
+  private def unkeyed(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, Dataset[Row]],
+      rightItem: FromItem,
+      parts: List[Expression],
+  ): Chain =
+    if parts.exists(SqlSubquery.nested) then SqlConvert.unsupported(join)
+    val (joined, above) = commaOpened(chain, join, tables, rightItem, parts)
+    if above.isEmpty then joined
+    else joined.copy(frame = joined.frame.copy(rows = SqlPred.keep(joined.scoped, above).rows))
+
+  private def onOf(join: Join): Expression =
+    val expressions = join.getOnExpressions
+    if expressions == null || expressions.isEmpty then SqlConvert.unsupported(join)
+    else expressions.iterator.next()
 
   /** One where-clause equality becomes the inner join. The right key is still dropped. */
   private def comma(
@@ -244,13 +267,16 @@ private[sql] object SqlFrom:
           column => placed(column, chain, rightName, rightFields).exists(_._1),
           column => placed(column, chain, rightName, rightFields).exists { place => !place._1 },
         )
-    val scalar =
-      if linked.isDefined || links.nonEmpty || shared.isDefined || pushed.nonEmpty then None
-      else if SqlCommaLink.oneRow(rightItem) then
-        Some(SqlCommaLink.attach(chain, rightName, rightAliased, right))
-      else None
-    if links.isEmpty && shared.isEmpty && linked.isEmpty && scalar.isEmpty then
-      SqlConvert.unsupported(join)
+    // With nothing equal on both sides, every row of one meets every row of the other.
+    val scalar = Option.when(linked.isEmpty && links.isEmpty && shared.isEmpty) {
+      val (left, rows) = narrow(chain, right, rightName, rightFields, pushed, join)
+      SqlCommaLink.attach(
+        chain.copy(frame = chain.frame.copy(rows = left.rows, next = left.next)),
+        rightName,
+        rightAliased,
+        rows,
+      )
+    }
     linked match
       case Some(found) =>
         val joined = SqlCommaLink.place(chain, found) { (base, rows, fields, equation) =>
@@ -451,11 +477,7 @@ private[sql] object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): On =
-    val onExpressions = join.getOnExpressions
-    val onExpression =
-      if onExpressions == null || onExpressions.isEmpty then SqlConvert.unsupported(join)
-      else onExpressions.iterator.next()
-    val parts = conjuncts(onExpression)
+    val parts = conjuncts(onOf(join))
     val (links, rest) = parts.partition(linksTables(_, chain, rightName, rightFields))
     val equations = links.flatMap(equationOf)
     val chosen = equations

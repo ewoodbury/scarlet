@@ -9,9 +9,8 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1084: COALESCE and expressions as join keys. Plain column keys agree with DuckDB,
- * including null keys and LEFT joins. Every computed key (COALESCE, arithmetic, division, CAST,
- * `IS NOT DISTINCT FROM`) is refused in lead-owned `SqlFrom`; DuckDB's expected rows are recorded
- * in the assignment Results.
+ * including null keys and LEFT joins. So do inner joins on a computed key. A computed key of a
+ * LEFT join is refused by name.
  */
 final class TestCoalesceJoinKeys1084 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -49,45 +48,27 @@ final class TestCoalesceJoinKeys1084 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse computed join keys" in {
-    refused(
-      "select l.x, r.v from l join r on coalesce(l.a, l.b) = r.k order by l.x",
-      "that SQL syntax is not supported",
-      input,
-    )
+  it should "take computed keys in an inner join" in {
+    duckPaths("select l.x, r.v from l join r on coalesce(l.a, l.b) = r.k order by l.x", input)
     refused(
       "select l.x, r.v from l left join r on coalesce(l.a, l.b) = r.k order by l.x",
       "that SQL syntax is not supported",
       input,
     )
-    refused(
-      "select l.x, r.v from l join r on l.b + 0 = r.k order by l.x",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select l.x, r.v from l join r on l.x / 10 = r.k order by l.x",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
-      "select l.x, r.v from l join r on cast(l.b as bigint) = r.k order by l.x",
-      "that SQL syntax is not supported",
-      input,
-    )
+    duckPaths("select l.x, r.v from l join r on l.b + 0 = r.k order by l.x", input)
+    duckPaths("select l.x, r.v from l join r on l.x / 10 = r.k order by l.x", input)
+    duckPaths("select l.x, r.v from l join r on cast(l.b as bigint) = r.k order by l.x", input)
     refused(
       "select l.x, r.v from l join r on l.a is not distinct from r.k order by l.x",
-      "JOIN is not supported",
+      "that SQL syntax is not supported",
       input,
     )
-    refused(
+    duckPaths(
       "select l.x, count(*) from l join r on coalesce(l.a, l.b) = r.k group by l.x order by l.x",
-      "that SQL syntax is not supported",
       input,
     )
-    refused(
+    duckPaths(
       "select l.x, r.v from l join r on l.b = r.k + 0 order by l.x",
-      "that SQL syntax is not supported",
       input,
     )
   }
