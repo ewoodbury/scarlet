@@ -8,12 +8,14 @@ import com.ewoodbury.scarlet.execution.Executor.{JoinSides, Piece, Tree}
  * Top-down liveness for joins. `required` is `None` when every output column may be read, or the
  * set of output ordinals a consumer actually reads. Walking a chain in reverse, each piece maps
  * the ordinals its consumer needs back to the ordinals its input must supply; anything that cannot
- * be mapped exactly (a pair step, a set operation, a window) falls back to `None`, so pruning
- * never drops a column that might be read. A [[Tree.Join]] records the set it was reached with in
- * its `keep`, and [[ColumnJoin]] prunes the join inputs and emits only the kept output ordinals,
- * compacted in ascending order. Chains above a pruned join are rewritten to those compact
- * ordinals. A project output whose source was dropped is removed, and later pieces read the
- * surviving positions. A chain that cannot be rewritten keeps the full output.
+ * be mapped exactly (a pair step, a set operation) falls back to `None`, so pruning never drops a
+ * column that might be read. A [[Tree.Join]] records the set it was reached with in its `keep`,
+ * and [[ColumnJoin]] prunes the join inputs and emits only the kept output ordinals, compacted in
+ * ascending order. Chains above a pruned join are rewritten to those compact ordinals. A project
+ * output whose source was dropped is removed, and later pieces read the surviving positions. A
+ * chain that cannot be rewritten keeps the full output.
+ *
+ * A window or a sort gets only the columns that it or a later piece reads.
  *
  * A join below a pruned join is pruned to what the upper one reads, so a column is not gathered
  * once for each join after its last use. A chain above a join also gives it more pairs of keys,
@@ -31,7 +33,9 @@ private[execution] object JoinLiveness:
           val width = join.sides.names.map((left, right) => left.size + right.size - 1)
           val req = requiredBelow(pieces, width, required)
           rewritten(paired(join, pieces), pieces, width, req)
-        case _ => Tree.Chain(visit(input, None), pieces)
+        case window: Tree.Window =>
+          narrowed(window, pieces, required).getOrElse(Tree.Chain(visit(window, None), pieces))
+        case _ => Tree.Chain(visit(input, None), beforeSort(input, pieces, required))
     case join: Tree.Join => visitJoin(join, required)
     case Tree.Union(left, right) => Tree.Union(visit(left, None), visit(right, None))
     case Tree.Distinct(input) => Tree.Distinct(visit(input, None))
@@ -40,6 +44,88 @@ private[execution] object JoinLiveness:
     case Tree.Except(left, right, all) => Tree.Except(visit(left, None), visit(right, None), all)
     case Tree.Window(input, partitions, keys, calls, frame) =>
       Tree.Window(visit(input, None), partitions, keys, calls, frame)
+
+  /**
+   * `window` over the columns that it or `pieces` read, and the pieces over what it then gives. A
+   * window sorts and copies every column it gets, and a scan gives a place to every column of its
+   * table. None when all are read, or when it is not known which are.
+   */
+  private def narrowed(
+      window: Tree.Window,
+      pieces: Vector[Piece],
+      required: Option[Set[Int]],
+  ): Option[Tree] =
+    val Tree.Window(input, partitions, keys, calls, frame) = window
+    for
+      names <- namesOf(input)
+      width = names.size
+      total = width + calls.size
+      wanted <- requiredBelow(pieces, Some(total), required)
+      read = wanted.filter(_ < width) ++ partitions ++ keys.map(_.ordinal) ++
+        calls.flatMap(call => WindowFn.source(call.fn))
+      // The window has to know how many rows there are.
+      kept = if read.isEmpty then Set(0) else read
+      select <- selecting(names, kept)
+      after <- remapPieces(pieces, Some(total), kept ++ Range(width, total))
+    yield
+      val at = kept.toVector.sorted.zipWithIndex.toMap
+      val over = Tree.Window(
+        visit(chained(input, select), None),
+        partitions.map(at),
+        keys.map(key => key.copy(ordinal = at(key.ordinal))),
+        calls.map(call => call.copy(fn = WindowFn.moved(call.fn, at))),
+        frame,
+      )
+      Tree.Chain(over, after)
+
+  /** `pieces` with the columns that nothing reads any more dropped ahead of their first sort. */
+  private def beforeSort(
+      input: Tree,
+      pieces: Vector[Piece],
+      required: Option[Set[Int]],
+  ): Vector[Piece] =
+    val (first, rest) = pieces.span {
+      case Piece.Sort(_) | Piece.Top(_, _) => false
+      case _ => true
+    }
+    val found = for
+      _ <- rest.headOption
+      names <- namesOf(Tree.Chain(input, first))
+      kept <- requiredBelow(rest, Some(names.size), required)
+      select <- selecting(names, kept)
+      after <- remapPieces(rest, Some(names.size), kept)
+    yield first ++ (select +: after)
+    found.getOrElse(pieces)
+
+  /** A step that keeps the columns `kept` of `names`. None when those are all, or not in there. */
+  private def selecting(names: Vector[String], kept: Set[Int]): Option[Piece] =
+    val spec = kept.toVector.sorted.flatMap(at => names.lift(at).map((at, _)))
+    Option.when(spec.size == kept.size && spec.nonEmpty && spec.size < names.size) {
+      Piece.Narrow(Vector(Step.Project(spec)))
+    }
+
+  private def chained(input: Tree, piece: Piece): Tree = input match
+    case Tree.Chain(below, pieces) => Tree.Chain(below, pieces :+ piece)
+    case _ => Tree.Chain(input, Vector(piece))
+
+  /** The names of the columns that `tree` gives, where no kinds are needed to tell. */
+  private def namesOf(tree: Tree): Option[Vector[String]] = tree match
+    case Tree.Scan(scan) => WideLowering.fieldsOf(scan).map(_.map(_.name))
+    case Tree.Window(input, _, _, calls, _) => namesOf(input).map(_ ++ calls.map(_.name))
+    case Tree.Chain(input, pieces) =>
+      pieces.foldLeft(namesOf(input)) { (before, piece) =>
+        piece match
+          case Piece.Limit(_, _) | Piece.Sort(_) | Piece.Top(_, _) => before
+          case Piece.Narrow(steps) =>
+            before.map(steps.foldLeft(_) { (names, step) =>
+              step match
+                case Step.Filter(_, _) => names
+                case Step.Project(spec) => spec.map(_._2)
+                case Step.Compute(_, name) => names :+ name
+            })
+          case _ => None
+      }
+    case _ => None
 
   /** What each piece reads of its input, from the last piece back to the first. */
   private def requiredBelow(

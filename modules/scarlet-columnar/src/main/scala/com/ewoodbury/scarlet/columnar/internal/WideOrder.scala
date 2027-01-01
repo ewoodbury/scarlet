@@ -59,6 +59,9 @@ private[scarlet] object WideOrder:
     if dense then RankSplit.sortAndSplit(batches.toVector, 1, math.max(parallelism, 1)).headOption
     else None
 
+  /** The bytes that [[sort]] holds for each row besides the rows and their copy. */
+  def orderBytes(keys: Vector[LogicalType]): Long = RowKeys.bytesPerRow(keys.iterator)
+
   /** The first `count` rows of [[sort]], without sorting the rest. Ties keep input order. */
   def top(
       batches: Seq[ColumnBatch],
