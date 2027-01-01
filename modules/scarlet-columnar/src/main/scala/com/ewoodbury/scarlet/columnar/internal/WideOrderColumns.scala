@@ -9,22 +9,14 @@ import com.ewoodbury.scarlet.core.ColumnKind
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideOrderColumns:
 
-  /** The batch of each output slot for one multi-batch gather, shared by its columns. */
-  private final class Slots(val order: Array[Int], val starts: Array[Int], val at: Array[Int])
-
-  private val slots = new ThreadLocal[Slots]()
-
-  private def slotBatches(starts: Array[Int], order: Array[Int]): Array[Int] =
-    val cached = slots.get()
-    if cached != null && (cached.order eq order) && (cached.starts eq starts) then cached.at
-    else
-      val at = new Array[Int](order.length)
-      var slot = 0
-      while slot < order.length do
-        at(slot) = WideOrder.batchOf(starts, order(slot))
-        slot += 1
-      slots.set(new Slots(order, starts, at))
-      at
+  /** The batch that each row of `order` is in. */
+  private[columnar] def batchesOf(starts: Array[Int], order: Array[Int]): Array[Int] =
+    val at = new Array[Int](order.length)
+    var slot = 0
+    while slot < order.length do
+      at(slot) = WideOrder.batchOf(starts, order(slot))
+      slot += 1
+    at
 
   /** One output column. A null slot stays zero. A present bool is stored as 0 or 1. */
   private[scarlet] def taken(
@@ -32,44 +24,45 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   ): Column =
     val count = order.length
-    val result = columnAt(atBatch(batches, 0), ordinal) match
+    columnAt(atBatch(batches, 0), ordinal) match
       case _: Int32Column =>
-        val (values, validity) = gatherInts(batches, starts, ordinal, order)
+        val (values, validity) = gatherInts(batches, starts, ordinal, order, at)
         Int32Column.of(values, validity, count)
       case _: Int64Column =>
-        val (values, validity) = gatherLongs(batches, starts, ordinal, order)
+        val (values, validity) = gatherLongs(batches, starts, ordinal, order, at)
         Int64Column.of(values, validity, count)
       case _: Float64Column =>
-        val (values, validity) = gatherDoubles(batches, starts, ordinal, order)
+        val (values, validity) = gatherDoubles(batches, starts, ordinal, order, at)
         Float64Column.of(values, validity, count)
       case _: Float32Column =>
-        val (values, validity) = gatherFloats(batches, starts, ordinal, order)
+        val (values, validity) = gatherFloats(batches, starts, ordinal, order, at)
         Float32Column.of(values, validity, count)
       case _: BoolColumn =>
-        val (values, validity) = gatherBools(batches, starts, ordinal, order)
+        val (values, validity) = gatherBools(batches, starts, ordinal, order, at)
         BoolColumn.of(values, validity, count)
       case _: DateColumn =>
-        val (values, validity) = gatherInts(batches, starts, ordinal, order)
+        val (values, validity) = gatherInts(batches, starts, ordinal, order, at)
         DateColumn.of(values, validity, count)
       case _: TimestampColumn =>
-        val (values, validity) = gatherLongs(batches, starts, ordinal, order)
+        val (values, validity) = gatherLongs(batches, starts, ordinal, order, at)
         TimestampColumn.of(values, validity, count)
       case _: TimeColumn =>
-        val (values, validity) = gatherLongs(batches, starts, ordinal, order)
+        val (values, validity) = gatherLongs(batches, starts, ordinal, order, at)
         TimeColumn.of(values, validity, count)
       case first: DecimalColumn =>
         val wide = Decimal128.anyWide(batches.map(columnAt(_, ordinal)))
         val (lows, highs) =
           (new Array[Long](count), if wide then new Array[Long](count) else Array.emptyLongArray)
-        val validity = gatherDecimals(batches, starts, ordinal, order, lows, highs, wide)
+        val validity = gatherDecimals(batches, starts, ordinal, order, at, lows, highs, wide)
         if wide then Decimal128.column(first.precision, first.scale, highs, lows, validity, count)
         else DecimalColumn.trusted(first.precision, first.scale, lows, validity, count)
       case _: DictUtf8Column =>
         val codes = new Array[Int](count)
         val words = DictUtf8Column.Words.empty
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+        val validity = each(batches, starts, ordinal, order, at) { (slot, column, local, valid) =>
           if valid then
             column match
               case source: DictUtf8Column =>
@@ -85,12 +78,12 @@ private[scarlet] object WideOrderColumns:
       case _: UuidColumn =>
         val msbs = new Array[Long](count)
         val lsbs = new Array[Long](count)
-        val validity = gatherUuids(batches, starts, ordinal, order, msbs, lsbs)
+        val validity = gatherUuids(batches, starts, ordinal, order, at, msbs, lsbs)
         UuidColumn.of(msbs, lsbs, validity, count)
       case _: BinaryColumn =>
         val offsets = new Array[Int](count + 1)
         var bytes = 0
-        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+        val validity = each(batches, starts, ordinal, order, at) { (slot, column, local, valid) =>
           column match
             case source: BinaryColumn =>
               val size =
@@ -101,7 +94,7 @@ private[scarlet] object WideOrderColumns:
         }
         val copied = new Array[Byte](bytes)
         var write = 0
-        val again = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+        val again = each(batches, starts, ordinal, order, at) { (slot, column, local, valid) =>
           if valid then
             column match
               case source: BinaryColumn =>
@@ -112,9 +105,7 @@ private[scarlet] object WideOrderColumns:
         }
         if again.capacity != count then disagree()
         BinaryColumn.of(offsets, copied, validity, count)
-      case first: NestedColumn => takenNested(batches, starts, ordinal, order, first.kind)
-    if ordinal == atBatch(batches, 0).columns.size - 1 then slots.remove()
-    result
+      case first: NestedColumn => takenNested(batches, starts, ordinal, order, at, first.kind)
 
   // Primitive gathers run their own loops: a shared callback per row was megamorphic on the JVM
   // and dominated multi-batch gathers, while these loops read the per-batch arrays directly.
@@ -134,11 +125,11 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   ): (Array[Int], Validity) =
     val count = order.length
     val values = new Array[Int](count)
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val sources = new Array[Array[Int]](batches.length)
     val valid = new Array[Validity](batches.length)
     var batch = 0
@@ -170,11 +161,11 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   ): (Array[Long], Validity) =
     val count = order.length
     val values = new Array[Long](count)
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val sources = new Array[Array[Long]](batches.length)
     val valid = new Array[Validity](batches.length)
     var batch = 0
@@ -206,11 +197,11 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   ): (Array[Double], Validity) =
     val count = order.length
     val values = new Array[Double](count)
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val sources = new Array[Array[Double]](batches.length)
     val valid = new Array[Validity](batches.length)
     var batch = 0
@@ -244,11 +235,11 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   ): (Array[Float], Validity) =
     val count = order.length
     val values = new Array[Float](count)
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val sources = new Array[Array[Float]](batches.length)
     val valid = new Array[Validity](batches.length)
     var batch = 0
@@ -282,11 +273,11 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   ): (Array[Byte], Validity) =
     val count = order.length
     val values = new Array[Byte](count)
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val sources = new Array[Array[Byte]](batches.length)
     val valid = new Array[Validity](batches.length)
     var batch = 0
@@ -320,13 +311,13 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
       lows: Array[Long],
       highs: Array[Long],
       wide: Boolean,
   ): Validity =
     val count = order.length
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val lowSources = new Array[Array[Long]](batches.length)
     val highSources = new Array[Array[Long]](batches.length)
     val hasHigh = new Array[Boolean](batches.length)
@@ -367,12 +358,12 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
       msbs: Array[Long],
       lsbs: Array[Long],
   ): Validity =
     val count = order.length
     val words = Validity.allocate(count)
-    val at = slotBatches(starts, order)
     val highSources = new Array[Array[Long]](batches.length)
     val lowSources = new Array[Array[Long]](batches.length)
     val valid = new Array[Validity](batches.length)
@@ -410,18 +401,18 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
       kind: ColumnKind.Nested,
   ): NestedColumn =
-    val batchOf = order.map(WideOrder.batchOf(starts, _))
     val wanted = Array.fill(batches.size)(0)
-    batchOf.foreach(batch => wanted(batch) += 1)
+    at.foreach(batch => wanted(batch) += 1)
     val from = wanted.scanLeft(0)(_ + _)
     val locals = wanted.map(new Array[Int](_))
     val filled = new Array[Int](batches.size)
     val places = new Array[Int](order.length)
     var slot = 0
     while slot < order.length do
-      val batch = batchOf(slot)
+      val batch = at(slot)
       locals(batch)(filled(batch)) = order(slot) - starts(batch)
       places(slot) = from(batch) + filled(batch)
       filled(batch) += 1
@@ -444,6 +435,7 @@ private[scarlet] object WideOrderColumns:
       starts: Array[Int],
       ordinal: Int,
       order: Array[Int],
+      at: Array[Int],
   )(use: (Int, Column, Int, Boolean) => Unit): Validity =
     val count = order.length
     val words = Validity.allocate(count)
@@ -452,13 +444,12 @@ private[scarlet] object WideOrderColumns:
     while source < batches.length do
       columns(source) = columnAt(atBatch(batches, source), ordinal)
       source += 1
-    val batchOfSlot = slotBatches(starts, order)
     var slot = 0
     var word = 0L
     var wordAt = 0
     while slot < count do
       val global = order(slot)
-      val batch = batchOfSlot(slot)
+      val batch = at(slot)
       val local = global - starts(batch)
       val column = columns(batch)
       val valid = column.isValid(local)
