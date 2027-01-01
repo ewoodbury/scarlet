@@ -281,7 +281,7 @@ object Table:
 
     /** Builds the table over one partition. Requires at least one column. */
     def build(): Table =
-      require(inputs.nonEmpty, "a table needs at least one column")
+      if inputs.isEmpty then throw ScarletFailure.user("a table needs at least one column")
       new Table(DatasetPlans.ofColumns(inputs, 1), fields)
 
     private def add(field: ColumnField, input: WideInput): Builder =

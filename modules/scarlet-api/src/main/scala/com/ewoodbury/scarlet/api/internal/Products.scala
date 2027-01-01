@@ -88,11 +88,12 @@ private[scarlet] object Products:
       .known(DatasetPlans.plan(rows))
       .getOrElse(throw ScarletFailure.user("the result schema is not known"))
     val indexes = ColumnCodec.align(names, codecs, fields)
+    val bindings = ColumnCodec.bindings(names, codecs, indexes)
     rows
       .collect()
       .iterator
       .map { row =>
-        buildOne(ColumnCodec.arguments(names, codecs, indexes, row.cells))
+        buildOne(ColumnCodec.arguments(bindings, row.cells))
       }
       .toList
 
