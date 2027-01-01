@@ -193,7 +193,7 @@ private[sql] object SqlExpr:
   private def plainAggregate(name: String): Boolean =
     SqlString.named(name, "count") || SqlString.named(name, "sum") ||
       SqlString.named(name, "min") || SqlString.named(name, "max") ||
-      SqlString.named(name, "avg")
+      SqlString.named(name, "avg") || SqlConvert.spreadOf(name).isDefined
 
   private[sql] def dateTrunc(function: Function): Boolean =
     SqlString.named(function.getName, "date_trunc")

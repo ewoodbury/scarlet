@@ -272,7 +272,7 @@ private[sql] object SqlConvert:
     singleAggregate match
       case Some(found) =>
         found match
-          case Aggregate.Avg(_) => global(plain, frame)
+          case Aggregate.Avg(_) | Aggregate.Spread(_, _, _) => global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
@@ -378,6 +378,8 @@ private[sql] object SqlConvert:
     kind match
       case Aggregate.Avg(_) =>
         throw ScarletFailure.user("avg needs a group")
+      case Aggregate.Spread(_, _, _) =>
+        throw ScarletFailure.user("spread needs a group")
       case Aggregate.Count =>
         QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
@@ -522,6 +524,20 @@ private[sql] object SqlConvert:
         s"${name.toLowerCase(Locale.ROOT)}(distinct) is not supported",
       )
 
+  private[sql] def spreadOf(name: String): Option[(Boolean, Boolean)] =
+    val lower = name.toLowerCase(Locale.ROOT)
+    lower match
+      case "stddev" | "stddev_samp" => Some((true, true))
+      case "stddev_pop" => Some((false, true))
+      case "variance" | "var_samp" => Some((true, false))
+      case "var_pop" => Some((false, false))
+      case _ => None
+
+  private[sql] def spreadLabel(sample: Boolean, root: Boolean): String =
+    if root then (if sample then "stddev_samp" else "stddev_pop")
+    else (if sample then "var_samp"
+          else "var_pop")
+
   private def plainAggregate(function: Function): Aggregate =
     val name = function.getName
     if name == null then unsupported(function)
@@ -533,6 +549,12 @@ private[sql] object SqlConvert:
     else if name.equalsIgnoreCase("avg") then
       arguments(function) match
         case List(only) => Aggregate.Avg(only)
+        case _ => unsupported(function)
+    else if spreadOf(name).isDefined then
+      arguments(function) match
+        case List(only) =>
+          val (sample, root) = spreadOf(name).getOrElse((true, true))
+          Aggregate.Spread(only, sample, root)
         case _ => unsupported(function)
     else if Set("sum", "min", "max").contains(name.toLowerCase(Locale.ROOT)) then
       arguments(function) match
@@ -548,6 +570,7 @@ private[sql] object SqlConvert:
     case Of(name: String, expr: Expression)
     case Distinct(expr: Expression)
     case Avg(expr: Expression)
+    case Spread(expr: Expression, sample: Boolean, root: Boolean)
 
   private[sql] def countStar(function: Function): Boolean =
     val args = arguments(function)

@@ -105,6 +105,10 @@ private[sql] object SqlWindow:
     else if name.equalsIgnoreCase("last_value") then edgeOf(analytic, frame, first = false)
     else if name.equalsIgnoreCase("ntile") then ntileOf(analytic, frame)
     else if name.equalsIgnoreCase("nth_value") then nthOf(analytic, frame)
+    else if SqlConvert.spreadOf(name).isDefined then
+      throw ScarletFailure.unsupported(
+        s"${name.toLowerCase(Locale.ROOT)} over a window is not supported",
+      )
     else SqlConvert.unsupported(analytic)
 
   private def ntileOf(

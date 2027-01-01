@@ -200,6 +200,8 @@ private[execution] object WideGroupRows:
             )
           case other =>
             throw new IllegalArgumentException(s"distinct of $other is not supported")
+      case Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+        throw new IllegalArgumentException("model has no spread")
       case Measure.Present(_) =>
         kind match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
@@ -286,6 +288,8 @@ private[execution] object WideGroupRows:
     case Measure.Max(ordinal) => ordinal
     case Measure.Distinct(ordinal) => ordinal
     case Measure.Present(ordinal) => ordinal
+    case Measure.StdDev(ordinal, _) => ordinal
+    case Measure.Variance(ordinal, _) => ordinal
 
   private def cellAt(row: Vector[Cell], ordinal: Int): Cell =
     row.lift(ordinal).getOrElse {
