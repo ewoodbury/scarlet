@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Tree}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -85,6 +85,28 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
       case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep, _), _) =>
         keep shouldBe Option.empty[Set[Int]]
       case _ => fail("expected a chain over a join")
+  }
+
+  "equalities above a join" should "be keys of it, also past a project" in {
+    val names = Option((Vector("a", "b", "c"), Vector("d", "e", "f")))
+    val join =
+      Tree.Join(scan, scan, 0, 0, true, false, None, Executor.JoinSides(names, Vector.empty))
+    // a, b, c, e, f: the right key is not in the output. One condition holds both equalities.
+    val steps = Vector(
+      Step.Compute(ColumnExpr.Compare(CompareOp.Eq, 1, 3), "x"),
+      Step.Compute(ColumnExpr.Compare(CompareOp.Eq, 4, 2), "y"),
+      Step.Compute(ColumnExpr.And(5, 6), "both"),
+      Step.Project(Vector((4, "f"), (7, "both"), (0, "a"))),
+      Step.Filter(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))),
+    )
+    def others(kept: Vector[Step]) =
+      JoinLiveness.annotate(Tree.Chain(join, Vector(Piece.Narrow(kept)))) match
+        case Tree.Chain(found: Tree.Join, _) => found.sides.others
+        case _ => fail("expected a chain over a join")
+    others(steps) shouldBe Vector((1, 1), (2, 2))
+    others(steps.dropRight(1)) shouldBe empty
+    val isFalse = ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(false))
+    others(steps.dropRight(1) :+ Step.Filter(1, isFalse)) shouldBe empty
   }
 
   private def project(spec: (Int, String)*): Piece =

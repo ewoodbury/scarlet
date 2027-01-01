@@ -27,11 +27,12 @@ private[javaapi] object Records:
     val names = componentNames(components)
     val codecs = componentCodecs(components)
     val indexes = ColumnCodec.align(names, codecs, fields)
+    val bindings = ColumnCodec.bindings(names, codecs, indexes)
     val ctor = constructorOf(recordClass, components)
     val out = new java.util.ArrayList[R]()
     val iterator = rows.iterator
     while iterator.hasNext do
-      val arguments = ColumnCodec.arguments(names, codecs, indexes, iterator.next().cells)
+      val arguments = ColumnCodec.arguments(bindings, iterator.next().cells)
       val _ = out.add(recordClass.cast(construct(ctor, arguments)))
     out
 

@@ -134,12 +134,20 @@ private[execution] object JoinGraph:
         for
           l <- flatten(left, first, fields)
           r <- flatten(right, first + l.inputs, fields)
-          a <- l.out.lift(leftKey.ordinal).flatMap((expr, _) => column(expr))
-          b <- r.out.lift(rightKey.ordinal).flatMap((expr, _) => column(expr))
-          if sameKey(a, b, fields)
+          // Without all of the keys the join would keep more rows than were written.
+          keys <- all(
+            (leftKey.ordinal +: leftKey.more).zip(rightKey.ordinal +: rightKey.more).map {
+              (a, b) =>
+                for
+                  x <- l.out.lift(a).flatMap((expr, _) => column(expr))
+                  y <- r.out.lift(b).flatMap((expr, _) => column(expr))
+                  if sameKey(x, y, fields)
+                yield (x, y)
+            },
+          )
         yield Flat(
           l.inputs + r.inputs,
-          l.equal ++ r.equal :+ ((a, b)),
+          l.equal ++ r.equal ++ keys,
           l.tests ++ r.tests,
           l.out ++ r.out.patch(rightKey.ordinal, Nil, 1),
           Shape.Pair(l.written, r.written),
