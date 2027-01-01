@@ -64,7 +64,10 @@ final class TestParquetFieldPruning extends NestedAgainstDuckDb:
       run(sql, only(kept*)) shouldBe duck(sql, file)
       kept.foreach { name =>
         withClue(s"without $name: ") {
-          val _ = intercept[RuntimeException](run(sql, only(kept.filterNot(_ == name)*)))
+          val thrown = intercept[IllegalArgumentException](
+            run(sql, only(kept.filterNot(_ == name)*)),
+          )
+          thrown.getMessage should include("unknown thrift compact type")
         }
       }
     }

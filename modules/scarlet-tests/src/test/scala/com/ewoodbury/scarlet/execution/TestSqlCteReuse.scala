@@ -81,7 +81,8 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         "select a.id from bad a join bad b on a.id = b.id) d"
     val tables = input(Array(1, 2, 3), Array(0, 0, 0))
     Sql.explain(sql, tables).nonEmpty shouldBe true
-    intercept[Exception](Sql.run(sql, tables))
+    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables))
+    thrown.getMessage should include("divide by zero")
   }
 
   it should "not execute it inside a cte body" in {
@@ -90,7 +91,8 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         "select a.id from bad a join bad b on a.id = b.id) select id from outer_cte"
     val tables = input(Array(1, 2, 3), Array(0, 0, 0))
     Sql.explain(sql, tables).nonEmpty shouldBe true
-    intercept[Exception](Sql.run(sql, tables))
+    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables))
+    thrown.getMessage should include("divide by zero")
   }
 
   it should "not execute it inside a scalar subquery" in {
@@ -99,5 +101,6 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         "select max(a.id) from bad a join bad b on a.id = b.id) as m from t"
     val tables = input(Array(1, 2, 3), Array(0, 0, 0))
     Sql.explain(sql, tables).nonEmpty shouldBe true
-    intercept[Exception](Sql.run(sql, tables))
+    val thrown = intercept[IllegalArgumentException](Sql.run(sql, tables))
+    thrown.getMessage should include("divide by zero")
   }
