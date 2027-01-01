@@ -108,7 +108,7 @@ private[execution] object GroupBelowJoin:
         case Measure.Sum(_) => exact(field.kind)
         case Measure.Min(_) | Measure.Max(_) => !Expr.floating(field.kind)
         case Measure.Present(_) => true
-        case Measure.Distinct(_) => false
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => false
       )
     yield measure.moved(_ => column)
 
@@ -122,6 +122,8 @@ private[execution] object GroupBelowJoin:
     case Measure.Min(_) => Measure.Min(at)
     case Measure.Max(_) => Measure.Max(at)
     case Measure.Distinct(_) => Measure.Distinct(at)
+    case Measure.StdDev(_, sample) => Measure.StdDev(at, sample)
+    case Measure.Variance(_, sample) => Measure.Variance(at, sample)
 
   /** The group keys, the joined rows each left row stands for, and each partial result. */
   private def finalSpec(

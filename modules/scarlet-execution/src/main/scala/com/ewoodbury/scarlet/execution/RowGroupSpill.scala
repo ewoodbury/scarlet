@@ -3,8 +3,14 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.LongAdder
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.ColumnField
-import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure, SpillHotKeyException}
+import com.ewoodbury.scarlet.core.internal.{
+  GroupList,
+  GroupShape,
+  Measure,
+  SpillHotKeyException,
+  SpreadState,
+}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 
 /**
  * Groups that cannot be merged from partial ones, such as several distinct counts or a sum of
@@ -13,6 +19,8 @@ import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure, SpillHotKeyExce
 private[execution] object RowGroupSpill:
 
   type Groups = (Vector[ColumnField], ColumnBatch)
+
+  type Fold = (Seq[ColumnBatch], Vector[Measure]) => Groups
 
   /** What the rows of a file and their groups take for each byte of the file, roughly. */
   private val FileGrowth = 6L
@@ -109,6 +117,177 @@ private[execution] object RowGroupSpill:
         val rows = file.fold(Vector(none))(_.read())
         (out, FusedScanGroup.mergePartialBatches(rows, out, LocalGroup.mergeOf(0, measures)))
       }
+
+  private def isSpread(measure: Measure): Boolean = measure match
+    case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+    case _ => false
+
+  private def logical(kind: ColumnKind): LogicalType = kind match
+    case ColumnKind.Int32 => LogicalType.Int32
+    case ColumnKind.Int64 => LogicalType.Int64
+    case ColumnKind.Float64 => LogicalType.Float64
+    case ColumnKind.Float32 => LogicalType.Float32
+    case ColumnKind.Bool => LogicalType.Bool
+    case ColumnKind.Utf8 => LogicalType.Utf8Dict
+    case ColumnKind.Date => LogicalType.Date
+    case ColumnKind.Timestamp => LogicalType.Timestamp
+    case ColumnKind.Time => LogicalType.Time
+    case ColumnKind.Binary => LogicalType.Binary
+    case ColumnKind.Uuid => LogicalType.Uuid
+    case ColumnKind.Decimal(precision, scale) => LogicalType.Decimal(precision, scale)
+    case other => throw new IllegalArgumentException(s"spill cannot write $other")
+
+  /**
+   * The one row of a group without keys when a measure is a spread. Each spread measure writes its
+   * Welford count, mean and squared difference to a file, and the partial states are combined with
+   * the parallel form. The other measures are folded with `fold`.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  def globalSpread(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+      query: QueryContext,
+  )(fold: Fold): Groups =
+    val spreadMeasures = measures.filter(isSpread)
+    val otherMeasures = measures.filterNot(isSpread)
+    val out = GroupShape
+      .output(fields, Vector.empty, measures)
+      .getOrElse(throw new IllegalStateException("a spread group has no type"))
+    val (otherFields, emptyOther) = fold(Seq(ColumnSlices.empty(fields)), otherMeasures)
+    val stateFields = spreadMeasures.flatMap { _ =>
+      Vector(
+        ColumnField("spread_count", ColumnKind.Int64),
+        ColumnField("spread_mean", ColumnKind.Float64),
+        ColumnField("spread_m2", ColumnKind.Float64),
+      )
+    }
+    val partialFields = otherFields ++ stateFields
+    val own = new SpillReservation(query.memory)
+    val stateBytes = spreadMeasures.size * 24L + partialFields.size * 8L
+    try
+      own.set(stateBytes)
+      val conf = query.conf
+      val result = SpillStore.withSpill(
+        SpillStore.directory(conf),
+        conf.spillMaxFiles,
+        conf.spillMaxBytes,
+      ) { store =>
+        val writer = store.openWriter(partialFields.map(field => logical(field.kind)))
+        val file =
+          try
+            batches.foreach { batch =>
+              query.token.foreach(_.throwIfCancelled())
+              ColumnBatches.slice(batch, SpillParts.SliceRows).foreach { slice =>
+                if slice.length > 0 then
+                  val rows = WideGroupList.read(
+                    slice,
+                    fields,
+                    Vector.empty,
+                    otherMeasures ++ spreadMeasures,
+                  )
+                  val otherRow = GroupList
+                    .fold(fields, Vector.empty, otherMeasures, rows)
+                    .headOption
+                    .getOrElse(throw new IllegalStateException("a global group has no row"))
+                  val states = GroupList.spreadStates(spreadMeasures, rows)
+                  val stateCells = states.flatMap { state =>
+                    Vector(
+                      Cell.Int64(state.count),
+                      Cell.Float64(state.mean),
+                      Cell.Float64(state.m2),
+                    )
+                  }
+                  writer.write(WideGroupList.write(partialFields, Vector(otherRow ++ stateCells)))
+              }
+            }
+            SpillPublish.using("group")(writer.finish())
+          finally writer.close()
+        file.foreach(written => query.metrics.spillPublished(written.size))
+        val loaded = file.fold(Vector.empty[ColumnBatch])(_.read())
+        val partials = if loaded.isEmpty then Vector(emptyOther) else loaded
+        val otherProjected =
+          partials.map(batch => WideBatch.project(batch, Vector.range(0, otherFields.size)))
+        val merged = FusedScanGroup.mergePartialBatches(
+          otherProjected,
+          otherFields,
+          LocalGroup.mergeOf(0, otherMeasures),
+        )
+        val states = Array.fill(spreadMeasures.size)(SpreadState(0L, 0.0, 0.0))
+        loaded.foreach { batch =>
+          var row = 0
+          while row < batch.length do
+            var index = 0
+            while index < spreadMeasures.size do
+              val base = otherFields.size + index * 3
+              val count = WideBatch.cellAt(batch, partialFields, base, row) match
+                case Cell.Int64(value) => value
+                case _ => 0L
+              val mean = WideBatch.cellAt(batch, partialFields, base + 1, row) match
+                case Cell.Float64(value) => value
+                case _ => 0.0
+              val m2 = WideBatch.cellAt(batch, partialFields, base + 2, row) match
+                case Cell.Float64(value) => value
+                case _ => 0.0
+              states(index) = states(index).merge(SpreadState(count, mean, m2))
+              index += 1
+            row += 1
+        }
+        val otherValues = otherMeasures.indices.map { index =>
+          WideBatch.cellAt(merged, otherFields, index + 1, 0)
+        }.toVector
+        val spreadValues = spreadMeasures.zipWithIndex.map { (measure, index) =>
+          val state = states(index)
+          measure match
+            case Measure.StdDev(_, sample) => state.cell(sample, root = true)
+            case Measure.Variance(_, sample) => state.cell(sample, root = false)
+            case _ => Cell.Null
+        }
+        val count = WideBatch.cellAt(merged, otherFields, 0, 0)
+        var otherAt = 0
+        var spreadAt = 0
+        val cells = Vector(count) ++ measures.map { measure =>
+          if isSpread(measure) then
+            val cell = spreadValues(spreadAt)
+            spreadAt += 1
+            cell
+          else
+            val cell = otherValues(otherAt)
+            otherAt += 1
+            cell
+        }
+        (out, WideGroupList.write(out, Vector(cells)))
+      }
+      result
+    finally own.close()
+
+  /** A global group with a spread and a distinct count. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  def spreadDistinctCounts(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+      query: QueryContext,
+  )(fold: Fold): Groups =
+    val out = GroupShape
+      .output(fields, Vector.empty, measures)
+      .getOrElse(throw new IllegalStateException("a spread group has no type"))
+    val counts = measures
+      .collect { case Measure.Distinct(at) => at }
+      .distinct
+      .map(at => at -> distinctCount(batches, at, query))
+      .toMap
+    val nonDistinct = measures.filterNot(_.isInstanceOf[Measure.Distinct])
+    val (otherFields, otherBatch) = globalSpread(batches, fields, nonDistinct, query)(fold)
+    var next = 1
+    val cells = Vector(WideBatch.cellAt(otherBatch, otherFields, 0, 0)) ++ measures.map {
+      case Measure.Distinct(at) => Cell.Int64(counts.getOrElse(at, 0L))
+      case _ =>
+        val cell = WideBatch.cellAt(otherBatch, otherFields, next, 0)
+        next += 1
+        cell
+    }
+    (out, WideGroupList.write(out, Vector(cells)))
 
   /**
    * The one row of a group without keys. Each distinct count goes through files on its own, and

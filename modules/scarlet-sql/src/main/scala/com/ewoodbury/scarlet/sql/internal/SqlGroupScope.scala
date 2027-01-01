@@ -51,7 +51,20 @@ private[sql] object SqlGroupScope:
   private def same(left: Expression, right: Expression, input: Frame): Boolean =
     left.toString == right.toString || SqlConvert.sameExpression(left, right, input)
 
-  private val aggregates = Vector("count", "sum", "min", "max", "avg")
+  private val aggregates =
+    Vector(
+      "count",
+      "sum",
+      "min",
+      "max",
+      "avg",
+      "stddev",
+      "stddev_samp",
+      "stddev_pop",
+      "variance",
+      "var_samp",
+      "var_pop",
+    )
 
   /** Those that no select can hold yet are collected too, so that the refusal names them. */
   private val collected = aggregates ++ Vector("grouping", "string_agg", "listagg")

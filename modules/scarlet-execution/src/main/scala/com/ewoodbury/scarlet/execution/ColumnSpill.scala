@@ -26,11 +26,20 @@ private[execution] object ColumnSpill:
     if !query.memory.shouldSpill(estimate) then
       query.memory.withReservation(estimate)(fold(batches, measures))
     else if keys.nonEmpty then
-      val merges = measures.forall(LocalGroup.mergeable(fields, _))
+      val merges =
+        measures.forall(measure => LocalGroup.mergeable(fields, measure) || spread(measure))
       RowGroupSpill.keyed(batches, fields, keys, merges, query)(fold(_, measures))
     else if measures.exists(_.isInstanceOf[Measure.Distinct]) then
-      RowGroupSpill.distinctCounts(batches, fields, measures, query)(fold(batches, _))
+      if measures.exists(spread) then
+        RowGroupSpill.spreadDistinctCounts(batches, fields, measures, query)(fold)
+      else RowGroupSpill.distinctCounts(batches, fields, measures, query)(fold(batches, _))
+    else if measures.exists(spread) then
+      RowGroupSpill.globalSpread(batches, fields, measures, query)(fold)
     else RowGroupSpill.global(batches, fields, measures, query)(fold(_, measures))
+
+  private def spread(measure: Measure): Boolean = measure match
+    case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+    case _ => false
 
   def classicMeasures(
       fields: Vector[ColumnField],

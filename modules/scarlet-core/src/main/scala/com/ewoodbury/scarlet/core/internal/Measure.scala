@@ -6,7 +6,9 @@ package com.ewoodbury.scarlet.core.internal
  * Every group also emits its row count, and that count is not a measure. Present counts non-null
  * values of one column. It is zero when every value is null, and zero on an empty group. A sum of
  * an int widens to long. A sum of a float or a double is a double. Min and max keep the source
- * kind. Distinct is an exact count of an int, a long, or a string.
+ * kind. Distinct is an exact count of an int, a long, or a string. StdDev and Variance are double
+ * aggregates of a numeric column, with the sample denominator (`n - 1`) or the population one
+ * (`n`).
  */
 private[scarlet] enum Measure:
   case Sum(column: Int)
@@ -14,6 +16,8 @@ private[scarlet] enum Measure:
   case Max(column: Int)
   case Distinct(column: Int)
   case Present(column: Int)
+  case StdDev(column: Int, sample: Boolean)
+  case Variance(column: Int, sample: Boolean)
 
   /** The source column. */
   def source: Int = this match
@@ -22,6 +26,8 @@ private[scarlet] enum Measure:
     case Max(c) => c
     case Distinct(c) => c
     case Present(c) => c
+    case StdDev(c, _) => c
+    case Variance(c, _) => c
 
   /** The same measure over another ordinal. */
   def moved(at: Int => Int): Measure = this match
@@ -30,3 +36,5 @@ private[scarlet] enum Measure:
     case Max(c) => Max(at(c))
     case Distinct(c) => Distinct(at(c))
     case Present(c) => Present(at(c))
+    case StdDev(c, sample) => StdDev(at(c), sample)
+    case Variance(c, sample) => Variance(at(c), sample)

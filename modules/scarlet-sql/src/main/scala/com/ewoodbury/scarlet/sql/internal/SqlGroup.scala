@@ -260,6 +260,9 @@ private[sql] object SqlGroup:
           val (lower, _) = upper.bind(ColumnExpr.Half(ordinal, high = false))
           (lower, Some(high))
         case _ => (next, Some(ordinal))
+    case SqlConvert.Aggregate.Spread(expr, _, _) =>
+      val (next, ordinal) = place(expr, frame)
+      (next, Some(ordinal))
     case SqlConvert.Aggregate.Distinct(expr) =>
       val (next, ordinal) = place(expr, frame)
       (next, Some(ordinal))
@@ -275,6 +278,8 @@ private[sql] object SqlGroup:
       bound.kind match
         case SqlConvert.Aggregate.Of("sum", _) => sumKind(frame, bound.source)
         case SqlConvert.Aggregate.Avg(_) => sumKind(frame, bound.source)
+        case SqlConvert.Aggregate.Spread(_, sample, root) =>
+          spreadKind(frame, bound.source, SqlConvert.spreadLabel(sample, root))
         case SqlConvert.Aggregate.Of("min", _) => extremeKind(frame, bound.source, "min")
         case SqlConvert.Aggregate.Of("max", _) => extremeKind(frame, bound.source, "max")
         case SqlConvert.Aggregate.Distinct(_) => distinctKind(frame, bound.source)
@@ -290,6 +295,17 @@ private[sql] object SqlGroup:
       case ColumnKind.Utf8 =>
         throw ScarletFailure.unsupported("sum of a string is not supported")
       case other => throw ScarletFailure.unsupported(s"sum of ${other.label} is not supported")
+
+  private def spreadKind(
+      frame: SqlConvert.Frame,
+      source: Option[Int],
+      which: String,
+  ): Unit =
+    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Decimal(_, _) =>
+        ()
+      case other => throw ScarletFailure.unsupported(s"$which of ${other.label} is not supported")
 
   private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -324,7 +340,8 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
   ): Boolean =
     (keys.size == 1 || keys.size == 2) && forward(bounds.map(kernelName)) &&
-      shared(bounds).size <= 1 && !bounds.exists(isAvg) && !sumDistinctGap(bounds) &&
+      shared(bounds).size <= 1 && !bounds.exists(isAvg) && !bounds.exists(isSpread) &&
+      !sumDistinctGap(bounds) &&
       !bounds.exists(bound => decimalSource(frame, bound)) &&
       !bounds.exists(bound => temporalSource(frame, bound)) &&
       !keys.exists(ordinal => decimalKind(frame, ordinal)) &&
@@ -416,6 +433,12 @@ private[sql] object SqlGroup:
       SqlConvert.arguments(function) match
         case List(only) => Some(SqlConvert.Aggregate.Avg(only))
         case _ => None
+    else if SqlConvert.spreadOf(name).isDefined then
+      SqlConvert.arguments(function) match
+        case List(only) =>
+          val (sample, root) = SqlConvert.spreadOf(name).getOrElse((true, true))
+          Some(SqlConvert.Aggregate.Spread(only, sample, root))
+        case _ => None
     else if Set("sum", "min", "max").contains(name.toLowerCase(java.util.Locale.ROOT)) then
       SqlConvert.arguments(function) match
         case List(only) =>
@@ -449,6 +472,11 @@ private[sql] object SqlGroup:
           acc :+ Measure.Distinct(bound.source.getOrElse(refused()))
         case SqlConvert.Aggregate.Present(_) =>
           acc :+ Measure.Present(bound.source.getOrElse(refused()))
+        case SqlConvert.Aggregate.Spread(_, sample, root) =>
+          val ordinal = bound.source.getOrElse(refused())
+          val measure =
+            if root then Measure.StdDev(ordinal, sample) else Measure.Variance(ordinal, sample)
+          acc :+ measure
         case SqlConvert.Aggregate.Avg(_) =>
           val ordinal = bound.source.getOrElse(refused())
           // An integer average keeps its own sum, so the default names of later sums do not move.
@@ -474,13 +502,17 @@ private[sql] object SqlGroup:
   private def hasSum(measures: Vector[Measure], ordinal: Int): Boolean =
     measures.exists {
       case Measure.Sum(column) => column == ordinal
-      case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) => false
+      case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) |
+          Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+        false
     }
 
   private def hasPresent(measures: Vector[Measure], ordinal: Int): Boolean =
     measures.exists {
       case Measure.Present(column) => column == ordinal
-      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
+          Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+        false
     }
 
   private def distinctOrdinal(bounds: List[Bound]): Option[Int] =
@@ -524,10 +556,14 @@ private[sql] object SqlGroup:
     case Measure.Max(_) => "max"
     case Measure.Distinct(_) => "distinct"
     case Measure.Present(_) => "present"
+    case Measure.StdDev(_, sample) => if sample then "stddev_samp" else "stddev_pop"
+    case Measure.Variance(_, sample) => if sample then "var_samp" else "var_pop"
 
   private def isSum(measure: Measure): Boolean = measure match
     case Measure.Sum(_) => true
-    case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) => false
+    case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) |
+        Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+      false
 
   private def placed(aligned: List[(Measure, Int)], keyCount: Int): AggAt =
     aligned.foldLeft(AggAt(keyCount, Map.empty, Map.empty, Map.empty, Map.empty)) {
@@ -537,8 +573,19 @@ private[sql] object SqlGroup:
           case Measure.Min(column) => at.copy(min = put(at.min, column, ordinal))
           case Measure.Max(column) => at.copy(max = put(at.max, column, ordinal))
           case Measure.Present(column) => at.copy(present = put(at.present, column, ordinal))
+          case Measure.StdDev(column, sample) =>
+            at.copy(spread = putSpread(at.spread, (column, sample, true), ordinal))
+          case Measure.Variance(column, sample) =>
+            at.copy(spread = putSpread(at.spread, (column, sample, false), ordinal))
           case Measure.Distinct(_) => at
     }
+
+  private def putSpread(
+      columns: Map[(Int, Boolean, Boolean), Int],
+      key: (Int, Boolean, Boolean),
+      ordinal: Int,
+  ): Map[(Int, Boolean, Boolean), Int] =
+    if columns.contains(key) then columns else columns.updated(key, ordinal)
 
   private def put(columns: Map[Int, Int], key: Int, ordinal: Int): Map[Int, Int] =
     if columns.contains(key) then columns else columns.updated(key, ordinal)
@@ -747,6 +794,12 @@ private[sql] object SqlGroup:
       mapped(function, pre, at.sum).orElse(matchedArg(function, at))
     else if name.equalsIgnoreCase("min") then mapped(function, pre, at.min)
     else if name.equalsIgnoreCase("max") then mapped(function, pre, at.max)
+    else if SqlConvert.spreadOf(name).isDefined then
+      val (sample, root) = SqlConvert.spreadOf(name).getOrElse((true, true))
+      SqlConvert.arguments(function) match
+        case List(arg) =>
+          SqlConvert.plainColumn(arg, pre).flatMap(source => at.spread.get((source, sample, root)))
+        case _ => None
     else None
 
   private def mapped(
@@ -773,7 +826,7 @@ private[sql] object SqlGroup:
     val name = function.getName
     name != null && (name.equalsIgnoreCase("count") || name.equalsIgnoreCase("sum") ||
       name.equalsIgnoreCase("min") || name.equalsIgnoreCase("max") ||
-      name.equalsIgnoreCase("avg"))
+      name.equalsIgnoreCase("avg") || SqlConvert.spreadOf(name).isDefined)
 
   /** A qualified column is the key it names, not another key or alias with the same name. */
   private def columnAggregate(
@@ -800,7 +853,8 @@ private[sql] object SqlGroup:
     else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
       at.min.values.exists(ordinal => ordinal == found) ||
       at.max.values.exists(ordinal => ordinal == found) ||
-      at.present.values.exists(ordinal => ordinal == found)
+      at.present.values.exists(ordinal => ordinal == found) ||
+      at.spread.values.exists(ordinal => ordinal == found)
     then Some(found)
     else None
 
@@ -810,29 +864,39 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Of(name, _) => name
     case SqlConvert.Aggregate.Distinct(_) => "distinct"
     case SqlConvert.Aggregate.Avg(_) => "avg"
+    case SqlConvert.Aggregate.Spread(_, sample, root) =>
+      SqlConvert.spreadLabel(sample, root)
 
   private def named(name: String)(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Of(found, _) => found == name
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
-        SqlConvert.Aggregate.Distinct(_) | SqlConvert.Aggregate.Avg(_) =>
+        SqlConvert.Aggregate.Distinct(_) | SqlConvert.Aggregate.Avg(_) |
+        SqlConvert.Aggregate.Spread(_, _, _) =>
       false
 
   private def isAvg(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Avg(_) => true
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
-        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Distinct(_) =>
+        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Distinct(_) |
+        SqlConvert.Aggregate.Spread(_, _, _) =>
       false
+
+  private def isSpread(bound: Bound): Boolean = bound.kind match
+    case SqlConvert.Aggregate.Spread(_, _, _) => true
+    case _ => false
 
   private def isDistinct(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Distinct(_) => true
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
-        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) =>
+        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) |
+        SqlConvert.Aggregate.Spread(_, _, _) =>
       false
 
   private def isDistinctAsked(asked: Asked): Boolean = asked.kind match
     case SqlConvert.Aggregate.Distinct(_) => true
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
-        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) =>
+        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) |
+        SqlConvert.Aggregate.Spread(_, _, _) =>
       false
 
   private[sql] def refused(): Nothing =
@@ -862,6 +926,7 @@ private[sql] object SqlGroup:
       sumArgs: List[(Expression, Int)] = Nil,
       keys: List[(String, Int)] = Nil,
       places: Map[Int, Int] = Map.empty,
+      spread: Map[(Int, Boolean, Boolean), Int] = Map.empty,
   )
 
   private[sql] enum Piece:

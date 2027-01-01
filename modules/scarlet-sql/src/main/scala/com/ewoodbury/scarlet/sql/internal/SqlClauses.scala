@@ -155,7 +155,20 @@ private[sql] object SqlClauses:
       "OUTER JOIN without LEFT",
     )
 
-  private val orderFree: Set[String] = Set("count", "sum", "min", "max", "avg")
+  private val orderFree: Set[String] =
+    Set(
+      "count",
+      "sum",
+      "min",
+      "max",
+      "avg",
+      "stddev",
+      "stddev_samp",
+      "stddev_pop",
+      "variance",
+      "var_samp",
+      "var_pop",
+    )
 
   private def lower(name: String): String =
     Option(name).getOrElse("").toLowerCase(java.util.Locale.ROOT)
