@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet
 import java.nio.file.{Files, Path}
 import java.sql.DriverManager
 
-import org.scalatest.BeforeAndAfterEach
+import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -21,7 +21,11 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * compared against the generating formula; counts are checked against DuckDB reading the same
  * file. Mismatches are recorded as `pending`; main code is untouched.
  */
-final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+final class TestParquetWideSchema1385
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with BeforeAndAfterAll:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -97,18 +101,28 @@ final class TestParquetWideSchema1385 extends AnyFlatSpec with Matchers with Bef
        |  FROM range($rows) t(i)
        |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed', ROW_GROUP_SIZE $groupSize)""".stripMargin
 
-  private def withFile(body: Path => Unit): Unit =
+  // One DuckDB-written file for the whole suite: no test mutates it (corruption tests copy
+  // first), so regenerating it per test only repeats the same 150-column write.
+  private val sharedBuilt = new java.util.concurrent.atomic.AtomicBoolean
+
+  private lazy val sharedFile: Path =
+    sharedBuilt.set(true)
     val dir = Files.createTempDirectory("scarlet-parquet-wide-schema")
     val file = dir.resolve("data.parquet")
+    duckExecute(writeSql(file))
+    withQuery(
+      s"SELECT num_row_groups::BIGINT AS n FROM parquet_file_metadata('${file.toString}')",
+    ) shouldBe Vector(Vector(Some("3")))
+    file
+
+  private def withFile(body: Path => Unit): Unit = body(sharedFile)
+
+  override def afterAll(): Unit =
     try
-      duckExecute(writeSql(file))
-      withQuery(
-        s"SELECT num_row_groups::BIGINT AS n FROM parquet_file_metadata('${file.toString}')",
-      ) shouldBe Vector(Vector(Some("3")))
-      body(file)
-    finally
-      Files.deleteIfExists(file)
-      Files.deleteIfExists(dir)
+      if sharedBuilt.get() then
+        val _ = Files.deleteIfExists(sharedFile)
+        val _ = Files.deleteIfExists(sharedFile.getParent)
+    finally super.afterAll()
 
   private def source(path: Path) = ParquetReader.source(path, schema)
 
