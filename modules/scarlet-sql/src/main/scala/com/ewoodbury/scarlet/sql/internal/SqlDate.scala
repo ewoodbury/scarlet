@@ -119,7 +119,7 @@ private[sql] object SqlDate:
 
   /** Day count, midnight seconds, or a temporal literal for a comparison of kind `kind`. */
   private[sql] def literal(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
-    read(expr) match
+    read(expr, promote = false) match
       case Found.Absent => None
       case bad: Found.Bad => refusal(bad)
       case Found.Day(day) => forKind(day, kind)
@@ -129,8 +129,8 @@ private[sql] object SqlDate:
   /**
    * One constant, of its own kind: a date, a timestamp, or a time.
    */
-  private[sql] def constant(expr: Expression): Option[ColumnLiteral] =
-    read(expr) match
+  private[sql] def constant(expr: Expression, promote: Boolean = false): Option[ColumnLiteral] =
+    read(expr, promote) match
       case Found.Absent => None
       case bad: Found.Bad => refusal(bad)
       case Found.Day(day) => Some(ColumnLiteral.Date(day))
@@ -141,6 +141,7 @@ private[sql] object SqlDate:
   private[sql] def bindLiteral(
       expr: Expression,
       frame: SqlConvert.Frame,
+      promote: Boolean = false,
   ): Option[(SqlConvert.Frame, Int)] =
     SqlConvert.unwrap(expr) match
       case cast: CastExpression if cast.isTimeStamp =>
@@ -149,7 +150,7 @@ private[sql] object SqlDate:
           case inner: CastExpression => inner.isDate
           case _ => false)
         if dateCast then
-          read(cast) match
+          read(cast, promote) match
             case Found.Absent => None
             case bad: Found.Bad => refusal(bad)
             case Found.Day(day) =>
@@ -157,8 +158,8 @@ private[sql] object SqlDate:
             case Found.Stamp(micros) =>
               Some(frame.bind(ColumnExpr.Lit(ColumnLiteral.Timestamp(micros))))
             case Found.Time(_) => None
-        else constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
-      case _ => constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
+        else constant(expr, promote).map(value => frame.bind(ColumnExpr.Lit(value)))
+      case _ => constant(expr, promote).map(value => frame.bind(ColumnExpr.Lit(value)))
 
   /** True when `expr` folds to a date, timestamp, or time. A malformed temporal throws. */
   private[sql] def binds(expr: Expression): Boolean =
@@ -174,7 +175,7 @@ private[sql] object SqlDate:
     )
 
   private def folds(expr: Expression, accept: Found => Boolean): Boolean =
-    read(expr) match
+    read(expr, promote = false) match
       case bad: Found.Bad => refusal(bad)
       case Found.Absent => false
       case found => accept(found)
@@ -207,7 +208,7 @@ private[sql] object SqlDate:
         case ColumnKind.Timestamp => Some(ColumnLiteral.Timestamp(micros))
         case _ => None
 
-  private def read(expr: Expression): Found =
+  private def read(expr: Expression, promote: Boolean): Found =
     SqlConvert.unwrap(expr) match
       case value: StringValue =>
         val text = value.getValue
@@ -224,9 +225,10 @@ private[sql] object SqlDate:
         textOf(cast) match
           case Some(text) => timeText(text)
           case None => Found.Absent
-      case add: Addition => shift(add.getLeftExpression, add.getRightExpression, subtract = false)
+      case add: Addition =>
+        shift(add.getLeftExpression, add.getRightExpression, subtract = false, promote)
       case sub: Subtraction =>
-        shift(sub.getLeftExpression, sub.getRightExpression, subtract = true)
+        shift(sub.getLeftExpression, sub.getRightExpression, subtract = true, promote)
       case _ => Found.Absent
 
   /** A DATE cast inside a TIMESTAMP cast becomes midnight microseconds. */
@@ -235,7 +237,7 @@ private[sql] object SqlDate:
     else
       SqlConvert.unwrap(left) match
         case inner: CastExpression if inner.isDate =>
-          read(inner) match
+          read(inner, promote = false) match
             case Found.Day(day) => Found.Stamp(day.toLong * MicrosPerDay)
             case other => other
         case _ => Found.Absent
@@ -278,26 +280,36 @@ private[sql] object SqlDate:
       case Some(parsed) => found(parsed)
       case None => Found.Bad(s"$text is not a $label", unsupported = false)
 
-  private def shift(left: Expression, right: Expression, subtract: Boolean): Found =
+  private def shift(
+      left: Expression,
+      right: Expression,
+      subtract: Boolean,
+      promote: Boolean,
+  ): Found =
     if left == null || right == null then Found.Absent
     else
       SqlConvert.unwrap(right) match
         case interval: IntervalExpression =>
-          read(left) match
-            case Found.Day(day) => applyInterval(day, interval, subtract)
+          read(left, promote) match
+            case Found.Day(day) => applyInterval(day, interval, subtract, promote)
             case Found.Stamp(micros) => applyIntervalStamp(micros, interval, subtract)
             case Found.Time(_) =>
               Found.Bad("that interval is not supported", unsupported = true)
             case other => other
         case _ =>
-          read(left) match
+          read(left, promote) match
             case bad: Found.Bad => bad
             case _ => Found.Absent
 
-  private def applyInterval(day: Int, interval: IntervalExpression, subtract: Boolean): Found =
+  private def applyInterval(
+      day: Int,
+      interval: IntervalExpression,
+      subtract: Boolean,
+      promote: Boolean,
+  ): Found =
     intervalCount(interval) match
       case None => Found.Bad("that interval is not supported", unsupported = true)
-      case Some((count, kind)) => step(day, count, kind, subtract)
+      case Some((count, kind)) => step(day, count, kind, subtract, promote)
 
   private def applyIntervalStamp(
       micros: Long,
@@ -328,14 +340,27 @@ private[sql] object SqlDate:
           Some((value, unit))
         case _ => None
 
-  private def step(day: Int, count: Int, kind: String, subtract: Boolean): Found =
-    // DuckDB returns a timestamp for a date plus any interval, at midnight.
+  private def step(
+      day: Int,
+      count: Int,
+      kind: String,
+      subtract: Boolean,
+      promote: Boolean,
+  ): Found =
+    // DuckDB returns a timestamp for a date plus a nonzero interval, at midnight. Only a
+    // no-FROM result promotes; a comparison, a BETWEEN bound, a group key or a select from a
+    // table keeps the date, and a zero interval stays a date.
     kind.toLowerCase(Locale.ENGLISH) match
       case "day" | "days" =>
-        Found.Stamp(day.toLong * MicrosPerDay + signed(count, MicrosPerDay, subtract))
-      case "month" | "months" => stampOfDay(shiftMonths(day, if subtract then -count else count))
+        if promote && count != 0 then
+          Found.Stamp(day.toLong * MicrosPerDay + signed(count, MicrosPerDay, subtract))
+        else Found.Day(DateRule.minusDays(day, if subtract then count else -count))
+      case "month" | "months" =>
+        val shifted = shiftMonths(day, if subtract then -count else count)
+        if promote && count != 0 then stampOfDay(shifted) else shifted
       case "year" | "years" =>
-        stampOfDay(shiftMonths(day, if subtract then -count * 12 else count * 12))
+        val shifted = shiftMonths(day, if subtract then -count * 12 else count * 12)
+        if promote && count != 0 then stampOfDay(shifted) else shifted
       case "hour" | "hours" | "minute" | "minutes" | "second" | "seconds" =>
         Found.Stamp(day.toLong * MicrosPerDay + signed(count, unitMicros(kind), subtract))
       case _ => Found.Bad("that interval is not supported", unsupported = true)

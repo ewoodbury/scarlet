@@ -365,22 +365,7 @@ private[sql] object SqlPred:
         case None =>
           val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
           val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
-          // A date beside a timestamp compares as a timestamp at midnight, as DuckDB does.
-          val (finalFrame, finalLeft, finalRight) =
-            if SqlConvert.kindAt(rightFrame, leftOrdinal) == ColumnKind.Date &&
-              SqlConvert.kindAt(rightFrame, rightOrdinal) == ColumnKind.Timestamp
-            then
-              val (castFrame, castOrdinal) =
-                rightFrame.bind(ColumnExpr.Cast(leftOrdinal, ColumnKind.Timestamp))
-              (castFrame, castOrdinal, rightOrdinal)
-            else if SqlConvert.kindAt(rightFrame, leftOrdinal) == ColumnKind.Timestamp &&
-              SqlConvert.kindAt(rightFrame, rightOrdinal) == ColumnKind.Date
-            then
-              val (castFrame, castOrdinal) =
-                rightFrame.bind(ColumnExpr.Cast(rightOrdinal, ColumnKind.Timestamp))
-              (castFrame, leftOrdinal, castOrdinal)
-            else (rightFrame, leftOrdinal, rightOrdinal)
-          finalFrame.bind(ColumnExpr.Compare(op, finalLeft, finalRight))
+          rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
 
   /**
    * A string, or a date, timestamp or time literal, beside a computed expression takes the kind of

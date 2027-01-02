@@ -26,6 +26,10 @@ private[sql] object SqlOneRow:
   /** Not a name a statement can write. */
   private val Name = "\u200bone"
 
+  /** True when the frame reads only the carrier column, i.e. the select has no `FROM`. */
+  private[sql] def carrierOnly(frame: SqlConvert.Frame): Boolean =
+    frame.input.nonEmpty && frame.input.forall(_.name == Column)
+
   /** Not a name a statement can write. One present value, so the scan has one row. */
   private val Column = "\u200b"
 
