@@ -1,0 +1,1 @@
+select count(*) c from nation a join supplier s on s.s_nationkey > a.n_nationkey

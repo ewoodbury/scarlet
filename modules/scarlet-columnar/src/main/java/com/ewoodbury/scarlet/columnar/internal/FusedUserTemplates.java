@@ -45,6 +45,8 @@ public final class FusedUserTemplates {
         public long[][] mv = new long[0][];
         public byte[][] maskV = new byte[0][];
         public long[][] maskW = new long[0][];
+        public byte[][] boolOut = new byte[0][];
+        public boolean[][] boolPresent = new boolean[0][];
         /** True when every input is present and no step has a mask. */
         public boolean dense;
     }
@@ -52,7 +54,7 @@ public final class FusedUserTemplates {
     /**
      * One fused program. Arrays are length MAX. Kind 0 is an unused slot. Source kinds are 1
      * double, 2 long, 3 int, 4 float, 5 decimal. Presence 0 reads validity words and 1 reads a
-     * boolean array. Output kinds are 1 double, 2 long, 3 int.
+     * boolean array. Output kinds are 1 double, 2 long, 3 int, 4 boolean.
      */
     public static final class Plan {
         public final int n;
@@ -473,6 +475,9 @@ public final class FusedUserTemplates {
             if (kind == 2) {
                 return banks.lp[bank];
             }
+            if (kind == 4) {
+                return banks.boolPresent[bank];
+            }
             return banks.ip[bank];
         }
 
@@ -486,6 +491,9 @@ public final class FusedUserTemplates {
             }
             if (kind == 2) {
                 return Int64Column.of(banks.l[bank], validity, length);
+            }
+            if (kind == 4) {
+                return BoolColumn.of(banks.boolOut[bank], validity, length);
             }
             return Int32Column.of(banks.i[bank], validity, length);
         }
@@ -736,6 +744,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB0];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB0];
+                    double[] a = banks.d[AB0];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H0.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB0];
+                    long[] a = banks.l[AB0];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H0.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB0];
+                    int[] a = banks.i[AB0];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H0.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -996,6 +1025,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB0];
+                    double[] a = banks.d[AB0];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS0, AK0, AB0, AP0, BK0, BB0, BP0, banks, row)) {
+                            gap[0] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H0.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB0];
+                    long[] a = banks.l[AB0];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS0, AK0, AB0, AP0, BK0, BB0, BP0, banks, row)) {
+                            gap[0] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H0.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB0];
+                    int[] a = banks.i[AB0];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS0, AK0, AB0, AP0, BK0, BB0, BP0, banks, row)) {
+                            gap[0] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H0.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -1234,6 +1305,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB1];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB1];
+                    double[] a = banks.d[AB1];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H1.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB1];
+                    long[] a = banks.l[AB1];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H1.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB1];
+                    int[] a = banks.i[AB1];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H1.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -1494,6 +1586,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB1];
+                    double[] a = banks.d[AB1];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS1, AK1, AB1, AP1, BK1, BB1, BP1, banks, row)) {
+                            gap[1] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H1.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB1];
+                    long[] a = banks.l[AB1];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS1, AK1, AB1, AP1, BK1, BB1, BP1, banks, row)) {
+                            gap[1] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H1.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB1];
+                    int[] a = banks.i[AB1];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS1, AK1, AB1, AP1, BK1, BB1, BP1, banks, row)) {
+                            gap[1] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H1.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -1732,6 +1866,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB2];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB2];
+                    double[] a = banks.d[AB2];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H2.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB2];
+                    long[] a = banks.l[AB2];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H2.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB2];
+                    int[] a = banks.i[AB2];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H2.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -1992,6 +2147,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB2];
+                    double[] a = banks.d[AB2];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS2, AK2, AB2, AP2, BK2, BB2, BP2, banks, row)) {
+                            gap[2] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H2.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB2];
+                    long[] a = banks.l[AB2];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS2, AK2, AB2, AP2, BK2, BB2, BP2, banks, row)) {
+                            gap[2] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H2.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB2];
+                    int[] a = banks.i[AB2];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS2, AK2, AB2, AP2, BK2, BB2, BP2, banks, row)) {
+                            gap[2] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H2.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -2230,6 +2427,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB3];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB3];
+                    double[] a = banks.d[AB3];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H3.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB3];
+                    long[] a = banks.l[AB3];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H3.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB3];
+                    int[] a = banks.i[AB3];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H3.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -2490,6 +2708,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB3];
+                    double[] a = banks.d[AB3];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS3, AK3, AB3, AP3, BK3, BB3, BP3, banks, row)) {
+                            gap[3] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H3.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB3];
+                    long[] a = banks.l[AB3];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS3, AK3, AB3, AP3, BK3, BB3, BP3, banks, row)) {
+                            gap[3] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H3.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB3];
+                    int[] a = banks.i[AB3];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS3, AK3, AB3, AP3, BK3, BB3, BP3, banks, row)) {
+                            gap[3] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H3.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -2728,6 +2988,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB4];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB4];
+                    double[] a = banks.d[AB4];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H4.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB4];
+                    long[] a = banks.l[AB4];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H4.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB4];
+                    int[] a = banks.i[AB4];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H4.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -2988,6 +3269,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB4];
+                    double[] a = banks.d[AB4];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS4, AK4, AB4, AP4, BK4, BB4, BP4, banks, row)) {
+                            gap[4] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H4.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB4];
+                    long[] a = banks.l[AB4];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS4, AK4, AB4, AP4, BK4, BB4, BP4, banks, row)) {
+                            gap[4] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H4.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB4];
+                    int[] a = banks.i[AB4];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS4, AK4, AB4, AP4, BK4, BB4, BP4, banks, row)) {
+                            gap[4] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H4.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -3226,6 +3549,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB5];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB5];
+                    double[] a = banks.d[AB5];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H5.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB5];
+                    long[] a = banks.l[AB5];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H5.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB5];
+                    int[] a = banks.i[AB5];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H5.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -3486,6 +3830,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB5];
+                    double[] a = banks.d[AB5];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS5, AK5, AB5, AP5, BK5, BB5, BP5, banks, row)) {
+                            gap[5] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H5.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB5];
+                    long[] a = banks.l[AB5];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS5, AK5, AB5, AP5, BK5, BB5, BP5, banks, row)) {
+                            gap[5] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H5.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB5];
+                    int[] a = banks.i[AB5];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS5, AK5, AB5, AP5, BK5, BB5, BP5, banks, row)) {
+                            gap[5] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H5.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -3724,6 +4110,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB6];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB6];
+                    double[] a = banks.d[AB6];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H6.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB6];
+                    long[] a = banks.l[AB6];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H6.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB6];
+                    int[] a = banks.i[AB6];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H6.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -3984,6 +4391,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB6];
+                    double[] a = banks.d[AB6];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS6, AK6, AB6, AP6, BK6, BB6, BP6, banks, row)) {
+                            gap[6] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H6.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB6];
+                    long[] a = banks.l[AB6];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS6, AK6, AB6, AP6, BK6, BB6, BP6, banks, row)) {
+                            gap[6] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H6.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB6];
+                    int[] a = banks.i[AB6];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS6, AK6, AB6, AP6, BK6, BB6, BP6, banks, row)) {
+                            gap[6] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H6.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -4222,6 +4671,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB7];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB7];
+                    double[] a = banks.d[AB7];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H7.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB7];
+                    long[] a = banks.l[AB7];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H7.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB7];
+                    int[] a = banks.i[AB7];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H7.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -4482,6 +4952,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB7];
+                    double[] a = banks.d[AB7];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS7, AK7, AB7, AP7, BK7, BB7, BP7, banks, row)) {
+                            gap[7] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H7.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB7];
+                    long[] a = banks.l[AB7];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS7, AK7, AB7, AP7, BK7, BB7, BP7, banks, row)) {
+                            gap[7] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H7.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB7];
+                    int[] a = banks.i[AB7];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS7, AK7, AB7, AP7, BK7, BB7, BP7, banks, row)) {
+                            gap[7] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H7.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -4720,6 +5232,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB8];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB8];
+                    double[] a = banks.d[AB8];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H8.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB8];
+                    long[] a = banks.l[AB8];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H8.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB8];
+                    int[] a = banks.i[AB8];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H8.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -4980,6 +5513,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB8];
+                    double[] a = banks.d[AB8];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS8, AK8, AB8, AP8, BK8, BB8, BP8, banks, row)) {
+                            gap[8] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H8.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB8];
+                    long[] a = banks.l[AB8];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS8, AK8, AB8, AP8, BK8, BB8, BP8, banks, row)) {
+                            gap[8] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H8.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB8];
+                    int[] a = banks.i[AB8];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS8, AK8, AB8, AP8, BK8, BB8, BP8, banks, row)) {
+                            gap[8] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H8.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -5218,6 +5793,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB9];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB9];
+                    double[] a = banks.d[AB9];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H9.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB9];
+                    long[] a = banks.l[AB9];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H9.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB9];
+                    int[] a = banks.i[AB9];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H9.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -5478,6 +6074,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB9];
+                    double[] a = banks.d[AB9];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS9, AK9, AB9, AP9, BK9, BB9, BP9, banks, row)) {
+                            gap[9] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H9.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB9];
+                    long[] a = banks.l[AB9];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS9, AK9, AB9, AP9, BK9, BB9, BP9, banks, row)) {
+                            gap[9] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H9.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB9];
+                    int[] a = banks.i[AB9];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS9, AK9, AB9, AP9, BK9, BB9, BP9, banks, row)) {
+                            gap[9] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H9.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -5716,6 +6354,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB10];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB10];
+                    double[] a = banks.d[AB10];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H10.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB10];
+                    long[] a = banks.l[AB10];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H10.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB10];
+                    int[] a = banks.i[AB10];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H10.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -5976,6 +6635,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB10];
+                    double[] a = banks.d[AB10];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS10, AK10, AB10, AP10, BK10, BB10, BP10, banks, row)) {
+                            gap[10] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H10.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB10];
+                    long[] a = banks.l[AB10];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS10, AK10, AB10, AP10, BK10, BB10, BP10, banks, row)) {
+                            gap[10] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H10.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB10];
+                    int[] a = banks.i[AB10];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS10, AK10, AB10, AP10, BK10, BB10, BP10, banks, row)) {
+                            gap[10] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H10.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -6214,6 +6915,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB11];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB11];
+                    double[] a = banks.d[AB11];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H11.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB11];
+                    long[] a = banks.l[AB11];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H11.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB11];
+                    int[] a = banks.i[AB11];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H11.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -6474,6 +7196,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB11];
+                    double[] a = banks.d[AB11];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS11, AK11, AB11, AP11, BK11, BB11, BP11, banks, row)) {
+                            gap[11] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H11.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB11];
+                    long[] a = banks.l[AB11];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS11, AK11, AB11, AP11, BK11, BB11, BP11, banks, row)) {
+                            gap[11] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H11.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB11];
+                    int[] a = banks.i[AB11];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS11, AK11, AB11, AP11, BK11, BB11, BP11, banks, row)) {
+                            gap[11] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H11.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -6712,6 +7476,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB12];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB12];
+                    double[] a = banks.d[AB12];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H12.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB12];
+                    long[] a = banks.l[AB12];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H12.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB12];
+                    int[] a = banks.i[AB12];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H12.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -6972,6 +7757,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB12];
+                    double[] a = banks.d[AB12];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS12, AK12, AB12, AP12, BK12, BB12, BP12, banks, row)) {
+                            gap[12] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H12.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB12];
+                    long[] a = banks.l[AB12];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS12, AK12, AB12, AP12, BK12, BB12, BP12, banks, row)) {
+                            gap[12] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H12.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB12];
+                    int[] a = banks.i[AB12];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS12, AK12, AB12, AP12, BK12, BB12, BP12, banks, row)) {
+                            gap[12] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H12.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -7210,6 +8037,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB13];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB13];
+                    double[] a = banks.d[AB13];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H13.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB13];
+                    long[] a = banks.l[AB13];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H13.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB13];
+                    int[] a = banks.i[AB13];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H13.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -7470,6 +8318,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB13];
+                    double[] a = banks.d[AB13];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS13, AK13, AB13, AP13, BK13, BB13, BP13, banks, row)) {
+                            gap[13] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H13.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB13];
+                    long[] a = banks.l[AB13];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS13, AK13, AB13, AP13, BK13, BB13, BP13, banks, row)) {
+                            gap[13] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H13.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB13];
+                    int[] a = banks.i[AB13];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS13, AK13, AB13, AP13, BK13, BB13, BP13, banks, row)) {
+                            gap[13] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H13.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -7708,6 +8598,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB14];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB14];
+                    double[] a = banks.d[AB14];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H14.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB14];
+                    long[] a = banks.l[AB14];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H14.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB14];
+                    int[] a = banks.i[AB14];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H14.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -7968,6 +8879,48 @@ public final class FusedUserTemplates {
                         }
                     }
                 }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB14];
+                    double[] a = banks.d[AB14];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS14, AK14, AB14, AP14, BK14, BB14, BP14, banks, row)) {
+                            gap[14] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H14.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB14];
+                    long[] a = banks.l[AB14];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS14, AK14, AB14, AP14, BK14, BB14, BP14, banks, row)) {
+                            gap[14] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H14.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB14];
+                    int[] a = banks.i[AB14];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS14, AK14, AB14, AP14, BK14, BB14, BP14, banks, row)) {
+                            gap[14] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H14.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
                 default -> throw new IllegalStateException("fused user step");
             }
         }
@@ -8206,6 +9159,27 @@ public final class FusedUserTemplates {
                     float[] a = banks.f[AB15];
                     for (int row = 0; row < length; row++) {
                         out[row] = (int) a[row];
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB15];
+                    double[] a = banks.d[AB15];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H15.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB15];
+                    long[] a = banks.l[AB15];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H15.invokeExact(a[row])) ? 1 : 0);
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB15];
+                    int[] a = banks.i[AB15];
+                    for (int row = 0; row < length; row++) {
+                        out[row] = (byte) (((boolean) H15.invokeExact(a[row])) ? 1 : 0);
                     }
                 }
                 default -> throw new IllegalStateException("fused user step");
@@ -8460,6 +9434,48 @@ public final class FusedUserTemplates {
                             gap[15] = true;
                         } else {
                             out[row] = (int) a[row];
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 7 -> {
+                    byte[] out = banks.boolOut[OB15];
+                    double[] a = banks.d[AB15];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS15, AK15, AB15, AP15, BK15, BB15, BP15, banks, row)) {
+                            gap[15] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H15.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 8 -> {
+                    byte[] out = banks.boolOut[OB15];
+                    long[] a = banks.l[AB15];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS15, AK15, AB15, AP15, BK15, BB15, BP15, banks, row)) {
+                            gap[15] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H15.invokeExact(a[row])) ? 1 : 0);
+                            if (wrote != null) {
+                                wrote[row] = true;
+                            }
+                        }
+                    }
+                }
+                case 9 -> {
+                    byte[] out = banks.boolOut[OB15];
+                    int[] a = banks.i[AB15];
+                    for (int row = 0; row < length; row++) {
+                        if (!fire(MS15, AK15, AB15, AP15, BK15, BB15, BP15, banks, row)) {
+                            gap[15] = true;
+                        } else {
+                            out[row] = (byte) (((boolean) H15.invokeExact(a[row])) ? 1 : 0);
                             if (wrote != null) {
                                 wrote[row] = true;
                             }

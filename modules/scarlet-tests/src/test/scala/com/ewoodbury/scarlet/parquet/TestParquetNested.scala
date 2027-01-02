@@ -269,6 +269,10 @@ final class TestParquetNested extends NestedAgainstDuckDb:
     val odd =
       for
         (name, label) <- kinds
+        // A list casts to varchar now (TestSqlListParquet1672); structs and maps still refuse it.
+        extra =
+          if label.startsWith("List(") then Vector.empty[String]
+          else Vector(s"select cast($name as varchar) from t")
         sql <- Vector(
           s"select $name, count(*) from t group by $name",
           s"select distinct $name from t",
@@ -281,14 +285,13 @@ final class TestParquetNested extends NestedAgainstDuckDb:
           s"select id from t where $name = 1",
           s"select $name + 1 from t",
           s"select upper($name) from t",
-          s"select cast($name as varchar) from t",
           s"select id from t where $name in (1, 2)",
           s"select $name from t union select $name from t",
           s"select $name from t intersect select $name from t",
           s"select coalesce($name, 1) from t",
           s"select id, rank() over (order by $name) from t",
           s"select id, sum(id) over (partition by $name) from t",
-        )
+        ) ++ extra
         said <-
           try
             val found = Sql.run(sql, Map("t" -> Dataset.fromSource(source))) match

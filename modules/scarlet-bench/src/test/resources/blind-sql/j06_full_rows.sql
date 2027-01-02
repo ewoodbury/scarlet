@@ -1,0 +1,1 @@
+select o_orderkey, c_name, o_totalprice from orders join customer on c_custkey = o_custkey where o_totalprice > 400000 order by o_totalprice desc, o_orderkey limit 1000

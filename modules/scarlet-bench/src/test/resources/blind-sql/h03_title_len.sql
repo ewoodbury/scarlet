@@ -1,0 +1,1 @@
+select avg(length(Title)) a, max(length(URL)) b from hits

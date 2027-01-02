@@ -67,6 +67,39 @@ final class TestStdDevVariance1490 extends AnyFlatSpec with Matchers with SqlQue
       }
     }
 
+  private def wide(count: Int): Dataset[Row] =
+    def present(every: Int) = Array.tabulate(count)(_ % every != 0)
+    Dataset.fromColumns(
+      Vector(
+        Column.nullableInt32("a", Array.tabulate(count)(_ % 7), present(11)),
+        Column.int64("b", Array.tabulate(count)(i => (i / 3) % 400L)),
+        Column.nullableUtf8("c", Array.tabulate(count)(i => s"wört ${i % 5}"), present(13)),
+        Column.nullableInt32(
+          "q",
+          Array.tabulate(count)(i => (i * 7919L % 1000L).toInt),
+          present(17),
+        ),
+        Column
+          .nullableFloat64("x", Array.tabulate(count)(i => (i * 31L % 977L) * 0.25), present(5)),
+        Column.nullableDecimal("m", 9, 2, Array.tabulate(count)(i => i * 13L % 5000L), present(19)),
+      ),
+    )
+
+  private def spreads(count: Int): Unit =
+    val input = Map("t" -> wide(count))
+    Vector("a, b", "a, c", "a, b, c", "c").foreach { keys =>
+      val order = s"from t group by $keys order by $keys"
+      agrees(s"select $keys, stddev_samp(q), avg(q) $order", input)
+      agrees(s"select $keys, var_pop(x), sum(q), min(c), count(*), stddev(x) $order", input)
+      agrees(s"select $keys, stddev_pop(m), variance(q), max(x), count(m) $order", input)
+    }
+    agrees("select stddev(q), avg(q), count(*), max(c), var_pop(m) from t", input)
+
+  "several keys or other measures" should "match DuckDB" in {
+    spreads(20000)
+    spreads(40)
+  }
+
   "stddev and variance" should "match DuckDB on every numeric kind, empty and null groups" in {
     val queries = Vector(
       "select stddev_samp(i), stddev_pop(i), var_samp(i), var_pop(i), stddev(i), variance(i) from t",
@@ -428,7 +461,10 @@ final class TestStdDevVariance1490 extends AnyFlatSpec with Matchers with SqlQue
       ),
       1,
     )
-    agrees("select stddev_samp(dec38), stddev_pop(dec38), var_samp(dec38), var_pop(dec38) from t", Map("t" -> wide))
+    agrees(
+      "select stddev_samp(dec38), stddev_pop(dec38), var_samp(dec38), var_pop(dec38) from t",
+      Map("t" -> wide),
+    )
     agrees(
       "select g, stddev_samp(dec38), var_pop(dec38) from t group by g order by g",
       Map("t" -> wide),

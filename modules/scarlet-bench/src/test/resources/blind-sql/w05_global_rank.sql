@@ -1,0 +1,1 @@
+select max(r) m from (select rank() over (order by o_totalprice desc) r from orders) t

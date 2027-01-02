@@ -124,11 +124,10 @@ final class TestAliasShadowing1151 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "HAVING on a count alias" should "stay refused: DuckDB returns no rows" in {
-    refused(
+  "HAVING on a count alias" should "return no rows: DuckDB keeps none when every count is 1" in {
+    agree(
       "select w, count(*) as c from t group by w having c > 1 order by w",
-      "that SQL syntax is not supported",
-      input,
+      List.empty,
     )
   }
 

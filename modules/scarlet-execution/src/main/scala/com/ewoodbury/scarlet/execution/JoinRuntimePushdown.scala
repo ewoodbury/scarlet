@@ -47,7 +47,21 @@ private[execution] object JoinRuntimePushdown:
         yield found
       case _ => None
 
+  /** As [[probeScanInfo]], for each arm of the unions in the tree that comes from a scan. */
+  def probeScans(tree: Tree, key: Int): Vector[(Seq[Partition[?]], ColumnField)] =
+    tree match
+      case Tree.Union(left, right) => probeScans(left, key) ++ probeScans(right, key)
+      case Tree.Chain(input, pieces) =>
+        width(input)
+          .flatMap(size => walkPieces(pieces.toArray, 0, Array.tabulate(size)(identity), key))
+          .toVector
+          .flatMap(probeScans(input, _))
+      case other => probeScanInfo(other, key).toVector
+
   private def width(tree: Tree): Option[Int] = tree match
+    case Tree.Union(left, right) => width(left).orElse(width(right))
+    case Tree.Chain(input, pieces) =>
+      width(input).flatMap(size => widthAfter(pieces, size))
     case Tree.Scan(scan) =>
       scan.partitions match
         case stream: StreamedPartitions => Some(stream.schema.length)
@@ -57,6 +71,18 @@ private[execution] object JoinRuntimePushdown:
         .map(_.size)
         .orElse(join.sides.names.map((left, right) => left.size + right.size - 1))
     case _ => None
+
+  /** How many columns narrow `pieces` give for rows of `size` columns. */
+  private def widthAfter(pieces: Vector[Piece], size: Int): Option[Int] =
+    pieces.foldLeft(Option(size)) {
+      case (Some(now), Piece.Narrow(steps)) =>
+        Some(steps.foldLeft(now) {
+          case (_, Step.Project(spec)) => spec.size
+          case (wide, Step.Compute(_, _)) => wide + 1
+          case (wide, Step.Filter(_, _)) => wide
+        })
+      case _ => None
+    }
 
   @tailrec
   private def walkPieces(

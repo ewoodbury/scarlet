@@ -1,0 +1,1 @@
+select count(*) c from part where p_partkey not in (select l_partkey from lineitem where l_quantity > 45)

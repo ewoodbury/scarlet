@@ -90,8 +90,7 @@ final class TestLargeTableAggregatesJoins1148 extends AnyFlatSpec with SqlQueryC
   }
 
   "group by a boolean key" should "match DuckDB" in {
-    // Pending: `group key Bool is not supported` in SqlConvert.checkKeyKind.
-    pending
+    duckPaths("select flag, count(*) from t group by flag order by flag", input)
   }
 
   "group by a value key with many groups" should "match DuckDB" in {

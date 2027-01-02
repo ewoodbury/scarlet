@@ -1,0 +1,1 @@
+select count(*) c from (select l_orderkey, l_linenumber, sum(l_quantity) q from lineitem group by l_orderkey, l_linenumber having sum(l_quantity) > 49) t

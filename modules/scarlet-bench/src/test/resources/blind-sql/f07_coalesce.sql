@@ -1,0 +1,1 @@
+select count(*) c from orders where coalesce(nullif(o_shippriority, 0), o_custkey) % 7 = 3

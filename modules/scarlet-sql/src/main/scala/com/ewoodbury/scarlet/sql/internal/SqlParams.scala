@@ -193,10 +193,17 @@ private[sql] object SqlParams:
    * so a later compare with it is unknown.
    */
   def nullColumn(kind: ColumnKind, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val (withSample, sampleAt) = frame.bind(ColumnExpr.Lit(sampleLiteral(kind)))
-    val (withFalse, flag) = withSample.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    val (decided, yes) = withFalse.bind(ColumnExpr.IsTrue(flag))
-    decided.bind(ColumnExpr.Case(yes, Some(sampleAt), None))
+    kind match
+      case list: ColumnKind.List =>
+        val (withSample, sampleAt) = frame.bind(ColumnExpr.ListLit(list, Vector.empty))
+        val (withFalse, flag) = withSample.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+        val (decided, yes) = withFalse.bind(ColumnExpr.IsTrue(flag))
+        decided.bind(ColumnExpr.Case(yes, Some(sampleAt), None))
+      case _ =>
+        val (withSample, sampleAt) = frame.bind(ColumnExpr.Lit(sampleLiteral(kind)))
+        val (withFalse, flag) = withSample.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+        val (decided, yes) = withFalse.bind(ColumnExpr.IsTrue(flag))
+        decided.bind(ColumnExpr.Case(yes, Some(sampleAt), None))
 
   def sampleLiteral(kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)

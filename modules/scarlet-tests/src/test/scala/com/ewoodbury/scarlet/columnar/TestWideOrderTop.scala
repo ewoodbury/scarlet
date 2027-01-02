@@ -80,3 +80,50 @@ final class TestWideOrderTop extends AnyFlatSpec with Matchers:
       case other => fail(s"unexpected $other")
     ids shouldBe keyed.sortBy(k => (-k._1, k._2, k._3)).map(_._3).toVector
   }
+
+  /**
+   * Strings that share their first eight bytes, a second key that reorders those ties, null lead
+   * keys, and more than one batch. The top matches a full sort cut by the same limit.
+   */
+  it should "match a full sort when text ties on its first bytes and a later key breaks them" in {
+    val rowsN = 140000
+    val text = (0 until rowsN).map { i =>
+      if i % 29 == 0 then None
+      else if i % 40 == 0 then Some("aaa-key-" + (i % 7).toString + "-" + i.toString)
+      else Some("zzz-" + (i % 8000).toString + "-" + i.toString)
+    }
+    val price = (0 until rowsN).map { i =>
+      if i % 17 == 0 then None else Some(100000 - (i % 97))
+    }
+    val columns = Vector[Column](
+      DictUtf8Column.fromNullable(text),
+      Int32Column.fromNullable(price),
+      Int32Column((0 until rowsN).map(identity)),
+    )
+    val batch = new ColumnBatch(columns.map(_.logicalType), columns, rowsN)
+    val parts = ColumnBatches.slice(batch, 60000)
+    val lead = Vector(SortKey(0, false), SortKey(1, false))
+    val sorted = rows(WideOrder.sort(parts, lead, 1))
+    rows(WideOrder.sort(parts, lead, 4)) shouldBe sorted
+    for count <- Vector(0, 1, 100, 3000); par <- Vector(1, 4) do
+      withClue(s"text then price $count $par") {
+        rows(WideOrder.top(parts, lead, count, par)) shouldBe sorted.take(count)
+      }
+    val two = Vector(SortKey(1, true), SortKey(0, false), SortKey(2, false))
+    val byPrice = rows(WideOrder.sort(parts, two, 4))
+    rows(WideOrder.top(parts, two, 100, 4)) shouldBe byPrice.take(100)
+    val nullsFirst = Vector(SortKey(0, false, true), SortKey(2, false))
+    val byNulls = rows(WideOrder.sort(parts, nullsFirst, 1))
+    rows(WideOrder.top(parts, nullsFirst, 100, 4)) shouldBe byNulls.take(100)
+  }
+
+  it should "keep no row of an empty batch" in {
+    val columns = Vector[Column](
+      DictUtf8Column.fromNullable(Seq.empty[Option[String]]),
+      Int32Column.fromNullable(Seq.empty[Option[Int]]),
+    )
+    val batch = new ColumnBatch(columns.map(_.logicalType), columns, 0)
+    val keys = Vector(SortKey(0, false), SortKey(1, true))
+    rows(WideOrder.top(Seq(batch), keys, 10, 4)) shouldBe
+      Vector.empty[Vector[Option[String]]]
+  }
