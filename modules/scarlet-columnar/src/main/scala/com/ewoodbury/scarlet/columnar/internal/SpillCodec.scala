@@ -8,26 +8,59 @@ import java.util.zip.CRC32
 
 import scala.annotation.nowarn
 
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, Texts}
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  HeapArrays,
+  MemoryScope,
+  Reservation,
+  Texts,
+}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 private[columnar] object SpillCodec:
 
   private final case class BatchSpan(offset: Long, length: Long, rows: Int, crc: Int)
 
+  /** Bytes of the one shared write buffer each spill store reserves for a write. */
+  private[columnar] val ScratchBytes: Int = 64 * 1024
+
+  /** Bytes of file state that each writer reserves for a write. */
+  private[columnar] val FileOverheadBytes: Int = 256
+
   def writeChannel(
       channel: FileChannel,
       tags: Vector[Int],
+      scratch: Scratch,
   )(emit: SpillBatchWriter => Unit): Unit =
-    val writer = begin(channel, tags)
-    emit(writer)
-    writer.finish()
+    val writer = begin(channel, tags, scratch)
+    try
+      emit(writer)
+      writer.finish()
+    finally writer.close()
 
-  def begin(channel: FileChannel, tags: Vector[Int]): Writer =
-    val header = headerBytes(tags, 0, 0L, 0)
-    val ignored = new CRC32
-    val _ = writeFully(channel, ignored, header, checksum = false)
-    new Writer(channel, tags)
+  def begin(channel: FileChannel, tags: Vector[Int], scratch: Scratch): Writer =
+    new Writer(channel, tags, scratch)
+
+  /**
+   * One write buffer for every file that one spill store opens. All writers use it in turn, so
+   * numbers are serialized through one array rather than one array for each column or file. The
+   * buffer and the writer's fixed file share are reserved for the duration of one write, so an
+   * idle, failed or cancelled store leaves nothing reserved.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private[columnar] final class Scratch:
+    private var bytes: Array[Byte] = Array.emptyByteArray
+    private val lock = new Object
+
+    def use[A](fileShare: Long)(body: Array[Byte] => A): A = lock.synchronized {
+      val held = new Reservation(MemoryScope.current)
+      try
+        try held.add(HeapArrays.bytes(ScratchBytes, 1) + fileShare)
+        catch case _: com.ewoodbury.scarlet.core.MemoryLimitExceededException => ()
+        if bytes.isEmpty then bytes = new Array[Byte](ScratchBytes)
+        body(bytes)
+      finally held.close()
+    }
 
   def read(location: Path): Vector[ColumnBatch] =
     val iterator = batches(location)
@@ -70,243 +103,245 @@ private[columnar] object SpillCodec:
     val spans = readSpans(footer, parsed, headerSize)
     new BatchIterator(channel, parsed.tags, spans)
 
-  private def writeBatch(
-      channel: FileChannel,
-      crc: CRC32,
-      batch: ColumnBatch,
-      tags: Vector[Int],
-  ): Long =
-    batch.columns.zip(tags).foldLeft(0L) { case (written, (column, tag)) =>
-      written + writeColumn(channel, crc, column, tag)
-    }
-
-  private def writeColumn(channel: FileChannel, crc: CRC32, column: Column, tag: Int): Long =
-    column match
-      case int32: Int32Column =>
-        if (int32.absence.isDefined) then
-          throw new IllegalArgumentException("an absent column cannot be spilled")
-        writeValidity(channel, crc, int32.validity, int32.length) +
-          writeInts(channel, crc, int32.values, int32.length)
-      case int64: Int64Column if tag == SpillLayout.Int64AbsentTag =>
-        writeValidity(channel, crc, int64.validity, int64.length) +
-          writeLongs(channel, crc, int64.values, int64.length) +
-          writeAbsence(channel, crc, int64)
-      case int64: Int64Column =>
-        if (int64.absence.isDefined) then
-          throw new IllegalArgumentException(
-            "an absent long column cannot be spilled through a stream",
-          )
-        writeValidity(channel, crc, int64.validity, int64.length) +
-          writeLongs(channel, crc, int64.values, int64.length)
-      case text: DictUtf8Column if tag == SpillLayout.PackedTextTag =>
-        // A batch split off a larger one still names the texts of all of it.
-        val own = SpillTexts.used(text)
-        writeValidity(channel, crc, text.validity, text.length) +
-          writeTexts(channel, crc, own.texts) +
-          writeInts(channel, crc, own.codes, text.length)
-      case text: DictUtf8Column =>
-        val utf8 = text.fitted(text.length)
-        writeValidity(channel, crc, utf8.validity, utf8.length) +
-          writeDictionary(channel, crc, utf8.dictionary) +
-          writeInts(channel, crc, utf8.codes, utf8.length)
-      case float64: Float64Column =>
-        writeValidity(channel, crc, float64.validity, float64.length) +
-          writeDoubles(channel, crc, float64.values, float64.length)
-      case float32: Float32Column =>
-        writeValidity(channel, crc, float32.validity, float32.length) +
-          writeFloats(channel, crc, float32.values, float32.length)
-      case bools: BoolColumn =>
-        writeValidity(channel, crc, bools.validity, bools.length) +
-          writeBytes(channel, crc, bools.values, bools.length)
-      case decimal: DecimalColumn =>
-        writeValidity(channel, crc, decimal.validity, decimal.length) +
-          writeDecimals(channel, crc, decimal)
-      case date: DateColumn =>
-        writeValidity(channel, crc, date.validity, date.length) +
-          writeInts(channel, crc, date.values, date.length)
-      case stamps: TimestampColumn =>
-        writeValidity(channel, crc, stamps.validity, stamps.length) +
-          writeLongs(channel, crc, stamps.values, stamps.length)
-      case times: TimeColumn =>
-        writeValidity(channel, crc, times.validity, times.length) +
-          writeLongs(channel, crc, times.values, times.length)
-      case binary: BinaryColumn =>
-        writeValidity(channel, crc, binary.validity, binary.length) +
-          writeInts(channel, crc, binary.offsets, binary.length + 1) +
-          writeBytes(channel, crc, binary.bytes, binary.offsets(binary.length))
-      case uuid: UuidColumn =>
-        writeValidity(channel, crc, uuid.validity, uuid.length) +
-          writeLongs(channel, crc, uuid.msbs, uuid.length) +
-          writeLongs(channel, crc, uuid.lssbs, uuid.length)
-      case nested: NestedColumn =>
-        writeValidity(channel, crc, nested.validity, nested.length) +
-          writeNested(channel, crc, nested)
-
-  /** A batch split off a larger one shares its elements, so only those of its own rows go out. */
-  private def writeNested(channel: FileChannel, crc: CRC32, nested: NestedColumn): Long =
-    def number(value: Int): Long = writeFully(channel, crc, intBytes(value), checksum = true)
-    def children(first: Int, count: Int): Long =
-      nested.children.foldLeft(0L) { (written, child) =>
-        val own =
-          if first == 0 && child.length == count then child
-          else ColumnBatches.childSlice(child, first, count)
-        val tag = own.logicalType match
-          case LogicalType.Utf8Dict => SpillLayout.PackedTextTag
-          case other => SpillLayout.tag(other)
-        written + number(tag) + writeColumn(channel, crc, own, tag)
-      }
-    def repeated(form: Int): Long =
-      val first = nested.offsets(0)
-      val offsets = Array.tabulate(nested.length + 1)(row => nested.offsets(row) - first)
-      number(form) + writeInts(channel, crc, offsets, offsets.length) +
-        children(first, offsets(nested.length))
-    nested.kind match
-      case ColumnKind.Struct(fields) =>
-        number(0) + writeDictionary(channel, crc, fields.map(_.name).toArray) +
-          children(0, nested.length)
-      case ColumnKind.List(_) => repeated(1)
-      case ColumnKind.Map(_, _) => repeated(2)
-
-  /** One long per row. A kind of more than 18 digits first says whether the high halves follow. */
-  private def writeDecimals(channel: FileChannel, crc: CRC32, decimal: DecimalColumn): Long =
-    val form =
-      if decimal.precision <= DecimalRules.MaxPrecision then 0L
-      else writeFully(channel, crc, intBytes(if decimal.isWide then 1 else 0), checksum = true)
-    val high =
-      if decimal.isWide then writeLongs(channel, crc, decimal.highs, decimal.length) else 0L
-    form + high + writeLongs(channel, crc, decimal.lows, decimal.length)
-
-  private def writeTexts(channel: FileChannel, crc: CRC32, texts: Texts): Long =
-    if !texts.encoded then
-      writeFully(channel, crc, intBytes(0), checksum = true) +
-        writeDictionary(channel, crc, texts.all)
-    else
-      val (bytes, starts) = texts.stored
-      writeFully(channel, crc, intBytes(if texts.ascii then 2 else 1), checksum = true) +
-        writeFully(channel, crc, intBytes(texts.length), checksum = true) +
-        writeInts(channel, crc, starts, texts.length + 1) +
-        writeBytes(channel, crc, bytes, starts(texts.length))
-
-  /**
-   * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
-   * JVM string, including an unpaired surrogate, which UTF-8 would replace. Codes are written by
-   * the caller.
-   */
-  private def writeDictionary(
-      channel: FileChannel,
-      crc: CRC32,
-      dictionary: Array[String],
-  ): Long =
-    val counted = writeFully(channel, crc, intBytes(dictionary.length), checksum = true)
-    dictionary.foldLeft(counted) { (written, entry) =>
-      written +
-        writeFully(channel, crc, intBytes(entry.length), checksum = true) +
-        writeChars(channel, crc, entry)
-    }
-
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def writeChars(channel: FileChannel, crc: CRC32, text: String): Long =
-    val buffer = ByteBuffer.allocate(text.length * 2).order(ByteOrder.LITTLE_ENDIAN)
-    var index = 0
-    while (index < text.length) {
-      buffer.putChar(text.charAt(index))
-      index += 1
-    }
-    writeFully(channel, crc, buffer.array(), checksum = true)
+  private final class Sink(channel: FileChannel, crc: CRC32, buffer: Array[Byte]):
 
-  private def writeValidity(
-      channel: FileChannel,
-      crc: CRC32,
-      validity: Validity,
-      length: Int,
-  ): Long =
-    val count = (length + 63) >>> 6
-    val words = Arrays.copyOf(validity.words, count)
-    val tail = length & 63
-    if (tail != 0 && count > 0) then words(count - 1) = words(count - 1) & ((1L << tail) - 1L)
-    val buffer = ByteBuffer.allocate(4 + count * 8).order(ByteOrder.LITTLE_ENDIAN)
-    buffer.putInt(count)
-    words.foreach(word => buffer.putLong(word))
-    writeFully(channel, crc, buffer.array(), checksum = true)
+    def writeBatch(batch: ColumnBatch, tags: Vector[Int]): Long =
+      batch.columns.zip(tags).foldLeft(0L) { case (written, (column, tag)) =>
+        written + writeColumn(column, tag)
+      }
 
-  private def writeNumeric(
-      channel: FileChannel,
-      crc: CRC32,
-      bytes: Int,
-      fill: ByteBuffer => Unit,
-  ): Long =
-    val buffer = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
-    fill(buffer)
-    writeFully(channel, crc, buffer.array(), checksum = true)
+    private def writeColumn(column: Column, tag: Int): Long =
+      column match
+        case int32: Int32Column =>
+          if (int32.absence.isDefined) then
+            throw new IllegalArgumentException("an absent column cannot be spilled")
+          writeValidity(int32.validity, int32.length) +
+            writeInts(int32.values, int32.length)
+        case int64: Int64Column if tag == SpillLayout.Int64AbsentTag =>
+          writeValidity(int64.validity, int64.length) +
+            writeLongs(int64.values, int64.length) +
+            writeAbsence(int64)
+        case int64: Int64Column =>
+          if (int64.absence.isDefined) then
+            throw new IllegalArgumentException(
+              "an absent long column cannot be spilled through a stream",
+            )
+          writeValidity(int64.validity, int64.length) +
+            writeLongs(int64.values, int64.length)
+        case text: DictUtf8Column if tag == SpillLayout.PackedTextTag =>
+          // A batch split off a larger one still names the texts of all of it.
+          val own = SpillTexts.used(text)
+          writeValidity(text.validity, text.length) +
+            writeTexts(own.texts) +
+            writeInts(own.codes, text.length)
+        case text: DictUtf8Column =>
+          val utf8 = text.fitted(text.length)
+          writeValidity(utf8.validity, utf8.length) +
+            writeDictionary(utf8.dictionary) +
+            writeInts(utf8.codes, utf8.length)
+        case float64: Float64Column =>
+          writeValidity(float64.validity, float64.length) +
+            writeDoubles(float64.values, float64.length)
+        case float32: Float32Column =>
+          writeValidity(float32.validity, float32.length) +
+            writeFloats(float32.values, float32.length)
+        case bools: BoolColumn =>
+          writeValidity(bools.validity, bools.length) +
+            writeBytes(bools.values, bools.length)
+        case decimal: DecimalColumn =>
+          writeValidity(decimal.validity, decimal.length) +
+            writeDecimals(decimal)
+        case date: DateColumn =>
+          writeValidity(date.validity, date.length) +
+            writeInts(date.values, date.length)
+        case stamps: TimestampColumn =>
+          writeValidity(stamps.validity, stamps.length) +
+            writeLongs(stamps.values, stamps.length)
+        case times: TimeColumn =>
+          writeValidity(times.validity, times.length) +
+            writeLongs(times.values, times.length)
+        case binary: BinaryColumn =>
+          writeValidity(binary.validity, binary.length) +
+            writeInts(binary.offsets, binary.length + 1) +
+            writeBytes(binary.bytes, binary.offsets(binary.length))
+        case uuid: UuidColumn =>
+          writeValidity(uuid.validity, uuid.length) +
+            writeLongs(uuid.msbs, uuid.length) +
+            writeLongs(uuid.lssbs, uuid.length)
+        case nested: NestedColumn =>
+          writeValidity(nested.validity, nested.length) +
+            writeNested(nested)
 
-  private def writeInts(
-      channel: FileChannel,
-      crc: CRC32,
-      values: Array[Int],
-      length: Int,
-  ): Long =
-    writeNumeric(
-      channel,
-      crc,
-      length * 4,
-      buffer => { val _ = buffer.asIntBuffer().put(values, 0, length) },
-    )
+    /**
+     * A batch split off a larger one shares its elements, so only those of its own rows go out.
+     */
+    private def writeNested(nested: NestedColumn): Long =
+      def number(value: Int): Long = writeInt(value, checksum = true)
+      def children(first: Int, count: Int): Long =
+        nested.children.foldLeft(0L) { (written, child) =>
+          val own =
+            if first == 0 && child.length == count then child
+            else ColumnBatches.childSlice(child, first, count)
+          val tag = own.logicalType match
+            case LogicalType.Utf8Dict => SpillLayout.PackedTextTag
+            case other => SpillLayout.tag(other)
+          written + number(tag) + writeColumn(own, tag)
+        }
+      def repeated(form: Int): Long =
+        val first = nested.offsets(0)
+        val offsets = Array.tabulate(nested.length + 1)(row => nested.offsets(row) - first)
+        number(form) + writeInts(offsets, offsets.length) +
+          children(first, offsets(nested.length))
+      nested.kind match
+        case ColumnKind.Struct(fields) =>
+          number(0) + writeDictionary(fields.map(_.name).toArray) +
+            children(0, nested.length)
+        case ColumnKind.List(_) => repeated(1)
+        case ColumnKind.Map(_, _) => repeated(2)
 
-  private def writeLongs(
-      channel: FileChannel,
-      crc: CRC32,
-      values: Array[Long],
-      length: Int,
-  ): Long =
-    writeNumeric(
-      channel,
-      crc,
-      length * 8,
-      buffer => { val _ = buffer.asLongBuffer().put(values, 0, length) },
-    )
+    /**
+     * One long per row. A kind of more than 18 digits first says whether the high halves follow.
+     */
+    private def writeDecimals(decimal: DecimalColumn): Long =
+      val form =
+        if decimal.precision <= DecimalRules.MaxPrecision then 0L
+        else writeInt(if decimal.isWide then 1 else 0, checksum = true)
+      val high =
+        if decimal.isWide then writeLongs(decimal.highs, decimal.length) else 0L
+      form + high + writeLongs(decimal.lows, decimal.length)
 
-  private def writeDoubles(
-      channel: FileChannel,
-      crc: CRC32,
-      values: Array[Double],
-      length: Int,
-  ): Long =
-    writeNumeric(
-      channel,
-      crc,
-      length * 8,
-      buffer => { val _ = buffer.asDoubleBuffer().put(values, 0, length) },
-    )
+    private def writeTexts(texts: Texts): Long =
+      if !texts.encoded then
+        writeInt(0, checksum = true) +
+          writeDictionary(texts.all)
+      else
+        val (bytes, starts) = texts.stored
+        writeInt(if texts.ascii then 2 else 1, checksum = true) +
+          writeInt(texts.length, checksum = true) +
+          writeInts(starts, texts.length + 1) +
+          writeBytes(bytes, starts(texts.length))
 
-  private def writeFloats(
-      channel: FileChannel,
-      crc: CRC32,
-      values: Array[Float],
-      length: Int,
-  ): Long =
-    writeNumeric(
-      channel,
-      crc,
-      length * 4,
-      buffer => { val _ = buffer.asFloatBuffer().put(values, 0, length) },
-    )
+    /**
+     * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
+     * JVM string, including an unpaired surrogate, which UTF-8 would replace. Codes are written by
+     * the caller.
+     */
+    private def writeDictionary(dictionary: Array[String]): Long =
+      val counted = writeInt(dictionary.length, checksum = true)
+      dictionary.foldLeft(counted) { (written, entry) =>
+        written +
+          writeInt(entry.length, checksum = true) +
+          writeChars(entry)
+      }
 
-  private def writeBytes(
-      channel: FileChannel,
-      crc: CRC32,
-      values: Array[Byte],
-      length: Int,
-  ): Long =
-    val buffer = ByteBuffer.allocate(length)
-    buffer.put(values, 0, length)
-    writeFully(channel, crc, buffer.array(), checksum = true)
+    private def writeChars(text: String): Long =
+      val per = buffer.length / 2
+      var written = 0L
+      var from = 0
+      while from < text.length do
+        val take = math.min(per, text.length - from)
+        val view = ByteBuffer.wrap(buffer, 0, take * 2).order(ByteOrder.LITTLE_ENDIAN)
+        var index = 0
+        while index < take do
+          view.putChar(text.charAt(from + index))
+          index += 1
+        written += writeSlice(channel, crc, buffer, 0, take * 2, checksum = true)
+        from += take
+      written
 
-  private def writeAbsence(channel: FileChannel, crc: CRC32, column: Int64Column): Long =
-    val bits = column.absence.getOrElse {
-      val words = (column.length + 63) >>> 6
-      Validity.fromWords(new Array[Long](words), column.length)
-    }
-    writeValidity(channel, crc, bits, column.length)
+    private def writeValidity(validity: Validity, length: Int): Long =
+      val count = (length + 63) >>> 6
+      var written = writeInt(count, checksum = true)
+      val per = buffer.length / 8
+      val tail = length & 63
+      var from = 0
+      while from < count do
+        val take = math.min(per, count - from)
+        val view = ByteBuffer.wrap(buffer, 0, take * 8).order(ByteOrder.LITTLE_ENDIAN)
+        var index = 0
+        while index < take do
+          val at = from + index
+          var word = if at < validity.words.length then validity.words(at) else 0L
+          if at == count - 1 && tail != 0 then word = word & ((1L << tail) - 1L)
+          view.putLong(word)
+          index += 1
+        written += writeSlice(channel, crc, buffer, 0, take * 8, checksum = true)
+        from += take
+      written
+
+    private def writeInt(value: Int, checksum: Boolean): Long =
+      buffer(0) = (value & 0xff).toByte
+      buffer(1) = ((value >>> 8) & 0xff).toByte
+      buffer(2) = ((value >>> 16) & 0xff).toByte
+      buffer(3) = ((value >>> 24) & 0xff).toByte
+      writeSlice(channel, crc, buffer, 0, 4, checksum)
+
+    private def writeInts(values: Array[Int], length: Int): Long =
+      val per = buffer.length / 4
+      var from = 0
+      var written = 0L
+      while from < length do
+        val take = math.min(per, length - from)
+        val view = ByteBuffer.wrap(buffer, 0, take * 4).order(ByteOrder.LITTLE_ENDIAN)
+        val _ = view.asIntBuffer().put(values, from, take)
+        written += writeSlice(channel, crc, buffer, 0, take * 4, checksum = true)
+        from += take
+      written
+
+    private def writeLongs(values: Array[Long], length: Int): Long =
+      val per = buffer.length / 8
+      var from = 0
+      var written = 0L
+      while from < length do
+        val take = math.min(per, length - from)
+        val view = ByteBuffer.wrap(buffer, 0, take * 8).order(ByteOrder.LITTLE_ENDIAN)
+        val _ = view.asLongBuffer().put(values, from, take)
+        written += writeSlice(channel, crc, buffer, 0, take * 8, checksum = true)
+        from += take
+      written
+
+    private def writeDoubles(values: Array[Double], length: Int): Long =
+      val per = buffer.length / 8
+      var from = 0
+      var written = 0L
+      while from < length do
+        val take = math.min(per, length - from)
+        val view = ByteBuffer.wrap(buffer, 0, take * 8).order(ByteOrder.LITTLE_ENDIAN)
+        val _ = view.asDoubleBuffer().put(values, from, take)
+        written += writeSlice(channel, crc, buffer, 0, take * 8, checksum = true)
+        from += take
+      written
+
+    private def writeFloats(values: Array[Float], length: Int): Long =
+      val per = buffer.length / 4
+      var from = 0
+      var written = 0L
+      while from < length do
+        val take = math.min(per, length - from)
+        val view = ByteBuffer.wrap(buffer, 0, take * 4).order(ByteOrder.LITTLE_ENDIAN)
+        val _ = view.asFloatBuffer().put(values, from, take)
+        written += writeSlice(channel, crc, buffer, 0, take * 4, checksum = true)
+        from += take
+      written
+
+    private def writeBytes(values: Array[Byte], length: Int): Long =
+      writeSlice(channel, crc, values, 0, length, checksum = true)
+
+    private def writeAbsence(column: Int64Column): Long =
+      column.absence match
+        case Some(bits) => writeValidity(bits, column.length)
+        case None =>
+          val count = (column.length + 63) >>> 6
+          var written = writeInt(count, checksum = true)
+          val per = buffer.length / 8
+          var left = count
+          while left > 0 do
+            val take = math.min(per, left)
+            java.util.Arrays.fill(buffer, 0, take * 8, 0.toByte)
+            written += writeSlice(channel, crc, buffer, 0, take * 8, checksum = true)
+            left -= take
+          written
 
   private def headerBytes(
       tags: Vector[Int],
@@ -359,22 +394,32 @@ private[columnar] object SpillCodec:
     buffer.putInt(value)
     buffer.array()
 
-  // FileChannel.write may return after a short write, so the loop drains the buffer.
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def writeFully(
       channel: FileChannel,
       crc: CRC32,
       bytes: Array[Byte],
       checksum: Boolean,
   ): Long =
-    if (checksum) then crc.update(bytes)
-    val buffer = ByteBuffer.wrap(bytes)
+    writeSlice(channel, crc, bytes, 0, bytes.length, checksum)
+
+  // FileChannel.write may return after a short write, so the loop drains the buffer.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def writeSlice(
+      channel: FileChannel,
+      crc: CRC32,
+      bytes: Array[Byte],
+      offset: Int,
+      length: Int,
+      checksum: Boolean,
+  ): Long =
+    if checksum then crc.update(bytes, offset, length)
+    val buffer = ByteBuffer.wrap(bytes, offset, length)
     var pending = buffer.hasRemaining
     while (pending) {
       channel.write(buffer)
       pending = buffer.hasRemaining
     }
-    bytes.length.toLong
+    length.toLong
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def writeAt(channel: FileChannel, buffer: ByteBuffer, position: Long): Unit =
@@ -494,13 +539,24 @@ private[columnar] object SpillCodec:
     bytes
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Writer(channel: FileChannel, val tags: Vector[Int])
-      extends SpillBatchWriter:
+  private[columnar] final class Writer(
+      channel: FileChannel,
+      val tags: Vector[Int],
+      scratch: Scratch,
+  ) extends SpillBatchWriter:
+
+    locally {
+      val header = headerBytes(tags, 0, 0L, 0)
+      val ignored = new CRC32
+      val _ = writeFully(channel, ignored, header, checksum = false)
+    }
 
     private var schema = Option.empty[Vector[LogicalType]]
     private var spans = Vector.empty[BatchSpan]
+    private var closed = false
 
     def write(batch: ColumnBatch): Unit =
+      require(!closed, "spill writer is closed")
       val shared = schema.fold {
         batch.schema.sizeCompare(tags) == 0 &&
         tags.zip(batch.schema).forall(SpillLayout.holds(_, _))
@@ -509,17 +565,26 @@ private[columnar] object SpillCodec:
       schema = Some(batch.schema.toVector)
       val crc = new CRC32
       val offset = channel.position()
-      val written = writeBatch(channel, crc, batch, tags)
+      val share = HeapArrays.bytes(SpillCodec.FileOverheadBytes, 1)
+      val written =
+        scratch.use(share)(buffer => new Sink(channel, crc, buffer).writeBatch(batch, tags))
       spans = spans :+ BatchSpan(offset, written, batch.length, crc.getValue.toInt)
 
     def finish(): Unit =
-      if (spans.isEmpty) then throw new IllegalArgumentException("spill needs at least one batch")
-      val footerOffset = channel.position()
-      val footer = footerBytes(spans)
-      val crc = new CRC32
-      val _ = writeFully(channel, crc, footer, checksum = true)
-      val _ = writeFully(channel, crc, intBytes(crc.getValue.toInt), checksum = false)
-      patchHeader(channel, tags.length, spans.length, footerOffset, footer.length)
+      try
+        require(!closed, "spill writer is closed")
+        if (spans.isEmpty) then
+          throw new IllegalArgumentException("spill needs at least one batch")
+        val footerOffset = channel.position()
+        val footer = footerBytes(spans)
+        val crc = new CRC32
+        val _ = writeFully(channel, crc, footer, checksum = true)
+        val _ = writeFully(channel, crc, intBytes(crc.getValue.toInt), checksum = false)
+        patchHeader(channel, tags.length, spans.length, footerOffset, footer.length)
+      finally close()
+
+    /** Marks this writer closed; a finished or aborted writer holds nothing after this. */
+    def close(): Unit = closed = true
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class BatchIterator(
