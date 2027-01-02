@@ -284,6 +284,7 @@ private[sql] object SqlConvert:
       case Some(found) =>
         found match
           case Aggregate.Avg(_) | Aggregate.Spread(_, _, _) => global(plain, frame)
+          case Aggregate.StringAgg(_, _, _) => global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
@@ -397,6 +398,8 @@ private[sql] object SqlConvert:
         throw ScarletFailure.user("avg needs a group")
       case Aggregate.Spread(_, _, _) =>
         throw ScarletFailure.user("spread needs a group")
+      case Aggregate.StringAgg(_, _, _) =>
+        throw ScarletFailure.user("string_agg needs a group")
       case Aggregate.Count =>
         QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
@@ -578,8 +581,39 @@ private[sql] object SqlConvert:
         case List(only) => Aggregate.Of(name.toLowerCase(Locale.ROOT), only)
         case _ => unsupported(function)
     else if Set("string_agg", "listagg").contains(name.toLowerCase(Locale.ROOT)) then
-      throw ScarletFailure.unsupported(s"${name.toLowerCase(Locale.ROOT)} is not supported")
+      val spec = stringAggSpec(function)
+      Aggregate.StringAgg(spec.value, spec.separator, spec.orders)
     else unsupported(function)
+
+  private[sql] final case class StringAggSpec(
+      value: Expression,
+      separator: Option[String],
+      orders: Vector[(Expression, Boolean, Boolean)],
+  )
+
+  private[sql] def stringAggSpec(function: Function): StringAggSpec =
+    val lower = Option(function.getName).getOrElse("string_agg").toLowerCase(Locale.ROOT)
+    val (value, separator) = arguments(function) match
+      case List(only) => (only, Some(","))
+      case List(only, sep) => (only, stringAggSeparator(sep, lower))
+      case _ => unsupported(function)
+    val orders = Option(function.getOrderByElements).toVector
+      .flatMap(_.asScala)
+      .map { element =>
+        val expr = Option(element.getExpression).getOrElse(unsupported(function))
+        val descending = !element.isAsc
+        val nullsFirst =
+          element.getNullOrdering ==
+            net.sf.jsqlparser.statement.select.OrderByElement.NullOrdering.NULLS_FIRST
+        (expr, descending, nullsFirst)
+      }
+    StringAggSpec(value, separator, orders)
+
+  private def stringAggSeparator(expr: Expression, lower: String): Option[String] =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue => Some(value.getValue.replace("''", "'"))
+      case _: NullValue => None
+      case _ => throw ScarletFailure.unsupported(s"$lower separator is not supported")
 
   private[sql] enum Aggregate:
     case Count
@@ -588,6 +622,11 @@ private[sql] object SqlConvert:
     case Distinct(expr: Expression)
     case Avg(expr: Expression)
     case Spread(expr: Expression, sample: Boolean, root: Boolean)
+    case StringAgg(
+        expr: Expression,
+        separator: Option[String],
+        orders: Vector[(Expression, Boolean, Boolean)],
+    )
 
   private[sql] def countStar(function: Function): Boolean =
     val args = arguments(function)

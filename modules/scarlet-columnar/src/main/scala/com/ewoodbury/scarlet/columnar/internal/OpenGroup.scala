@@ -53,7 +53,9 @@ private[scarlet] object OpenGroup:
       measures: Vector[Measure],
   ): Option[OpenGroup] =
     val counted = measures.forall {
-      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => false
+      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+          Measure.StringAgg(_, _, _) =>
+        false
       case _ => true
     }
     // A later batch may bring a key of more than 18 digits, which this table does not take.

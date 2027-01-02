@@ -108,7 +108,9 @@ private[execution] object GroupBelowJoin:
         case Measure.Sum(_) => exact(field.kind)
         case Measure.Min(_) | Measure.Max(_) => !Expr.floating(field.kind)
         case Measure.Present(_) => true
-        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => false
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+            Measure.StringAgg(_, _, _) =>
+          false
       )
     yield measure.moved(_ => column)
 
@@ -124,6 +126,8 @@ private[execution] object GroupBelowJoin:
     case Measure.Distinct(_) => Measure.Distinct(at)
     case Measure.StdDev(_, sample) => Measure.StdDev(at, sample)
     case Measure.Variance(_, sample) => Measure.Variance(at, sample)
+    case Measure.StringAgg(_, _, _) =>
+      throw new IllegalArgumentException("string_agg is not a partial group-below-join measure")
 
   /** The group keys, the joined rows each left row stands for, and each partial result. */
   private def finalSpec(

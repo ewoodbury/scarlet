@@ -168,6 +168,8 @@ private[sql] object SqlClauses:
       "variance",
       "var_samp",
       "var_pop",
+      "string_agg",
+      "listagg",
     )
 
   private def lower(name: String): String =
