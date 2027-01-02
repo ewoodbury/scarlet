@@ -14,11 +14,11 @@ private[execution] object TableScanStream:
 
   private[execution] final class ScanPartitions(
       val schema: Vector[ColumnField],
-      source: TableSource,
+      private val source: TableSource,
       val projection: Option[Vector[String]],
-      limit: Option[Long],
-      basePredicate: Option[TablePredicate],
-      compares: Vector[ScanColumnCompare],
+      private val limit: Option[Long],
+      private val basePredicate: Option[TablePredicate],
+      private val compares: Vector[ScanColumnCompare],
       input: TableScanRun.InputRows,
       val tests: Vector[ScanTest] = Vector.empty,
   ) extends StreamedPartitions:
@@ -111,6 +111,13 @@ private[execution] object TableScanStream:
       finished.set(false)
       closed.set(false)
       claimed.set(false)
+
+    /** Whether `other` gives the same rows. Neither may have been read or given a filter. */
+    def sameRows(other: ScanPartitions): Boolean =
+      (source eq other.source) && schema == other.schema && projection == other.projection &&
+        limit == other.limit && basePredicate == other.basePredicate &&
+        compares == other.compares && tests == other.tests && runtime.get().isEmpty &&
+        other.runtime.get().isEmpty
 
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
