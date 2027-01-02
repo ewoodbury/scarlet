@@ -12,7 +12,10 @@ import com.ewoodbury.scarlet.core.internal.*
  * goes into the same arrays, which are still in the CPU cache. New arrays never are.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[parquet] final class ChunkGather(give: (Vector[WideInput], ChunkSpan) => Boolean):
+private[parquet] final class ChunkGather(
+    give: (Vector[WideInput], ChunkSpan) => Boolean,
+    account: Long => Unit = _ => (),
+):
   import ChunkGather.*
 
   private var columns = Array.empty[Gathered]
@@ -23,7 +26,8 @@ private[parquet] final class ChunkGather(give: (Vector[WideInput], ChunkSpan) =>
 
   /** Appends rows `sel(0 until count)` of one chunk. */
   def add(chunks: Array[ReusableChunk], sel: Array[Int], count: Int, in: Int, chunk: Int): Unit =
-    if columns.length != chunks.length then columns = chunks.map(c => new Gathered(c.field))
+    if columns.length != chunks.length then
+      columns = chunks.map(c => new Gathered(c.field, account))
     if in != group || !continues(chunks) then
       flush()
       group = in
@@ -80,7 +84,22 @@ private[scarlet] object ChunkGather:
    * rows held are of one row group, so they fit.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[parquet] final class Gathered(field: ColumnField):
+  private[parquet] final class Gathered(field: ColumnField, account: Long => Unit):
+    private def ensure[A](
+        old: Array[A],
+        room: Int,
+        width: Int,
+        make: Int => Array[A],
+    ): Array[A] =
+      if old.length >= room then old
+      else
+        val fresh = HeapArrays.bytes(room, width)
+        val gone = HeapArrays.bytes(old.length, width)
+        account(fresh)
+        val next = make(room)
+        account(-gone)
+        next
+
     private var ints = Array.emptyIntArray
     private var longs = Array.emptyLongArray
     private var highs = Array.emptyLongArray
@@ -122,31 +141,33 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
         case kind: ColumnKind.Nested => UnsupportedColumn.nested(kind)
         case ColumnKind.Int32 | ColumnKind.Date =>
-          if ints.length < room then ints = new Array[Int](room)
+          ints = ensure(ints, room, 4, size => new Array[Int](size))
         case ColumnKind.Utf8 =>
-          if ints.length < room then ints = new Array[Int](room)
+          ints = ensure(ints, room, 4, size => new Array[Int](size))
         case ColumnKind.Decimal(precision, _) if precision > DecimalRules.MaxPrecision =>
-          if longs.length < room then longs = new Array[Long](room)
-          if highs.length < room then highs = new Array[Long](room)
+          longs = ensure(longs, room, 8, size => new Array[Long](size))
+          highs = ensure(highs, room, 8, size => new Array[Long](size))
         case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time |
             ColumnKind.Decimal(_, _) =>
-          if longs.length < room then longs = new Array[Long](room)
+          longs = ensure(longs, room, 8, size => new Array[Long](size))
         case ColumnKind.Float64 =>
-          if doubles.length < room then doubles = new Array[Double](room)
+          doubles = ensure(doubles, room, 8, size => new Array[Double](size))
         case ColumnKind.Float32 =>
-          if floats.length < room then floats = new Array[Float](room)
-        case ColumnKind.Bool => if bools.length < room then bools = new Array[Boolean](room)
+          floats = ensure(floats, room, 4, size => new Array[Float](size))
+        case ColumnKind.Bool =>
+          bools = ensure(bools, room, 1, size => new Array[Boolean](size))
         case ColumnKind.Binary =>
-          if binaries.length < room then binaries = new Array[BinaryBytes](room)
+          binaries =
+            ensure(binaries, room, HeapArrays.Reference, size => new Array[BinaryBytes](size))
         case ColumnKind.Uuid =>
-          if longs.length < room then longs = new Array[Long](room)
-          if lows.length < room then lows = new Array[Long](room)
+          longs = ensure(longs, room, 8, size => new Array[Long](size))
+          lows = ensure(lows, room, 8, size => new Array[Long](size))
 
     def append(chunk: ReusableChunk, sel: Array[Int], from: Int, rows: Int, at: Int): Unit =
       if coded.isEmpty then chunk.materialize()
       validated = validated && chunk.decimalValidated
       if !chunk.allPresent then
-        if present.length < chunk.capacity then present = new Array[Boolean](chunk.capacity)
+        present = ensure(present, chunk.capacity, 1, size => new Array[Boolean](size))
         copyBools(chunk.present, sel, from, rows, present, at)
         if allPresent && !allSet(present, at, at + rows) then
           java.util.Arrays.fill(present, 0, at, true)
@@ -180,7 +201,7 @@ private[scarlet] object ChunkGather:
     private def opened(room: Int): TextGather = gather match
       case Some(found) if gatherRoom >= room => found
       case _ =>
-        val made = new TextGather(room)
+        val made = new TextGather(room, account)
         gatherRoom = room
         gather = Some(made)
         made
@@ -290,9 +311,21 @@ private[scarlet] object ChunkGather:
         case ColumnKind.Uuid =>
           WideInput.ownedNullableUuids(name, cutLongs(longs), cutLongs(lows), bits, allPresent)
 
+    private def ownBytes: Long =
+      HeapArrays.bytes(ints.length, 4) +
+        HeapArrays.bytes(longs.length, 8) +
+        HeapArrays.bytes(highs.length, 8) +
+        HeapArrays.bytes(lows.length, 8) +
+        HeapArrays.bytes(doubles.length, 8) +
+        HeapArrays.bytes(floats.length, 4) +
+        HeapArrays.bytes(bools.length, 1) +
+        HeapArrays.bytes(binaries.length, HeapArrays.Reference) +
+        HeapArrays.bytes(present.length, 1)
+
     /** The reader of the last full batch is finished with it, or keeps its arrays. */
     def done(again: Boolean): Unit =
       if !again then
+        account(-ownBytes)
         ints = Array.emptyIntArray
         longs = Array.emptyLongArray
         highs = Array.emptyLongArray

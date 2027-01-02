@@ -73,12 +73,12 @@ private[parquet] object ScanRoom:
     // One page is also held as it is stored, while it is decompressed.
     val stored = chunks.iterator.map(_.totalCompressedSize).foldLeft(0L)(math.max)
     val decoded = if whole then chunks.iterator.map(_.totalUncompressedSize).sum else 0L
-    PageSpares.working(chunks.size) + decoded + math.min(stored, PageBytes) + chunks.iterator.map {
-      chunk =>
+    PageSpares.working(chunks.size) + PageSpares.gathered(chunks.size) + decoded +
+      math.min(stored, PageBytes) + chunks.iterator.map { chunk =>
         val coded = chunk.dictionaryPageOffset
           .filter(at => at > 0L && at < chunk.dataPageOffset)
           .fold(0L)(chunk.dataPageOffset - _)
         val growth = chunk.totalUncompressedSize.toDouble / math.max(chunk.totalCompressedSize, 1L)
         val dictionary = math.min((coded * growth).toLong, chunk.totalUncompressedSize)
         dictionary + math.min(chunk.totalUncompressedSize - dictionary, PageBytes)
-    }.sum
+      }.sum
