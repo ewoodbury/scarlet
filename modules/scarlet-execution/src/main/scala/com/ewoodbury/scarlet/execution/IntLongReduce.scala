@@ -109,9 +109,11 @@ private[execution] object IntLongReduce:
   private def reserved[A](estimate: Long)(body: => A): A =
     PhysicalPlanner.activeQueryContext.memory.withReservation(estimate)(body)
 
-  /** Retained bytes for `rows` int-long rows plus the partial hash tables over them. */
+  /**
+   * Retained bytes for `rows` int-long rows. The hash tables charge their real size as they grow.
+   */
   private def retainedEstimate(rows: Int): Long =
-    WideGroupSpill.retainedBytes(rows, 2) + 8L * ColumnHash.tableSize(rows)
+    WideGroupSpill.retainedBytes(rows, 2)
 
   /** Floor for a call whose input batches are built inside the kernel: one row's worth. */
   private def floorEstimate: Long = retainedEstimate(1)
