@@ -77,7 +77,15 @@ select k, count(*) as n from t group by k order by k
 select k, sum(v) as total from t group by k order by k
 select k, count(*) as n from t group by k having count(*) > 1 order by k
 select sum(v) from t group by k order by 1
+select k % 2 as m, count(*) as n from t group by k % 2 order by m
+select k || '!' as m, count(*) as n from t group by m order by m
+select case when v >= 40 then 'big' else 'small' end as b, count(*) as n from t group by b order by b
 ```
+
+Any scalar expression can be a group key, including `%`, `||`, `CASE`, `CAST`,
+`coalesce`, `substring`, `extract`, and nested functions. The select list, `HAVING`,
+and `ORDER BY` match an expression key by its structure, not by its text. `GROUP BY`
+also takes a 1-based select position or a select alias.
 
 ## Aggregates
 
