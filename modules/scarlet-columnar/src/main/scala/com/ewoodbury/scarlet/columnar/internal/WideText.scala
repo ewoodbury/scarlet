@@ -630,9 +630,23 @@ private[scarlet] object WideText:
   def splitPart(column: Column, delim: Column, counts: Column, count: Int): DictUtf8Column =
     (column, delim, counts) match
       case (texts: DictUtf8Column, sep: DictUtf8Column, units: Int32Column) =>
-        splitAt(texts, sep, count, row => units.values(row).toLong, units.isValid)
+        splitAt(
+          texts,
+          sep,
+          count,
+          row => units.values(row).toLong,
+          units.isValid,
+          constantInt32(units, count),
+        )
       case (texts: DictUtf8Column, sep: DictUtf8Column, units: Int64Column) =>
-        splitAt(texts, sep, count, row => units.values(row), units.isValid)
+        splitAt(
+          texts,
+          sep,
+          count,
+          row => units.values(row),
+          units.isValid,
+          constantInt64(units, count),
+        )
       case (_: DictUtf8Column, _: DictUtf8Column, other) =>
         throw ScarletFailure.unsupported(
           s"split_part count of ${other.logicalType} is not supported",
@@ -642,25 +656,86 @@ private[scarlet] object WideText:
       case (other, _, _) =>
         throw ScarletFailure.unsupported(s"split_part of ${other.logicalType} is not supported")
 
+  private def constantInt32(units: Int32Column, count: Int): Option[Long] =
+    var seen = false
+    var value = 0L
+    var same = true
+    var row = 0
+    while row < count && same do
+      if units.isValid(row) then
+        val at = units.values(row).toLong
+        if !seen then
+          seen = true
+          value = at
+        else if at != value then same = false
+      row += 1
+    if seen && same then Some(value) else None
+
+  private def constantInt64(units: Int64Column, count: Int): Option[Long] =
+    var seen = false
+    var value = 0L
+    var same = true
+    var row = 0
+    while row < count && same do
+      if units.isValid(row) then
+        val at = units.values(row)
+        if !seen then
+          seen = true
+          value = at
+        else if at != value then same = false
+      row += 1
+    if seen && same then Some(value) else None
+
   private def splitAt(
       texts: DictUtf8Column,
       sep: DictUtf8Column,
       count: Int,
       index: Int => Long,
       indexOn: Int => Boolean,
+      constant: Option[Long],
   ): DictUtf8Column =
+    (constant, sep.texts.length) match
+      case (Some(at), 1) if texts.texts.length <= count =>
+        splitDictionary(texts, sep, indexOn, count, at)
+      case _ =>
+        TextRows.of(count) { rows =>
+          var row = 0
+          while row < count do
+            if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
+              val _ = rows.add(
+                row,
+                TextRule.splitPart(
+                  texts.texts(texts.codes(row)),
+                  sep.texts(sep.codes(row)),
+                  index(row),
+                ),
+              )
+            row += 1
+        }
+
+  /**
+   * One split per source dictionary entry when the separator and index are the same for every row.
+   */
+  private def splitDictionary(
+      texts: DictUtf8Column,
+      sep: DictUtf8Column,
+      indexOn: Int => Boolean,
+      count: Int,
+      index: Long,
+  ): DictUtf8Column =
+    val source = texts.texts
+    val separator = sep.texts(0)
     TextRows.of(count) { rows =>
+      val known = new Array[Int](source.length)
       var row = 0
       while row < count do
         if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
-          val _ = rows.add(
-            row,
-            TextRule.splitPart(
-              texts.texts(texts.codes(row)),
-              sep.texts(sep.codes(row)),
-              index(row),
-            ),
-          )
+          val code = texts.codes(row)
+          val found = known(code)
+          if found == 0 then
+            known(code) = rows.add(row, TextRule.splitPart(source(code), separator, index)) + 1
+          else
+            val _ = rows.put(row, found - 1)
         row += 1
     }
 

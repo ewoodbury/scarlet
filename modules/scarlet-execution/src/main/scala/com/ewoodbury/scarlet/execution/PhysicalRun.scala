@@ -73,7 +73,13 @@ private[scarlet] object PhysicalRun:
     case Rel.Sort(_, _, Some(_)) => (None, sources)
     case Rel.Sort(input, keys, None) =>
       val (child, rest) = PhysicalPlanner.physical(input, sources)
-      (child.flatMap(op => PhysicalPlanner.sort(op, keys)), rest)
+      input match
+        case Rel.Window(_, partitions, windowKeys, _, _)
+            if partitions.isEmpty && keys.nonEmpty && keys.size <= windowKeys.size &&
+              keys == windowKeys.take(keys.size) =>
+          (child, rest)
+        case _ =>
+          (child.flatMap(op => PhysicalPlanner.sort(op, keys)), rest)
     case Rel.Limit(input, count, skip) =>
       val (child, rest) = PhysicalPlanner.physical(input, sources)
       (child.flatMap(op => PhysicalPlanner.limit(op, count, skip)), rest)

@@ -235,4 +235,12 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.splitPart("hello", "l", -1L) shouldBe "o"
     TextRule.splitPart("a||b||c", "||", 2L) shouldBe "b"
     TextRule.splitPart("stra\u00dfe-x", "\u00df", 1L) shouldBe "stra"
+    TextRule.splitPart("-a-", "-", -1L) shouldBe ""
+    TextRule.splitPart("-a-", "-", -2L) shouldBe "a"
+    TextRule.splitPart("-a-", "-", -3L) shouldBe ""
+    TextRule.splitPart("-a-", "-", -4L) shouldBe ""
+    TextRule.splitPart("a-b-c", "-", Long.MinValue) shouldBe ""
+    TextRule.splitPart("a-b-c", "-", Long.MaxValue) shouldBe ""
+    TextRule.splitPart("--", "-", -2L) shouldBe ""
+    TextRule.splitPart("--", "-", -3L) shouldBe ""
   }
