@@ -149,10 +149,11 @@ private[scarlet] object WideGroup:
       present: Boolean,
       picks: Vector[(Int, Int)],
       countOnly: Boolean = false,
+      spread: Option[SpreadSides] = None,
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
     val sides = sidesFor(kinds, present, picks, countOnly)
-    val many = keys.exists(at => wideKey(fieldKind(fields, at)))
+    val many = spread.isDefined || keys.exists(at => wideKey(fieldKind(fields, at)))
     keys match
       case Vector(at) if !many =>
         val table = keysFor(kinds, fieldKind(fields, at), present)
@@ -161,7 +162,7 @@ private[scarlet] object WideGroup:
         table.emit(picks)
       case Vector(at, other) if !many =>
         WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
-      case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks)
+      case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks, spread)
 
   private def numericKeyKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
@@ -244,15 +245,46 @@ private[scarlet] object WideGroup:
   ): Option[(Vector[ColumnField], ColumnBatch)] =
     DecimalKeys.of(batches, fields, keys ++ DecimalKeys.counted(measures)) match
       case Some(swap) =>
-        listedBy(swap.batches, swap.fields, keys.map(swap.at), swap.measures(measures))
+        listedAll(swap.batches, swap.fields, keys.map(swap.at), swap.measures(measures))
           .map(swap.restored(keys, _))
-      case None => listedBy(batches, fields, keys, measures)
+      case None => listedAll(batches, fields, keys, measures)
+
+  /**
+   * [[listedBy]], and a `stddev` or `variance` among the measures, which the same table finds the
+   * groups for. None when nothing but those is asked of at most one key: [[WideGroupSpread]] has a
+   * smaller table for that.
+   */
+  private def listedAll(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val (spreads, others) = measures.partition(SpreadSides.reads)
+    if spreads.isEmpty then listedBy(batches, fields, keys, measures)
+    else if others.isEmpty && keys.sizeIs < 2 || others.exists(isDistinct) then None
+    else
+      for
+        sides <- SpreadSides.of(batches, fields, spreads)
+        out <- GroupShape.output(fields, keys, measures)
+        (_, groups) <- listedBy(batches, fields, keys, others, Some(sides))
+      yield
+        val lead = keys.size + 1
+        val plain = others.zip(groups.columns.drop(lead)).toMap
+        val columns = groups.columns.toVector.take(lead) ++
+          measures.map(measure => plain.getOrElse(measure, sides.column(measure, groups.length)))
+        (out, new ColumnBatch(columns.map(_.logicalType), columns, groups.length))
+
+  private def isDistinct(measure: Measure): Boolean = measure match
+    case Measure.Distinct(_) => true
+    case _ => false
 
   private def listedBy(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
+      spread: Option[SpreadSides] = None,
   ): Option[(Vector[ColumnField], ColumnBatch)] =
     val (body, distinct) = measures.lastOption match
       case Some(Measure.Distinct(at)) => (measures.dropRight(1), Some(at))
@@ -320,9 +352,10 @@ private[scarlet] object WideGroup:
       key.headOption match
         case None =>
           val sides = sidesFor(kinds, present, chosen)
-          batches.foreach(b =>
-            sides.lazyZip(columns).foreach((side, col) => side.takeZero(b, col)),
-          )
+          batches.foreach { b =>
+            sides.lazyZip(columns).foreach((side, col) => side.takeZero(b, col))
+            spread.foreach(_.takeZero(b))
+          }
           (out, laid(Vector.empty, sides, Array(0), chosen))
         case Some(at) =>
           val second = key.lift(1)
@@ -351,6 +384,7 @@ private[scarlet] object WideGroup:
                 present,
                 chosen,
                 countOnly = columns.isEmpty,
+                spread = spread,
               )
           val grouped =
             if columns.nonEmpty then full
@@ -370,7 +404,8 @@ private[scarlet] object WideGroup:
       measures: Vector[Measure],
   ): Option[OpenGroup.Plan] =
     // No batch, so this only tells whether [[listed]] takes the shape, and its output fields.
-    listed(Vector.empty, fields, keys, measures).filter(_ => measures.nonEmpty).map { (out, _) =>
+    val plain = measures.nonEmpty && !measures.exists(SpreadSides.reads)
+    Option.when(plain)(listed(Vector.empty, fields, keys, measures)).flatten.map { (out, _) =>
       val columns = measures.map(_.source).distinct
       val picks = measures.map(measure => (columns.indexOf(measure.source), slotOf(measure)))
       val kinds = columns.map(fieldKind(fields, _))
@@ -436,13 +471,16 @@ private[scarlet] object WideGroup:
    * remaps those already found; int and long tables look up per side, which measured faster.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class RowSlots(sides: Vector[Measures]):
+  private[columnar] final class RowSlots(
+      sides: Vector[Measures],
+      spread: Option[SpreadSides] = None,
+  ):
     private var slots = Array.emptyIntArray
     private var filled = 0
 
     inline def feed(batch: ColumnBatch, ordinals: Vector[Int])(inline slotAt: Int => Int): Unit =
       (sides, ordinals) match
-        case (Vector(singleSide), Vector(singleOrdinal)) =>
+        case (Vector(singleSide), Vector(singleOrdinal)) if spread.isEmpty =>
           singleSide.take(batch, singleOrdinal)(slotAt)
         case _ =>
           if (slots.length < batch.length) then slots = new Array[Int](batch.length)
@@ -458,6 +496,7 @@ private[scarlet] object WideGroup:
           sides
             .lazyZip(ordinals)
             .foreach((side, ordinal) => side.takeFound(batch, ordinal, found, tally))
+          spread.foreach(_.takeFound(batch, found))
 
     /** Moves this batch's slots found so far, then every side, into the grown key table. */
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
