@@ -32,6 +32,15 @@ val maxScalaFileLines = 1200
 // scarlet-tests splits into this many JVMs. The ForkedTestGroup cap below matches it.
 val testShardCount = 2
 
+// CI runs scarlet-tests on several machines. SCARLET_TEST_PART=2/3 runs every third suite, starting
+// with the second. Unset runs them all, as on a laptop.
+val testPart: Option[(Int, Int)] = sys.env.get("SCARLET_TEST_PART").filter(_.nonEmpty).map { text =>
+  text.split('/').map(_.trim.toInt) match {
+    case Array(part, parts) if 1 <= part && part <= parts => (part, parts)
+    case _ => sys.error(s"SCARLET_TEST_PART must look like 2/3, found $text")
+  }
+}
+
 // Enforced as compile errors across all projects.
 val warnedWarts = Warts.allBut(
   Wart.Any,
@@ -452,7 +461,16 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     Test / javaOptions += "-Djava.util.logging.config.file=" +
       ((Test / resourceDirectory).value / "logging.properties").getAbsolutePath,
     Test / testGrouping := {
-      val suites = (Test / definedTests).value
+      val all = (Test / definedTests).value.sortBy(_.name)
+      val suites = testPart.fold(all) { case (part, parts) =>
+        all.zipWithIndex.collect { case (suite, at) if at % parts == part - 1 => suite }
+      }
+      // CI compares these lists, so that no suite is left out or runs twice.
+      testPart.foreach { case (part, _) =>
+        val lists = (ThisBuild / baseDirectory).value / "target" / "test-parts"
+        IO.writeLines(lists / "all.txt", all.map(_.name))
+        IO.writeLines(lists / s"part-$part.txt", suites.map(_.name))
+      }
       val base = (Test / forkOptions).value
       val shardRoot = (Test / target).value / "shards"
       val width = math.max(1, (suites.size + testShardCount - 1) / testShardCount)
