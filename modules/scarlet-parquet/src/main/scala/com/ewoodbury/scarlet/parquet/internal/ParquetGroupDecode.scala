@@ -251,8 +251,57 @@ private[parquet] object ParquetGroupDecode:
             schema,
             reader.statisticsOf(group),
             reader.textBounds(group),
-          ) && dictionaryMayMatch(reader, group, schema, pushed)
+          ) && bloomMayMatch(reader, group, schema, pushed) && dictionaryMayMatch(
+            reader,
+            group,
+            schema,
+            pushed,
+          )
         }
+
+  /**
+   * A bloom filter proves an `=` (or `IN`, as an `Or` of `=`) value absent from a row group only
+   * when the filter parses and the value is a definite miss. Statistics already passed, so this
+   * only ever prunes groups the min/max bounds kept. Missing, unparsable, or unknown-shape filters
+   * keep the group.
+   */
+  private def bloomMayMatch(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      predicate: TablePredicate,
+  ): Boolean = predicate match
+    case TablePredicate.And(left, right) =>
+      bloomMayMatch(reader, group, schema, left) && bloomMayMatch(reader, group, schema, right)
+    case TablePredicate.Or(left, right) =>
+      bloomMayMatch(reader, group, schema, left) || bloomMayMatch(reader, group, schema, right)
+    case TablePredicate.Compare(column, TableCompareOp.Eq, value) =>
+      schema
+        .find(_.name == column)
+        .flatMap { field =>
+          val leafIndex = schema.indexOf(field)
+          if reader.leafOf(leafIndex).name != column then None
+          else
+            reader.bloomBytes(group, leafIndex).flatMap(SplitBlockBloomFilter.parse) match
+              case Some(filter) =>
+                Some(field.kind match
+                  case ColumnKind.Int32 =>
+                    value match
+                      case Cell.Int32(v) => filter.findInt(v)
+                      case _ => true
+                  case ColumnKind.Int64 =>
+                    value match
+                      case Cell.Int64(v) => filter.findLong(v)
+                      case _ => true
+                  case ColumnKind.Utf8 =>
+                    value match
+                      case Cell.Utf8(v) => filter.findText(v)
+                      case _ => true
+                  case _ => true)
+              case None => Some(true)
+        }
+        .getOrElse(true)
+    case _ => true
 
   /**
    * A group is skipped when a dictionary-encoded UTF-8 column's dictionary has no entry matching

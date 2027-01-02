@@ -55,6 +55,8 @@ private[parquet] object ParquetMeta:
       dictionaryPageOffset: Option[Long],
       statistics: Option[ChunkStatistics],
       pageIndex: Option[PageIndexLocation] = None,
+      bloomFilterOffset: Option[Long] = None,
+      bloomFilterLength: Option[Int] = None,
       /** The chunk of each leaf of a nested column. */
       parts: Vector[ColumnChunkMeta] = Vector.empty,
   )
@@ -500,6 +502,8 @@ private[parquet] object ParquetMeta:
     var dataPageOffset = 0L
     var dictionaryPageOffset = Option.empty[Long]
     var statistics = Option.empty[ChunkStatistics]
+    var bloomFilterOffset = Option.empty[Long]
+    var bloomFilterLength = Option.empty[Int]
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => physical = reader.zigZagInt()
@@ -512,6 +516,8 @@ private[parquet] object ParquetMeta:
         case 9 => dataPageOffset = reader.zigZagLong()
         case 11 => dictionaryPageOffset = Some(reader.zigZagLong())
         case 12 => statistics = Some(nested(reader)(parseStatistics))
+        case 14 => bloomFilterOffset = Some(reader.zigZagLong())
+        case 15 => bloomFilterLength = Some(reader.zigZagInt())
         case _ => reader.skip(header & 0x0f)
     }
     ColumnChunkMeta(
@@ -523,6 +529,8 @@ private[parquet] object ParquetMeta:
       dataPageOffset,
       dictionaryPageOffset,
       statistics,
+      bloomFilterOffset = bloomFilterOffset,
+      bloomFilterLength = bloomFilterLength,
     )
 
   private def parseStatistics(reader: ThriftReader): ChunkStatistics =
