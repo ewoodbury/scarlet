@@ -75,6 +75,14 @@ private[scarlet] object WideExpr:
         WideList.literal(kind, values, length)
       case ColumnExpr.ListBuild(kind, elements) =>
         WideList.build(kind, elements.map(element => at(batch, element)), length)
+      case ColumnExpr.ListSort(kind, input, descending, nullsFirst) =>
+        ListSortKernels.sort(kind, at(batch, input), descending, nullsFirst, length)
+      case ColumnExpr.ListDistinct(kind, input) =>
+        ListSortKernels.distinct(kind, at(batch, input), length)
+      case ColumnExpr.ListUnique(input) =>
+        ListSortKernels.unique(at(batch, input), length)
+      case ColumnExpr.ListGradeUp(input) =>
+        ListSortKernels.gradeUp(at(batch, input), length)
       case ColumnExpr.Compare(op, left, right) =>
         compare(batch, op, left, right, length)
       case ColumnExpr.Cast(input, to) =>

@@ -197,6 +197,18 @@ private[scarlet] enum ColumnExpr:
   /** A fixed-arity list built from one expression ordinal per element, row by row. */
   case ListBuild(kind: ColumnKind.List, elements: Vector[Int])
 
+  /** A list sorted by element, stably. Nulls go first or last, in either direction. */
+  case ListSort(kind: ColumnKind.List, input: Int, descending: Boolean, nullsFirst: Boolean)
+
+  /** A list with duplicate elements removed, in reverse first-occurrence order, nulls dropped. */
+  case ListDistinct(kind: ColumnKind.List, input: Int)
+
+  /** How many distinct non-null elements a list has, as a long. A null list is null. */
+  case ListUnique(input: Int)
+
+  /** The rank of each element, counting from 1 in ascending order. A null list is null. */
+  case ListGradeUp(input: Int)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -281,6 +293,11 @@ private[scarlet] object ColumnExpr:
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
     case lit: ListLit => lit
     case ListBuild(kind, elements) => ListBuild(kind, elements.map(at))
+    case ListSort(kind, input, descending, nullsFirst) =>
+      ListSort(kind, at(input), descending, nullsFirst)
+    case ListDistinct(kind, input) => ListDistinct(kind, at(input))
+    case ListUnique(input) => ListUnique(at(input))
+    case ListGradeUp(input) => ListGradeUp(at(input))
 
   /** A decimal sum can be divided once. An integer sum already divides as a double. */
   private def meanSum(kind: ColumnKind): Boolean = kind match
@@ -500,6 +517,10 @@ private[scarlet] object ColumnExpr:
       Option.when(argumentsFit && maskFits)(function.resultKind)
     case ColumnExpr.ListLit(kind, _) => Some(kind)
     case ColumnExpr.ListBuild(kind, _) => Some(kind)
+    case ColumnExpr.ListSort(kind, _, _, _) => Some(kind)
+    case ColumnExpr.ListDistinct(kind, _) => Some(kind)
+    case ColumnExpr.ListUnique(_) => Some(ColumnKind.Int64)
+    case ColumnExpr.ListGradeUp(_) => Some(ColumnKind.List(ColumnKind.Int64))
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
