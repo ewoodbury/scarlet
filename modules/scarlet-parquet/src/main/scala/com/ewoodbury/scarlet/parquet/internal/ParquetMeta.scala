@@ -725,6 +725,18 @@ private[parquet] object ParquetMeta:
       else Some(PlainCodecs.readFixedLong(Cursor(bytes, 0), bytes.length))
     case _ => None
 
+  /** The FLOAT statistics bound, or none when the bytes are not that physical type. */
+  def statFloat(physical: Int, bytes: Array[Byte]): Option[Float] = physical match
+    case ParquetFormat.TypeFloat if bytes.length >= 4 =>
+      Some(java.lang.Float.intBitsToFloat(Cursor(bytes, 0).littleEndian(4).toInt))
+    case _ => None
+
+  /** The DOUBLE statistics bound, or none when the bytes are not that physical type. */
+  def statDouble(physical: Int, bytes: Array[Byte]): Option[Double] = physical match
+    case ParquetFormat.TypeDouble if bytes.length >= 8 =>
+      Some(java.lang.Double.longBitsToDouble(Cursor(bytes, 0).littleEndian(8)))
+    case _ => None
+
   /**
    * ColumnIndex bytes. Boundary order is UNORDERED; null counts are written when every page has
    * one.
