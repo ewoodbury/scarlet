@@ -489,14 +489,16 @@ private[execution] object JoinGraph:
 
     /** Cost of joining two costed sides, or infinity when no key links them. */
     private def pairCost(left: Int, right: Int): Double =
-      val key = widestKey(left, right)
-      if key < 0 then Double.PositiveInfinity
+      if widestKey(left, right) < 0 then Double.PositiveInfinity
       else
-        val matched = rows(left) * rows(right) / classKeys(key)
+        val matched = rows(left) * rows(right) / between(left, right)
         costs(left) + costs(right) + BuildWeight * math.min(rows(left), rows(right)) +
           math.max(matched, rows(left | right))
 
-    /** The shared class that leaves the fewest matches; the others are checked after the join. */
+    /**
+     * The shared class that leaves the fewest matches, which is the key whose values filter the
+     * other scan. The join matches the others too, so its cost counts them all.
+     */
     private def widestKey(left: Int, right: Int): Int =
       var best = -1
       var k = 0
@@ -566,14 +568,12 @@ private[execution] object JoinGraph:
 
     /** `left` joined to `right`, or nothing when no key links them. */
     private def linked(left: Part, right: Part): Option[Part] =
-      val key = widestKey(left.mask, right.mask)
-      if key < 0 then None
+      if widestKey(left.mask, right.mask) < 0 then None
       else
         val mask = left.mask | right.mask
         val share = shareWithin(mask, left.mask, right.mask)
-        val found =
-          math.max(1.0, left.rows * right.rows / between(left.mask, right.mask) * share)
-        val matched = math.max(left.rows * right.rows / classKeys(key), found)
+        val matched = math.max(1.0, left.rows * right.rows / between(left.mask, right.mask))
+        val found = math.max(1.0, matched * share)
         val cost = left.cost + right.cost + BuildWeight * math.min(left.rows, right.rows) + matched
         Some(Part(Shape.Pair(left.shape, right.shape), mask, found, cost))
 

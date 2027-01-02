@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
+import java.nio.file.Files
+import java.sql.DriverManager
+
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -7,6 +10,8 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.parquet.ParquetReader
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Any join order returns the written rows and columns. */
 final class TestJoinGraph extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -123,6 +128,65 @@ final class TestJoinGraph extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ).foreach(sql => withClue(sql)(duckPaths(sql, input)))
     }
   }
+
+  "A join on two keys" should "be priced by the rows that match on both" in {
+    // Each item is in stock on every day, and a sale is compared with the days of its own week.
+    // The ranges in the footers say how many items, days and weeks there are.
+    val queries = Vector(
+      "stock" -> """SELECT CAST(i % 1000 AS INT) AS s_item, CAST(i // 1000 AS INT) AS s_day,
+        |CAST(i % 13 AS INT) AS s_left FROM range(140000) t(i)""".stripMargin,
+      "sale" -> """SELECT CAST(i * 7 % 1000 AS INT) AS a_item, CAST(i % 20 AS INT) AS a_week
+        |FROM range(400) t(i)""".stripMargin,
+      "day" -> "SELECT CAST(i AS INT) AS d_day, CAST(i // 7 AS INT) AS d_week FROM range(140) t(i)",
+    )
+    val names = Map(
+      "stock" -> Vector("s_item", "s_day", "s_left"),
+      "sale" -> Vector("a_item", "a_week"),
+      "day" -> Vector("d_day", "d_week"),
+    )
+    val sql = """select s_left, count(*) as c from stock, sale, day
+                |where s_item = a_item and s_day = d_day and d_week = a_week
+                |group by s_left order by s_left""".stripMargin
+    EngineConfig.set(base.copy(columnarExecution = true))
+    val dir = Files.createTempDirectory("join-graph")
+    val connection = DriverManager.getConnection("jdbc:duckdb:")
+    try
+      val statement = connection.createStatement()
+      val data = queries.map { (name, query) =>
+        val path = dir.resolve(s"$name.parquet")
+        val _ = statement.execute(s"COPY ($query) TO '$path' (FORMAT PARQUET)")
+        val _ = statement.execute(s"CREATE VIEW $name AS SELECT * FROM read_parquet('$path')")
+        val fields = names(name).map(ColumnField(_, ColumnKind.Int32))
+        name -> Dataset.fromSource(ParquetReader.source(path, fields))
+      }.toMap
+      val result = Sql.run(sql, data) match
+        case QueryResult.Rows(rows) => rows
+        case QueryResult.Value(_, _) => fail("expected rows")
+      val expected = statement.executeQuery(sql)
+      val rows = Iterator
+        .continually(expected)
+        .takeWhile(_.next())
+        .map(row => Vector(Cell.Int32(row.getInt(1)), Cell.Int64(row.getLong(2))))
+        .toList
+      result.collect().toList.map(_.cells) shouldBe rows
+      // The first join is the one of the sales and the days: two columns and two, less one key.
+      TableScanRun.withBound(result.plan) { bound =>
+        PhysicalPlanner.lower(bound).flatMap(narrowestJoin) shouldBe Some(3)
+      }
+    finally
+      connection.close()
+      queries.foreach((name, _) => Files.deleteIfExists(dir.resolve(s"$name.parquet")))
+      Files.delete(dir)
+  }
+
+  /** The columns of the narrowest join that has no join below it. */
+  private def narrowestJoin(op: PhysicalOp): Option[Int] =
+    op.children
+      .flatMap(narrowestJoin)
+      .minOption
+      .orElse(op match
+        case PhysicalOp.WideJoin(_, _, _, _, _, _) => WideLowering.fieldsOf(op).map(_.size)
+        case _ => None)
 
   "A filter that can throw" should "not see a row an earlier join drops" in {
     def ints(columns: (String, Array[Int])*): Dataset[Row] =
