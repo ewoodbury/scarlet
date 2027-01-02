@@ -50,6 +50,12 @@ private[scarlet] object Expr:
     case Call(_, args) => args.flatMap(columns).toSet
     case Opaque(_, inputs, _, _) => inputs.flatMap(columns).toSet
 
+  /** Whether every column `expr` reads is below `size`. */
+  def within(expr: Expr, size: Int): Boolean = expr match
+    case Col(ordinal) => ordinal >= 0 && ordinal < size
+    case Call(_, args) => args.forall(within(_, size))
+    case Opaque(_, inputs, _, _) => inputs.forall(within(_, size))
+
   /** Float32 or Float64. */
   def floating(kind: ColumnKind): Boolean =
     kind == ColumnKind.Float32 || kind == ColumnKind.Float64

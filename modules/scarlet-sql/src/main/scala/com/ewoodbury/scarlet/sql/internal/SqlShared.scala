@@ -215,9 +215,8 @@ private[sql] object SqlShared:
           fields.lift(ordinal).map(field => (ordinal, field.name))
         }))
         val length = read.headOption.map(_.length).getOrElse(0)
-        val nulls = Vector.fill[Cell](length)(Cell.Null)
         fields.zipWithIndex.map { (field, ordinal) =>
-          read.lift(kept.indexOf(ordinal)).getOrElse(WideInput.ofCells(field, nulls))
+          read.lift(kept.indexOf(ordinal)).getOrElse(WideInput.allNull(field, length))
         }
     val estimate =
       columns.headOption.map(_.length.toLong * (8L * columns.size + 16L)).getOrElse(0L)
@@ -228,7 +227,9 @@ private[sql] object SqlShared:
    * the collected rows into typed primitive arrays so no per-column `Vector` of boxed `Cell`s is
    * built during the rebuild.
    */
-  private def columnsOf(rows: Dataset[Row]): Vector[WideInput] =
+  private def columnsOf(written: Dataset[Row]): Vector[WideInput] =
+    // The statement is simplified when all of it is converted, and these rows are read before.
+    val rows = SqlBind.prepare(written)
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
       .getOrElse {

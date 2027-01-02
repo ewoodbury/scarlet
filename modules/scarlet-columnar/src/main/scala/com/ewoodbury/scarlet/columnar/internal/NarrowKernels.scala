@@ -792,6 +792,18 @@ private[columnar] object NarrowKernels:
     end - start == constant.length &&
     java.util.Arrays.equals(column.bytes, start, end, constant, 0, constant.length)
 
+  // Each has its loop in a method of its own, so it does not run with a value on the stack.
+  private def oneOf(constants: Array[Array[Byte]], column: BinaryColumn, row: Int): Boolean =
+    anyMatch(constants.length, i => sameBytes(column, row, constants(i)))
+
+  private def oneOf(
+      msbs: Vector[Long],
+      lssbs: Vector[Long],
+      column: UuidColumn,
+      row: Int,
+  ): Boolean =
+    anyMatch(msbs.length, i => column.msbs(row) == msbs(i) && column.lssbs(row) == lssbs(i))
+
   /** Keeps selected present rows of binary register `a` matching (or not) `constants`. */
   private[columnar] def filterBinary(
       a: Int,
@@ -803,7 +815,7 @@ private[columnar] object NarrowKernels:
     narrowRows(
       s,
       a,
-      r => anyMatch(constants.length, i => sameBytes(column, xo + r, constants(i))) == equal,
+      r => oneOf(constants, column, xo + r) == equal,
     )
 
   /** Keeps selected present rows of uuid register `a` matching (or not) the pairs. */
@@ -818,11 +830,7 @@ private[columnar] object NarrowKernels:
     narrowRows(
       s,
       a,
-      r =>
-        anyMatch(
-          msbs.length,
-          i => column.msbs(xo + r) == msbs(i) && column.lssbs(xo + r) == lssbs(i),
-        ) == equal,
+      r => oneOf(msbs, lssbs, column, xo + r) == equal,
     )
 
   private[columnar] def fnCompare(op: CompareOp, a: Leafed, b: Leafed, d: Int): Kernel =

@@ -347,19 +347,28 @@ private[scarlet] object WideWindow:
           val startAt = boundNumber(current, frame.start, key.descending)
           val endAt = boundNumber(current, frame.end, key.descending)
           if invertedRange(startAt, endAt, key.descending) then (partStart, partStart)
-          else
-            var lo = partEnd
-            var hi = partStart
-            var row = partStart
-            while row < partEnd do
-              numberAt(batch, key.ordinal, row) match
-                case Some(value) if inRange(value, startAt, endAt, key.descending) =>
-                  if row < lo then lo = row
-                  hi = row + 1
-                case _ => ()
-              row += 1
-            if lo < hi then (lo, hi) else (partStart, partStart)
+          else spanWithin(batch, key, startAt, endAt, partStart, partEnd)
     }
+
+  private def spanWithin(
+      batch: ColumnBatch,
+      key: SortKey,
+      startAt: Option[java.math.BigDecimal],
+      endAt: Option[java.math.BigDecimal],
+      partStart: Int,
+      partEnd: Int,
+  ): (Int, Int) =
+    var lo = partEnd
+    var hi = partStart
+    var row = partStart
+    while row < partEnd do
+      numberAt(batch, key.ordinal, row) match
+        case Some(value) if inRange(value, startAt, endAt, key.descending) =>
+          if row < lo then lo = row
+          hi = row + 1
+        case _ => ()
+      row += 1
+    if lo < hi then (lo, hi) else (partStart, partStart)
 
   private def invertedRange(
       startAt: Option[java.math.BigDecimal],

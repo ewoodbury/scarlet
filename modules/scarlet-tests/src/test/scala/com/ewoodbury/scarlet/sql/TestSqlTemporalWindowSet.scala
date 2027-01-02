@@ -259,7 +259,7 @@ class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCh
         |intersect
         |select d, ts, t from more
         |order by d, ts""".stripMargin
-    pinned(sql, List(tied, nullRow), "WideIntersect")
+    pinned(sql, List(tied, nullRow), "WideGroup")
   }
 
   "except" should "drop temporal rows that appear on the right" in {
@@ -268,7 +268,7 @@ class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCh
         |except
         |select d, ts, t from more
         |order by d, ts""".stripMargin
-    pinned(sql, List(earlyRow), "WideExcept")
+    pinned(sql, List(earlyRow), "WideGroup")
   }
 
   "distinct" should "keep one copy of each temporal row and order by those columns" in {

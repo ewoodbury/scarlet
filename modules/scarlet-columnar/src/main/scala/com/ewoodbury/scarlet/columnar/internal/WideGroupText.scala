@@ -42,25 +42,15 @@ private[scarlet] object WideGroupText:
     table.absorb(batches, keys, ordinals)
     table.emit(picks)
 
-  /** Per-batch reads for the mixed-key loop, one entry per key, resolved once per batch. */
-  private final class BatchKeys(
-      val textCols: Array[DictUtf8Column],
-      val textIds: Array[Array[Int]],
-      val values: Array[Array[Long]],
-      val seconds: Array[Array[Long]],
-      val binaries: Array[Array[BinaryBytes]],
-      val present: Array[Array[Boolean]],
-  )
-
-  private object BatchKeys:
-    def empty(width: Int): BatchKeys = new BatchKeys(
-      textCols = new Array[DictUtf8Column](width),
-      textIds = new Array[Array[Int]](width),
-      values = new Array[Array[Long]](width),
-      seconds = new Array[Array[Long]](width),
-      binaries = new Array[Array[BinaryBytes]](width),
-      present = new Array[Array[Boolean]](width),
-    )
+  /**
+   * The keys of a batch, a column at a time. `values` has the number or the id of the string, and
+   * zero for a null. `nulls` has `marks` words for each row, with a bit for each key that is null.
+   */
+  private final class BatchKeys(width: Int, marks: Int, rows: Int):
+    val values: Array[Array[Long]] = new Array[Array[Long]](width)
+    val seconds: Array[Array[Long]] = new Array[Array[Long]](width)
+    val binaries: Array[Array[BinaryBytes]] = new Array[Array[BinaryBytes]](width)
+    val nulls: Array[Long] = new Array[Long](rows * marks)
 
   /** The most code combinations [[ManyKeys.absorbSmall]] gives an entry each. */
   private val SmallCombinations = 4096L
@@ -85,7 +75,7 @@ private[scarlet] object WideGroupText:
     private val width = kinds.size
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
     // One table for each string key. Its strings are the dictionary of the key column that comes
-    // out, and `nums` holds each group's id in it.
+    // out, and `held` has each group's id in it.
     private val interns = Array.fill(width)(new DictIntern)
     private val binary = kinds.map(_ == ColumnKind.Binary).toArray
     private val uuid = kinds.map(_ == ColumnKind.Uuid).toArray
@@ -95,17 +85,18 @@ private[scarlet] object WideGroupText:
     // The hash of a group in the high half and its number plus one in the low half. A row that
     // looks for its group reads no other array until the whole hash is the same.
     private var table = new Array[Long](cap)
-    private var nums = Array.tabulate(width)(k =>
-      if binary(k) then Array.emptyLongArray else new Array[Long](groupCap),
-    )
+    // The words of one group, one after the other: its keys, and then which of them are null. A
+    // row compares its whole key with one or two cache lines, and not with one for each column.
+    private val marks = (width + 63) >> 6
+    private val stride = width + marks
+    private var held = new Array[Long](groupCap * stride)
+    private val wide = binary.exists(identity) || uuid.exists(identity)
     private var seconds = Array.tabulate(width)(k =>
       if uuid(k) then new Array[Long](groupCap) else Array.emptyLongArray,
     )
     private var bins = Array.tabulate(width)(k =>
       if binary(k) then new Array[BinaryBytes](groupCap) else Array.empty[BinaryBytes],
     )
-    // Every key list keeps its null group, so a null component is a distinct key value.
-    private var presents = Array.fill(width)(new Array[Boolean](groupCap))
     private var size = 0
     // The dictionary of the last single string key, and the group of each code seen in it.
     private var slotDictionary = Texts.empty
@@ -115,7 +106,8 @@ private[scarlet] object WideGroupText:
 
     /** About what the table takes, without the strings of its keys: they are in the input. */
     def bytes: Long =
-      val group = width * 9L + sides.map(_.groupBytes).sum
+      val more = binary.count(identity) * 4L + uuid.count(identity) * 8L
+      val group = stride * 8L + more + sides.map(_.groupBytes).sum
       groupCap * group + cap * 8L
 
     /** Hashes a batch one key column at a time. */
@@ -155,15 +147,33 @@ private[scarlet] object WideGroupText:
           val at = combined
           if founds.length < combinations then founds = new Array[Int](combinations.toInt)
           else Arrays.fill(founds, 0, combinations.toInt, 0)
-          val read = BatchKeys.empty(width)
-          var k = 0
-          while k < width do
-            combine(columns(k), rows, at)
-            read.textCols(k) = columns(k)
-            read.textIds(k) = interns(k).idsOf(columns(k))
-            k += 1
-          feedSmall(batch, ordinals, read, at, founds)
+          val ids = Array.tabulate(width)(k => interns(k).idsOf(columns(k)))
+          columns.foreach(combine(_, rows, at))
+          feedSmall(batch, ordinals, new OneRow(columns, ids), at, founds)
           true
+
+    /** A batch of string keys, of which only a few rows are read. */
+    private final class OneRow(columns: Array[DictUtf8Column], ids: Array[Array[Int]]):
+      private val read = new BatchKeys(width, marks, 1)
+      private var k = 0
+      while k < width do
+        read.values(k) = new Array[Long](1)
+        k += 1
+
+      def slotOf(row: Int): Int =
+        Arrays.fill(read.nulls, 0L)
+        var hash = 0
+        var k = 0
+        while k < width do
+          val column = columns(k)
+          val valid = Validity.isSet(column.validity.words, row)
+          val id = if valid then ids(k)(column.codes(row)) else 0
+          if !valid then read.nulls(k >> 6) |= 1L << k
+          read.values(k)(0) = id.toLong
+          val one = if valid then interns(k).hashOf(id) else ColumnHash.mixLong(0L)
+          hash ^= Integer.rotateLeft(scattered(one, k), 13 * k)
+          k += 1
+        slotOfMixed(read, 0, hash)
 
     /** Makes each row's combination in `at` one key longer. */
     private def combine(column: DictUtf8Column, rows: Int, at: Array[Int]): Unit =
@@ -187,33 +197,20 @@ private[scarlet] object WideGroupText:
     private def feedSmall(
         batch: ColumnBatch,
         ordinals: Vector[Int],
-        read: BatchKeys,
+        keys: OneRow,
         at: Array[Int],
         found: Array[Int],
     ): Unit =
       rowSlots.feed(batch, ordinals) { row =>
         val known = found(at(row))
-        if known != 0 then known - 1 else openSmall(read, row, at(row), found)
+        if known != 0 then known - 1 else openSmall(keys, row, at(row), found)
       }
 
     /** The slot of the first row of its combination in the batch. */
-    private def openSmall(read: BatchKeys, row: Int, at: Int, found: Array[Int]): Int =
-      val slot = slotOfMixed(read, row, textHash(read, row))
+    private def openSmall(keys: OneRow, row: Int, at: Int, found: Array[Int]): Int =
+      val slot = keys.slotOf(row)
       found(at) = slot + 1
       slot
-
-    /** The row hash [[absorbMixed]] gives a key list of strings. */
-    private def textHash(read: BatchKeys, row: Int): Int =
-      var hash = 0
-      var k = 0
-      while k < width do
-        val column = read.textCols(k)
-        val one =
-          if !Validity.isSet(column.validity.words, row) then ColumnHash.mixLong(0L)
-          else interns(k).hashOf(read.textIds(k)(column.codes(row)))
-        hash ^= Integer.rotateLeft(scattered(one, k), 13 * k)
-        k += 1
-      hash
 
     /**
      * One string key. Dictionary ids and hashes are computed once. Only codes on valid rows open a
@@ -254,8 +251,7 @@ private[scarlet] object WideGroupText:
       if (nullTextSlot >= 0) then nullTextSlot
       else
         val gid = newGroup(freeEntry(0), 0)
-        presents(0)(gid) = false
-        nums(0)(gid) = 0L
+        held(gid * stride + width) = 1L
         nullTextSlot = gid
         gid
 
@@ -264,25 +260,33 @@ private[scarlet] object WideGroupText:
       val keyOrds = keys.toArray
       val kindAt = kinds.toArray
       val rowHash = new Array[Int](rows)
-      val read = BatchKeys.empty(width)
+      val read = new BatchKeys(width, marks, rows)
       var k = 0
       while k < width do
         if text(k) then
           val column = textColumn(batch, keyOrds(k))
           val ids = interns(k).idsOf(column)
-          read.textCols(k) = column
-          read.textIds(k) = ids
-          hashTexts(column, ids, k, rowHash)
+          read.values(k) = new Array[Long](rows)
+          readTexts(column, ids, k, read, rowHash)
         else
           val side = WideGroupPair.readKeys(batch, keyOrds(k), kindAt(k))
           read.values(k) = side.values
           read.seconds(k) = side.seconds
           read.binaries(k) = side.binaries
-          read.present(k) = side.present
+          markNulls(side.present, k, read.nulls)
           if binary(k) || uuid(k) then hashWide(side, k, rowHash)
           else hashNumbers(side, k, rowHash)
         k += 1
       findMixed(batch, read, rowHash, ordinals)
+
+    private def markNulls(present: Array[Boolean], k: Int, nulls: Array[Long]): Unit =
+      val bit = 1L << k
+      var at = k >> 6
+      var row = 0
+      while row < present.length do
+        if !present(row) then nulls(at) |= bit
+        at += marks
+        row += 1
 
     private def findMixed(
         batch: ColumnBatch,
@@ -303,19 +307,26 @@ private[scarlet] object WideGroupText:
 
     // One loop to a method. The first query to reach a loop inside a larger method waits for all
     // of that method to compile.
-    private def hashTexts(
+    private def readTexts(
         column: DictUtf8Column,
         ids: Array[Int],
         k: Int,
+        read: BatchKeys,
         rowHash: Array[Int],
     ): Unit =
       val codes = column.codes
       val words = column.validity.words
+      val values = read.values(k)
       val none = ColumnHash.mixLong(0L)
       val intern = interns(k)
       var row = 0
       while row < rowHash.length do
-        val one = if Validity.isSet(words, row) then intern.hashOf(ids(codes(row))) else none
+        var one = none
+        if Validity.isSet(words, row) then
+          val id = ids(codes(row))
+          values(row) = id.toLong
+          one = intern.hashOf(id)
+        else read.nulls(row * marks + (k >> 6)) |= 1L << k
         rowHash(row) ^= Integer.rotateLeft(scattered(one, k), 13 * k)
         row += 1
 
@@ -349,26 +360,44 @@ private[scarlet] object WideGroupText:
         else
           WideGroupPair.keyColumn(
             kind,
-            Arrays.copyOf(nums(k), if binary(k) then 0 else size),
+            if binary(k) then Array.emptyLongArray else keyValues(k),
             Array.empty[String],
             size,
             Arrays.copyOf(seconds(k), if uuid(k) then size else 0),
             if binary(k) then Arrays.copyOf(bins(k), size) else bins(k),
-            Arrays.copyOf(presents(k), size),
+            keyPresent(k),
           )
       }
       WideGroup.laidPrefix(keys, sides, size, picks)
 
     /** String key `k` of each group. Ids already are codes plus one, so no string is read. */
     private def textKeys(k: Int): Column =
-      val ids = nums(k)
-      val present = presents(k)
+      val present = keyPresent(k)
       val codes = new Array[Int](size)
       var gid = 0
       while gid < size do
-        if present(gid) then codes(gid) = ids(gid).toInt - 1
+        if present(gid) then codes(gid) = held(gid * stride + k).toInt - 1
         gid += 1
-      interns(k).column(codes, Validity.packed(Arrays.copyOf(present, size)), size)
+      interns(k).column(codes, Validity.packed(present), size)
+
+    private def keyValues(k: Int): Array[Long] =
+      val values = new Array[Long](size)
+      var gid = 0
+      while gid < size do
+        values(gid) = held(gid * stride + k)
+        gid += 1
+      values
+
+    private def keyPresent(k: Int): Array[Boolean] =
+      val present = new Array[Boolean](size)
+      val bit = 1L << k
+      var at = width + (k >> 6)
+      var gid = 0
+      while gid < size do
+        present(gid) = (held(at) & bit) == 0L
+        at += stride
+        gid += 1
+      present
 
     /** Where the search for `hash` starts. Keys of several columns leave the low bits uneven. */
     private def homeOf(hash: Int): Int = ColumnHash.mixHash(hash) & (cap - 1)
@@ -395,13 +424,12 @@ private[scarlet] object WideGroupText:
     private def slotOfId(id: Int, hash: Int): Int =
       var index = homeOf(hash)
       while table(index) != 0L && !((table(index) >>> 32).toInt == hash &&
-          nums(0)(table(index).toInt - 1) == id.toLong)
+          held((table(index).toInt - 1) * stride) == id.toLong)
       do index = (index + 1) & (cap - 1)
       if table(index) != 0L then table(index).toInt - 1
       else
         val gid = newGroup(index, hash)
-        presents(0)(gid) = true
-        nums(0)(gid) = id.toLong
+        held(gid * stride) = id.toLong
         gid
 
     private def slotOfMixed(read: BatchKeys, row: Int, hash: Int): Int =
@@ -412,50 +440,40 @@ private[scarlet] object WideGroupText:
       if table(index) != 0L then table(index).toInt - 1
       else
         val gid = newGroup(index, hash)
+        val at = gid * stride
         var k = 0
         while k < width do
-          if text(k) then
-            val column = read.textCols(k)
-            val presentRow = column.isValid(row)
-            presents(k)(gid) = presentRow
-            if presentRow then nums(k)(gid) = read.textIds(k)(column.codes(row)).toLong
-          else
-            val presentRow = read.present(k)(row)
-            presents(k)(gid) = presentRow
-            if !presentRow then
-              if binary(k) then bins(k)(gid) = BinaryBytes.empty
-              else if uuid(k) then
-                nums(k)(gid) = 0L
-                seconds(k)(gid) = 0L
-              else nums(k)(gid) = 0L
-            else if binary(k) then bins(k)(gid) = read.binaries(k)(row)
-            else if uuid(k) then
-              nums(k)(gid) = read.values(k)(row)
-              seconds(k)(gid) = read.seconds(k)(row)
-            else nums(k)(gid) = read.values(k)(row)
+          held(at + k) = read.values(k)(row)
+          if binary(k) then
+            bins(k)(gid) =
+              if isNull(read, row, k) then BinaryBytes.empty else read.binaries(k)(row)
+          else if uuid(k) then seconds(k)(gid) = read.seconds(k)(row)
+          k += 1
+        while k < stride do
+          held(at + k) = read.nulls(row * marks + k - width)
           k += 1
         gid
 
+    private def isNull(read: BatchKeys, row: Int, k: Int): Boolean =
+      (read.nulls(row * marks + (k >> 6)) & (1L << k)) != 0L
+
+    /** Whether the group has the key of the row. A null is zero, and then the marks are equal. */
     private def sameMixed(gid: Int, read: BatchKeys, row: Int): Boolean =
+      val at = gid * stride
+      var k = 0
+      while k < width && held(at + k) == read.values(k)(row) do k += 1
+      while k >= width && k < stride && held(at + k) == read.nulls(row * marks + k - width) do
+        k += 1
+      k == stride && (!wide || sameWide(gid, read, row))
+
+    /** The rest of a uuid, and a binary key, which is not in `held`. */
+    private def sameWide(gid: Int, read: BatchKeys, row: Int): Boolean =
       var equal = true
       var k = 0
       while equal && k < width do
-        if text(k) then
-          val column = read.textCols(k)
-          val presentRow = column.isValid(row)
-          equal =
-            if presents(k)(gid) != presentRow then false
-            else if !presents(k)(gid) then true
-            else nums(k)(gid) == read.textIds(k)(column.codes(row)).toLong
-        else
-          val presentRow = read.present(k)(row)
-          equal =
-            if presents(k)(gid) != presentRow then false
-            else if !presents(k)(gid) then true
-            else if binary(k) then bins(k)(gid).equals(read.binaries(k)(row))
-            else if uuid(k) then
-              nums(k)(gid) == read.values(k)(row) && seconds(k)(gid) == read.seconds(k)(row)
-            else nums(k)(gid) == read.values(k)(row)
+        if binary(k) then
+          equal = isNull(read, row, k) || bins(k)(gid).equals(read.binaries(k)(row))
+        else if uuid(k) then equal = seconds(k)(gid) == read.seconds(k)(row)
         k += 1
       equal
 
@@ -473,12 +491,10 @@ private[scarlet] object WideGroupText:
     /** Doubles group storage before a new group id is handed out. */
     private def growGroups(): Unit =
       val next = groupCap * 2
-      nums = nums.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
+      held = Arrays.copyOf(held, Math.multiplyExact(next, stride))
       seconds =
         seconds.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
       bins = bins.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
-      presents =
-        presents.map(source => if source.isEmpty then source else Arrays.copyOf(source, next))
       groupCap = next
       sides.foreach(_.resizeTo(next))
 

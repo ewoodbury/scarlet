@@ -36,7 +36,8 @@ private[scarlet] object LongHashJoin:
    * Build and probe row indices of an inner join on int64 keys. The build side is hashed and the
    * probe side is scanned once; output pairs `(build row, probe row)` are in probe order, and the
    * build chain is newest-first within a probe row. A null key never matches. This is the indexed
-   * join used by [[WideJoin]]; it writes no key column and no value validity bitmap.
+   * join used by [[WideJoin]]; it writes no key column and no value validity bitmap. The third
+   * result is how many pairs there are. The arrays may be longer.
    */
   private[columnar] def innerIndices(
       buildKeys: Int64Column,
@@ -450,9 +451,7 @@ private[scarlet] object LongHashJoin:
               outProbe(filled) = row
               filled += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesIntUnique(
         room: Reservation,
@@ -496,9 +495,7 @@ private[scarlet] object LongHashJoin:
               outProbe(filled) = row
               filled += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesDense(
         room: Reservation,
@@ -551,9 +548,7 @@ private[scarlet] object LongHashJoin:
                 filled += 1
                 pos += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesInt(
         room: Reservation,
@@ -619,9 +614,7 @@ private[scarlet] object LongHashJoin:
                   filled += 1
                   buildRow = after(buildRow)
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesLong(
         room: Reservation,
@@ -681,9 +674,7 @@ private[scarlet] object LongHashJoin:
                 filled += 1
                 buildRow = after(buildRow)
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     def write(
         buildValues: Int64Column,

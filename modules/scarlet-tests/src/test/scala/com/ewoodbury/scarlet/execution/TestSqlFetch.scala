@@ -88,7 +88,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   "a fetch after an intersect" should "keep the first shared values" in {
     val sql =
       "select id from dups intersect select id from others order by id fetch first 1 row only"
-    same(sql, ints(1)) should include("WideLimit(WideSort(WideIntersect(")
+    same(sql, ints(1)) should include("WideGroupList(Union(")
   }
 
   "a fetch after an intersect all" should "keep the first copies" in {
@@ -100,7 +100,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   "a fetch after an except" should "keep the first leftover values" in {
     val sql =
       "select id from dups except select id from others order by id fetch first 1 row only"
-    same(sql, ints(3)) should include("WideLimit(WideSort(WideExcept(")
+    same(sql, ints(3)) should include("WideGroupList(Union(")
   }
 
   "a fetch after an except all" should "keep the first leftover copies" in {

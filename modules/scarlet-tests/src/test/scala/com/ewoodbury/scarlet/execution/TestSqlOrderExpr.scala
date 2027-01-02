@@ -66,7 +66,7 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   "an ordered expression over an intersect" should "sort the shared values" in {
     val sql = "select id from dups intersect select id from others order by 10 - id"
-    same(sql, ints(2, 1)) should include("WideIntersect")
+    same(sql, ints(2, 1)) should include("WideGroupList(Union(")
   }
 
   "an ordered expression over an intersect all" should "sort the shared copies" in {
@@ -76,7 +76,7 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   "an ordered expression over an except" should "sort the leftover values" in {
     val sql = "select id from dups except select id from others order by 10 - id"
-    same(sql, ints(3)) should include("WideExcept")
+    same(sql, ints(3)) should include("WideGroupList(Union(")
   }
 
   "an ordered expression over an except all" should "sort the leftover copies" in {

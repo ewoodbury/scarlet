@@ -226,8 +226,8 @@ class TestLongHashJoin
     )
     val (buildAt, probeAt, count) = LongHashJoin.innerIndices(buildKeys, probeKeys)
     count shouldBe 6
-    buildAt.toSeq shouldBe Seq(2, 0, 4, 3, 2, 0)
-    probeAt.toSeq shouldBe Seq(0, 0, 3, 4, 5, 5)
+    buildAt.take(count).toSeq shouldBe Seq(2, 0, 4, 3, 2, 0)
+    probeAt.take(count).toSeq shouldBe Seq(0, 0, 3, 4, 5, 5)
     val (emptyBuild, emptyProbe, emptyCount) =
       LongHashJoin.innerIndices(Int64Column(Seq.empty), probeKeys)
     emptyCount shouldBe 0
@@ -248,8 +248,8 @@ class TestLongHashJoin
       )
     val (buildAt, probeAt, count) = LongHashJoin.innerIndices(buildKeys, probeKeys)
     count shouldBe 6
-    buildAt.toSeq shouldBe Seq(2, 0, 2, 0, 1, 1)
-    probeAt.toSeq shouldBe Seq(0, 0, 1, 1, 5, 6)
+    buildAt.take(count).toSeq shouldBe Seq(2, 0, 2, 0, 1, 1)
+    probeAt.take(count).toSeq shouldBe Seq(0, 0, 1, 1, 5, 6)
   }
 
   it should "match a dense int range, including zero, negatives, and a miss" in {
@@ -258,8 +258,8 @@ class TestLongHashJoin
       Int64Column.fromNullable(Seq(Some(-2L), Some(0L), None, Some(4L), Some(-2L)))
     val (buildAt, probeAt, count) = LongHashJoin.innerIndices(buildKeys, probeKeys)
     count shouldBe 5
-    buildAt.toSeq shouldBe Seq(3, 2, 0, 3, 2)
-    probeAt.toSeq shouldBe Seq(0, 0, 1, 4, 4)
+    buildAt.take(count).toSeq shouldBe Seq(3, 2, 0, 3, 2)
+    probeAt.take(count).toSeq shouldBe Seq(0, 0, 1, 4, 4)
   }
 
   it should "hash int keys when the range is sparse" in {
@@ -267,8 +267,8 @@ class TestLongHashJoin
     val probeKeys = Int64Column(Seq(1000000L, 1L, 0L))
     val (buildAt, probeAt, count) = LongHashJoin.innerIndices(buildKeys, probeKeys)
     count shouldBe 2
-    buildAt.toSeq shouldBe Seq(1, 0)
-    probeAt.toSeq shouldBe Seq(0, 2)
+    buildAt.take(count).toSeq shouldBe Seq(1, 0)
+    probeAt.take(count).toSeq shouldBe Seq(0, 2)
   }
 
   it should "join co-partitioned buckets across four partitions" in {

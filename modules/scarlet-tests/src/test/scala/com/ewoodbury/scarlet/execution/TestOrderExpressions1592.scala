@@ -129,7 +129,7 @@ final class TestOrderExpressions1592 extends AnyFlatSpec with SqlBatch with SqlQ
     Vector(
       "select distinct v as w from t order by w + 1",
       "select distinct v from t order by v + 1",
-      "select distinct k, v from t order by k % 2, v",
+      "select distinct k, v from t order by k % 2, v, k",
     ).foreach(agree)
   }
 
@@ -140,8 +140,9 @@ final class TestOrderExpressions1592 extends AnyFlatSpec with SqlBatch with SqlQ
         case other => fail(s"expected rows for $sql, got $other")
     fields("select id from t order by length(s), v").distinct shouldBe
       List(Vector("id"))
-    fields("select k, count(*) as c from t group by k order by length(max(s)), sum(v)")
-      .distinct shouldBe
+    fields(
+      "select k, count(*) as c from t group by k order by length(max(s)), sum(v)",
+    ).distinct shouldBe
       List(Vector("k", "c"))
     fields("select * from t order by length(s), v").distinct shouldBe
       List(Vector("id", "k", "v", "s"))

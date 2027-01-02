@@ -150,12 +150,7 @@ private[scarlet] object SortMergeRunWrites:
       }
       val _ = SortMergeRuns.filesWritten.incrementAndGet()
       merged
-    finally
-      var id = 0
-      while (id < cursors.length) {
-        cursors(id).close()
-        id += 1
-      }
+    finally cursors.foreach(_.close())
 
   private[scarlet] def writeSorted(
       heap: OrderedRunHeap,

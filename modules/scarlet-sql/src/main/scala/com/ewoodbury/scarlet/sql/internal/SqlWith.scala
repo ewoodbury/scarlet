@@ -36,7 +36,7 @@ private[sql] object SqlWith:
           val built = if item.isRecursive then SqlRecursive.rows(item, acc) else rowsOf(item, acc)
           val rows =
             if !explainOnly && !item.isRecursive && references(listed, select, name) >= 2 then
-              SqlShared.materialize(built)
+              SqlShared.materialize(SqlWithNeeds.narrowed(built, item, select))
             else built
           (acc + (name -> rows), seen + name)
         }

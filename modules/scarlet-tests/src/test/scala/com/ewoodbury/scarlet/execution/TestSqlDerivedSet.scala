@@ -26,7 +26,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     val sql =
       "select id from (select id from dups intersect select id from others) t " +
         "where id > 1 order by id"
-    same(sql, ids(2)) should include("WideIntersect(WideFilter0(Scan), WideFilter0(Scan))")
+    same(sql, ids(2)) should include("WideFilter0(Scan)")
   }
 
   "a filter over a derived intersect all" should "keep the smaller count" in {
@@ -40,7 +40,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     val sql =
       "select id from (select id from dups except select id from others) t " +
         "where id > 1 order by id"
-    same(sql, ids(3)) should include("WideExcept(WideFilter0(Scan), WideFilter0(Scan))")
+    same(sql, ids(3)) should include("WideFilter0(Scan)")
   }
 
   "a filter over a derived except all" should "subtract copies under the filter" in {

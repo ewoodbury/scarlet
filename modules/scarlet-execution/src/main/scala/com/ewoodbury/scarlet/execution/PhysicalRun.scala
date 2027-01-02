@@ -68,7 +68,10 @@ private[scarlet] object PhysicalRun:
     case Rel.Aggregate(input, keys, measures, None) =>
       val (child, rest) = PhysicalPlanner.physical(input, sources)
       val below =
-        child.flatMap(op => GroupBelowJoin(op, keys, measures, PhysicalPlanner.belowJoin))
+        child.flatMap { op =>
+          GroupBelowJoin(op, keys, measures, PhysicalPlanner.belowJoin)
+            .orElse(GroupBelowLookup(op, keys, measures, PhysicalPlanner.belowJoin))
+        }
       (below.orElse(child.flatMap(op => PhysicalPlanner.group(op, keys, measures))), rest)
     case Rel.Sort(_, _, Some(_)) => (None, sources)
     case Rel.Sort(input, keys, None) =>
@@ -128,7 +131,9 @@ private[scarlet] object PhysicalRun:
       val (rightOp, afterRight) = PhysicalPlanner.physical(right, afterLeft)
       val both = (leftOp, rightOp) match
         case (Some(leftPhysical), Some(rightPhysical)) =>
-          PlanSort.intersect(leftPhysical, rightPhysical, all)
+          val grouped =
+            if all then None else SetByGroup(leftPhysical, rightPhysical, intersect = true)
+          grouped.orElse(PlanSort.intersect(leftPhysical, rightPhysical, all))
         case _ => None
       (both, afterRight)
     case Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) => (None, sources)
@@ -137,7 +142,9 @@ private[scarlet] object PhysicalRun:
       val (rightOp, afterRight) = PhysicalPlanner.physical(right, afterLeft)
       val both = (leftOp, rightOp) match
         case (Some(leftPhysical), Some(rightPhysical)) =>
-          PlanSort.except(leftPhysical, rightPhysical, all)
+          val grouped =
+            if all then None else SetByGroup(leftPhysical, rightPhysical, intersect = false)
+          grouped.orElse(PlanSort.except(leftPhysical, rightPhysical, all))
         case _ => None
       (both, afterRight)
     case Rel.Window(input, partitions, keys, calls, frame) =>

@@ -177,7 +177,9 @@ private[columnar] object JoinCodes:
     // The number of the key plus one, zero for an empty slot.
     private val numbers = new Array[Int](mask + 1)
 
-    val built: Int64Column =
+    val built: Int64Column = numbered()
+
+    private def numbered(): Int64Column =
       val rows = column.length
       val values = column.values
       val words = column.validity.words
@@ -227,7 +229,9 @@ private[columnar] object JoinCodes:
     // The code of an entry plus one, zero for an empty slot.
     private val slots = new Array[Int](mask + 1)
 
-    val built: Int64Column =
+    val built: Int64Column = coded()
+
+    private def coded(): Int64Column =
       val rows = column.length
       val codes = column.codes
       val words = column.validity.words

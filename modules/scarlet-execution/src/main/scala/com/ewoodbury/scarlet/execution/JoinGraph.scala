@@ -15,6 +15,11 @@ import com.ewoodbury.scarlet.core.internal.*
  * the rows the joins read and write by [[RowEstimate]]. With more inputs than that can cover, it
  * joins the two parts that give the fewest rows, again and again.
  *
+ * A left join may be part of the tree too. Inner joins written above it that read only its left
+ * side give the same rows below it, where they leave fewer rows to look up, so its right side is
+ * hung: it is joined after all inner inputs. When an inner join or a filter needs a value of the
+ * right side, no row without a match can pass, and the left join is an inner one.
+ *
  * The result is the written output, column for column. A filter that could throw waits until every
  * input it was written above is joined, so it never sees a row the written order would not show
  * it.
@@ -51,18 +56,26 @@ private[execution] object JoinGraph:
   /** The shape found so far. `out` is the visible output, in graph columns. */
   private final case class Flat(
       inputs: Int,
+      hung: Vector[Hung],
       equal: Vector[(Int, Int)],
       tests: Vector[Test],
       out: Vector[(Expr, String)],
       written: Shape,
   )
 
+  /** The right side of a left join: input `at`, its keys, and the inputs it was written over. */
+  private final case class Hung(at: Int, keys: Vector[(Int, Int)], under: Int)
+
   private enum Shape:
     case Input(at: Int)
     case Pair(left: Shape, right: Shape)
+    case Outer(left: Shape, at: Int)
+
+  /** Whether left joins are taken apart as well, or are inputs of the graph. */
+  private final case class Hang(on: Boolean)
 
   /** True for three or more joined inputs, with any filters and projects between or over them. */
-  def covers(rel: Rel): Boolean =
+  private def covers(rel: Rel)(using Hang): Boolean =
     inside(rel) && {
       val count = inputsOf(rel)
       count >= 3 && count <= MaxInputs
@@ -73,17 +86,81 @@ private[execution] object JoinGraph:
       sources: Vector[Plan[?]],
       lower: Lower,
   ): Option[(PhysicalOp, Vector[Plan[?]])] =
-    if !covers(rel) then None
+    ordered(rel, sources, lower)(using Hang(true))
+      .orElse(ordered(rel, sources, lower)(using Hang(false)))
+
+  private def ordered(
+      rel: Rel,
+      sources: Vector[Plan[?]],
+      lower: Lower,
+  )(using hang: Hang): Option[(PhysicalOp, Vector[Plan[?]])] =
+    if !covers(rel) || hang.on && !outerBelow(rel) then None
     else
       val (ops, rest) = lowered(rel, sources, lower)
       for
         inputs <- ops
         fields <- all(inputs.map(WideLowering.fieldsOf))
         if fields.forall(_.size < (1 << Shift))
-        flat <- flatten(rel, 0, fields)
+        written <- flatten(rel, 0, fields)
+        flat = settled(written)
+        if !hang.on || moves(written, flat)
         rows <- all(inputs.map(RowEstimate.of))
         found <- new Search(inputs, fields, rows, flat).best()
       yield (found, rest)
+
+  /** True when a left join is somewhere below an inner join or a filter of the tree. */
+  private def outerBelow(rel: Rel)(using Hang): Boolean = rel match
+    case Rel.Join(left, right, _, _, _, _, _, _) if joins(rel) => outerIn(left) || outerIn(right)
+    case Rel.Join(left, _, _, _, _, _, _, _) if outer(rel) => outerBelow(left)
+    case Rel.Filter(input, _, _) if inside(rel) => outerIn(input)
+    case Rel.Project(input, _, _) if inside(rel) => outerBelow(input)
+    case _ => false
+
+  private def outerIn(rel: Rel)(using Hang): Boolean = rel match
+    case Rel.Filter(input, _, _) if inside(rel) => outerIn(input)
+    case Rel.Project(input, _, _) if inside(rel) => outerIn(input)
+    case _ => outer(rel) || outerBelow(rel)
+
+  /** True when a left join became an inner one, or an inner join can go below one. */
+  private def moves(written: Flat, flat: Flat): Boolean =
+    val inner = ((1 << flat.inputs) - 1) & ~hungMask(flat)
+    flat.hung.size < written.hung.size || flat.hung.exists(one => (inner & ~one.under) != 0)
+
+  private def hungMask(flat: Flat): Int =
+    flat.hung.foldLeft(0)((mask, one) => mask | (1 << one.at))
+
+  /**
+   * Makes each left join an inner one that an equality or a comparison above it needs to match.
+   */
+  @tailrec
+  private def settled(flat: Flat): Flat =
+    flat.hung.find(one => needed(flat, one.at)) match
+      case Some(one) =>
+        settled(flat.copy(hung = flat.hung.filter(_ != one), equal = flat.equal ++ one.keys))
+      case None => flat.copy(written = plain(flat.written, hungMask(flat)))
+
+  private def needed(flat: Flat, at: Int): Boolean =
+    flat.equal.exists((a, b) => leafOf(a) == at || leafOf(b) == at) ||
+      flat.tests.exists(test => test.compare == Holds && refusesNull(test.expr, at))
+
+  /** True when `expr` compares a column of input `at`, so a null there never passes. */
+  private def refusesNull(expr: Expr, at: Int): Boolean = expr match
+    case Expr.Call(ColumnExpr.Compare(op, l, r), args) =>
+      ordering(op) &&
+      Vector(l, r).flatMap(args.lift(_)).flatMap(column(_)).exists(leafOf(_) == at)
+    case _ => false
+
+  private def ordering(op: CompareOp): Boolean = op match
+    case CompareOp.Eq | CompareOp.Ne | CompareOp.Lt | CompareOp.Le | CompareOp.Gt | CompareOp.Ge =>
+      true
+    case _ => false
+
+  /** `shape` without the hung inputs, and with an inner join for each that is no longer hung. */
+  private def plain(shape: Shape, hung: Int): Shape = shape match
+    case Shape.Input(at) => Shape.Input(at)
+    case Shape.Pair(left, right) => Shape.Pair(plain(left, hung), plain(right, hung))
+    case Shape.Outer(left, at) if (hung & (1 << at)) != 0 => plain(left, hung)
+    case Shape.Outer(left, at) => Shape.Pair(plain(left, hung), Shape.Input(at))
 
   private def all[A](found: Vector[Option[A]]): Option[Vector[A]] =
     if found.forall(_.isDefined) then Some(found.flatten) else None
@@ -93,19 +170,25 @@ private[execution] object JoinGraph:
     case Rel.Join(_, _, _, _, None, false, JoinPlace.Wide, None) => true
     case _ => false
 
+  /** An unhinted left join of wide inputs, when left joins are taken apart. */
+  private def outer(rel: Rel)(using hang: Hang): Boolean = rel match
+    case Rel.Join(_, _, _, _, None, true, JoinPlace.Wide, None) => hang.on
+    case _ => false
+
   /** True when `rel` is a join, or only filters and closed-form projects over one. */
-  private def inside(rel: Rel): Boolean = rel match
+  private def inside(rel: Rel)(using Hang): Boolean = rel match
     case Rel.Filter(input, _, _) => inside(input)
     case Rel.Project(input, spec, None) => spec.forall((expr, _) => open(expr)) && inside(input)
-    case other => joins(other)
+    case other => joins(other) || outer(other)
 
   private def open(expr: Expr): Boolean = expr match
     case Expr.Col(_) => true
     case Expr.Call(_, args) => args.forall(open)
     case Expr.Opaque(_, _, _, _) => false
 
-  private def inputsOf(rel: Rel): Int = rel match
+  private def inputsOf(rel: Rel)(using Hang): Int = rel match
     case Rel.Join(left, right, _, _, _, _, _, _) if joins(rel) => inputsOf(left) + inputsOf(right)
+    case Rel.Join(left, _, _, _, _, _, _, _) if outer(rel) => inputsOf(left) + 1
     case Rel.Filter(input, _, _) if inside(rel) => inputsOf(input)
     case Rel.Project(input, _, _) if inside(rel) => inputsOf(input)
     case _ => 1
@@ -115,12 +198,18 @@ private[execution] object JoinGraph:
       rel: Rel,
       sources: Vector[Plan[?]],
       lower: Lower,
-  ): (Option[Vector[PhysicalOp]], Vector[Plan[?]]) = rel match
+  )(using Hang): (Option[Vector[PhysicalOp]], Vector[Plan[?]]) = rel match
     case Rel.Join(left, right, _, _, _, _, _, _) if joins(rel) =>
       lowered(left, sources, lower) match
         case (Some(first), middle) =>
           val (second, rest) = lowered(right, middle, lower)
           (second.map(first ++ _), rest)
+        case (None, rest) => (None, rest)
+    case Rel.Join(left, right, _, _, _, _, _, _) if outer(rel) =>
+      lowered(left, sources, lower) match
+        case (Some(first), middle) =>
+          val (second, rest) = lower(right, middle)
+          (second.map(first :+ _), rest)
         case (None, rest) => (None, rest)
     case Rel.Filter(input, _, _) if inside(rel) => lowered(input, sources, lower)
     case Rel.Project(input, _, _) if inside(rel) => lowered(input, sources, lower)
@@ -128,29 +217,34 @@ private[execution] object JoinGraph:
       val (op, rest) = lower(rel, sources)
       (op.map(Vector(_)), rest)
 
-  private def flatten(rel: Rel, first: Int, fields: Vector[Vector[ColumnField]]): Option[Flat] =
+  private def flatten(rel: Rel, first: Int, fields: Vector[Vector[ColumnField]])(using
+      Hang,
+  ): Option[Flat] =
     rel match
       case Rel.Join(left, right, leftKey, rightKey, _, _, _, _) if joins(rel) =>
         for
           l <- flatten(left, first, fields)
           r <- flatten(right, first + l.inputs, fields)
-          // Without all of the keys the join would keep more rows than were written.
-          keys <- all(
-            (leftKey.ordinal +: leftKey.more).zip(rightKey.ordinal +: rightKey.more).map {
-              (a, b) =>
-                for
-                  x <- l.out.lift(a).flatMap((expr, _) => column(expr))
-                  y <- r.out.lift(b).flatMap((expr, _) => column(expr))
-                  if sameKey(x, y, fields)
-                yield (x, y)
-            },
-          )
+          keys <- keysOf(l, r, leftKey, rightKey, fields)
         yield Flat(
           l.inputs + r.inputs,
+          l.hung ++ r.hung,
           l.equal ++ r.equal ++ keys,
           l.tests ++ r.tests,
           l.out ++ r.out.patch(rightKey.ordinal, Nil, 1),
           Shape.Pair(l.written, r.written),
+        )
+      case Rel.Join(left, _, leftKey, rightKey, _, _, _, _) if outer(rel) =>
+        for
+          l <- flatten(left, first, fields)
+          at = first + l.inputs
+          r <- input(at, fields)
+          keys <- keysOf(l, r, leftKey, rightKey, fields)
+        yield l.copy(
+          inputs = l.inputs + 1,
+          hung = l.hung :+ Hung(at, keys, ((1 << l.inputs) - 1) << first),
+          out = l.out ++ r.out.patch(rightKey.ordinal, Nil, 1),
+          written = Shape.Outer(l.written, at),
         )
       case Rel.Filter(input, at, compare) if inside(rel) =>
         for
@@ -168,12 +262,29 @@ private[execution] object JoinGraph:
             (Expr.substitute(expr, at => flat.out.lift(at).fold(Expr.Col(at))(_._1)), name),
           ),
         )
-      case _ =>
-        fields.lift(first).map { found =>
-          val out =
-            found.zipWithIndex.map((field, at) => (Expr.Col(global(first, at)), field.name))
-          Flat(1, Vector.empty, Vector.empty, out, Shape.Input(first))
-        }
+      case _ => input(first, fields)
+
+  private def input(at: Int, fields: Vector[Vector[ColumnField]]): Option[Flat] =
+    fields.lift(at).map { found =>
+      val out = found.zipWithIndex.map((field, n) => (Expr.Col(global(at, n)), field.name))
+      Flat(1, Vector.empty, Vector.empty, Vector.empty, out, Shape.Input(at))
+    }
+
+  /** The columns a join compares, or nothing: with only some it would keep more rows. */
+  private def keysOf(
+      left: Flat,
+      right: Flat,
+      leftKey: JoinKey,
+      rightKey: JoinKey,
+      fields: Vector[Vector[ColumnField]],
+  ): Option[Vector[(Int, Int)]] =
+    all((leftKey.ordinal +: leftKey.more).zip(rightKey.ordinal +: rightKey.more).map { (a, b) =>
+      for
+        x <- left.out.lift(a).flatMap((expr, _) => column(expr))
+        y <- right.out.lift(b).flatMap((expr, _) => column(expr))
+        if sameKey(x, y, fields)
+      yield (x, y)
+    })
 
   private def column(expr: Expr): Option[Int] = expr match
     case Expr.Col(id) => Some(id)
@@ -256,7 +367,7 @@ private[execution] object JoinGraph:
     Expr.columns(expr).foldLeft(0)((mask, id) => mask | (1 << leafOf(id)))
 
   /** True for an expression that gives an answer for every row, so it may run early. */
-  private def total(expr: Expr): Boolean = expr match
+  private[execution] def total(expr: Expr): Boolean = expr match
     case Expr.Col(_) => true
     case Expr.Call(op, args) =>
       args.forall(total) && (op match
@@ -285,7 +396,7 @@ private[execution] object JoinGraph:
       flat: Flat,
   ):
     private val count = inputs.size
-    private val full = (1 << count) - 1
+    private val inner = ((1 << count) - 1) & ~hungMask(flat)
 
     /** Columns that must be equal, in sets of two or more. */
     private val classes: Vector[Vector[Int]] =
@@ -315,8 +426,8 @@ private[execution] object JoinGraph:
     private val alone: Array[Double] = Array.tabulate(count) { at =>
       estimates(at).rows * shareWithin(1 << at, 0, 0)
     }
-    private val searched = count <= MaxSearched
-    private val sets = if searched then full + 1 else 0
+    private val searched = Integer.bitCount(inner) <= MaxSearched && count <= MaxSearched + 4
+    private val sets = if searched then inner + 1 else 0
     private val rows = new Array[Double](sets)
     private val costs = Array.fill(sets)(Double.PositiveInfinity)
     private val split = new Array[Int](sets)
@@ -378,14 +489,16 @@ private[execution] object JoinGraph:
 
     /** Cost of joining two costed sides, or infinity when no key links them. */
     private def pairCost(left: Int, right: Int): Double =
-      val key = widestKey(left, right)
-      if key < 0 then Double.PositiveInfinity
+      if widestKey(left, right) < 0 then Double.PositiveInfinity
       else
-        val matched = rows(left) * rows(right) / classKeys(key)
+        val matched = rows(left) * rows(right) / between(left, right)
         costs(left) + costs(right) + BuildWeight * math.min(rows(left), rows(right)) +
           math.max(matched, rows(left | right))
 
-    /** The shared class that leaves the fewest matches; the others are checked after the join. */
+    /**
+     * The shared class that leaves the fewest matches, which is the key whose values filter the
+     * other scan. The join matches the others too, so its cost counts them all.
+     */
     private def widestKey(left: Int, right: Int): Int =
       var best = -1
       var k = 0
@@ -398,8 +511,8 @@ private[execution] object JoinGraph:
 
     private def search(): Unit =
       var mask = 1
-      while mask <= full do
-        rows(mask) = estimate(mask)
+      while mask <= inner do
+        if (mask & ~inner) == 0 then rows(mask) = estimate(mask)
         if Integer.bitCount(mask) == 1 then costs(mask) = 0.0
         else if rows(mask) > 0.0 then
           var side = (mask - 1) & mask
@@ -421,6 +534,7 @@ private[execution] object JoinGraph:
     private def maskOf(shape: Shape): Int = shape match
       case Shape.Input(at) => 1 << at
       case Shape.Pair(left, right) => maskOf(left) | maskOf(right)
+      case Shape.Outer(left, _) => maskOf(left)
 
     private def costOf(shape: Shape): Double = shape match
       case Shape.Input(_) => 0.0
@@ -429,16 +543,22 @@ private[execution] object JoinGraph:
         val r = maskOf(right)
         // `pairCost` adds the best costs of its sides, so they are replaced by the real ones.
         pairCost(l, r) - costs(l) - costs(r) + costOf(left) + costOf(right)
+      case Shape.Outer(left, _) => costOf(left)
 
     def best(): Option[PhysicalOp] =
       val chosen = if searched then searchedShape() else greedyShape()
-      chosen.flatMap(build).flatMap(finish)
+      chosen.flatMap(build).flatMap(joinHung).flatMap(finish)
 
     private def searchedShape(): Option[Shape] =
       search()
-      if costs(full).isInfinite then None
-      else if costs(full) < Margin * costOf(flat.written) then Some(shapeOf(full))
+      if costs(inner).isInfinite || flat.hung.exists(grows) then None
+      else if costs(inner) < Margin * costOf(flat.written) then Some(shapeOf(inner))
       else Some(flat.written)
+
+    /** True when the inner joins would give a left join more rows to look up than it had. */
+    private def grows(one: Hung): Boolean =
+      val before = rows(one.under & inner)
+      before > 0.0 && rows(inner) > before
 
     /** A joined set of inputs, its estimated rows, and what its joins cost. */
     private final case class Part(shape: Shape, mask: Int, rows: Double, cost: Double)
@@ -448,14 +568,12 @@ private[execution] object JoinGraph:
 
     /** `left` joined to `right`, or nothing when no key links them. */
     private def linked(left: Part, right: Part): Option[Part] =
-      val key = widestKey(left.mask, right.mask)
-      if key < 0 then None
+      if widestKey(left.mask, right.mask) < 0 then None
       else
         val mask = left.mask | right.mask
         val share = shareWithin(mask, left.mask, right.mask)
-        val found =
-          math.max(1.0, left.rows * right.rows / between(left.mask, right.mask) * share)
-        val matched = math.max(left.rows * right.rows / classKeys(key), found)
+        val matched = math.max(1.0, left.rows * right.rows / between(left.mask, right.mask))
+        val found = math.max(1.0, matched * share)
         val cost = left.cost + right.cost + BuildWeight * math.min(left.rows, right.rows) + matched
         Some(Part(Shape.Pair(left.shape, right.shape), mask, found, cost))
 
@@ -484,7 +602,7 @@ private[execution] object JoinGraph:
     private def greedyShape(): Option[Shape] =
       for
         written <- measured(flat.written)
-        found <- greedy(Vector.tabulate(count)(input))
+        found <- greedy(Vector.range(0, count).filter(at => (inner & (1 << at)) != 0).map(input))
         chosen = if found.cost < Margin * written.cost then found.shape else written.shape
         _ <- measured(chosen)
       yield chosen
@@ -511,6 +629,7 @@ private[execution] object JoinGraph:
             r <- measured(right)
             both <- linked(l, r)
           yield both
+        case Shape.Outer(left, _) => measured(left)
       part.foreach(found => greedyRows = greedyRows.updated(found.mask, found.rows))
       part
 
@@ -528,6 +647,35 @@ private[execution] object JoinGraph:
           r <- build(right)
           joined <- pair(l, r, maskOf(left), maskOf(right))
         yield joined
+      case Shape.Outer(left, _) => build(left)
+
+    /** Joins the right side of each left join to the rows of the inner joins, in written order. */
+    private def joinHung(built: Built): Option[Built] =
+      flat.hung
+        .foldLeft(Option((built, inner))) { case (found, one) =>
+          for
+            (left, mask) <- found
+            places <- all(one.keys.map((a, _) => place(left, a)))
+            leftKey <- places.headOption
+            rights = one.keys.map((_, b) => columnOf(b))
+            rightKey <- rights.headOption
+            op = ColumnLower.emitJoin(
+              left.op,
+              inputs(one.at),
+              JoinKey(leftKey, places.drop(1)),
+              JoinKey(rightKey, rights.drop(1)),
+              None,
+              outer = true,
+            )
+            columns = fields(one.at).indices.map(global(one.at, _)).toVector
+            bit = 1 << one.at
+            next <- keep(
+              Built(op, left.columns ++ columns.patch(rightKey, Nil, 1)),
+              testsFor(mask | bit, 0, 0).filterNot(testsFor(mask, 0, 0).contains),
+            )
+          yield (next, mask | bit)
+        }
+        .map(_._1)
 
     private def equal(a: Int, b: Int): (Expr, ColumnCompare) =
       (Expr.Call(ColumnExpr.Compare(CompareOp.Eq, 0, 1), Vector(Expr.Col(a), Expr.Col(b))), Holds)

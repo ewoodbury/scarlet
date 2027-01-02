@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -123,11 +125,7 @@ private[scarlet] object Optimize:
           simplify(
             Rel.Window(Rel.Filter(inner, column, compare), partitions, keys, calls, frame),
           )
-        // The partition-key filter can be under another filter above the same window.
-        case Rel.Filter(inner, otherColumn, otherCompare) if windowPartition(inner, column) =>
-          simplify(
-            Rel.Filter(Rel.Filter(inner, column, compare), otherColumn, otherCompare),
-          )
+        case stacked: Rel.Filter => pastFilters(stacked, column, compare)
         // Each element has the other columns of its row, so a test of those can run on the row.
         case Rel.Unnest(inner, list, keep, outer) if keep.isDefinedAt(column) =>
           val source = keep.lift(column).getOrElse(column)
@@ -219,13 +217,27 @@ private[scarlet] object Optimize:
     spec.exists(o => Expr.opaque(o._1) || Expr.userFunction(o._1))
 
   private def readsWithin(expr: Expr, size: Int): Boolean =
-    Expr.columns(expr).forall(o => o >= 0 && o < size)
+    Expr.within(expr, size)
 
-  /** Whether `column` is a partition key of a window under the filters of `rel`. */
-  private def windowPartition(rel: Rel, column: Int): Boolean = rel match
-    case Rel.Window(_, partitions, _, _, _) => partitions.contains(column)
-    case Rel.Filter(inner, _, _) => windowPartition(inner, column)
-    case _ => false
+  /**
+   * A filter over other filters. It goes below them when it can go further than they did, and else
+   * stays on top.
+   */
+  private def pastFilters(stacked: Rel.Filter, column: Int, compare: ColumnCompare): Rel =
+    @tailrec
+    def unstacked(
+        rel: Rel,
+        above: List[(Int, ColumnCompare)],
+    ): (Rel, List[(Int, ColumnCompare)]) = rel match
+      case Rel.Filter(inner, at, test) => unstacked(inner, (at, test) :: above)
+      case base => (base, above)
+    val (base, above) = unstacked(stacked, Nil)
+    if above.contains((column, compare)) then stacked
+    else
+      simplify(Rel.Filter(base, column, compare)) match
+        case Rel.Filter(_, `column`, `compare`) => dropTrueFilter(stacked, column, compare)
+        case moved =>
+          above.foldLeft(moved) { case (rel, (at, test)) => Rel.Filter(rel, at, test) }
 
   /** `expr` with constant booleans, flipped compares, identity casts, and literals folded. */
   private def folded(expr: Expr, fields: Vector[ColumnField]): Expr = ExprFold(expr, fields)
@@ -271,7 +283,9 @@ private[scarlet] object Optimize:
       case (Some(leftWidth), Some(rightWidth))
           if column >= 0 && column < leftWidth &&
             join.rightKey.ordinal >= 0 && join.rightKey.ordinal < rightWidth =>
-        simplify(join.copy(left = Rel.Filter(join.left, column, compare)))
+        // A right row whose key fails the test has no partner that passes it.
+        val right = partner(join, column).fold(join.right)(Rel.Filter(join.right, _, compare))
+        simplify(join.copy(left = Rel.Filter(join.left, column, compare), right = right))
       case (Some(leftWidth), Some(rightWidth))
           if !join.outer && column >= leftWidth &&
             join.rightKey.ordinal >= 0 && join.rightKey.ordinal < rightWidth =>
@@ -280,6 +294,22 @@ private[scarlet] object Optimize:
             simplify(join.copy(right = Rel.Filter(join.right, source, compare)))
           case None => Rel.Filter(join, column, compare)
       case _ => Rel.Filter(join, column, compare)
+
+  /** The right key that is equal to the left key `column` in every pair, when stored alike. */
+  private def partner(join: Rel.Join, column: Int): Option[Int] =
+    def all(key: JoinKey): Vector[Int] = key.ordinal +: key.more
+    all(join.leftKey).zip(all(join.rightKey)).collectFirst {
+      case (left, right) if left == column && sameKind(join, left, right) => right
+    }
+
+  /** Not for floats, where a zero has two signs. */
+  private def sameKind(join: Rel.Join, left: Int, right: Int): Boolean =
+    val kinds =
+      for
+        one <- WideFields.knownRel(join.left).flatMap(_.lift(left))
+        other <- WideFields.knownRel(join.right).flatMap(_.lift(right))
+      yield one.kind == other.kind && !Expr.floating(one.kind)
+    kinds.contains(true)
 
   /** A positive true test on a computed bool column. */
   private def keepsTrue(compare: ColumnCompare): Boolean = compare match
