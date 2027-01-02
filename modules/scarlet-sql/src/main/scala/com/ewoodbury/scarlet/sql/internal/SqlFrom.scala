@@ -186,10 +186,19 @@ private[sql] object SqlFrom:
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
-    val onParts = if supplied.isEmpty then conjuncts(onOf(join)) else supplied
+    val rawOnParts =
+      if supplied.isEmpty then conjuncts(onOf(join)).map(SqlJoinConstants.simplify) else supplied
+    val falseOn = supplied.isEmpty && rawOnParts.exists(SqlJoinConstants.isFalse)
+    val onParts =
+      if supplied.isEmpty then rawOnParts.filterNot(SqlJoinConstants.isTrue) else rawOnParts
+    if supplied.isEmpty && outer(join) && (falseOn || onParts.isEmpty) then
+      return (
+        SqlJoinConstants.join(chain, join, rightName, right, rightAliased, rightFields, !falseOn),
+        pending,
+      )
     val spans = onParts.exists(linksTables(_, chain, rightName, rightFields))
     if !outer(join) && !spans then
-      return (unkeyed(chain, join, tables, rightItem, onParts ::: pushed), pending)
+      return (unkeyed(chain, join, tables, rightItem, rawOnParts ::: pushed), pending)
     val place = (column: Column) => placed(column, chain, rightName, rightFields)
     if outer(join) && !spans then
       SqlComputedKey.outerOnly(
@@ -483,9 +492,8 @@ private[sql] object SqlFrom:
       chain: Chain,
       rightName: String,
       rightFields: Vector[ColumnField],
-      supplied: List[Expression],
+      parts: List[Expression],
   ): On =
-    val parts = if supplied.isEmpty then conjuncts(onOf(join)) else supplied
     val (links, rest) = parts.partition(linksTables(_, chain, rightName, rightFields))
     val equations = links.flatMap(equationOf)
     val chosen = equations
@@ -507,8 +515,7 @@ private[sql] object SqlFrom:
     else
       val (filters, crossing) =
         rest.partition(part => sideOf(part, chain, rightName, rightFields).isDefined)
-      if crossing.exists(part => SqlCommaLink.columnsIn(part).isEmpty || SqlSubquery.nested(part))
-      then SqlConvert.unsupported(join)
+      if crossing.exists(SqlJoinConstants.badCrossing) then SqlConvert.unsupported(join)
       On(chosen, Nil, filters, others ::: crossing)
 
   /**
@@ -599,7 +606,7 @@ private[sql] object SqlFrom:
 
   /** The surviving left ordinal of a right key an earlier inner join dropped. */
   private def keptPlace(chain: Chain, column: Column): Option[Int] =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then None
     else
       val wanted = qualifier(column)
@@ -708,14 +715,14 @@ private[sql] object SqlFrom:
       case Some(name) =>
         chain.sides.find(side => side.name.equalsIgnoreCase(name)) match
           case Some(side) =>
-            val columnName = column.getColumnName
+            val columnName = SqlNames.column(column)
             val live = if columnName == null then None else ordinalNamed(chain, side, columnName)
             live.orElse(keptPlace(chain, column)) match
               case Some(ordinal) => Some((true, ordinal))
               case None => Some((true, ordinalOn(chain, side, column)))
           case None => SqlConvert.unsupported(column)
       case None =>
-        val name = column.getColumnName
+        val name = SqlNames.column(column)
         if name == null then SqlConvert.unsupported(column)
         else
           val leftHits = chain.sides.flatMap { side =>
@@ -735,7 +742,7 @@ private[sql] object SqlFrom:
                 case None => throw ScarletFailure.user(s"column $name is not in the table")
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then SqlConvert.unsupported(column)
     else
       ordinalNamed(chain, side, name).getOrElse(
@@ -749,7 +756,7 @@ private[sql] object SqlFrom:
     }
 
   private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
     if found < 0 then throw ScarletFailure.user(s"column $name is not in the table")
     else found
@@ -893,11 +900,13 @@ private[sql] object SqlFrom:
       case _ => None
 
   private def columnLabel(column: Column): String =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     val table = column.getTable
     val qualifier =
-      if table == null || table.getName == null || table.getName.isEmpty then ""
-      else table.getName
+      if table == null then ""
+      else
+        val raw = SqlNames.table(table)
+        if raw == null || raw.isEmpty then "" else raw
     val columnName = if name == null then "" else name
     s"${qualifier.toLowerCase(Locale.ROOT)}.${columnName.toLowerCase(Locale.ROOT)}"
 
@@ -944,10 +953,10 @@ private[sql] object SqlFrom:
   ): Option[(Boolean, Int)] =
     qualifier(column) match
       case Some(name) if name.equalsIgnoreCase(rightName) =>
-        fieldOrdinal(rightFields, column.getColumnName).map(ordinal => (false, ordinal))
+        fieldOrdinal(rightFields, SqlNames.column(column)).map(ordinal => (false, ordinal))
       case Some(name) =>
         chain.sides.find(side => side.name.equalsIgnoreCase(name)).flatMap { side =>
-          val columnName = column.getColumnName
+          val columnName = SqlNames.column(column)
           if columnName == null then None
           else
             ordinalNamed(chain, side, columnName)
@@ -955,7 +964,7 @@ private[sql] object SqlFrom:
               .map(ordinal => (true, ordinal))
         }
       case None =>
-        val name = column.getColumnName
+        val name = SqlNames.column(column)
         if name == null then None
         else
           val leftHits = chain.sides.flatMap { side =>
@@ -980,13 +989,13 @@ private[sql] object SqlFrom:
     qualifier(column).foreach { table =>
       if known.nonEmpty && !known.exists(_.equalsIgnoreCase(table)) then
         throw ScarletFailure.user(
-          s"column $table.${column.getColumnName} is not in the tables of the query",
+          s"column $table.${SqlNames.column(column)} is not in the tables of the query",
         )
     }
 
   /** The non-empty qualifier written on `column`, when it has one. */
-  private def qualifier(column: Column): Option[String] =
-    Option(column.getTable).flatMap(table => Option(table.getName)).filter(_.nonEmpty)
+  private[sql] def qualifier(column: Column): Option[String] =
+    Option(column.getTable).flatMap(table => Option(SqlNames.table(table))).filter(_.nonEmpty)
 
   private def fieldOrdinal(fields: Vector[ColumnField], name: String): Option[Int] =
     if name == null then None
@@ -1022,7 +1031,7 @@ private[sql] object SqlFrom:
         val shared = (leftOuter.isDefined && leftInner.isDefined) ||
           (rightOuter.isDefined && rightInner.isDefined)
         if shared then
-          val name = Option(left.getColumnName).getOrElse(right.getColumnName)
+          val name = Option(SqlNames.column(left)).getOrElse(SqlNames.column(right))
           throw ScarletFailure.user(s"column $name is on both sides of the exists")
         else None
 
@@ -1042,7 +1051,7 @@ private[sql] object SqlFrom:
       case Some(name) if inFrame(inner, name) => (None, innerHit)
       case Some(name) if inFrame(outer, name) => (outerHit, None)
       case _ =>
-        val name = column.getColumnName
+        val name = SqlNames.column(column)
         (inSchema(outer, name), inSchema(inner, name)) match
           case (_, true) => (None, innerHit)
           case (true, false) => (outerHit, None)
@@ -1129,17 +1138,17 @@ private[sql] object SqlFrom:
       case None => throw ScarletFailure.unsupported(correlationRefused)
 
   private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then None
     else if frame.groups.isDefined then
       frame.groups.flatMap(groups => owned(groups.input, column).flatMap(groups.key))
     else if frame.scopes.nonEmpty then scoped(frame, column, name)
     else
-      val qualifier = Option(column.getTable).flatMap(t => Option(t.getName))
+      val qualifier = Option(column.getTable).flatMap(t => Option(SqlNames.table(t)))
       if qualifier.exists(q => !frame.names.exists(known => known.equalsIgnoreCase(q))) then None
       else
         val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
-        if found >= 0 then Some(found) else keptHit(frame, column, name)
+        if found >= 0 then Some(found) else SqlFromNames.keptHit(frame, column, name)
 
   /**
    * A join or an alias makes each input's columns distinct. An unqualified tie names the join. A
@@ -1158,11 +1167,15 @@ private[sql] object SqlFrom:
     qualifier(column) match
       case Some(qualifier) =>
         frame.scopes.find((side, _) => side.equalsIgnoreCase(qualifier)) match
-          case Some((_, ordinals)) => at(ordinals).orElse(keptHit(frame, column, name))
+          case Some((_, ordinals)) =>
+            at(ordinals).orElse(SqlFromNames.keptHit(frame, column, name))
           case None => None
       case None =>
         val hits =
-          (frame.scopes.flatMap((_, ordinals) => at(ordinals)) ++ keptNames(frame, name)).distinct
+          (frame.scopes.flatMap((_, ordinals) => at(ordinals)) ++ SqlFromNames.keptNames(
+            frame,
+            name,
+          )).distinct
         hits match
           case Vector(one) => Some(one)
           case more if more.size > 1 =>
@@ -1174,25 +1187,3 @@ private[sql] object SqlFrom:
               fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
             }
 
-  /** The surviving left key for an inner join's dropped right key. */
-  private[sql] def keptHit(
-      frame: SqlConvert.Frame,
-      column: Column,
-      name: String,
-  ): Option[Int] =
-    val wanted = qualifier(column)
-    val hits = frame.keptKeys.flatMap { (side, columnName, ordinal) =>
-      val named = columnName.equalsIgnoreCase(name)
-      val sided = wanted.forall(label => side.equalsIgnoreCase(label))
-      if named && sided then Some(ordinal) else None
-    }
-    hits match
-      case Vector(ordinal) => Some(ordinal)
-      case many if many.size > 1 =>
-        throw ScarletFailure.user(s"column $name is on both sides of the join")
-      case _ => None
-
-  private def keptNames(frame: SqlConvert.Frame, name: String): Vector[Int] =
-    frame.keptKeys.flatMap { (_, columnName, ordinal) =>
-      if columnName.equalsIgnoreCase(name) then Some(ordinal) else None
-    }

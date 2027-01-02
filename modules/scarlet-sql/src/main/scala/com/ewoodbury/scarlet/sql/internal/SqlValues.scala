@@ -17,7 +17,7 @@ private[sql] object SqlValues:
   /** A literal VALUES list, widened per column across rows. An alias renames the output. */
   def valuesOf(values: Values, alias: Alias): (String, Dataset[Row]) =
     val name =
-      Option(alias).flatMap(a => Option(a.getName)).filter(_.nonEmpty).getOrElse("values")
+      Option(alias).flatMap(a => Option(SqlNames.alias(a))).filter(_.nonEmpty).getOrElse("values")
     val rawRows =
       Option(values.getExpressions).map(_.asScala.toVector).getOrElse(Vector.empty[Expression])
     if rawRows.isEmpty then SqlConvert.unsupported(values)
@@ -143,7 +143,7 @@ private[sql] object SqlValues:
       if columns.size != fields.size then
         throw ScarletFailure.user("the values alias names a different width")
       val spec = columns.zipWithIndex.map { (column, index) =>
-        val renamed = column.name
+        val renamed = SqlNames.bare(column.name)
         if renamed == null || renamed.isEmpty then SqlConvert.unsupported(alias)
         else (index, renamed)
       }

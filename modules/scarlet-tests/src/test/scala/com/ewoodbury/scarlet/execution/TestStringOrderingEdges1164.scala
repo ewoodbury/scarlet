@@ -195,10 +195,9 @@ final class TestStringOrderingEdges1164 extends AnyFlatSpec with SqlBatch with S
     ids("select id from t where upper(s) < 'B' order by id", List(1, 2, 3, 4, 5, 11, 14))
   }
 
-  "order by length then s" should "stay refused: DuckDB orders by character length, then s, then id" in {
-    refused(
+  "order by length then s" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select id, s from t where s is not null order by length(s), s, id",
-      "ORDER BY is not supported",
       input,
     )
   }

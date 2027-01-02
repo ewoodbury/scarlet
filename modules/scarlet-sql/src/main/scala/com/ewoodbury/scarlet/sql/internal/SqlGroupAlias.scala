@@ -31,7 +31,7 @@ private[sql] object SqlGroupAlias:
     if !absent(name, frame) then None else byAlias(name, plain)
 
   private def nameOf(column: Column): Option[String] =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null || name.isEmpty then None else Some(name)
 
   private def absent(name: String, frame: SqlConvert.Frame): Boolean =
@@ -49,5 +49,5 @@ private[sql] object SqlGroupAlias:
     val alias = item.getAlias
     if alias == null then false
     else
-      val found = alias.getName
+      val found = SqlNames.alias(alias)
       found != null && found.nonEmpty && found.equalsIgnoreCase(name)

@@ -25,6 +25,8 @@ item_spill=""
 item_warm=""
 item_build=""
 item_mode=""
+item_suite=""
+item_hits=""
 
 while IFS='=' read -r key value; do
   case $key in
@@ -46,6 +48,8 @@ while IFS='=' read -r key value; do
     spill_cap) item_spill=$value ;;
     warm) item_warm=$value ;;
     build) item_build=$value ;;
+    suite) item_suite=$value ;;
+    hits) item_hits=$value ;;
     part)
       [ "$value" = tpch-sf10 ] || { echo "memory-render: part must be tpch-sf10" >&2; exit 1; }
       ;;
@@ -61,6 +65,13 @@ done < "$file"
   exit 1
 }
 [ "$item_spill" = 64Gi ] || { echo "memory-render: spill cap must be 64Gi" >&2; exit 1; }
+item_suite=${item_suite:-tpch}
+item_hits=${item_hits:-1m}
+case $item_suite in tpch|click) ;; *) echo "memory-render: bad suite" >&2; exit 1 ;; esac
+case $item_hits in 1m|10m) ;; *) echo "memory-render: bad hits" >&2; exit 1 ;; esac
+if [ "$item_suite" = tpch ] && [ "$item_hits" != 1m ]; then
+  echo "memory-render: tpch takes hits 1m only" >&2; exit 1
+fi
 case $item_memory in
   512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;;
   *) echo "memory-render: bad memory" >&2; exit 1 ;;
@@ -84,4 +95,6 @@ sed \
   -e "s|__SPILL_CAP__|${item_spill}|g" \
   -e "s|__WARM__|${item_warm}|g" \
   -e "s|__BUILD__|${item_build}|g" \
+  -e "s|__SUITE__|${item_suite}|g" \
+  -e "s|__HITS__|${item_hits}|g" \
   "$template"

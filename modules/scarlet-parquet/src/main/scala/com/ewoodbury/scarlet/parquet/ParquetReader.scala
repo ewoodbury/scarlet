@@ -14,14 +14,14 @@ import com.ewoodbury.scarlet.parquet.internal.*
  * The reader maps a file's flat schema onto the declared
  * [[com.ewoodbury.scarlet.core.ColumnField]] schema positionally: column count, names, and kinds
  * must agree, decimals down to precision and scale. It reads files compressed with UNCOMPRESSED,
- * SNAPPY, or ZSTD, with PLAIN or RLE_DICTIONARY values and v1 data pages; other codecs, v2 pages,
- * dictionary-encoded files with other encodings, TIMESTAMP(NANOS), TIME(NANOS), and INT96 columns
- * are refused by name. A bare BYTE_ARRAY leaf reads as Binary and a FIXED_LEN_BYTE_ARRAY(16) leaf
- * reads as Uuid whether bare or annotated with the logical UUID type, with other bare FIXED
- * lengths refused. A DATE leaf reads as days since 1970-01-01 and a TIMESTAMP leaf as micros,
- * MILLIS scaling by an exact x1000. An optional [[RowGroupFilter]] skips row groups whose
- * statistics prove they hold no matching rows, which never changes the result — a group is read
- * whenever the file does not prove it empty.
+ * SNAPPY, GZIP, or ZSTD, with PLAIN, PLAIN_DICTIONARY, or RLE_DICTIONARY values and v1 and v2 data
+ * pages; other codecs, dictionary-encoded files with other encodings, TIMESTAMP(NANOS),
+ * TIME(NANOS), and INT96 columns are refused by name. A bare BYTE_ARRAY leaf reads as Binary and a
+ * FIXED_LEN_BYTE_ARRAY(16) leaf reads as Uuid whether bare or annotated with the logical UUID
+ * type, with other bare FIXED lengths refused. A DATE leaf reads as days since 1970-01-01 and a
+ * TIMESTAMP leaf as micros, MILLIS scaling by an exact x1000. An optional [[RowGroupFilter]] skips
+ * row groups whose statistics prove they hold no matching rows, which never changes the result — a
+ * group is read whenever the file does not prove it empty.
  */
 object ParquetReader:
 

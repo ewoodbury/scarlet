@@ -48,7 +48,7 @@ mkdir -p "$PWD/test-classes"
 echo "$PWD/test-classes:$PWD/engine"
 S
 # java: pass number n takes its behaviour from $T/plan line n:
-#   <state> <answer>   state ok|hot, answer match|mismatch|crash|<ms>
+#   <state> <answer>   state ok|hot, answer match|mismatch|crash|<ms>|peak=<KiB>
 cat > "$TMP/bin/java" <<'S'
 #!/bin/sh
 case $1 in -version) echo fake; exit 0 ;; esac
@@ -78,8 +78,10 @@ if [ "$answer" = refused ]; then printf '%s\t\t\t\th\trefused decimal value does
 elif [ "$answer" = unsupported ]; then printf '%s\t\t\t\th\tunsupported IllegalArgumentException: something else\t\t\t\t\t\n' "$query_name"
 elif [ "$answer" = mismatch ]; then printf '%s\t\t\t\th\tmismatch x\t\t\t\t\t\n' "$query_name"
 else
+  peak=
+  case $answer in peak=*) peak=${answer#peak=}; answer=match ;; esac
   case $answer in match) ms=100.0 ;; *) ms=$answer ;; esac
-  printf '%s\t%s\t100.0\t1\th\tmatch\t1\t0\t1\t0\t0\n' "$query_name" "$ms"
+  printf '%s\t%s\t100.0\t1\th\tmatch\t1\t0\t1\t0\t0\t%s\n' "$query_name" "$ms" "$peak"
 fi
 S
 cat > "$TMP/h/interference.sh" <<'S'
@@ -360,6 +362,38 @@ ok unsupported
 ok unsupported
 P
 echo "an unexpected SF10 Q1 failure exits 3"
+
+go peakonce full "$OLD" "$ENGINE" 0 <<'P'
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1000000
+ok peak=1000000
+ok peak=1500000
+P
+passes 8
+grep -q '^unconfirmed	TPC-H	Q1' "$O/decision.txt" || no "a peak that did not repeat was kept"
+echo "more memory that does not repeat is withdrawn"
+
+go peaktwice full "$OLD" "$ENGINE" 3 <<'P'
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1500000
+ok peak=1000000
+ok peak=1500000
+P
+passes 12
+grep -q '^peak-regression	TPC-H	Q1' "$O/decision.txt" || no "a peak that repeated was dropped"
+echo "more memory in every repeat fails the run"
 
 go retry full "$OLD" "$ENGINE" 0 <<'P'
 ok match

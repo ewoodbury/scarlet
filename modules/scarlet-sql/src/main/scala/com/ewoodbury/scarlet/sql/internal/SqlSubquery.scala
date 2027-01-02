@@ -137,7 +137,7 @@ private[sql] object SqlSubquery:
     read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
 
   private def qualifier(column: Column): Option[String] =
-    Option(column.getTable).flatMap(table => Option(table.getName)).filter(_.nonEmpty)
+    Option(column.getTable).flatMap(table => Option(SqlNames.table(table))).filter(_.nonEmpty)
 
   /** Alias when one is written, otherwise the table name. A derived table keeps only its alias. */
   private def sourceNames(plain: PlainSelect): Set[String] =
@@ -148,10 +148,11 @@ private[sql] object SqlSubquery:
   private def sourceName(item: net.sf.jsqlparser.statement.select.FromItem): Option[String] =
     if item == null then None
     else
-      val alias = Option(item.getAlias).flatMap(label => Option(label.getName)).filter(_.nonEmpty)
+      val alias =
+        Option(item.getAlias).flatMap(label => Option(SqlNames.alias(label))).filter(_.nonEmpty)
       item match
         case table: net.sf.jsqlparser.schema.Table =>
-          alias.orElse(Option(table.getName).filter(_.nonEmpty))
+          alias.orElse(Option(SqlNames.table(table)).filter(_.nonEmpty))
         case _ => alias
 
   private def planned(plain: PlainSelect, frame: SqlConvert.Frame): Dataset[Row] =

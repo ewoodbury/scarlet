@@ -96,7 +96,8 @@ private[sql] object SqlLateral:
 
   private def aliasOf(lateral: LateralSubSelect): String =
     val alias = Option(lateral.getAlias).getOrElse(SqlConvert.unsupported(lateral))
-    val name = Option(alias.getName).filter(_.nonEmpty).getOrElse(SqlConvert.unsupported(lateral))
+    val name =
+      Option(SqlNames.alias(alias)).filter(_.nonEmpty).getOrElse(SqlConvert.unsupported(lateral))
     if Option(alias.getAliasColumns).exists(!_.isEmpty) then SqlConvert.unsupported(alias)
     else name
 
