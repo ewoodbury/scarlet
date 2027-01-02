@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
  * A top-n lead gate drops a plain value that cannot win, keeps an equal lead, and leaves every
- * other column alone. A dictionary page is not gated. A descending date keeps the later worse day
- * out of the batch.
+ * other column alone. A dictionary page is not gated. A descending date drops a worse day whether
+ * it arrives before or after the day that fills the heap.
  */
 class TestTextLeadGate1642 extends AnyFlatSpec with Matchers:
 
@@ -77,5 +77,20 @@ class TestTextLeadGate1642 extends AnyFlatSpec with Matchers:
       kept.map(_.toColumn.length) shouldBe Vector(1, 1)
       kept.headOption.getOrElse(fail("no day column")).toColumn.cell(0) shouldBe Cell.Date(18000)
       kept.lift(1).getOrElse(fail("no id column")).toColumn.cell(0) shouldBe Cell.Int32(4)
+    }
+  }
+
+  it should "drop an earlier day once a better one has filled the heap" in {
+    val day = new DateBuffer("day")
+    val id = new Int32Buffer("id")
+    TextLeadGate.using(new TextLeadGate.Spec("day", 1, descending = true)) {
+      day.add(17000)
+      day.add(18000)
+      id.add(4)
+      id.add(9)
+      val kept = LeadRows.emit(Vector(day, id)).getOrElse(fail("the batch was dropped"))
+      kept.map(_.toColumn.length) shouldBe Vector(1, 1)
+      kept.headOption.getOrElse(fail("no day column")).toColumn.cell(0) shouldBe Cell.Date(18000)
+      kept.lift(1).getOrElse(fail("no id column")).toColumn.cell(0) shouldBe Cell.Int32(9)
     }
   }

@@ -201,7 +201,8 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
 
   /**
    * Rows whose signed value can still be in the top, plus absent rows while the heap is not full.
-   * Reads the values already stored. The heap sees each present value once, in row order.
+   * Every present value is recorded first. A row kept before a better lead arrived is then
+   * dropped. A tie stays.
    */
   private[parquet] final def leadIds(): (Array[Int], Int) =
     val count = rows
@@ -209,15 +210,20 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     val ids = new Array[Int](count)
     val absent = anyAbsent
     val flags = presentRef(0)
-    var found = 0
     var row = 0
+    while row < count do
+      if !absent || flags(row) then
+        TextLeadGate.observe(name, TextLeadGate.ordered(values(row).toLong))
+      row += 1
+    var found = 0
+    row = 0
     while row < count do
       val present = !absent || flags(row)
       if !present then
         if !TextLeadGate.full then
           ids(found) = row
           found += 1
-      else if !TextLeadGate.rejects(name, TextLeadGate.ordered(values(row).toLong)) then
+      else if !TextLeadGate.worse(name, TextLeadGate.ordered(values(row).toLong)) then
         ids(found) = row
         found += 1
       row += 1

@@ -65,9 +65,26 @@ private[scarlet] object TextLeadGate:
   def rejects(column: String, ascending: Long): Boolean =
     val spec = scoped.get()
     if (spec eq null) || spec.column != column then false
+    else heap(spec).rejects(word(spec, ascending))
+
+  /** Records `ascending` on this thread's heap. A fixed-width column does this, then [[worse]]. */
+  def observe(column: String, ascending: Long): Unit =
+    val seen = rejects(column, ascending)
+    if seen then ()
+
+  /**
+   * Whether `ascending` is strictly worse than `limit` values already recorded. Does not change
+   * the heap, so a row accepted before the bar moved can be dropped once every value is recorded.
+   */
+  def worse(column: String, ascending: Long): Boolean =
+    val spec = scoped.get()
+    if (spec eq null) || spec.column != column then false
     else
-      val word = if spec.descending then ~ascending else ascending
-      heap(spec).rejects(word)
+      val found = heaps.get()
+      (found ne null) && found.worseThan(word(spec, ascending))
+
+  private def word(spec: Spec, ascending: Long): Long =
+    if spec.descending then ~ascending else ascending
 
   private def heap(spec: Spec): Heap =
     val found = heaps.get()
@@ -83,6 +100,9 @@ private[scarlet] object TextLeadGate:
     private var size = 0
 
     def full: Boolean = size == limit
+
+    def worseThan(word: Long): Boolean =
+      size == limit && java.lang.Long.compareUnsigned(word, words(0)) > 0
 
     def rejects(word: Long): Boolean =
       if size < limit then
