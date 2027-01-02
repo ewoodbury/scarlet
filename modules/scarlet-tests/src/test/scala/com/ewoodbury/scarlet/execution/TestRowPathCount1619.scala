@@ -93,9 +93,9 @@ class TestRowPathCount1619 extends AnyFunSuite with Matchers with BeforeAndAfter
     val fixed = expected.diff(actual)
     if unexpected.nonEmpty || fixed.nonEmpty then
       fail(
-        s"row-path list changed. unexpected row-path (add only with the lead): " +
+        "row-path list changed. unexpected row-path (add only with the lead): " +
           unexpected.toVector.sorted.mkString(", ") +
-          s". now columnar (remove from row-path-queries.txt in this PR): " +
+          ". now columnar (remove from row-path-queries.txt in this PR): " +
           fixed.toVector.sorted.mkString(", "),
       )
     actual shouldBe expected
