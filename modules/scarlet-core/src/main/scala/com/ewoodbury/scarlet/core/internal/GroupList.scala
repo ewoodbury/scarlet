@@ -56,7 +56,10 @@ private[scarlet] object GroupList:
       val acc = groups.getOrElseUpdate(keyOf(row, keys, fields), new Acc(measures.size))
       acc.count += 1L
       indexed.foreach { (measure, index) =>
-        note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
+        val active = measure match
+          case Measure.Pick(_, _, Some(when)) => truthy(cellAt(row, when))
+          case _ => true
+        if active then note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
       }
     }
     groups.iterator.map { (key, acc) =>
@@ -162,6 +165,13 @@ private[scarlet] object GroupList:
       case Measure.Distinct(_) => addDistinct(acc, index, cell, fields, measure)
       case Measure.Present(_) => addPresent(acc, index, cell, fields, measure)
       case Measure.StdDev(_, _) | Measure.Variance(_, _) => addSpread(acc, index, cell)
+      case Measure.Pick(_, how, _) => addPick(acc, index, how, cell)
+
+  private def addPick(acc: Acc, index: Int, how: PickKind, cell: Cell): Unit =
+    how match
+      case PickKind.AnyValue => acc.keepAny(index, cell)
+      case PickKind.First => acc.keepFirst(index, cell)
+      case PickKind.Last => acc.keepLast(index, cell)
 
   private def addSum(acc: Acc, index: Int, cell: Cell): Unit = cell match
     case Cell.Null => ()
@@ -261,6 +271,7 @@ private[scarlet] object GroupList:
       case Measure.Present(_) => Cell.Int64(acc.present(index))
       case Measure.StdDev(_, sample) => acc.spread(index, sample, root = true)
       case Measure.Variance(_, sample) => acc.spread(index, sample, root = false)
+      case Measure.Pick(_, _, _) => acc.picked(index)
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -270,6 +281,7 @@ private[scarlet] object GroupList:
     case Measure.Present(ordinal) => ordinal
     case Measure.StdDev(ordinal, _) => ordinal
     case Measure.Variance(ordinal, _) => ordinal
+    case Measure.Pick(ordinal, _, _) => ordinal
 
   private def fieldKind(fields: Vector[ColumnField], measure: Measure): ColumnKind =
     val ordinal = ordinalOf(measure)
@@ -284,6 +296,10 @@ private[scarlet] object GroupList:
     row
       .lift(ordinal)
       .getOrElse(throw new IllegalArgumentException(s"column $ordinal outside width ${row.size}"))
+
+  private def truthy(cell: Cell): Boolean = cell match
+    case Cell.Bool(true) => true
+    case _ => false
 
   @SuppressWarnings(
     Array(
@@ -313,6 +329,27 @@ private[scarlet] object GroupList:
     private val spreadCounts = Array.fill(width)(0L)
     private val spreadMeans = Array.fill(width)(0.0)
     private val spreadM2s = Array.fill(width)(0.0)
+    private val pickedSeen = Array.fill(width)(false)
+    private val pickedCell = Array.fill[Cell](width)(Cell.Null)
+
+    def keepFirst(index: Int, cell: Cell): Unit =
+      if !pickedSeen(index) then
+        pickedSeen(index) = true
+        pickedCell(index) = cell
+
+    def keepLast(index: Int, cell: Cell): Unit =
+      pickedSeen(index) = true
+      pickedCell(index) = cell
+
+    def keepAny(index: Int, cell: Cell): Unit =
+      if !pickedSeen(index) then
+        cell match
+          case Cell.Null => ()
+          case _ =>
+            pickedSeen(index) = true
+            pickedCell(index) = cell
+
+    def picked(index: Int): Cell = pickedCell(index)
 
     def spreadState(index: Int): SpreadState =
       SpreadState(spreadCounts(index), spreadMeans(index), spreadM2s(index))
