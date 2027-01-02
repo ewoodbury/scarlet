@@ -88,6 +88,9 @@ private[sql] object SqlGroupScope:
       if named(function, collected) then found = found :+ function
       else super.visit(function, context)
 
+    override def visit[S](trim: TrimFunction, context: S): Unit =
+      SqlString.inputs(trim).foreach(read => found = found ++ callsIn(read))
+
     override def visit[S](analytic: AnalyticExpression, context: S): Unit =
       if filtered(analytic) then found = found :+ analytic
       else

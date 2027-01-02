@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.{Expression, ExpressionVisitorAdapter}
+import net.sf.jsqlparser.expression.{Expression, ExpressionVisitorAdapter, TrimFunction}
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
@@ -93,3 +93,5 @@ private[sql] object SqlCte:
       val _ = nested.addAndGet(in(select))
     override def visit[S](select: Select, context: S): Unit =
       val _ = nested.addAndGet(in(select))
+    override def visit[S](trim: TrimFunction, context: S): Unit =
+      SqlString.inputs(trim).foreach(expr => { val _ = expr.accept(this, context) })
