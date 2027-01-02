@@ -41,15 +41,17 @@ jobs:
           key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
           restore-keys: sbt-deps-${{ runner.os }}-
 
-      - name: Cache compiled classes
-        uses: actions/cache@v6
+      - name: Restore compiled classes
+        uses: actions/cache/restore@v6
         with:
           path: |
             **/target
             project/target
             project/project/target
-          key: sbt-lint-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-lint-classes-${{ runner.os }}-
+          key: sbt-lint-classes-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+          restore-keys: |
+            sbt-lint-classes-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-
+            sbt-lint-classes-v2-${{ runner.os }}-
 
       # scarlet-bench is not aggregated, so lint it explicitly.
       - name: Lint
@@ -64,11 +66,27 @@ jobs:
           sh bench/cluster/test-run.sh
           sh bench/cluster/test-cpus.sh
 
-  gates:
+      # A cache never changes once it is saved. So the key has the commit, and only main saves.
+      - name: Save compiled classes
+        if: github.ref == 'refs/heads/main' && success()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            **/target
+            !**/target/shards
+            !**/target/test-parts
+            project/target
+            project/project/target
+          key: sbt-lint-classes-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+
+  gates-part:
     runs-on: ubuntu-latest
     # A hung suite must fail here, not run until a superseding push cancels the run.
-    # Normal runs finish the Gates step in about 14 minutes.
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
 
@@ -96,35 +114,94 @@ jobs:
 
       # Compilation output, so a run recompiles only what changed. The key follows the build
       # definition rather than every source edit, so the base layer is reused and zinc does the rest.
-      - name: Cache compiled classes
-        uses: actions/cache@v6
+      - name: Restore compiled classes
+        uses: actions/cache/restore@v6
         with:
           path: |
             **/target
             project/target
             project/project/target
-          key: sbt-test-classes-jdk25-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-test-classes-jdk25-${{ runner.os }}-
+          key: sbt-test-classes-jdk25-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+          restore-keys: |
+            sbt-test-classes-jdk25-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-
+            sbt-test-classes-jdk25-v2-${{ runner.os }}-
 
       # Lint owns scalafix, scalafmt, and the line cap. Running scalafix here compiles with
       # semanticdb and throws away that class cache, so the suite compiled twice (~11 min).
       # This job only runs the tests, and its class cache is not the lint cache.
       - name: Gates
+        env:
+          SCARLET_TEST_PART: ${{ matrix.part }}/3
         run: |
           sbt -J-Xmx4g -batch test
 
+      - name: Upload the list of suites
+        uses: actions/upload-artifact@v6
+        with:
+          name: suites-jdk25-${{ matrix.part }}
+          path: target/test-parts/
+          if-no-files-found: error
+
       - name: Bounded-heap spill check
+        if: matrix.part == 3
         run: make test-spill
+
+      # A cache never changes once it is saved. So the key has the commit, and only main saves.
+      - name: Save compiled classes
+        if: github.ref == 'refs/heads/main' && success() && matrix.part == 1
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            **/target
+            !**/target/shards
+            !**/target/test-parts
+            project/target
+            project/project/target
+          key: sbt-test-classes-jdk25-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+
+  # The required check. It fails when a part failed or did not run, and when the parts do not add up
+  # to all suites.
+  gates:
+    needs: [gates-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All parts passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then exit 1; fi
+          done
+
+      - name: Download the lists of suites
+        uses: actions/download-artifact@v6
+        with:
+          pattern: suites-jdk25-*
+          path: lists
+
+      - name: Every suite ran once
+        run: |
+          cat lists/*/part-*.txt | sort > ran.txt
+          for all in lists/*/all.txt; do sort "$all" | diff - ran.txt; done
+          count=$(wc -l < ran.txt)
+          echo "$count suites"
+          if [ "$count" -lt 1100 ]; then echo "too few suites" >&2; exit 1; fi
 
   # JDK 17 verification: the README promises JDK 17+ and the build targets -release:17, so the
   # test suite and the published umbrella artifact must work on the minimum supported JDK.
   # Parallel to the JDK 25 jobs; every cache key here carries jdk17, so these caches never
   # collide with the jdk25 caches of the jobs above.
-  gates-jdk17:
+  gates-jdk17-part:
     runs-on: ubuntu-latest
     # A hung suite must fail here, not run until a superseding push cancels the run.
-    # Normal runs finish the whole job in about 19 minutes.
-    timeout-minutes: 65
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
 
@@ -147,21 +224,46 @@ jobs:
           key: sbt-deps-jdk17-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
           restore-keys: sbt-deps-jdk17-${{ runner.os }}-
 
-      - name: Cache compiled classes
-        uses: actions/cache@v6
+      - name: Restore compiled classes
+        uses: actions/cache/restore@v6
         with:
           path: |
             **/target
             project/target
             project/project/target
-          key: sbt-test-classes-jdk17-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-test-classes-jdk17-${{ runner.os }}-
+          key: sbt-test-classes-jdk17-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+          restore-keys: |
+            sbt-test-classes-jdk17-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-
+            sbt-test-classes-jdk17-v2-${{ runner.os }}-
 
       - name: Tests on JDK 17
+        env:
+          SCARLET_TEST_PART: ${{ matrix.part }}/3
         run: |
           sbt -J-Xmx4g -batch test
 
+      - name: Upload the list of suites
+        uses: actions/upload-artifact@v6
+        with:
+          name: suites-jdk17-${{ matrix.part }}
+          path: target/test-parts/
+          if-no-files-found: error
+
+      # A cache never changes once it is saved. So the key has the commit, and only main saves.
+      - name: Save compiled classes
+        if: github.ref == 'refs/heads/main' && success() && matrix.part == 1
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            **/target
+            !**/target/shards
+            !**/target/test-parts
+            project/target
+            project/project/target
+          key: sbt-test-classes-jdk17-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+
       - name: Scaladoc check
+        if: matrix.part == 3
         run: |
           set -o pipefail
           doc_log="$RUNNER_TEMP/sbt-doc.log"
@@ -177,6 +279,7 @@ jobs:
       # The consumer stays on 3.10.1 on purpose: the artifact was just published from the
       # 3.9 LTS floor, and a 3.10 compiler must be able to read that TASTy.
       - name: Umbrella publishLocal consumer smoke
+        if: matrix.part == 2
         run: |
           sbt -J-Xmx4g -batch publishLocal
           consumer="$RUNNER_TEMP/umbrella-consumer"
@@ -239,6 +342,37 @@ jobs:
           cd "$consumer"
           sbt -batch run
 
+  # The required check. It fails when a part failed or did not run, and when the parts do not add up
+  # to all suites.
+  gates-jdk17:
+    needs: [gates-jdk17-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All parts passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then exit 1; fi
+          done
+
+      - name: Download the lists of suites
+        uses: actions/download-artifact@v6
+        with:
+          pattern: suites-jdk17-*
+          path: lists
+
+      - name: Every suite ran once
+        run: |
+          cat lists/*/part-*.txt | sort > ran.txt
+          for all in lists/*/all.txt; do sort "$all" | diff - ran.txt; done
+          count=$(wc -l < ran.txt)
+          echo "$count suites"
+          if [ "$count" -lt 1100 ]; then echo "too few suites" >&2; exit 1; fi
+
   # Compile-only. Primary gates stay on the 3.9 LTS floor in build.sbt. scarlet-bench is
   # not aggregated, so name it. This does not replace lint, gates, gates-jdk17, bench, or perf.
   forward-3-10:
@@ -266,18 +400,33 @@ jobs:
           key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
           restore-keys: sbt-deps-${{ runner.os }}-
 
-      - name: Cache compiled classes
-        uses: actions/cache@v6
+      - name: Restore compiled classes
+        uses: actions/cache/restore@v6
         with:
           path: |
             **/target
             project/target
             project/project/target
-          key: sbt-forward-310-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-forward-310-classes-${{ runner.os }}-
+          key: sbt-forward-310-classes-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
+          restore-keys: |
+            sbt-forward-310-classes-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-
+            sbt-forward-310-classes-v2-${{ runner.os }}-
 
       # The bang forces 3.10.1. Without it, an unlisted version falls back to the 3.9.0
       # floor and this job would pass without compiling 3.10.
       - name: Compile on Scala 3.10.1
         run: |
           sbt -J-Xmx4g -batch "++3.10.1!; Test/compile; scarlet-bench/Test/compile"
+
+      # A cache never changes once it is saved. So the key has the commit, and only main saves.
+      - name: Save compiled classes
+        if: github.ref == 'refs/heads/main' && success()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            **/target
+            !**/target/shards
+            !**/target/test-parts
+            project/target
+            project/project/target
+          key: sbt-forward-310-classes-v2-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}-${{ github.sha }}
