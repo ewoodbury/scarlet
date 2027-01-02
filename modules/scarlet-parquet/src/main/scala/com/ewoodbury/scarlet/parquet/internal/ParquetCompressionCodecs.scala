@@ -12,8 +12,14 @@ import io.airlift.compress.{Compressor, Decompressor}
  */
 private[parquet] object ParquetCompressionCodecs:
 
-  /** Largest page payload the reader will allocate from a header, compressed or uncompressed. */
+  /**
+   * Compressed size the short header accepts. A larger page is read through the long header, up to
+   * [[MaxArrayBytes]]. The writer does not consult this cap: a page is at most 20,000 rows.
+   */
   val MaxPageBytes: Int = 64 * 1024 * 1024
+
+  /** Largest `Array[Byte]` a page may allocate. A header above this is refused by name. */
+  val MaxArrayBytes: Int = Int.MaxValue - 8
 
   def supported(codec: Int): Boolean =
     codec == ParquetFormat.Uncompressed || codec == ParquetFormat.Snappy ||
@@ -27,8 +33,10 @@ private[parquet] object ParquetCompressionCodecs:
       )
 
   def requirePageSize(size: Int, label: String, where: String): Unit =
-    if size < 0 || size > MaxPageBytes then
-      throw new IllegalArgumentException(s"$where: $label page size $size is out of range")
+    if size < 0 || size > MaxArrayBytes then
+      throw new IllegalArgumentException(
+        s"$where: $label page size $size is out of range; the limit is $MaxArrayBytes bytes",
+      )
 
   /** Compresses a page payload with `codec`; the caller owns the returned array. */
   def compress(codec: Int, input: Array[Byte], where: String): Array[Byte] =
