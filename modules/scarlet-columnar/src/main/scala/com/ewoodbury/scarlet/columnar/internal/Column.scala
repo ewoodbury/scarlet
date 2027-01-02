@@ -98,7 +98,7 @@ private[scarlet] object Int32Column:
       absence.capacity == values.length,
       s"absence capacity ${absence.capacity} does not match value capacity ${values.length}",
     )
-    val stored = if (Validity.anySet(absence.words, length)) then Some(absence) else None
+    val stored = if (absence.anySet(length)) then Some(absence) else None
     of(values, validity, stored, length)
 
   private def of(
@@ -168,7 +168,7 @@ private[scarlet] object Int64Column:
       absence.capacity == values.length,
       s"absence capacity ${absence.capacity} does not match value capacity ${values.length}",
     )
-    val stored = if (Validity.anySet(absence.words, length)) then Some(absence) else None
+    val stored = if (absence.anySet(length)) then Some(absence) else None
     of(values, validity, stored, length)
 
   private def of(
