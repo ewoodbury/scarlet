@@ -233,8 +233,8 @@ copy of it when the statement names it or selects `*` (`SqlReads.scala`).
 
 Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum(col)`,
 `min(col)`, `max(col)`, and `avg(col)`, each with exactly one argument (`SqlConvert.scala:350-375`);
-`DISTINCT` on anything but `count` is refused, and `UNIQUE` names the node
-(`SqlConvert.scala:344-357`).
+a group may list several `count(DISTINCT col)` measures beside plain aggregates; `DISTINCT` on
+anything but `count` is refused, and `UNIQUE` names the node (`SqlConvert.scala:344-357`).
 
 - **Keys.** A group has any number of keys. A column key stays put; a date or timestamp literal is
   one compute; arithmetic appends, then groups (`SqlConvert.scala:441-467`). A key must be Int32,
@@ -252,8 +252,9 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
   an average of no present value is null (`SqlGroup.scala:17-19`). A decimal sum keeps the source
   scale, has 38 digits, is null when no value was present, and refuses a 39th digit; a decimal min
   or max keeps
-  the source precision and scale (`SqlGroup.scala:18-20`). A group has one distinct count
-  (`SqlGroup.scala:45-46`). Date and Timestamp keys and sources leave the classic bundle: the
+  the source precision and scale (`SqlGroup.scala:18-20`). A group may have several distinct
+  counts, one set per distinct column, beside plain aggregates. Date and Timestamp keys and
+  sources leave the classic bundle: the
   kernels group, order, and count days and microseconds but do not sum them (`SqlGroup.scala:20-22`,
   `:211-246`).
 - **Measure kinds.** `sum` takes int, long, float, or decimal — `sum of a string is not supported`
@@ -645,7 +646,6 @@ The named refusals the converter raises deliberately:
 | `sum of <kind> is not supported` / `sum of a string is not supported` | a `sum` source the kernel cannot sum | `SqlConvert.scala:273`, `:277`; `SqlGroup.scala:185-186` |
 | `min of <kind> is not supported` / `<name> of <kind> is not supported` | an extremum, extract/date part, or text-function argument of another kind | `SqlConvert.scala:281`, `:291`; `SqlGroup.scala:193`; `SqlExpr.scala:102`, `:115`, `:178`, `:200`; `SqlString.scala:70`, `:100`, `:113`, `:130`; `SqlSubstring.scala:85`; `SqlPosition.scala:63`, `:65`; `SqlConcatWs.scala:38`, `:42`; `SqlTextCall.scala:210` |
 | `count of <kind> is not supported` | a `count(col)` source of another kind | `SqlGroup.scala:207` |
-| `a group has one distinct count` | two distinct counts in one group | `SqlGroup.scala:46` |
 | `limit must not be negative` / `offset must not be negative` | a negative `LIMIT`/`OFFSET` | `SqlFinish.scala:246`, `:257`, `:261` |
 | `union columns disagree` / `union column kinds disagree` | set-operation arms of another width or kind | `SqlUnion.scala:120`, `:122` |
 | `a recursive with has one name` | several items, one recursive | `SqlWith.scala:25` |
