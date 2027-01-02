@@ -59,7 +59,10 @@ private[execution] object ColumnGroup:
     if partials.iterator.map(_.length).sum <= FewRows then
       val (doneFields, batch) = merged(partials)
       splitDone(partials, merge.keys, doneFields, batch, query)
-    else exchanged(partials, outFields, merge.keys, query)(reserving(outFields, query)(merged))
+    else
+      exchanged(partials, outFields, merge.keys, query)(
+        reserving(outFields, merge.keys, query)(merged),
+      )
 
   /**
    * The finished groups of `rows`, in the partitions and the order that splitting the rows first
@@ -91,15 +94,21 @@ private[execution] object ColumnGroup:
   )(
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    exchanged(batches, fields, keys, query)(reserving(fields, query)(fold(_, fields)))
+    exchanged(batches, fields, keys, query)(reserving(fields, keys, query)(fold(_, fields)))
 
   /** `finish` with about what the group table of its rows takes reserved. */
-  private def reserving(fields: Vector[ColumnField], query: QueryContext)(
+  private def reserving(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      query: QueryContext,
+  )(
       finish: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
   )(rows: Seq[ColumnBatch]): (Vector[ColumnField], ColumnBatch) =
-    val estimate =
-      WideGroupSpill.retainedBytes(rows.iterator.map(_.length).sum, fields.size)
-    query.memory.withReservation(estimate)(finish(rows))
+    if ColumnSpill.buildsKeys(keys, fields) then finish(rows)
+    else
+      val estimate =
+        WideGroupSpill.retainedBytes(rows.iterator.map(_.length).sum, fields.size)
+      query.memory.withReservation(estimate)(finish(rows))
 
   /**
    * Splits `batches` on `keys` and finishes each part. The rows stay reserved while they are split
@@ -166,7 +175,7 @@ private[execution] object ColumnGroup:
             case Some(partials) =>
               val merge = partials.merge
               exchanged(partials.batches, partials.fields, merge.keys, query)(
-                reserving(partials.fields, query)(partials.finish),
+                reserving(partials.fields, merge.keys, query)(partials.finish),
               )
             case None => exchanged(batches, fields, keys, query)(fold(_, fields))
         }
