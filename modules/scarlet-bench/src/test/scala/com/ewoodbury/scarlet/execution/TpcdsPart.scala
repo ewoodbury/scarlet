@@ -15,6 +15,8 @@ import com.ewoodbury.scarlet.parquet.ParquetReader
  */
 object TpcdsPart:
 
+  private val WarmupFactor = 5
+
   val tables: Vector[String] = Vector(
     "call_center",
     "catalog_page",
@@ -73,7 +75,8 @@ object TpcdsPart:
         connection,
         DuckDbProfile.selected(settings, queries),
         sources,
-        settings,
+        // Two runs leave the first queries of the list half compiled, and then they look slow.
+        settings.copy(warmup = settings.warmup * WarmupFactor),
         "tpcds",
       ),
     )

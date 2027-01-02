@@ -103,7 +103,8 @@ object DuckDbProfile:
           columnarBatchSize = 8192,
           defaultPartitions = settings.threads,
           columnarExecution = true,
-          spillEnabled = false,
+          // What users get, unless a comparison asks for the paths that never write files.
+          spillEnabled = !sys.env.get("PROFILE_SPILL").exists(_.trim == "0"),
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))
