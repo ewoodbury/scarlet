@@ -8,10 +8,10 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
- * Assignment 958: LIKE/ILIKE with escapes inside CASE and filters, against the DuckDB oracle.
- * `%`, `_`, empty patterns and NULL operands, in WHERE with AND/OR/NOT, in CASE arms, and as a
- * GROUP BY key expression. Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on
- * and off, the row path, and the DuckDB oracle). ESCAPE is refused by name, as before.
+ * Assignment 958: LIKE/ILIKE with escapes inside CASE and filters, against the DuckDB oracle. `%`,
+ * `_`, empty patterns and NULL operands, in WHERE with AND/OR/NOT, in CASE arms, and as a GROUP BY
+ * key expression. Every query runs through [[SqlQueryCheck.agreePaths]] (optimize on and off, the
+ * row path, and the DuckDB oracle). ESCAPE is refused by name, as before.
  */
 final class TestLikeCaseDifferential958 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -152,13 +152,12 @@ final class TestLikeCaseDifferential958 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "group by" should "refuse a bare like predicate as the grouping key" in {
-    // DuckDB returns (true, 3), (false, 6), (null, 1). SqlConvert.arithmeticKey
-    // only admits arithmetic keys, so the bare predicate is refused by name;
-    // recorded in Results.
+  "group by" should "refuse a bare like predicate as a boolean grouping key" in {
+    // DuckDB returns (true, 3), (false, 6), (null, 1). Boolean grouping keys are not supported
+    // by this assignment; the predicate now names the key kind.
     refused(
       "select title like 'a%' as k, count(*) as n from books group by k order by k",
-      "LIKE is not supported",
+      "group key Bool is not supported",
       tables,
     )
   }
