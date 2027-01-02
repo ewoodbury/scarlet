@@ -27,6 +27,7 @@ item_build=""
 item_mode=""
 item_suite=""
 item_hits=""
+item_part=""
 
 while IFS='=' read -r key value; do
   case $key in
@@ -50,9 +51,7 @@ while IFS='=' read -r key value; do
     build) item_build=$value ;;
     suite) item_suite=$value ;;
     hits) item_hits=$value ;;
-    part)
-      [ "$value" = tpch-sf10 ] || { echo "memory-render: part must be tpch-sf10" >&2; exit 1; }
-      ;;
+    part) item_part=$value ;;
     starting|job) ;;
     ""|\#*) ;;
     *) echo "memory-render: bad key $key" >&2; exit 1 ;;
@@ -72,10 +71,24 @@ case $item_hits in 1m|10m) ;; *) echo "memory-render: bad hits" >&2; exit 1 ;; e
 if [ "$item_suite" = tpch ] && [ "$item_hits" != 1m ]; then
   echo "memory-render: tpch takes hits 1m only" >&2; exit 1
 fi
-case $item_memory in
-  512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;;
-  *) echo "memory-render: bad memory" >&2; exit 1 ;;
+item_part=${item_part:-tpch-sf10}
+case $item_part in
+  tpch-sf10|tpch-sf100) ;;
+  *) echo "memory-render: part must be tpch-sf10 or tpch-sf100" >&2; exit 1 ;;
 esac
+if [ "$item_part" = tpch-sf100 ]; then
+  [ "$item_memory" = 32Gi ] || { echo "memory-render: SF100 memory must be 32Gi" >&2; exit 1; }
+  [ "$item_suite" = tpch ] || { echo "memory-render: SF100 suite must be tpch" >&2; exit 1; }
+  deadline=43200
+  query_timeout=7200
+else
+  case $item_memory in
+    512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;;
+    *) echo "memory-render: bad memory" >&2; exit 1 ;;
+  esac
+  deadline=4200
+  query_timeout=600
+fi
 
 sed \
   -e "s|__BASE__|${item_base}|g" \
@@ -97,4 +110,7 @@ sed \
   -e "s|__BUILD__|${item_build}|g" \
   -e "s|__SUITE__|${item_suite}|g" \
   -e "s|__HITS__|${item_hits}|g" \
+  -e "s|__PART__|${item_part}|g" \
+  -e "s|__DEADLINE__|${deadline}|g" \
+  -e "s|__TIMEOUT__|${query_timeout}|g" \
   "$template"
