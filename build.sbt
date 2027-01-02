@@ -431,6 +431,29 @@ lazy val `scarlet-parquet` = (project in file("modules/scarlet-parquet"))
   )
   .dependsOn(`scarlet-api`, `scarlet-core`)
 
+// Optional Arrow IPC I/O (assignment 1634): deliberately NOT a dependency of core, api, sql,
+// execution, or the umbrella `scarlet` artifact. Hand-parsed FlatBuffers over the JDK streams;
+// no arrow-java and no new dependency.
+lazy val `scarlet-arrow` = (project in file("modules/scarlet-arrow"))
+  .settings(
+    name := "scarlet-arrow",
+    commonSettings,
+    mimaSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.arrow",
+    ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-api` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.arrow"),
+      )
+      .value,
+    libraryDependencies += scalatest % Test,
+    Test / fork := true,
+    Test / javaOptions ++= Seq("-Xmx2g"),
+  )
+  .dependsOn(`scarlet-api`, `scarlet-core`, `scarlet-execution` % Test)
+
 // Test module aggregating all tests
 lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
   .settings(
@@ -513,6 +536,7 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     `scarlet-sql`,
     `scarlet-io`,
     `scarlet-parquet`,
+    `scarlet-arrow`,
   )
 
 
