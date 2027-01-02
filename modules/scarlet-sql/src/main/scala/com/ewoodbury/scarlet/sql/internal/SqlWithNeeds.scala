@@ -21,8 +21,8 @@ import com.ewoodbury.scarlet.core.internal.WideFields
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row}
 
 /**
- * The rows and columns that the uses of a `WITH` table can read. The table runs once for all of its
- * uses, so what one of them leaves out cannot be left out of it.
+ * The rows and columns that the uses of a `WITH` table can read. The table runs once for all of
+ * its uses, so what one of them leaves out cannot be left out of it.
  *
  *   - When every use holds a column equal to constants, such as `a.year = 2001` and
  *     `b.year = 2002`, the table needs only the rows with one of them. Every filter stays where it
@@ -68,11 +68,13 @@ private[sql] object SqlWithNeeds:
     // A use inside an expression or below another WITH is not among those found.
     if found.isEmpty || found.size != mentions then rows
     else
-      val shared = found.map(_.held.keySet).reduceOption(_.intersect(_)).getOrElse(Set.empty[String])
-      val tests = fieldsOf(rows).filter(field => shared.contains(key(field.name))).flatMap { field =>
-        val wanted = found.flatMap(_.held.getOrElse(key(field.name), Set.empty[Constant])).toSet
-        Option.when(wanted.forall(fits(_, field.kind)))(test(field.name, wanted.toVector))
-      }
+      val shared =
+        found.map(_.held.keySet).reduceOption(_.intersect(_)).getOrElse(Set.empty[String])
+      val tests =
+        fieldsOf(rows).filter(field => shared.contains(key(field.name))).flatMap { field =>
+          val wanted = found.flatMap(_.held.getOrElse(key(field.name), Set.empty[Constant])).toSet
+          Option.when(wanted.forall(fits(_, field.kind)))(test(field.name, wanted.toVector))
+        }
       if tests.isEmpty then rows
       else
         val frame = SqlConvert.Frame(rows, 0, Set(name), Map.empty[String, Dataset[Row]])

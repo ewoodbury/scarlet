@@ -10,17 +10,18 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * Groups a large input by its join keys before it is joined with small tables.
  *
  * Sales by the state of a store need one sum for each store, and then a few rows to join and to
- * group by state. Without this, every sale is joined and its state is looked up as a group key. The
- * large input, the core, is grouped by the columns the joins above it compare and by the group keys
- * it holds. A core row and the group it is in meet the same rows of the small tables, as often, so
- * the group above adds the partial results.
+ * group by state. Without this, every sale is joined and its state is looked up as a group key.
+ * The large input, the core, is grouped by the columns the joins above it compare and by the group
+ * keys it holds. A core row and the group it is in meet the same rows of the small tables, as
+ * often, so the group above adds the partial results.
  *
  * A measure may be a `CASE` that asks only about the small tables, as in the sum of the sales of
  * each weekday. Its arms are summed first and the `CASE` picks one of the sums.
  *
- * Used only when the core is estimated to repeat its keys, and when the joins drop few of its rows:
- * a join that drops many is part of the core, so its filter still reaches the scan. Only measures
- * whose partial results add up exactly are split; a float sum depends on its order, so it stays.
+ * Used only when the core is estimated to repeat its keys, and when the joins drop few of its
+ * rows: a join that drops many is part of the core, so its filter still reaches the scan. Only
+ * measures whose partial results add up exactly are split; a float sum depends on its order, so it
+ * stays.
  */
 private[execution] object GroupBelowLookup:
 
@@ -76,7 +77,8 @@ private[execution] object GroupBelowLookup:
         else
           steps
             .foldLeft(Option(below.out)) {
-              case (Some(known), Step.Project(spec)) => all(spec.map((from, _) => known.lift(from)))
+              case (Some(known), Step.Project(spec)) =>
+                all(spec.map((from, _) => known.lift(from)))
               case (Some(known), Step.Compute(expr, _)) =>
                 val tree = Expr.of(expr)
                 Option.when(Expr.within(tree, known.size))(
@@ -134,7 +136,11 @@ private[execution] object GroupBelowLookup:
       held = (peeled.lookups.map(_.key) ++ groupKeys.flatMap(Expr.columns)).distinct
         .filter(sideOf(_) == Core)
       if held.nonEmpty && held.forall(at => coreFields.lift(at).exists(f => whole(f.kind)))
-      if repeats(peeled.core, held, if textKey(childFields, keys) then MinTextRepeat else MinRepeat)
+      if repeats(
+        peeled.core,
+        held,
+        if textKey(childFields, keys) then MinTextRepeat else MinRepeat,
+      )
       sources <- all(measures.map(measure => peeled.out.lift(measure.source)))
       cut = new Cut(coreFields, held.toSet, bounded(peeled.core, coreFields))
       finals <- all(measures.zip(sources).map(cut.split(_, _)))
