@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.DecimalRules
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, HeapArrays}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 private object ParquetColumnCursor:
@@ -202,6 +202,9 @@ private[parquet] final class ParquetColumnCursor(
           plainPos = valueStart
           if leaf.physical == ParquetFormat.TypeBoolean then
             val nonNull = countPageNonNull(raw)
+            reader.building.add(
+              HeapArrays.bytes(nonNull, 1) - HeapArrays.bytes(plainBools.length, 1),
+            )
             val bits = new Array[Boolean](nonNull)
             var at = 0
             val cur = Cursor(raw, valueStart)
