@@ -186,6 +186,8 @@ private[sql] object SqlConvert:
                 parsed match
                   case plain: PlainSelect => convert(plain, active, explainOnly)
                   case set: SetOperationList => SqlUnion(set, active, explainOnly)
+                  case explain: net.sf.jsqlparser.statement.ExplainStatement =>
+                    SqlExplainStatement.rows(explain, active, functions)
                   case other => unsupported(other)
           }
         }
