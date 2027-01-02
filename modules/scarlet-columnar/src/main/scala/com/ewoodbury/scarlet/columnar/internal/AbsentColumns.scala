@@ -39,7 +39,7 @@ private[scarlet] final class AbsentColumns(val capacity: Int):
 
   /** True when no row in `[0, column.length)` is present. */
   def isAllAbsent(column: Column): Boolean =
-    !Validity.anySet(column.validity.words, column.length)
+    !column.validity.anySet(column.length)
 
   /**
    * An all-null column of `source`'s kind and metadata with `length` live rows and this helper's
