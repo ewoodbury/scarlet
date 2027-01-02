@@ -309,6 +309,15 @@ private[execution] object TableScanPredicate:
         }
       case Expr.Call(ColumnExpr.Not(input), args) =>
         at(args, input).flatMap {
+          case Expr.Col(ordinal) =>
+            leafOrdinal(rel, offset, leaf, ordinal).flatMap(ordinal =>
+              fields
+                .lift(ordinal)
+                .filter(_.kind == ColumnKind.Bool)
+                .map(field =>
+                  TablePredicate.Compare(field.name, TableCompareOp.Eq, Cell.Bool(false)),
+                ),
+            )
           case Expr.Call(ColumnExpr.IsNull(inner), innerArgs) =>
             at(innerArgs, inner).flatMap {
               case Expr.Col(ordinal) =>
@@ -494,9 +503,16 @@ private[execution] object TableScanPredicate:
   private def members(literal: ColumnLiteral): Vector[ColumnLiteral] = literal match
     case ColumnLiteral.Int32s(values) => values.map(ColumnLiteral.Int32(_))
     case ColumnLiteral.Int64s(values) => values.map(ColumnLiteral.Int64(_))
+    case ColumnLiteral.Float64s(values) => values.map(ColumnLiteral.Float64(_))
+    case ColumnLiteral.Float32s(values) => values.map(ColumnLiteral.Float32(_))
+    case ColumnLiteral.Bools(values) => values.map(ColumnLiteral.Bool(_))
     case ColumnLiteral.Utf8s(values) => values.map(ColumnLiteral.Utf8(_))
     case ColumnLiteral.Dates(values) => values.map(ColumnLiteral.Date(_))
     case ColumnLiteral.Timestamps(values) => values.map(ColumnLiteral.Timestamp(_))
+    case ColumnLiteral.Times(values) => values.map(ColumnLiteral.Time(_))
+    case ColumnLiteral.Binaries(values) => values.map(ColumnLiteral.Binary(_))
+    case ColumnLiteral.Uuids(msbs, lssbs) =>
+      msbs.zip(lssbs).map { (msb, lsb) => ColumnLiteral.Uuid(msb, lsb) }
     case ColumnLiteral.Decimals(precision, scale, values) =>
       values.map(ColumnLiteral.Decimal(precision, scale, _))
     case _ => Vector.empty[ColumnLiteral]
