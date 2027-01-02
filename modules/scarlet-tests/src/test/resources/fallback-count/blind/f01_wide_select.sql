@@ -1,0 +1,1 @@
+select * from lineitem where l_orderkey between 100000 and 102000 order by l_orderkey, l_linenumber

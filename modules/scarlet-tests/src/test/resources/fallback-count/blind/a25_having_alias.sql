@@ -1,0 +1,1 @@
+select n_regionkey, count(*) c from nation group by n_regionkey having c > 4 order by 1

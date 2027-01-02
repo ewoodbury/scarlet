@@ -1,0 +1,1 @@
+select * from (select l_suppkey, l_orderkey, l_linenumber, row_number() over (partition by l_suppkey order by l_extendedprice desc, l_orderkey, l_linenumber) r from lineitem) t where r <= 2 and l_suppkey < 200 order by 1, 4

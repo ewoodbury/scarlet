@@ -1,0 +1,1 @@
+select median(o_totalprice) m from orders

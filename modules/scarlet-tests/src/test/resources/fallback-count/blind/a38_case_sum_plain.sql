@@ -1,0 +1,1 @@
+select l_linenumber, sum(case when l_shipmode = 'AIR' then 1 else 0 end) a from lineitem group by l_linenumber order by 1

@@ -1,0 +1,1 @@
+select count(*) c from lineitem where l_comment like '%quick%fox%'
