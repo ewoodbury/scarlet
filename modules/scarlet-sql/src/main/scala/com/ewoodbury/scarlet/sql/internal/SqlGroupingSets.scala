@@ -18,13 +18,12 @@ import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * `GROUP BY GROUPING SETS (...)`, `ROLLUP(...)`, and `CUBE(...)`. When every measure is a count,
- * sum, min, max, or average of a plain column, [[RollupPass]] aggregates the input once at the
- * finest key list and merges those groups for the coarser sets. Anything else lowers to one
- * grouped query per set, combined with `UNION ALL`, so each set reads the table, or runs the join,
- * again. A key a set leaves out is NULL in that set's rows. Duplicate sets keep their duplicates,
- * as in DuckDB. Plain `GROUP BY` never reaches here. A top-level `GROUPING(...)` select item is
- * rewritten per set to a bound constant key holding that set's 0/1 (or bit-mask) value, so
- * `SqlGroup` sees a plain key.
+ * sum, min, max, or average, [[RollupPass]] aggregates the input once at the finest key list and
+ * merges those groups for the coarser sets. Anything else lowers to one grouped query per set,
+ * combined with `UNION ALL`, so each set reads the table, or runs the join, again. A key a set
+ * leaves out is NULL in that set's rows. Duplicate sets keep their duplicates, as in DuckDB. Plain
+ * `GROUP BY` never reaches here. A top-level `GROUPING(...)` select item is rewritten per set to a
+ * bound constant key holding that set's 0/1 (or bit-mask) value, so `SqlGroup` sees a plain key.
  */
 private[sql] object SqlGroupingSets:
 

@@ -118,6 +118,24 @@ final class TestRollupOnce1691 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     )
   }
 
+  it should "agree with DuckDB on computed arguments and read the input once" in {
+    duckPaths(
+      "select k, r, sum(coalesce(i * 2, 0)) as s, avg(cast(i as decimal(12, 2))) as m, " +
+        "max(i + 1) as x, count(i * 2) as c, sum(a * i) as p, avg(cast(a as decimal(12, 2))) as d " +
+        "from g group by rollup(k, r) order by k nulls last, r nulls last, s",
+      Map("g" -> grouped),
+    )
+    val source = new CountingSource(data)
+    val (result, _) = rows(
+      "select a, b, sum(v * 2) as s from t group by rollup(a, b)",
+      Map("t" -> Dataset.fromSource(source)),
+      optimize = true,
+      columnar = true,
+    )
+    result.size shouldBe 6
+    source.scans.get() shouldBe 1
+  }
+
   it should "agree with DuckDB with spill off and several threads" in {
     val saved = EngineConfig.get
     EngineConfig.set(saved.copy(spillEnabled = false, threadPoolSize = 4))
