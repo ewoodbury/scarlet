@@ -35,6 +35,13 @@ class TestPeakRss extends AnyFlatSpec with Matchers:
     PeakRss.heapPeakKb() should be >= 0L
   }
 
+  "PoolPeak" should "sample a non-negative peak and stop cleanly" in {
+    val sampler = new PeakRss.PoolPeak
+    sampler.start()
+    sampler.stop()
+    sampler.peakKb() should be >= 0L
+  }
+
   "jarNote" should "sum only scarlet jars that exist" in {
     val dir = Files.createTempDirectory("peak-jars")
     val jar = dir.resolve("scarlet-core.jar")
@@ -120,6 +127,7 @@ class TestPeakRss extends AnyFlatSpec with Matchers:
     header.lift(11) shouldBe Some("processPeakKb")
     header.lift(12) shouldBe Some("queryHeapKb")
     header.lift(13) shouldBe Some("duckPeakKb")
+    header.lift(14) shouldBe Some("queryPoolKb")
     parts.lift(11) shouldBe Some("999")
     parts.lift(12) shouldBe Some("2048")
     parts.lift(13) shouldBe Some("4096")

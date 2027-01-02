@@ -5,6 +5,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager}
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
+import java.util.concurrent.locks.LockSupport
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
@@ -19,6 +21,9 @@ import scala.util.Try
  * calls after warmup and before the timed rounds. It is a per-query heap figure, not resident set
  * size.
  *
+ * `queryPoolKb` is the peak of Scarlet's query memory pool (`MemoryPool.shared.usedBytes`) sampled
+ * while the timed rounds run. It is a per-query figure from the process that ran the query.
+ *
  * `duckPeakKb` is `VmHWM` of a separate process that runs one DuckDB query. The profile leaves it
  * empty unless `PROFILE_DUCK_PEAK=1`, so a timing pass does not start that process. The cluster
  * harness (`bench/cluster/run.sh`) sets the flag to 1 by default; local runs leave it unset. Spark
@@ -32,10 +37,11 @@ object PeakRss:
 
   val columnsHeader: String =
     "query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\t" +
-      "gcPct\tallocMb\tgcPauses\tmaxGcMs\tprocessPeakKb\tqueryHeapKb\tduckPeakKb"
+      "gcPct\tallocMb\tgcPauses\tmaxGcMs\tprocessPeakKb\tqueryHeapKb\tduckPeakKb\tqueryPoolKb"
 
   def show(row: DuckDbProfile.Timed): String =
-    val tail = s"${row.processPeakKb}\t${row.queryHeapKb}\t${row.duckPeakKb}"
+    val tail =
+      s"${row.processPeakKb}\t${row.queryHeapKb}\t${row.duckPeakKb}\t${row.queryPoolKb}"
     s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t" +
       s"${row.status}\t${row.cores}\t${row.gcPct}\t${row.allocMb}\t${row.gcPauses}\t" +
       s"${row.maxGcMs}\t$tail"
@@ -44,7 +50,8 @@ object PeakRss:
   def bannerNote(): String =
     s"processPeak=VmHWM${
         if freshPeakWanted("tpch") then "-fresh-process" else ""
-      } queryHeap=pool-peak-since-reset ${jarNote(classPathEntries())} ${sparkNote()}"
+      } queryHeap=heap-pool-peak-since-reset queryPool=Scarlet-pool-peak " +
+      s"${jarNote(classPathEntries())} ${sparkNote()}"
 
   /** Parses the `VmHWM` line of a `/proc/<pid>/status` dump, in KiB. */
   def parse(text: String): Option[Long] =
@@ -96,6 +103,39 @@ object PeakRss:
       else Option(pool.getPeakUsage).fold(total)(usage => total + math.max(0L, usage.getUsed))
     }
     bytes / 1024L
+
+  /**
+   * Samples Scarlet's query memory pool while timed rounds run. Sampling stays off the engine hot
+   * path; one parked daemon thread looks every 2 ms.
+   */
+  final class PoolPeak:
+    private val peak = new AtomicLong(0L)
+    private val stopped = new AtomicBoolean(false)
+    private val sampler = new Thread(
+      () =>
+        while !stopped.get() do
+          raise(peak, MemoryPool.shared.usedBytes)
+          LockSupport.parkNanos(2000000L),
+      "scarlet-pool-peak",
+    )
+
+    def start(): Unit =
+      raise(peak, MemoryPool.shared.usedBytes)
+      sampler.setDaemon(true)
+      sampler.start()
+
+    def stop(): Unit =
+      if stopped.compareAndSet(false, true) then
+        try sampler.join(200L)
+        catch
+          case _: InterruptedException => Thread.currentThread().interrupt()
+
+    def peakKb(): Long =
+      raise(peak, MemoryPool.shared.usedBytes)
+      peak.get() / 1024L
+
+  private def raise(cell: AtomicLong, value: Long): Unit =
+    val _ = cell.accumulateAndGet(value, (seen, next) => math.max(seen, next))
 
   /**
    * `VmHWM` of one DuckDB query in its own process, or `None` when `PROFILE_DUCK_PEAK` is not `1`
