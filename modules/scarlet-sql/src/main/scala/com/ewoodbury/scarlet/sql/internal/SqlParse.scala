@@ -55,7 +55,7 @@ private[sql] object SqlParse:
             case _: TimeoutException =>
               val limit = used.get.map(_.getAsLong(Feature.timeOut).longValue).getOrElse(0L)
               throw ScarletFailure.user(s"the statement did not parse within $limit ms", failed)
-            case _ => throw failed
+            case _ => throw ScarletFailure.user(oneLine(failed.getMessage), failed)
         case failed: NumberFormatException =>
           // A number token past every supported type: name the refusal, never leak the raw error.
           throw ScarletFailure.user("a number literal does not fit a supported type", failed)
@@ -140,6 +140,29 @@ private[sql] object SqlParse:
         out.append(c)
         at += 1
     out.toString
+
+  /**
+   * One line for a parser failure: the word the parser met, its line and column, and a short hint.
+   * The parser's own dump lists every token it expected; the user needs the first one.
+   */
+  private def oneLine(raw: String): String =
+    val word = """Encountered unexpected token:\s*"?([^\s"]*)"?\s*(?:< |["\n])""".r
+      .findFirstMatchIn(raw)
+      .map(_.group(1))
+      .filter(_.nonEmpty)
+      .getOrElse("end of input")
+      .replace("<EOF>", "end of input")
+    val place = """at line (\d+), column (\d+)""".r
+      .findFirstMatchIn(raw)
+      .map { found =>
+        s" at line ${found.group(1)}, column ${found.group(2)}"
+      }
+      .getOrElse("")
+    val hint =
+      if word == "end of input" || word == "<EOF>" then
+        "the statement ends here; add the missing value or clause"
+      else s"check the clause before \"$word\""
+    s"""unexpected "$word"$place. $hint"""
 
   private def isWord(c: Char): Boolean =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
