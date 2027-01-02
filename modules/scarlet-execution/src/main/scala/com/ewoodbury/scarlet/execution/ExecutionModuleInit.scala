@@ -19,6 +19,7 @@ private[scarlet] object ExecutionModuleInit {
   def initialize(): Unit =
     MorselScheduler.bindFactory()
     DefaultExecutionService.initialize()
+    BigCounterService.install()
     ScarletEngineAccess.registerEngineRuntime(ScarletEngineRuntime.create)
     ScarletJfr.installSpillHook()
 }

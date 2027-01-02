@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.CounterExceeded
+
 /**
  * Open-addressed key index for an int hash join.
  *
@@ -95,7 +97,7 @@ private[columnar] final class JoinSlots(rowCount: Int, budget: Long):
         else countLiveHits(probeKeys, probeRows)
       else countSparse(probeKeys, probeWords, probeRows, keepMisses)
     if (total > ColumnHash.MaxCapacity.toLong) then
-      throw new IllegalStateException(s"join output reached $total rows")
+      throw new CounterExceeded("join output", total, ColumnHash.MaxCapacity.toLong)
     total.toInt
 
   /** Every probe key is present. A miss adds nothing. */

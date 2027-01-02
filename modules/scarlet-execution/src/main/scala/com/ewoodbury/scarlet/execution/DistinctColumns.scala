@@ -7,6 +7,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   DistinctKernel,
   Float32Distinct,
 }
+import com.ewoodbury.scarlet.core.internal.CounterExceeded
 
 /**
  * Runs a lowered `distinct`.
@@ -47,10 +48,12 @@ private[execution] object DistinctColumns:
 
   /** Input batches, scattered bucket slices, concatenated bucket, and output, plus the set. */
   private def estimate(batches: Vector[ColumnBatch]): Long =
-    val total =
-      math.min(batches.map(_.length).sum.toLong, Int.MaxValue.toLong).toInt
-    val retained = WideOrderSpill.retainedBytes(total, 1)
-    4L * retained + 8L * ColumnHash.tableSize(total)
+    val total = batches.iterator.map(_.length.toLong).sum
+    if total > Int.MaxValue.toLong then
+      throw new CounterExceeded("distinct input", total, Int.MaxValue.toLong)
+    val rows = total.toInt
+    val retained = WideOrderSpill.retainedBytes(rows, 1)
+    4L * retained + 8L * ColumnHash.tableSize(rows)
 
   private def input(
       child: PhysicalOp,

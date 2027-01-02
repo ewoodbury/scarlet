@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.columnar.internal
 import java.util.Arrays
 import java.util.concurrent.atomic.AtomicLong
 
+import com.ewoodbury.scarlet.core.internal.CounterExceeded
+
 /**
  * Entries to [[JoinWrite.writeGrouped]] and [[JoinWrite.writeDense]].
  *
@@ -84,7 +86,7 @@ private[columnar] object JoinWrite:
     }
     if (cursor == 0L) then ColumnBatches.emptyIntJoin
     else if (cursor > ColumnHash.MaxCapacity.toLong) then
-      throw new IllegalStateException(s"join output reached $cursor rows")
+      throw new CounterExceeded("join output", cursor, ColumnHash.MaxCapacity.toLong)
     else
       val matched = cursor.toInt
       val slotStart = new Array[Int](slotCount)

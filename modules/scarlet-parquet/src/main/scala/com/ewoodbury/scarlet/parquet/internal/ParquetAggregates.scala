@@ -24,6 +24,49 @@ private[scarlet] object ParquetAggregates:
     written(source, ordinal).flatMap(extremum(_, source.schema, ordinal, least = false))
 
   /**
+   * Sum of an integer column whose every present value is one constant. `None` when a group is not
+   * that constant, so the scan still runs. An empty column, or only nulls, is [[Cell.Null]]. The
+   * product wraps the way a long sum of the same value wraps.
+   */
+  def integerSum(source: TableSource, ordinal: Int): Option[Cell] =
+    constant(source, ordinal).flatMap { (present, cell) =>
+      if present == 0L then Some(Cell.Null)
+      else asLong(cell).map(value => Cell.Int64(value * present))
+    }
+
+  /**
+   * Distinct count when every present value is one constant. Nulls are not values. `None` when a
+   * group is not that constant.
+   */
+  def distinctCount(source: TableSource, ordinal: Int): Option[Long] =
+    constant(source, ordinal).map { (present, _) =>
+      if present == 0L then 0L else 1L
+    }
+
+  /** Present rows and the one value they share, or `None` when the footer cannot decide. */
+  private def constant(source: TableSource, ordinal: Int): Option[(Long, Cell)] =
+    for
+      present <- countPresent(source, ordinal)
+      low <- minimum(source, ordinal)
+      high <- maximum(source, ordinal)
+      if sameCell(low, high)
+    yield (present, low)
+
+  private def asLong(cell: Cell): Option[Long] = cell match
+    case Cell.Int32(value) => Some(value.toLong)
+    case Cell.Int64(value) => Some(value)
+    case Cell.Date(value) => Some(value.toLong)
+    case _ => None
+
+  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
+    case (Cell.Null, Cell.Null) => true
+    case (Cell.Int32(a), Cell.Int32(b)) => a == b
+    case (Cell.Int64(a), Cell.Int64(b)) => a == b
+    case (Cell.Date(a), Cell.Date(b)) => a == b
+    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
+    case _ => false
+
+  /**
    * The row groups' ranges of an integer-like column added up, over the range of the whole file.
    * It is about 1 when the file is in the column's order, and near the number of groups when each
    * group covers every value. `None` when a group lacks an exact bound.

@@ -35,7 +35,9 @@ object ParquetReaderInternal:
       val indices = projected(schema, projection)
       val schemaArray = schema.toArray
       val leaves = meta.leaves.toArray
-      val totalRows = math.min(meta.numRows, Int.MaxValue.toLong).toInt
+      if meta.numRows > Int.MaxValue.toLong then
+        throw new CounterExceeded("parquet read", meta.numRows, Int.MaxValue.toLong)
+      val totalRows = meta.numRows.toInt
       val buffers = indices.map(index =>
         ColumnBuffer.of(schemaArray(index), leaves(index), expectedRows = totalRows),
       )
