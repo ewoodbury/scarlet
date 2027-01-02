@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.Measure
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Finishes a keyed group that may not fit in memory. Workers [[add]] what they hold, which
@@ -21,7 +23,7 @@ import com.ewoodbury.scarlet.columnar.internal.*
 private[execution] final class GroupSpill(
     keys: Int,
     merge: Vector[ColumnBatch] => ColumnBatch,
-    wanted: ColumnBatch => ColumnBatch,
+    wanted: ColumnBatch => (Vector[ColumnField], ColumnBatch),
     query: QueryContext,
 ) extends AutoCloseable:
 
@@ -76,17 +78,21 @@ private[execution] final class GroupSpill(
     }
 
   /** The groups of all rows, a batch or more of whole groups for each part. */
-  def finish(): Vector[ColumnBatch] =
-    synchronized(rows.zip(store)).fold(Vector.empty[ColumnBatch]) { (rows, store) =>
-      val results = new Results
-      try
-        val workers = math.max(query.conf.threadPoolSize, 1)
-        val held = query.mapMorsels(rows.buffers, workers)((_, part) => part.finish(results))
-        val files = publish(rows.parts)
-        held.flatten ++ query
-          .mapMorsels(files, together(files))((_, file) => finishPart(store, file, 0, results))
-          .flatten
-      finally results.close()
+  def finish(): (Vector[ColumnField], Vector[ColumnBatch]) =
+    synchronized(rows.zip(store)).fold((Vector.empty[ColumnField], Vector.empty[ColumnBatch])) {
+      (rows, store) =>
+        val results = new Results
+        try
+          val workers = math.max(query.conf.threadPoolSize, 1)
+          val held = query.mapMorsels(rows.buffers, workers)((_, part) => part.finish(results))
+          val files = publish(rows.parts)
+          (
+            results.fields,
+            held.flatten ++ query
+              .mapMorsels(files, together(files))((_, file) => finishPart(store, file, 0, results))
+              .flatten,
+          )
+        finally results.close()
     }
 
   /** How many parts to read at once: as many as fit, so that they need not be split again. */
@@ -254,10 +260,12 @@ private[execution] final class GroupSpill(
   private final class Results extends AutoCloseable:
     private val bytes = new HeldBytes
     private var reserved = 0L
+    var fields: Vector[ColumnField] = Vector.empty
 
     /** The groups of `part` that the query needs, which are reserved here from now on. */
     def take(part: Part, groups: ColumnBatch): Vector[ColumnBatch] =
-      val kept = wanted(groups)
+      val (nextFields, kept) = wanted(groups)
+      fields = nextFields
       part.close()
       keep(kept)
       Vector(kept).filter(_.length > 0)
@@ -282,6 +290,109 @@ private[execution] object GroupSpill:
 
   /** Makes one partial group of each key that the rows have. */
   type Fold = Vector[ColumnBatch] => ColumnBatch
+
+  /**
+   * What `wanted` may run on each finished part, from the pieces that follow the group. `steps` is
+   * the whole narrow piece, not only its leading filters, so columns nobody reads are gone before
+   * the part is kept. `next` folds the part into one partial row of a following group without
+   * keys, when every measure of that group is exact: a float sum depends on the order. `extra`
+   * counts the pieces after the group that `wanted` used.
+   */
+  final case class Follow(
+      input: Vector[ColumnField],
+      steps: Vector[Executor.Step],
+      next: Option[(Vector[Measure], Int)],
+      extra: Int,
+  )
+
+  /**
+   * The follow plan for the pieces after a group over `fields`, whose count column is `countAt`.
+   */
+  def plan(
+      fields: Vector[ColumnField],
+      after: Vector[Executor.Piece],
+      countAt: Int,
+  ): Follow =
+    val steps = after.headOption
+      .collect { case Executor.Piece.Narrow(found) => found }
+      .getOrElse(Vector.empty[Executor.Step])
+    val rest = after.filterNot(_.isInstanceOf[Executor.Piece.Narrow])
+    val next = rest.headOption.collect {
+      case Executor.Piece.GroupList(keys, measures) if keys.isEmpty =>
+        (measures, countAt)
+    } filter { case (measures, at) => exactNext(fields, measures, at) }
+    Follow(fields, steps, next, (if steps.nonEmpty then 1 else 0) + next.size)
+
+  /** Runs a follow plan on one finished part. */
+  def runPlan(plan: Follow, groups: ColumnBatch): (Vector[ColumnField], ColumnBatch) =
+    val (outFields, batch) =
+      if plan.steps.isEmpty then (plan.input, groups)
+      else NarrowPipeline.run(plan.input, groups, plan.steps)
+    plan.next match
+      case Some((measures, _)) =>
+        WideUngrouped.aggregate(Vector(batch), outFields, measures).getOrElse((outFields, batch))
+      case None => (outFields, batch)
+
+  /** The fields of the partial row a follow plan makes, on an empty batch. */
+  def planFields(plan: Follow): Vector[ColumnField] =
+    val afterSteps =
+      if plan.steps.isEmpty then plan.input
+      else NarrowPipeline.run(plan.input, ColumnSlices.empty(plan.input), plan.steps)._1
+    plan.next match
+      case Some((measures, _)) =>
+        WideUngrouped
+          .aggregate(Seq(ColumnSlices.empty(afterSteps)), afterSteps, measures)
+          .map(_._1)
+          .getOrElse(afterSteps)
+      case None => afterSteps
+
+  /**
+   * Whether a following ungrouped group can take one partial row per part. Sums must be exact: a
+   * float sum depends on the order. A measure over a key column has no column in a partial row, so
+   * it is refused, as is anything `WideUngrouped` will not take.
+   */
+  private def exactNext(
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+      countAt: Int,
+  ): Boolean =
+    measures.forall { measure =>
+      measure.source == countAt || measure.source > countAt
+    } &&
+      measures.forall {
+        case Measure.Sum(at) =>
+          fields.lift(at).exists {
+            case ColumnField(_, ColumnKind.Float32 | ColumnKind.Float64) => false
+            case ColumnField(_, _) => true
+          }
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => true
+        case _ => false
+      } &&
+      WideUngrouped.aggregate(Seq(ColumnSlices.empty(fields)), fields, measures).isDefined
+
+  /**
+   * Merges the partial rows a follow plan made, one per part, into the one row of the following
+   * group. Each measure is re-pointed at its column of the partial row: the count column, or the
+   * measure column, which is a sum of counts when the measure was a count.
+   */
+  def mergeNext(
+      plan: Follow,
+      parts: Vector[ColumnBatch],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    plan.next.map { case (measures, countAt) =>
+      val outFields = planFields(plan)
+      val remapped = measures.map { measure =>
+        val at =
+          if measure.source == countAt then 0
+          else 1 + (measure.source - (countAt + 1))
+        measure match
+          case Measure.Sum(_) | Measure.Present(_) => Measure.Sum(at)
+          case Measure.Min(_) => Measure.Min(at)
+          case Measure.Max(_) => Measure.Max(at)
+          case other => other
+      }
+      WideUngrouped.aggregate(parts, outFields, remapped)
+    }.flatten
 
   /** Rows are folded before they are written when that leaves one of this many, or fewer. */
   private val MinShrink = 4L

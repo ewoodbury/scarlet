@@ -247,7 +247,7 @@ private[execution] object ColumnGroup:
           finally worker.close()
         }
       }
-      groups.result()
+      groups.result()._2
     finally groups.close()
 
   /** Finished groups in the usual number of partitions. */

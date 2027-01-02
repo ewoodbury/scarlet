@@ -82,17 +82,17 @@ private[execution] object StreamedJoin:
     val (steps, rest) = split(pieces)
     val narrow = pieces.size - rest.size
     val pipe = joined.narrow(steps)
-    val having = Executor.leadingFilters(rest.drop(1))
+    val after = rest.drop(1)
     val grouped = groupOf(pieces) match
       case Some(Piece.GroupList(keys, measures)) =>
-        FusedScanGroup.foldPiped(scan, pipe, keys, measures, having, query)
+        FusedScanGroup.foldPiped(scan, pipe, keys, measures, after, query)
       case Some(Piece.Group(key, measure, key2, _, textMin)) =>
-        FusedScanGroup.foldPipedClassic(scan, pipe, key, measure, key2, textMin, having, query)
+        FusedScanGroup.foldPipedClassic(scan, pipe, key, measure, key2, textMin, after, query)
       case _ => None
     grouped match
-      case Some(groups) =>
+      case Some((extra, groups)) =>
         val _ = runs.incrementAndGet()
-        (narrow + 1, groups)
+        (narrow + 1 + extra, groups)
       case None => (narrow, collected(parts, pipe, query))
 
   private def planOf(tree: Tree): Option[Plan] = tree match
