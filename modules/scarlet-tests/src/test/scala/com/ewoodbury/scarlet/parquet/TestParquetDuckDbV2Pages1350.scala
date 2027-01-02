@@ -24,9 +24,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  *
  * Note: DuckDB 2.0.1 writes DATA_PAGE (v1) pages even when `PARQUET_VERSION V2` is requested
  * (`parquet_metadata` reports `page_type=DATA_PAGE`); true DATA_PAGE_V2 coverage is the fixture
- * builder in `TestParquetV2Pages949`. This suite pins the requested-version path end to end. Both
- * tests are pending: the V2 request switches DuckDB's INT columns to DELTA_BINARY_PACKED and
- * Scarlet's decoder fails on that layout (see the comments above each test).
+ * builder in `TestParquetV2Pages949`. This suite pins the requested-version path end to end,
+ * including DuckDB's DELTA_BINARY_PACKED INT columns, which Scarlet now decodes.
  */
 final class TestParquetDuckDbV2Pages1350 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

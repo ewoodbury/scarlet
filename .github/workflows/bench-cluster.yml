@@ -4,9 +4,15 @@ name: Cluster bench
 # commit is already there, so a burst of merges becomes one run. Manual runs
 # can name a pull request. There is no pull_request trigger: this runner
 # executes on the benchmark machine, and the repository is public.
+# Nightly (3 AM Pacific, 10:00 UTC) and weekly Sunday runs compare main
+# against the last scored commit, or the fixed commit in
+# bench/cluster/reference.txt on Sundays, and record speed history.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '10 10 * * *'
+    - cron: '10 10 * * 0'
   workflow_dispatch:
     inputs:
       base:
@@ -49,6 +55,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  issues: write
 
 concurrency:
   group: bench-cluster-${{ github.ref }}
@@ -70,12 +77,29 @@ jobs:
           BASE_IN: ${{ inputs.base }}
           HEAD_IN: ${{ inputs.head }}
           PR: ${{ inputs.pr }}
+          SCHEDULE: ${{ github.event.schedule }}
           GH_TOKEN: ${{ github.token }}
         run: bench/cluster/ci-enqueue.sh
 
       - name: Wait for the table
         if: steps.job.outputs.skip != 'true'
         run: bench/cluster/ci-wait.sh "${{ steps.job.outputs.id }}" bench-out
+
+      - name: Record history and report slowdowns
+        if: steps.job.outputs.skip != 'true' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bench/cluster/history.sh record bench-out
+          bench/cluster/history.sh report >> "$GITHUB_STEP_SUMMARY"
+          bench/cluster/report.sh bench-out
+
+      - name: Record the scored commit
+        if: steps.job.outputs.skip != 'true' && github.event_name == 'schedule'
+        run: |
+          head=$(awk -F= '$1 == "head" { print $2; exit }' bench-out/meta.txt)
+          printf '%s\n' "$head" > "${LAST_SCORED_FILE:-/data/opencode-state/scarlet-bench-results/.last-scored}"
 
       - name: Publish the table
         if: always() && steps.job.outputs.skip != 'true'

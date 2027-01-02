@@ -61,6 +61,38 @@ private[scarlet] enum WindowFn:
 
 private[scarlet] object WindowFn:
 
+  /** The input column that the function reads, if it reads one. */
+  def source(fn: WindowFn): Option[Int] = fn match
+    case WindowFn.Sum(column) => Some(column)
+    case WindowFn.Min(column) => Some(column)
+    case WindowFn.Max(column) => Some(column)
+    case WindowFn.Count(column) => Some(column)
+    case WindowFn.Avg(column) => Some(column)
+    case WindowFn.Lag(column, _, _, _) => Some(column)
+    case WindowFn.Lead(column, _, _, _) => Some(column)
+    case WindowFn.FirstValue(column, _) => Some(column)
+    case WindowFn.LastValue(column, _) => Some(column)
+    case WindowFn.NthValue(column, _, _) => Some(column)
+    case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
+        WindowFn.CumeDist | WindowFn.Ntile(_) | WindowFn.CountStar =>
+      None
+
+  /** The function reading column `at(column)` instead. */
+  def moved(fn: WindowFn, at: Int => Int): WindowFn = fn match
+    case WindowFn.Sum(column) => WindowFn.Sum(at(column))
+    case WindowFn.Min(column) => WindowFn.Min(at(column))
+    case WindowFn.Max(column) => WindowFn.Max(at(column))
+    case WindowFn.Count(column) => WindowFn.Count(at(column))
+    case WindowFn.Avg(column) => WindowFn.Avg(at(column))
+    case call: WindowFn.Lag => call.copy(column = at(call.column))
+    case call: WindowFn.Lead => call.copy(column = at(call.column))
+    case WindowFn.FirstValue(column, ignore) => WindowFn.FirstValue(at(column), ignore)
+    case WindowFn.LastValue(column, ignore) => WindowFn.LastValue(at(column), ignore)
+    case WindowFn.NthValue(column, nth, ignore) => WindowFn.NthValue(at(column), nth, ignore)
+    case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
+        WindowFn.CumeDist | WindowFn.Ntile(_) | WindowFn.CountStar =>
+      fn
+
   /** Output kind of one call, given the input schema. */
   def outputKind(fn: WindowFn, fields: Vector[ColumnField]): ColumnKind = fn match
     case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Count(_) |

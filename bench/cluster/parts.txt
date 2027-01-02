@@ -1,0 +1,8 @@
+# Query sets for the nightly and weekly comparisons, one per line.
+# The first active line is the part both runs measure. Future sets land here
+# when their assignments do: blind and generated (1591), the workloads of C2
+# (1603). `generated` uses the run date as its seed.
+all
+# blind
+# generated
+# workloads
