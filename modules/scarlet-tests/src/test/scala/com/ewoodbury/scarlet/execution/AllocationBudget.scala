@@ -3,6 +3,12 @@ package com.ewoodbury.scarlet.execution
 import java.lang.management.{ManagementFactory, MemoryUsage}
 import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.AtomicLong
+
+import scala.annotation.tailrec
+import scala.jdk.CollectionConverters.*
+import scala.util.Try
+import scala.util.control.NonFatal
+
 import javax.management.openmbean.CompositeData
 import javax.management.{
   Notification,
@@ -10,18 +16,14 @@ import javax.management.{
   NotificationFilter,
   NotificationListener,
 }
-import scala.annotation.tailrec
-import scala.jdk.CollectionConverters.*
-import scala.util.Try
-import scala.util.control.NonFatal
 
 /**
  * Bytes-per-input-row gate for CI.
  *
- * Measurement uses `ThreadMXBean.getTotalThreadAllocatedBytes` (JDK 21 and later) after two
- * warm-up runs. A query over its limit is measured once more, and then fails. Live memory after a
- * collection is printed and does not fail the job. JDK 17, which some local runs still use, does
- * not have the method; the gate reports that instead of inventing a number.
+ * Measurement uses `ThreadMXBean.getTotalThreadAllocatedBytes` after two warm-up runs. A query
+ * over its limit is measured once more, and then fails. Live memory after a collection is printed
+ * and does not fail the job. A JVM without that method reports unavailable instead of inventing a
+ * number. JDK 21 has the method, and JDK 17 has had it since 17.0.11.
  */
 object AllocationBudget:
 
@@ -68,7 +70,7 @@ object AllocationBudget:
       " limit=" + limit.toString +
       " passed=" + passed.toString
 
-  /** `None` on JDK 17. JDK 21 and later return the process total. */
+  /** `None` when this JVM has no `getTotalThreadAllocatedBytes`. Otherwise the process total. */
   def totalThreadAllocatedBytes(): Option[Long] =
     threadBean().flatMap { bean =>
       enable(bean)

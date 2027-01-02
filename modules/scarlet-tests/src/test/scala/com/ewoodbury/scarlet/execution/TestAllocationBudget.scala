@@ -1,12 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicReference
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 /**
  * The allocation gate. Decision tests run on every JDK. The measured runs need
- * `getTotalThreadAllocatedBytes`, which CI's JDK 25 has and JDK 17 does not.
+ * `getTotalThreadAllocatedBytes`. JDK 21 has it, and so does JDK 17 since 17.0.11, which is the
+ * JDK 17 CI runs. A JVM without the method reports nothing.
  */
 class TestAllocationBudget extends AnyFlatSpec with Matchers:
 
@@ -38,9 +40,12 @@ class TestAllocationBudget extends AnyFlatSpec with Matchers:
   }
 
   "totalThreadAllocatedBytes" should "follow the JVM" in {
-    val got = AllocationBudget.totalThreadAllocatedBytes()
-    if jdkMajor >= 21 then got.isDefined shouldBe true
-    else got.isDefined shouldBe false
+    val present = scala.util
+      .Try(
+        classOf[com.sun.management.ThreadMXBean].getMethod("getTotalThreadAllocatedBytes"),
+      )
+      .isSuccess
+    AllocationBudget.totalThreadAllocatedBytes().isDefined shouldBe present
   }
 
   "the slice" should "match DuckDB on nulls, an empty table, and more than one batch" in {
