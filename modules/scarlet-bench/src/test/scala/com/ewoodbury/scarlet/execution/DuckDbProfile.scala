@@ -359,8 +359,7 @@ object DuckDbProfile:
         execute(connection, s"COPY $name TO '$path' (FORMAT PARQUET, COMPRESSION UNCOMPRESSED)")
       }
     tpchTables.foreach { name =>
-      execute(connection, s"DROP TABLE IF EXISTS $name")
-      execute(connection, s"DROP VIEW IF EXISTS $name")
+      BlindPart.dropRelation(connection, name)
       val path = sqlPath(dir.resolve(s"$name.parquet").toAbsolutePath)
       execute(connection, s"CREATE VIEW $name AS SELECT * FROM read_parquet('$path')")
     }

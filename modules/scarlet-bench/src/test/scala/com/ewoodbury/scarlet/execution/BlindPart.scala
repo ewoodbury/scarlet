@@ -83,8 +83,7 @@ object BlindPart:
         )
       }
     DuckDbProfile.tpchTables.foreach { name =>
-      DuckDbProfile.execute(connection, s"DROP TABLE IF EXISTS $name")
-      DuckDbProfile.execute(connection, s"DROP VIEW IF EXISTS $name")
+      dropRelation(connection, name)
       val path = DuckDbProfile.sqlPath(dir.resolve(s"$name.parquet").toAbsolutePath)
       DuckDbProfile.execute(
         connection,
@@ -129,6 +128,24 @@ object BlindPart:
     )
     DuckDbProfile.report("Blind", rows)
     println(s"blind refused=${rows.count(_.status == "refused")} of ${rows.size}")
+
+  /**
+   * Drop `name` when it is a table or a view. DuckDB rejects `DROP TABLE` of a view and
+   * `DROP VIEW` of a table, including with `IF EXISTS`. The blind part runs in the same connection
+   * as TPC-H, which leaves these names as views, and its own `dbgen` leaves them as tables.
+   */
+  private[execution] def dropRelation(connection: Connection, name: String): Unit =
+    val kind = DuckDbProfile
+      .duckRows(
+        connection,
+        "SELECT COALESCE((SELECT table_type FROM information_schema.tables " +
+          s"WHERE table_schema = 'main' AND table_name = '$name'), '')",
+      )
+      .flatten
+      .mkString
+    if kind == "VIEW" then DuckDbProfile.execute(connection, s"DROP VIEW IF EXISTS $name")
+    else if kind == "BASE TABLE" then
+      DuckDbProfile.execute(connection, s"DROP TABLE IF EXISTS $name")
 
   private def resourceText(name: String): String =
     Option(getClass.getClassLoader.getResourceAsStream(name)).fold(
