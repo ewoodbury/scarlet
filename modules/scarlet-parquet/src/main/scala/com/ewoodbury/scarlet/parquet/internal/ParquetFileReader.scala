@@ -95,19 +95,26 @@ private[parquet] final class ParquetFileReader(
 
   /**
    * The statistics of one row group's columns, in leaf order, for filter pushdown. Integer-like
-   * columns (INT32, INT64, decimals) carry the min/max bound as a long; other kinds carry none, so
-   * a filter never skips a group on a bound the file does not really give.
+   * columns (INT32, INT64, dates, timestamps, times, decimals) carry the min/max bound as a long
+   * when the file gives an exact, ordered bound; other kinds carry none, so a filter never skips a
+   * group on a bound the file does not really give.
    */
   def statisticsOf(groupIndex: Int): Vector[ColumnStatistics] =
-    groupArray(groupIndex).chunks.zip(leafArray.toVector).map { (chunk, leaf) =>
-      val stats = chunk.statistics
-      ColumnStatistics(
-        leaf.name,
-        groupArray(groupIndex).numRows,
-        stats.flatMap(_.nullCount),
-        stats.flatMap(_.minBytes).flatMap(bytes => boundOf(leaf, bytes)),
-        stats.flatMap(_.maxBytes).flatMap(bytes => boundOf(leaf, bytes)),
-      )
+    groupArray(groupIndex).chunks.zip(leafArray.toVector).zipWithIndex.map {
+      case ((chunk, leaf), index) =>
+        val stats = chunk.statistics
+        val orderKnown = meta.columnOrders.lift(index).contains(true)
+        val (minBytes, maxBytes) =
+          stats match
+            case Some(found) => ParquetPageEval.usableText(found, orderKnown)
+            case None => (None, None)
+        ColumnStatistics(
+          leaf.name,
+          groupArray(groupIndex).numRows,
+          stats.flatMap(_.nullCount),
+          minBytes.flatMap(bytes => boundOf(leaf, bytes)),
+          maxBytes.flatMap(bytes => boundOf(leaf, bytes)),
+        )
     }
 
   def close(): Unit =
@@ -131,16 +138,22 @@ private[parquet] final class ParquetFileReader(
     building.add(-bytes)
 
   /**
-   * UTF-8 bounds a predicate may use. Deprecated bounds are included only when this leaf's column
-   * order is the type order, and a truncated side is omitted.
+   * Raw bounds a predicate may use for non-integer columns: UTF-8, binary, float, double, and
+   * boolean. Deprecated bounds are included only when this leaf's column order is the type order,
+   * and a truncated side is omitted.
    */
   def textBounds(groupIndex: Int): Vector[ParquetPageEval.TextBound] =
     chunkArrays(groupIndex)
       .zip(leafArray)
       .zipWithIndex
       .map { case ((chunk, leaf), index) =>
+        val raw = leaf.kind match
+          case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Float32 | ColumnKind.Float64 |
+              ColumnKind.Bool =>
+            true
+          case _ => false
         val (min, max) =
-          if leaf.kind == ColumnKind.Utf8 then
+          if raw then
             chunk.statistics match
               case Some(stats) =>
                 ParquetPageEval.usableText(
