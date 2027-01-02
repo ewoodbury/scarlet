@@ -553,6 +553,20 @@ private[scarlet] object WideDecimal:
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+      case source: DecimalColumn =>
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
+          if source.isValid(row) then
+            present(row) = true
+            out(row) = scaled(
+              new java.math.BigDecimal(source.bigAt(row), source.scale),
+              precision,
+              scale,
+              "",
+            )
+          row += 1
+        DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
       case source: Float64Column =>
         fillDecimal(
           length,

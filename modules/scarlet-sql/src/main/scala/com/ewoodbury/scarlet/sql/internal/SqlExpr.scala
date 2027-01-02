@@ -70,7 +70,7 @@ private[sql] object SqlExpr:
       case div: Division => divide(div, frame)
       case div: IntegerDivision => divideWhole(div, frame)
       case mod: Modulo => remainder(mod, frame)
-      case pipe: Pipe => SqlString.bindPipe(pipe, frame)
+      case pipe: Pipe => SqlListFunctions.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
         binder(function) match
@@ -176,6 +176,7 @@ private[sql] object SqlExpr:
     else if exactHost(function) then Some(replaceHost)
     else if SqlSubstring.mentioned(function) then Some(SqlSubstring.bind)
     else if SqlCoalesce.mentioned(function) then Some(SqlCoalesce.bind)
+    else if SqlListFunctions.mentioned(function) then Some(SqlListFunctions.bind)
     else if SqlList.mentioned(function) then Some(SqlList.bindFunction)
     else if SqlString.mentioned(function) then Some(SqlString.bind)
     else if SqlTextCall.mentioned(function) then Some(SqlTextCall.bind)

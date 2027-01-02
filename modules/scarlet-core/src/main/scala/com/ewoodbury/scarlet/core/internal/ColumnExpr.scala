@@ -197,6 +197,24 @@ private[scarlet] enum ColumnExpr:
   /** A fixed-arity list built from one expression ordinal per element, row by row. */
   case ListBuild(kind: ColumnKind.List, elements: Vector[Int])
 
+  /** List arguments concatenated. A null argument is skipped, unless `skipNull` is false. */
+  case ListConcat(kind: ColumnKind.List, inputs: Vector[Int], skipNull: Boolean)
+
+  /** A value added to the front or the back of a list. A null list stays null. */
+  case ListAppend(kind: ColumnKind.List, input: Int, value: Int, front: Boolean)
+
+  /** One level of a list of lists removed. A null list stays null. */
+  case ListFlatten(kind: ColumnKind.List, input: Int)
+
+  /** A list cut or padded with `fill` (or null) to `count` elements. A null side stays null. */
+  case ListResize(kind: ColumnKind.List, input: Int, count: Int, fill: Option[Int])
+
+  /** A list with its elements in reverse order. A null list stays null. */
+  case ListReverse(kind: ColumnKind.List, input: Int)
+
+  /** A list repeated `count` times. A null side stays null. */
+  case ListRepeat(kind: ColumnKind.List, input: Int, count: Int)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -281,6 +299,13 @@ private[scarlet] object ColumnExpr:
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
     case lit: ListLit => lit
     case ListBuild(kind, elements) => ListBuild(kind, elements.map(at))
+    case ListConcat(kind, inputs, skipNull) => ListConcat(kind, inputs.map(at), skipNull)
+    case ListAppend(kind, input, value, front) => ListAppend(kind, at(input), at(value), front)
+    case ListFlatten(kind, input) => ListFlatten(kind, at(input))
+    case ListResize(kind, input, count, fill) =>
+      ListResize(kind, at(input), at(count), fill.map(at))
+    case ListReverse(kind, input) => ListReverse(kind, at(input))
+    case ListRepeat(kind, input, count) => ListRepeat(kind, at(input), at(count))
 
   /** A decimal sum can be divided once. An integer sum already divides as a double. */
   private def meanSum(kind: ColumnKind): Boolean = kind match
@@ -500,6 +525,12 @@ private[scarlet] object ColumnExpr:
       Option.when(argumentsFit && maskFits)(function.resultKind)
     case ColumnExpr.ListLit(kind, _) => Some(kind)
     case ColumnExpr.ListBuild(kind, _) => Some(kind)
+    case ColumnExpr.ListConcat(kind, _, _) => Some(kind)
+    case ColumnExpr.ListAppend(kind, _, _, _) => Some(kind)
+    case ColumnExpr.ListFlatten(kind, _) => Some(kind)
+    case ColumnExpr.ListResize(kind, _, _, _) => Some(kind)
+    case ColumnExpr.ListReverse(kind, _) => Some(kind)
+    case ColumnExpr.ListRepeat(kind, _, _) => Some(kind)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.

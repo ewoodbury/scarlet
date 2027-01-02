@@ -75,6 +75,24 @@ private[scarlet] object WideExpr:
         WideList.literal(kind, values, length)
       case ColumnExpr.ListBuild(kind, elements) =>
         WideList.build(kind, elements.map(element => at(batch, element)), length)
+      case ColumnExpr.ListConcat(kind, inputs, skipNull) =>
+        ListKernels.concat(kind, inputs.map(at(batch, _)), skipNull, length)
+      case ColumnExpr.ListAppend(kind, input, value, front) =>
+        ListKernels.append(kind, at(batch, input), at(batch, value), front, length)
+      case ColumnExpr.ListFlatten(kind, input) =>
+        ListKernels.flatten(kind, at(batch, input), length)
+      case ColumnExpr.ListResize(kind, input, count, fill) =>
+        ListKernels.resize(
+          kind,
+          at(batch, input),
+          at(batch, count),
+          fill.map(at(batch, _)),
+          length,
+        )
+      case ColumnExpr.ListReverse(kind, input) =>
+        ListKernels.reverse(kind, at(batch, input), length)
+      case ColumnExpr.ListRepeat(kind, input, count) =>
+        ListKernels.repeat(kind, at(batch, input), at(batch, count), length)
       case ColumnExpr.Compare(op, left, right) =>
         compare(batch, op, left, right, length)
       case ColumnExpr.Cast(input, to) =>
