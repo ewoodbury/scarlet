@@ -5,6 +5,7 @@ import java.util.Arrays
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation}
 
 import DistinctKernel.LongSet
 
@@ -52,6 +53,7 @@ private[scarlet] object WideGroupKeys:
     /** The null group's slot, or -1 when this table drops null keys (the codes-as-keys fold). */
     private def nullSlotOrDrop(): Int = if (keepNullKeys) then nullSlotOf() else -1
     private val sides = measureKinds.map(new Measures(_, keepPresent, minOnly))
+    private val held = new Reservation(MemoryScope.current)
 
     /** Keeps only the aggregates `picks` names, per side. */
     private[scarlet] def keepRequestedSums(
@@ -84,6 +86,19 @@ private[scarlet] object WideGroupKeys:
     private var distinctSets = new Array[LongSet](0)
     private var distinctCounts = Array.emptyLongArray
     private var contiguous = false
+
+    /**
+     * The bytes this table holds at the current capacity: keys, marks, distinct sets, measures.
+     */
+    private def tableBytes: Long =
+      keys.length * 8L + used.length.toLong + distinctSets.length * 4L +
+        distinctCounts.length * 8L + sides.map(_.tableBytes).sum
+
+    /** Charges the account for the table at its current capacity, replacing any prior charge. */
+    private def noteHeld(): Unit = held.set(tableBytes)
+
+    /** Gives the table's charge back; safe to call more than once. */
+    def close(): Unit = held.set(0L)
 
     /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
@@ -257,6 +272,7 @@ private[scarlet] object WideGroupKeys:
         nullSlot = -1
         distinctCounts = new Array[Long](next)
         contiguous = true
+        if runs > 0 then noteHeld()
         var setKeys = new Array[Long](8)
         var setStamps = new Array[Int](8)
         var setMask = 7
@@ -540,6 +556,7 @@ private[scarlet] object WideGroupKeys:
             measures.merge(other.measures, index, target)
         index += 1
       }
+      if other.size > 0 then noteHeld()
       this
     private def window(spans: Seq[(Column, Int, Int)]): Unit =
       var low = Long.MaxValue
@@ -608,6 +625,7 @@ private[scarlet] object WideGroupKeys:
         base = if denseFit then exactLow - ((cap - (span >>> shared)) / 2L << shared) else 0L
         dense = denseFit
       noteKeyBytes(if dense then 0L else keys.length.toLong * 8L, cap)
+      if rows > 0 then noteHeld()
 
     private def slotOf(key: Long): Int =
       if (lastSlot >= 0 && key == lastKey) then lastSlot
@@ -709,6 +727,7 @@ private[scarlet] object WideGroupKeys:
       }
       sides.foreach(_.reindex(mapping, oldCap, cap))
       noteKeyBytes(keys.length.toLong * 8L, cap)
+      noteHeld()
 
     /** The one slot for null keys, allocated on first use. Dense windows give way to probing. */
     private def nullSlotOf(): Int =
