@@ -399,7 +399,7 @@ final class TestParquetRowGroupSkipTypes1645
       Vector((utf8("a"), utf8("b")), (utf8("m"), utf8("z"))),
       binaryPredicate,
       orders = Vector(false),
-    ) shouldBe None
+    ) shouldBe Option.empty[Vector[Boolean]]
     val floatPredicate =
       TablePredicate.Compare("c", TableCompareOp.Lt, Cell.Float64(5.0))
     pageKeep(
@@ -420,7 +420,7 @@ final class TestParquetRowGroupSkipTypes1645
         (doubleBytes(10.0), doubleBytes(20.0)),
       ),
       nanGroup,
-    ) shouldBe None
+    ) shouldBe Option.empty[Vector[Boolean]]
     val boolPredicate = TablePredicate.Compare("c", TableCompareOp.Eq, Cell.Bool(true))
     pageKeep(
       ParquetFormat.TypeBoolean,
