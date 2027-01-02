@@ -33,7 +33,11 @@ private[execution] object TableScanExact:
   private type Found = Vector[(Int, Applied)]
   private val Nowhere: Found = Vector.empty[(Int, Applied)]
 
-  def split(rel: Rel, sources: Vector[Plan[?]]): Split =
+  def split(
+      rel: Rel,
+      sources: Vector[Plan[?]],
+      needed: Option[Set[Int]] = None,
+  ): Split =
     val schemas = sources.map {
       case scan: Plan.TableScan =>
         scan.source match
@@ -47,7 +51,41 @@ private[execution] object TableScanExact:
     if !usable then Split(rel, Vector.empty[Vector[Applied]])
     else
       val (kept, found) = walk(rel, 0, schemas)
-      Split(kept, sources.indices.map(at => found.collect { case (`at`, one) => one }).toVector)
+      Split(
+        prune(kept, needed),
+        sources.indices.map(at => found.collect { case (`at`, one) => one }).toVector,
+      )
+
+  /**
+   * Drops computed project columns above the last column the parent reads. A moved filter leaves
+   * the computed columns that fed it behind; the caller's needed output tells which trailing
+   * columns no one reads. Columns keep their ordinals, so references in the plan stay valid.
+   */
+  private def prune(rel: Rel, needed: Option[Set[Int]]): Rel =
+    needed match
+      case None => rel
+      case Some(wanted) =>
+        rel match
+          case Rel.Project(inner, spec, None) =>
+            if wanted.exists(ordinal => ordinal < 0 || ordinal >= spec.size) then rel
+            else
+              val last = wanted.foldLeft(-1)(math.max)
+              val keep = if last < 0 then math.min(1, spec.size) else last + 1
+              val trimmed = if keep < spec.size then spec.take(keep) else spec
+              val read = trimmed.flatMap((expr, _) => Expr.columns(expr)).toSet
+              val prunedInner = prune(inner, Some(read))
+              if (trimmed eq spec) && (prunedInner eq inner) then rel
+              else Rel.Project(prunedInner, trimmed, None)
+          case Rel.Filter(inner, column, compare) =>
+            Rel.Filter(prune(inner, Some(wanted + column)), column, compare)
+          case Rel.Aggregate(inner, keys, measures, None) =>
+            val used = (keys ++ measures.map(_.source)).toSet
+            Rel.Aggregate(prune(inner, Some(used)), keys, measures, None)
+          case Rel.Sort(inner, keys, None) =>
+            Rel.Sort(prune(inner, Some(wanted ++ keys.map(_.ordinal))), keys, None)
+          case Rel.Limit(inner, count, skip) =>
+            Rel.Limit(prune(inner, Some(wanted)), count, skip)
+          case _ => rel
 
   /** The predicate a source must apply, from the tests that moved and the hints that did not. */
   def predicate(applied: Vector[Applied], hint: Option[TablePredicate]): Option[TablePredicate] =
@@ -159,7 +197,30 @@ private[execution] object TableScanExact:
         schema <- schemas.lift(leaf).flatten
         field <- schema.lift(at)
       yield (leaf, field.name, Expr.Call(ColumnExpr.IsNull(0), Vector(Expr.Col(at))))
+    // A reference to a computed boolean column descends through the project that defines it.
     expr match
+      case Expr.Col(ordinal) =>
+        rel match
+          case Rel.Project(inner, spec, None) =>
+            spec.lift(ordinal).flatMap { (source, _) =>
+              source match
+                case Expr.Col(src) => exact(Expr.Col(src), inner, offset, schemas)
+                case other => exact(other, inner, offset, schemas)
+            }
+          case Rel.Filter(inner, _, _) => exact(expr, inner, offset, schemas)
+          case Rel.Sort(inner, _, None) => exact(expr, inner, offset, schemas)
+          case Rel.Distinct(inner) => exact(expr, inner, offset, schemas)
+          case _ => None
+      case Expr.Call(ColumnExpr.And(l, r), args) =>
+        for
+          left <- args.lift(l).flatMap(exact(_, rel, offset, schemas))
+          right <- args.lift(r).flatMap(exact(_, rel, offset, schemas))
+          if left._1 == right._1
+        yield (
+          left._1,
+          TablePredicate.And(left._2, right._2),
+          Expr.Call(ColumnExpr.And(0, 1), Vector(left._3, right._3)),
+        )
       case Expr.Call(ColumnExpr.Compare(op, l, r), args) =>
         for
           case Expr.Col(ordinal) <- args.lift(l)
@@ -213,9 +274,12 @@ private[execution] object TableScanExact:
   private def decided(kind: ColumnKind, literal: ColumnLiteral): Boolean = (kind, literal) match
     case (ColumnKind.Int32, _: (ColumnLiteral.Int32 | ColumnLiteral.Int32s)) => true
     case (ColumnKind.Int64, _: (ColumnLiteral.Int64 | ColumnLiteral.Int64s)) => true
+    case (ColumnKind.Int64, _: (ColumnLiteral.Int32 | ColumnLiteral.Int32s)) => true
+    case (ColumnKind.Int32, _: ColumnLiteral.Int64) => true
     case (ColumnKind.Date, _: (ColumnLiteral.Date | ColumnLiteral.Dates)) => true
     case (ColumnKind.Timestamp, _: (ColumnLiteral.Timestamp | ColumnLiteral.Timestamps)) => true
     case (ColumnKind.Decimal(_, _), _: (ColumnLiteral.Decimal | ColumnLiteral.Decimals)) => true
+    case (ColumnKind.Decimal(_, _), _: (ColumnLiteral.Int32 | ColumnLiteral.Int64)) => true
     case (ColumnKind.Utf8, _: (ColumnLiteral.Utf8 | ColumnLiteral.Utf8s)) => true
     case _ => false
 
