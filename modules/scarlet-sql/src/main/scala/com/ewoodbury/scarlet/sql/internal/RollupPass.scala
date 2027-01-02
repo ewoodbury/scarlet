@@ -17,8 +17,9 @@ import com.ewoodbury.scarlet.core.internal.*
  * and max fold, and an average divides that merged sum by that merged present count. A count of no
  * rows is null from the sum, so published counts turn that null into 0. An average turns a present
  * zero count into null before it divides, because a present zero divisor is refused and an empty
- * group is null. `HAVING`, distinct, spread, and anything that is not a plain key or a plain
- * count, sum, min, max, or average stay on the per-set union.
+ * group is null. An argument that is computed is a column of the input first. `HAVING`, distinct,
+ * spread, and anything that is not a plain key or a count, sum, min, max, or average stay on the
+ * per-set union.
  */
 private[sql] object RollupPass:
 
@@ -32,11 +33,39 @@ private[sql] object RollupPass:
   ): Option[SqlConvert.Prepared] =
     if sets.sizeIs < 2 || Option(plain.getHaving).isDefined then None
     else
-      read(plain, keyed, ordinals, resolved).flatMap { items =>
-        checked(keyed, ordinals, resolved, sets, items).map { ready =>
-          assemble(plain, scoped, keyed, ordinals, sets, ready)
+      val found = computed(plain, keyed)
+      read(plain, found, ordinals, resolved).flatMap { items =>
+        checked(found.frame, ordinals, resolved, sets, items).map { ready =>
+          assemble(plain, scoped, found.frame, ordinals, sets, ready)
         }
       }
+
+  /** The input with a column for each computed argument, and the ordinals of those columns. */
+  private final case class Sources(frame: SqlConvert.Frame, placed: Vector[(Expression, Int)]):
+    def of(expr: Expression): Option[Int] =
+      SqlConvert
+        .plainColumn(expr, frame)
+        .orElse(placed.collectFirst {
+          case (other, at) if SqlConvert.sameExpression(expr, other, frame) => at
+        })
+
+  private def computed(plain: PlainSelect, keyed: SqlConvert.Frame): Sources =
+    SqlConvert.itemsOf(plain).foldLeft(Sources(keyed, Vector.empty)) { (found, item) =>
+      argument(item).filter(found.of(_).isEmpty) match
+        case None => found
+        case Some(expr) =>
+          val (next, at) = SqlExpr.side(expr, found.frame)
+          Sources(next, found.placed :+ (expr, at))
+    }
+
+  private def argument(item: SelectItem[?]): Option[Expression] = item.getExpression match
+    case function: Function if !groupingName(function) =>
+      SqlConvert.aggregate(item) match
+        case Some(SqlConvert.Aggregate.Present(expr)) => Some(expr)
+        case Some(SqlConvert.Aggregate.Of(_, expr)) => Some(expr)
+        case Some(SqlConvert.Aggregate.Avg(expr)) => Some(expr)
+        case _ => None
+    case _ => None
 
   private enum Item:
     case Key(index: Int, text: String, flag: Boolean)
@@ -107,19 +136,19 @@ private[sql] object RollupPass:
 
   private def read(
       plain: PlainSelect,
-      keyed: SqlConvert.Frame,
+      sources: Sources,
       ordinals: List[Int],
       resolved: List[Expression],
   ): Option[Vector[Item]] =
     val start = Acc(Vector.empty, Set.empty, Vector.empty, 0, true)
     val done = SqlConvert.itemsOf(plain).foldLeft(start) { (acc, item) =>
-      if acc.ok then readItem(item, keyed, ordinals, resolved, acc) else acc
+      if acc.ok then readItem(item, sources, ordinals, resolved, acc) else acc
     }
     if done.ok && done.used == ordinals.indices.toSet then Some(uniquify(done.items)) else None
 
   private def readItem(
       item: SelectItem[?],
-      keyed: SqlConvert.Frame,
+      sources: Sources,
       ordinals: List[Int],
       resolved: List[Expression],
       acc: Acc,
@@ -128,49 +157,49 @@ private[sql] object RollupPass:
       case function: Function if groupingName(function) =>
         if function.isDistinct || function.isUnique then acc.copy(ok = false)
         else
-          groupingArgs(function, keyed, ordinals, resolved) match
+          groupingArgs(function, sources.frame, ordinals, resolved) match
             case None => acc.copy(ok = false)
             case Some(args) =>
               val (label, explicit) = named(item, "grouping")
               acc.copy(items = acc.items :+ Item.Grouping(args, label, explicit))
       case _ =>
-        keyIndex(SqlConvert.expressionOf(item), keyed, ordinals, resolved) match
+        keyIndex(SqlConvert.expressionOf(item), sources.frame, ordinals, resolved) match
           case Some(index) if acc.used.contains(index) => acc.copy(ok = false)
           case Some(index) =>
-            keyItem(item, keyed, ordinals, index) match
+            keyItem(item, sources.frame, ordinals, index) match
               case None => acc.copy(ok = false)
               case Some(built) =>
                 acc.copy(items = acc.items :+ built, used = acc.used + index)
           case None =>
-            aggregateItem(item, keyed, acc)
+            aggregateItem(item, sources, acc)
 
-  private def aggregateItem(item: SelectItem[?], keyed: SqlConvert.Frame, acc: Acc): Acc =
+  private def aggregateItem(item: SelectItem[?], sources: Sources, acc: Acc): Acc =
     SqlConvert.aggregate(item) match
       case Some(SqlConvert.Aggregate.Count) =>
         val (label, explicit) = named(item, "count")
         acc.copy(items = acc.items :+ Item.Star(label, explicit))
       case Some(SqlConvert.Aggregate.Present(expr)) =>
-        columnItem(item, expr, keyed, acc, "count", Item.Present.apply)
+        columnItem(item, expr, sources, acc, "count", Item.Present.apply)
       case Some(SqlConvert.Aggregate.Of("sum", expr)) =>
-        measureItem(item, expr, keyed, acc, Measure.Sum.apply, Item.Total.apply)
+        measureItem(item, expr, sources, acc, Measure.Sum.apply, Item.Total.apply)
       case Some(SqlConvert.Aggregate.Of("min", expr)) =>
-        measureItem(item, expr, keyed, acc, Measure.Min.apply, Item.Lowest.apply)
+        measureItem(item, expr, sources, acc, Measure.Min.apply, Item.Lowest.apply)
       case Some(SqlConvert.Aggregate.Of("max", expr)) =>
-        measureItem(item, expr, keyed, acc, Measure.Max.apply, Item.Highest.apply)
+        measureItem(item, expr, sources, acc, Measure.Max.apply, Item.Highest.apply)
       case Some(SqlConvert.Aggregate.Avg(expr)) =>
-        avgItem(item, expr, keyed, acc)
+        avgItem(item, expr, sources, acc)
       case Some(_) => acc.copy(ok = false)
       case None => acc.copy(ok = false)
 
   private def columnItem(
       item: SelectItem[?],
       expr: Expression,
-      keyed: SqlConvert.Frame,
+      sources: Sources,
       acc: Acc,
       stem: String,
       build: (Int, String, Boolean) => Item,
   ): Acc =
-    SqlConvert.plainColumn(expr, keyed) match
+    sources.of(expr) match
       case Some(src) =>
         val (label, explicit) = named(item, stem)
         acc.copy(items = acc.items :+ build(src, label, explicit))
@@ -179,12 +208,12 @@ private[sql] object RollupPass:
   private def measureItem(
       item: SelectItem[?],
       expr: Expression,
-      keyed: SqlConvert.Frame,
+      sources: Sources,
       acc: Acc,
       measure: Int => Measure,
       build: (Int, String, Boolean) => Item,
   ): Acc =
-    SqlConvert.plainColumn(expr, keyed) match
+    sources.of(expr) match
       case Some(src) =>
         val built = measure(src)
         val (label, explicit) = named(item, fieldLabel(acc.measures, built))
@@ -197,12 +226,12 @@ private[sql] object RollupPass:
   private def avgItem(
       item: SelectItem[?],
       expr: Expression,
-      keyed: SqlConvert.Frame,
+      sources: Sources,
       acc: Acc,
   ): Acc =
-    SqlConvert.plainColumn(expr, keyed) match
+    sources.of(expr) match
       case Some(src) =>
-        decimalAvg(keyed, src) match
+        decimalAvg(sources.frame, src) match
           case None => acc.copy(ok = false)
           case Some(decimal) =>
             val stem = if acc.avgs == 0 then "avg" else s"avg${acc.avgs + 1}"
