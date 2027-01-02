@@ -64,62 +64,22 @@ final class TestGroupByExpressions1077 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse grouping by modulo, alias, or position" in {
-    refused(
+  it should "agree with DuckDB when grouping by modulo, alias, position, and having" in {
+    Vector(
       "select v % 10, count(*) from t group by v % 10 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10 as m, count(*) from t group by m order by m",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10, count(*) from t group by 1 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10, count(*) from t group by v % 10 having count(*) > 1 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10, sum(w) from t group by v % 10 having sum(w) > 5 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10, count(*) from t group by v % 10 having v % 10 > 0 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10, count(*) from t group by v % 10 order by count(*) desc",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select t.v % 10, count(*) from t join r on t.w = r.w group by t.v % 10 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select count(*) from t group by v % 10 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select g, v % 10, count(*) from t group by g, v % 10 order by 1, 2",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused(
       "select v % 10, count(*) from t where v > 15 group by v % 10 order by 1",
-      "that SQL syntax is not supported",
-      input,
-    )
+    ).foreach { sql =>
+      val _ = withClue(sql)(duckPaths(sql, input))
+    }
   }
 
   it should "agree with DuckDB when grouping by a CASE expression" in {

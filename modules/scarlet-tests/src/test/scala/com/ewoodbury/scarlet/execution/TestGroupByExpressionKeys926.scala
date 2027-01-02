@@ -104,9 +104,6 @@ final class TestGroupByExpressionKeys926 extends AnyFlatSpec with SqlBatch with 
   }
 
   "a modulo expression key" should "agree with DuckDB" in {
-    // Finding: `k % 2` as a group key is refused ("that SQL syntax is not supported");
-    // DuckDB returns groups 0, 1, and null. Test-only assignment, so no engine change.
-    pending
     agreePaths(
       "select k % 2 as m, count(*) as c, sum(v) as s from w group by k % 2 order by m",
       List(
@@ -119,9 +116,6 @@ final class TestGroupByExpressionKeys926 extends AnyFlatSpec with SqlBatch with 
   }
 
   "a CASE expression key" should "agree with DuckDB" in {
-    // Finding: a CASE as a group key is refused ("a grouped select lists the keys, then
-    // count, sum, min, max, and count(distinct)"); DuckDB groups 'big' and 'small'.
-    pending
     agreePaths(
       "select case when k > 1 then 'big' else 'small' end as m, count(*) as c from w group by case when k > 1 then 'big' else 'small' end order by m",
       List(
@@ -133,9 +127,6 @@ final class TestGroupByExpressionKeys926 extends AnyFlatSpec with SqlBatch with 
   }
 
   "HAVING on an expression key" should "agree with DuckDB" in {
-    // Finding: `having k + 1 > 2` is refused ("that SQL syntax is not supported"); DuckDB
-    // returns only the key-3 group. Test-only assignment, so no engine change.
-    pending
     agreePaths(
       "select k + 1 as m, count(*) as c from w group by k + 1 having k + 1 > 2 order by m",
       List(Vector(Cell.Int32(3), Cell.Int64(3L))),

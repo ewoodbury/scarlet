@@ -11,9 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1124: `UPPER`, `LOWER`, `TRIM`, `LTRIM` and `RTRIM` over leading and trailing spaces,
  * tabs, empty strings, NULLs and non-ASCII letters, as plain projections, grouping keys,
  * `count(DISTINCT ...)` inputs and `HAVING` keys. `TRIM` strips spaces only, not tabs, in both
- * engines. `upper`/`lower`/`ltrim` group correctly; `trim` as a grouping key, any function as a
- * join key, a function in a filter, and `ORDER BY` on a function are refused by name, as is a
- * plain string join key. Every agreeing query runs through [[SqlQueryCheck.agreePaths]] against
+ * engines. `upper`/`lower`/`trim`/`ltrim` group correctly; any function as a join key, a function
+ * in a filter, and `ORDER BY` on a function are refused by name, as is a plain string join key. Every agreeing query runs through [[SqlQueryCheck.agreePaths]] against
  * the DuckDB oracle; upper/lower as plain grouping keys are also covered by 962.
  */
 final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -302,12 +301,8 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
     agree("select id, trim(s) from empty order by id", List.empty)
   }
 
-  "trim" should "refuse as a grouping key" in {
-    refused(
-      "select trim(s), count(*) from t group by trim(s) order by 1",
-      "that SQL syntax is not supported",
-      tables,
-    )
+  "trim" should "agree with DuckDB as a grouping key" in {
+    val _ = duckPaths("select trim(s), count(*) from t group by trim(s) order by 1", tables)
   }
 
   "upper of trim" should "agree with DuckDB as a grouping key" in {

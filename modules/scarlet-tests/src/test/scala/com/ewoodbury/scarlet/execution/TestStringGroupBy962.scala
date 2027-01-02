@@ -48,11 +48,20 @@ class TestStringGroupBy962 extends AnyFlatSpec with SqlBatch with SqlFixtureChec
     )
   }
 
-  "trim as a GROUP BY key" should "be refused: trim is not a grouping key" in {
-    refused(
+  "trim as a GROUP BY key" should "group the trimmed values" in {
+    same(
       "select trim(name), count(*) from words group by trim(name) order by 1",
-      "that SQL syntax is not supported",
-      tables,
+      List(
+        Vector(Cell.Utf8(""), Cell.Int64(1L)),
+        Vector(Cell.Utf8("APPLE"), Cell.Int64(2L)),
+        Vector(Cell.Utf8("Apple"), Cell.Int64(1L)),
+        Vector(Cell.Utf8("Banana"), Cell.Int64(1L)),
+        Vector(Cell.Utf8("Cherry"), Cell.Int64(1L)),
+        Vector(Cell.Utf8("apple"), Cell.Int64(1L)),
+        Vector(Cell.Utf8("banana"), Cell.Int64(1L)),
+        Vector(Cell.Utf8("cherry"), Cell.Int64(2L)),
+        Vector(Cell.Null, Cell.Int64(2L)),
+      ),
     )
   }
 
@@ -108,19 +117,17 @@ class TestStringGroupBy962 extends AnyFlatSpec with SqlBatch with SqlFixtureChec
     )
   }
 
-  "|| as a GROUP BY key" should "be refused: concatenation is not a grouping key" in {
-    refused(
+  "|| as a GROUP BY key" should "group the concatenated text" in {
+    val _ = duckPaths(
       "select name || '!', count(*) from words group by name || '!' order by 1",
-      "that SQL syntax is not supported",
       tables,
     )
   }
 
-  "|| with a NULL operand as a GROUP BY key" should "be refused like any || key" in {
-    refused(
+  "|| with a NULL operand as a GROUP BY key" should "put every row in one null group" in {
+    same(
       "select name || null, count(*) from words group by name || null order by 1",
-      "that SQL syntax is not supported",
-      tables,
+      List(Vector(Cell.Null, Cell.Int64(12L))),
     )
   }
 

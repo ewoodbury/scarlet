@@ -65,13 +65,11 @@ class TestConstantGroupKey579 extends AnyFlatSpec with SqlBatch with SqlQueryChe
     )
   }
 
-  it should "leave a decimal constant refused, as key binding already refuses it" in {
-    val _ = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select 1.5, URL, count(*) as c from hits group by 1, URL order by URL",
-        tables,
-      )
-    }
+  it should "match DuckDB when a decimal constant is grouped" in {
+    val _ = duckPaths(
+      "select 1.5, URL, count(*) as c from hits group by 1, URL order by URL",
+      tables,
+    )
   }
 
   "a constant-only group" should "return one row on non-empty input" in {
