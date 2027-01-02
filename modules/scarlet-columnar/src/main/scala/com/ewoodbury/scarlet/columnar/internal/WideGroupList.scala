@@ -179,7 +179,9 @@ private[scarlet] object WideGroupList:
   ): Option[(Vector[ColumnField], ColumnBatch)] =
     if keys.size > 1 || measures.isEmpty then None
     else if measures.exists {
-        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+            Measure.Pick(_, _, _) =>
+          true
         case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => false
       }
     then None
@@ -216,7 +218,7 @@ private[scarlet] object WideGroupList:
                 field.kind == ColumnKind.Timestamp || field.kind == ColumnKind.Time,
             )
         case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
-            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+            Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
           false
       }
       val keyOk = keys.isEmpty || keyKind.exists {
@@ -243,7 +245,7 @@ private[scarlet] object WideGroupList:
       measures.exists {
         case Measure.Present(source) => source == at
         case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
-            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+            Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
           false
       }
     }
@@ -412,7 +414,8 @@ private[scarlet] object WideGroupList:
         case Measure.Min(_) => 2
         case Measure.Max(_) => 3
         case Measure.Present(_) => 4
-        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+            Measure.Pick(_, _, _) =>
           throw new IllegalArgumentException("measure is not an averaged group")
       built(side)(at)
     }
@@ -467,7 +470,9 @@ private[scarlet] object WideGroupList:
       }
     then None
     else if measures.exists {
-        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+            Measure.Pick(_, _, _) =>
+          true
         case _ => false
       }
     then None
@@ -486,7 +491,7 @@ private[scarlet] object WideGroupList:
       val noTextSum = !measures.exists {
         case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
         case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
-            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+            Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
           false
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
@@ -556,7 +561,7 @@ private[scarlet] object WideGroupList:
     if keys.size < 2 || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
       !tags.forall(_.isDefined) ||
       measures.exists {
-        case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
+        case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) => true
         case _ => false
       }
     then None
@@ -587,7 +592,7 @@ private[scarlet] object WideGroupList:
       val noTextSum = !measures.exists {
         case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
         case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
-            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+            Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
           false
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
@@ -614,7 +619,7 @@ private[scarlet] object WideGroupList:
       measures.exists {
         case Measure.Present(source) => source == at
         case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
-            Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+            Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
           false
       }
     }
@@ -705,7 +710,9 @@ private[scarlet] object WideGroupList:
             case Measure.Min(_) => 2
             case Measure.Max(_) => 3
             case Measure.Present(_) => 4
-            case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => -1
+            case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+                Measure.Pick(_, _, _) =>
+              -1
           built(side)(at)
       columns(keysCount(table) + 1 + picked) = column
       picked += 1
@@ -720,7 +727,7 @@ private[scarlet] object WideGroupList:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Vector[Vector[Cell]] =
-    val used = keys.toSet ++ measures.map(_.source)
+    val used = keys.toSet ++ measures.flatMap(_.columns)
     Vector.tabulate(batch.length) { row =>
       fields.indices.map { ordinal =>
         if used.contains(ordinal) then WideBatch.cellAt(batch, fields, ordinal, row)

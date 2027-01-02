@@ -90,7 +90,7 @@ private[scarlet] object GroupShape:
     measures.dropRight(1).exists {
       case Measure.Distinct(_) => true
       case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
         false
     }
 
@@ -141,6 +141,11 @@ private[scarlet] object GroupShape:
     case Measure.Present(_) => "present"
     case Measure.StdDev(_, sample) => if sample then "stddev_samp" else "stddev_pop"
     case Measure.Variance(_, sample) => if sample then "var_samp" else "var_pop"
+    case Measure.Pick(_, how, _) =>
+      how match
+        case PickKind.AnyValue => "any_value"
+        case PickKind.First => "first"
+        case PickKind.Last => "last"
 
   private def measureKind(fields: Vector[ColumnField], measure: Measure): Option[ColumnKind] =
     fieldAt(fields, ordinalOf(measure)).flatMap { field =>
@@ -154,6 +159,8 @@ private[scarlet] object GroupShape:
           if presentKind(field.kind) then Some(ColumnKind.Int64) else None
         case Measure.StdDev(_, _) | Measure.Variance(_, _) =>
           if numericKind(field.kind) then Some(ColumnKind.Float64) else None
+        case Measure.Pick(_, _, _) =>
+          if comparable(field.kind) then Some(field.kind) else None
     }
 
   private def ordinalOf(measure: Measure): Int = measure match
@@ -164,6 +171,7 @@ private[scarlet] object GroupShape:
     case Measure.Present(ordinal) => ordinal
     case Measure.StdDev(ordinal, _) => ordinal
     case Measure.Variance(ordinal, _) => ordinal
+    case Measure.Pick(ordinal, _, _) => ordinal
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     fields.lift(ordinal)

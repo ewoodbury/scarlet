@@ -353,7 +353,8 @@ private[execution] object JoinLiveness:
       case Piece.Group(key, measure, key2, distinct, textMin) =>
         remapGroup(key, measure, key2, distinct, textMin, at)
       case Piece.GroupList(keys, measures) =>
-        if keys.exists(key => at(key) < 0) || measures.exists(measure => at(measure.source) < 0)
+        if keys.exists(key => at(key) < 0) ||
+          measures.exists(measure => measure.columns.exists(at(_) < 0))
         then None
         else Some((Piece.GroupList(keys.map(at), measures.map(_.moved(at))), inPlace))
       case Piece.Unnest(column, keep, outer) =>
@@ -467,7 +468,7 @@ private[execution] object JoinLiveness:
         Set(key, measure) ++ key2 ++ distinct ++ textMin,
       )
     case Piece.GroupList(keys, measures) =>
-      Some(keys.toSet ++ measures.map(_.source))
+      Some(keys.toSet ++ measures.flatMap(_.columns))
     case Piece.Pair(_) => None
     case Piece.Unnest(column, keep, _) => Some(keep.toSet + column)
     case Piece.Narrow(steps) =>

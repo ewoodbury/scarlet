@@ -150,7 +150,7 @@ private[execution] object FusedScanGroup:
       having: Vector[Executor.Step],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    cutFor(scan, steps, keys ++ measures.map(_.source)) match
+    cutFor(scan, steps, keys ++ measures.flatMap(_.columns)) match
       case Some(ScanCut(fields, moved, at)) =>
         foldGroupList(scan, fields, moved, keys.map(at), measures.map(_.moved(at)), having, query)
       case None =>

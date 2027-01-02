@@ -542,7 +542,8 @@ private[sql] object RollupPass:
         case Measure.Min(src) => acc.copy(min = acc.min.updated(src, at))
         case Measure.Max(src) => acc.copy(max = acc.max.updated(src, at))
         case Measure.Present(src) => acc.copy(present = acc.present.updated(src, at))
-        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+        case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+            Measure.Pick(_, _, _) =>
           missing()
     }
     found
@@ -573,9 +574,12 @@ private[sql] object RollupPass:
       a == b && leftSample == rightSample
     case (Measure.Variance(a, leftSample), Measure.Variance(b, rightSample)) =>
       a == b && leftSample == rightSample
+    case (Measure.Pick(a, leftHow, leftFilter), Measure.Pick(b, rightHow, rightFilter)) =>
+      a == b && leftHow == rightHow && leftFilter == rightFilter
     case (
           Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
-          Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _),
+          Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+          Measure.Pick(_, _, _),
           _,
         ) =>
       false

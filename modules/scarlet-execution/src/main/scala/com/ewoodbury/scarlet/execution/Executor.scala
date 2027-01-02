@@ -452,7 +452,7 @@ private[execution] object Executor:
         }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       compiled(child).map { tree =>
-        narrowed(child, tree, keys ++ measures.map(_.source)) match
+        narrowed(child, tree, keys ++ measures.flatMap(_.columns)) match
           case Some((kept, at)) =>
             chain(kept, Piece.GroupList(keys.map(at), measures.map(_.moved(at))))
           case None => chain(tree, Piece.GroupList(keys, measures))
