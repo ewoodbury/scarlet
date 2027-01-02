@@ -56,7 +56,7 @@ private[execution] object TableScanParts:
     case Rel.Sort(input, keys, None) => walk(input, also(need, keys.map(_.ordinal)))
     case Rel.Limit(input, _, _) => walk(input, need)
     case Rel.Aggregate(input, keys, measures, None) =>
-      walk(input, Some(whole((keys ++ measures.map(_.source)).toSet)))
+      walk(input, Some(whole((keys ++ measures.flatMap(_.columns)).toSet)))
     case Rel.Unnest(input, column, keep, _) =>
       val outer = need.getOrElse(whole((0 to keep.size).toSet))
       val element = outer.get(keep.size).fold(ColumnPart.Outline) { part =>

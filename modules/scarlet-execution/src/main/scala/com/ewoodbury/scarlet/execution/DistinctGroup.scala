@@ -60,6 +60,7 @@ private[execution] object DistinctGroup:
       case measure @ Measure.Max(_) => Measure.Max(at(measure))
       case measure @ (Measure.Sum(_) | Measure.Present(_)) => Measure.Sum(at(measure))
       case measure @ (Measure.StdDev(_, _) | Measure.Variance(_, _)) => measure
+      case measure @ Measure.StringAgg(_, _, _) => measure
     }
 
   /** Measures the second group can take from the first group's keys alone. */
@@ -67,7 +68,8 @@ private[execution] object DistinctGroup:
     case Measure.Distinct(_) => true
     case Measure.Min(source) => inner.contains(source)
     case Measure.Max(source) => inner.contains(source)
-    case Measure.Sum(_) | Measure.Present(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+    case Measure.Sum(_) | Measure.Present(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+        Measure.StringAgg(_, _, _) =>
       false
 
   /** Kinds whose group key is equal exactly when the distinct count calls the values equal. */
@@ -81,5 +83,5 @@ private[execution] object DistinctGroup:
 
   private def merges(fields: Vector[ColumnField], measure: Measure): Boolean = measure match
     case Measure.Distinct(_) => true
-    case Measure.StdDev(_, _) | Measure.Variance(_, _) => false
+    case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.StringAgg(_, _, _) => false
     case other => LocalGroup.mergeable(fields, other)

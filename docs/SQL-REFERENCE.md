@@ -125,7 +125,7 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | A subquery nested inside a subquery | refused | `SqlSubquery.scala:27`, `SqlFrom.scala:467-468`, `MinMatch.scala:143-144` |
 | `GROUP BY` | supported: columns, 1-based select ordinals, one select alias, arithmetic on ints, date or timestamp literals, a searched case, `extract`, `date_trunc`, the host `regexp_replace`, constants | `SqlConvert.scala:120-129`, `:396-510`, `SqlGroupAlias.scala:18-24` |
 | `HAVING` | supported with `GROUP BY`; refused without it | `SqlConvert.scala:123`, `SqlGroup.scala:616-658`, `:738-774`, `:830-847`, `:918-932` |
-| `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum`, `min`, `max`, `avg` | supported | `SqlConvert.scala:350-375` |
+| `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum`, `min`, `max`, `avg`, `string_agg`, `listagg` | supported; `string_agg`/`listagg` accept `ORDER BY` inside and `FILTER` | `SqlConvert.scala:350-375` |
 | `SELECT DISTINCT` | supported | `SqlFinish.scala:34-39` |
 | `DISTINCT ON` | refused | `SqlFinish.scala:55-56` |
 | `ORDER BY` | supported: output column, alias, a listed aggregate, a bare 1-based position, or a computed expression dropped after the sort | `SqlFinish.scala:65-131` |
@@ -232,9 +232,13 @@ copy of it when the statement names it or selects `*` (`SqlReads.scala`).
 ## GROUP BY, HAVING, and aggregates
 
 Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum(col)`,
-`min(col)`, `max(col)`, and `avg(col)`, each with exactly one argument (`SqlConvert.scala:350-375`);
-`DISTINCT` on anything but `count` is refused, and `UNIQUE` names the node
-(`SqlConvert.scala:344-357`).
+`min(col)`, `max(col)`, `avg(col)`, and `string_agg(col, separator [ORDER BY expr [ASC|DESC]
+[NULLS FIRST|LAST], ...])` (with `listagg` as an alias), each with the arguments shown
+(`SqlConvert.scala:350-375`). `string_agg`
+joins non-null Utf8 values; the separator is a string literal (or `NULL`, giving `NULL`) and
+defaults to `,` when omitted; the order keys order the values with NULLS LAST by default.
+A non-Utf8 value is refused by name. `DISTINCT` on anything but `count` is refused, and `UNIQUE`
+names the node (`SqlConvert.scala:344-357`).
 
 - **Keys.** A group has any number of keys. A column key stays put; a date or timestamp literal is
   one compute; arithmetic appends, then groups (`SqlConvert.scala:441-467`). A key must be Int32,

@@ -297,7 +297,8 @@ private[execution] object RowGroupSpill:
       .output(fields, Vector.empty, measures)
       .getOrElse(throw new IllegalStateException("a distinct count has no type"))
     val others = measures.collect {
-      case measure @ (Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_)) =>
+      case measure @ (Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
+          Measure.StringAgg(_, _, _)) =>
         measure
     }
     val counts = measures

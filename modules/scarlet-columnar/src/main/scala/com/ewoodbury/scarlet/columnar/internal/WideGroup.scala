@@ -264,7 +264,9 @@ private[scarlet] object WideGroup:
       case Measure.Min(at) => Some((columns.indexOf(at), 2))
       case Measure.Max(at) => Some((columns.indexOf(at), 3))
       case Measure.Present(at) => Some((columns.indexOf(at), 4))
-      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => None
+      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+          Measure.StringAgg(_, _, _) =>
+        None
     }
     def groups(ordinal: Int) =
       kindAt(ordinal).exists {
@@ -384,6 +386,8 @@ private[scarlet] object WideGroup:
     case Measure.Present(_) | Measure.Distinct(_) | Measure.StdDev(_, _) |
         Measure.Variance(_, _) =>
       4
+    case Measure.StringAgg(_, _, _) =>
+      throw new IllegalArgumentException("string_agg is not a listed group")
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an

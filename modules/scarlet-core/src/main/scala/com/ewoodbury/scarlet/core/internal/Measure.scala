@@ -8,7 +8,8 @@ package com.ewoodbury.scarlet.core.internal
  * an int widens to long. A sum of a float or a double is a double. Min and max keep the source
  * kind. Distinct is an exact count of an int, a long, or a string. StdDev and Variance are double
  * aggregates of a numeric column, with the sample denominator (`n - 1`) or the population one
- * (`n`).
+ * (`n`). StringAgg joins the non-null Utf8 values with a separator (None when SQL NULL) in the
+ * optional order keys' order, each key ascending or descending and nulls first or last.
  */
 private[scarlet] enum Measure:
   case Sum(column: Int)
@@ -18,6 +19,11 @@ private[scarlet] enum Measure:
   case Present(column: Int)
   case StdDev(column: Int, sample: Boolean)
   case Variance(column: Int, sample: Boolean)
+  case StringAgg(
+      column: Int,
+      separator: Option[String],
+      orders: Vector[(Int, Boolean, Boolean)],
+  )
 
   /** The source column. */
   def source: Int = this match
@@ -28,6 +34,18 @@ private[scarlet] enum Measure:
     case Present(c) => c
     case StdDev(c, _) => c
     case Variance(c, _) => c
+    case StringAgg(c, _, _) => c
+
+  /** Every input column the measure reads: its source and any order keys. */
+  def columns: List[Int] = this match
+    case StringAgg(c, _, orders) => c :: orders.map(_._1).toList
+    case Sum(c) => c :: Nil
+    case Min(c) => c :: Nil
+    case Max(c) => c :: Nil
+    case Distinct(c) => c :: Nil
+    case Present(c) => c :: Nil
+    case StdDev(c, _) => c :: Nil
+    case Variance(c, _) => c :: Nil
 
   /** The same measure over another ordinal. */
   def moved(at: Int => Int): Measure = this match
@@ -38,3 +56,5 @@ private[scarlet] enum Measure:
     case Present(c) => Present(at(c))
     case StdDev(c, sample) => StdDev(at(c), sample)
     case Variance(c, sample) => Variance(at(c), sample)
+    case StringAgg(c, separator, orders) =>
+      StringAgg(at(c), separator, orders.map((o, d, n) => (at(o), d, n)))
