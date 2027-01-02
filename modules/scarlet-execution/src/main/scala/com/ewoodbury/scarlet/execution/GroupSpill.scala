@@ -5,14 +5,15 @@ import scala.collection.mutable.ArrayBuffer
 import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
- * Finishes a keyed group whose rows did not fit in memory. Workers [[add]] what they hold, which
- * [[SpillParts]] splits on the keys. Each part is then read back and merged on its own. A part
- * that still does not fit is written once more, split on other bits of the hash.
+ * Finishes a keyed group that may not fit in memory. Workers [[add]] what they hold, which
+ * [[SpillParts]] splits on the keys. Each part merges its rows as they come, and goes to a file
+ * only when its groups do not fit. A file is read back and merged on its own, and one that still
+ * does not fit is written once more, split on other bits of the hash.
  *
- * The rows are partial groups, or rows as they were read. [[addRaw]] makes partial groups of those
- * before it writes them when that leaves few of them, and otherwise after they are read back.
- * `merge` makes one batch of partial groups of several. `wanted` gives the rows of a batch of
- * finished groups that the query still needs.
+ * The rows are partial groups, or rows as they were read, of which [[addRaw]] makes partial
+ * groups: before they are split when that leaves few of them, and otherwise after. `merge` makes
+ * one batch of partial groups of several. `wanted` gives the rows of a batch of finished groups
+ * that the query still needs.
  */
 @SuppressWarnings(
   Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -24,25 +25,29 @@ private[execution] final class GroupSpill(
     query: QueryContext,
 ) extends AutoCloseable:
 
-  /** `before` folds rows before they are written, and `after` when they are read back. */
+  /** `before` folds rows before they are split. */
   private final class Rows(
       val parts: SpillParts,
       val before: Option[GroupSpill.Fold],
-      val after: Option[GroupSpill.Fold],
-  )
+      after: Option[GroupSpill.Fold],
+  ):
+    val buffers: Vector[Buffer] = Vector.tabulate(SpillParts.Width)(new Buffer(_, parts, after))
+
+    def add(batch: ColumnBatch): Unit =
+      parts.each(batch)((at, rows) => buffers.lift(at).foreach(_.add(rows)))
 
   private var store = Option.empty[SpillStore]
   private var rows = Option.empty[Rows]
 
-  /** Whether anything was written. */
+  /** Whether anything was added. */
   def used: Boolean = synchronized(rows.isDefined)
 
-  /** Writes partial groups, whose first columns are the keys. */
+  /** Adds partial groups, whose first columns are the keys. */
   def add(partials: Iterable[ColumnBatch]): Unit =
-    val parts = opened(new Rows(_, None, None), Vector.range(0, keys)).parts
-    partials.foreach(parts.add)
+    val into = opened(new Rows(_, None, None), Vector.range(0, keys))
+    partials.foreach(into.add)
 
-  /** Writes rows with the keys at `at`. One group writes all its rows with this, or none. */
+  /** Adds rows with the keys at `at`. One group adds all its rows with this, or none. */
   def addRaw(batches: Iterable[ColumnBatch], at: Vector[Int])(fold: GroupSpill.Fold): Unit =
     val runs = GroupSpill.runs(batches)
     runs.headOption.foreach { first =>
@@ -55,8 +60,8 @@ private[execution] final class GroupSpill(
         }
       }
       into.before match
-        case Some(folded) => runs.foreach(run => into.parts.add(folded(run)))
-        case None => runs.foreach(_.foreach(into.parts.add))
+        case Some(folded) => runs.foreach(run => into.add(folded(run)))
+        case None => runs.foreach(_.foreach(into.add))
     }
 
   private def opened(make: SpillParts => Rows, at: Vector[Int]): Rows =
@@ -75,11 +80,11 @@ private[execution] final class GroupSpill(
     synchronized(rows.zip(store)).fold(Vector.empty[ColumnBatch]) { (rows, store) =>
       val results = new Results
       try
+        val workers = math.max(query.conf.threadPoolSize, 1)
+        val held = query.mapMorsels(rows.buffers, workers)((_, part) => part.finish(results))
         val files = publish(rows.parts)
-        query
-          .mapMorsels(files, together(files)) { (_, file) =>
-            finishPart(store, file, rows.after, 0, results)
-          }
+        held.flatten ++ query
+          .mapMorsels(files, together(files))((_, file) => finishPart(store, file, 0, results))
           .flatten
       finally results.close()
     }
@@ -101,34 +106,88 @@ private[execution] final class GroupSpill(
   private def finishPart(
       store: SpillStore,
       file: SpillFile,
-      folded: Option[GroupSpill.Fold],
       level: Int,
       results: Results,
   ): Vector[ColumnBatch] =
-    val part = new Part(store, level)
+    val split = new Split(store, level + 1)
+    val part = new Part(split.add, last = level + 1 >= SpillParts.Levels, again = true)
     try
       val batches = file.batches()
-      try batches.foreach(batch => part.add(folded.fold(batch)(_(Vector(batch)))))
+      try batches.foreach(part.add)
       finally batches.close()
       file.delete()
       part.finish() match
-        case Left(groups) =>
-          val kept = wanted(groups)
-          part.close()
-          results.keep(kept)
-          Vector(kept).filter(_.length > 0)
-        case Right(files) =>
-          files.flatMap(finishPart(store, _, None, level + 1, results))
+        case Some(groups) => results.take(part, groups)
+        case None => split.finish().flatMap(finishPart(store, _, level + 1, results))
     finally part.close()
 
-  /** The groups of one part while it is read. */
-  private final class Part(store: SpillStore, level: Int) extends AutoCloseable:
+  /** The files of a part that did not fit, split on the bits of the hash that `level` reads. */
+  private final class Split(store: SpillStore, level: Int):
+    private lazy val parts = new SpillParts(store, Vector.range(0, keys), level)
+
+    def add(rows: ColumnBatch): Unit = parts.add(rows)
+
+    def finish(): Vector[SpillFile] = publish(parts)
+
+  /** The groups of part `at` while rows come in. Threads share it. */
+  private final class Buffer(at: Int, parts: SpillParts, fold: Option[GroupSpill.Fold]):
+    private val raw = new ArrayBuffer[ColumnBatch]
+    private val rawBytes = new HeldBytes
+    private val rawRoom = new SpillReservation(query.memory)
+    private var rawRows = 0
+    private val part = new Part(parts.write(at, _), last = false, again = false)
+    private var closed = false
+
+    def add(rows: ColumnBatch): Unit = synchronized {
+      // The query failed, and a worker that has yet to notice must not reserve anything again.
+      if closed then ()
+      else if fold.isEmpty then part.add(rows)
+      else
+        raw += rows
+        rawBytes.add(rows)
+        rawRows += rows.length
+        if rawRows >= GroupSpill.RawRows || !rawRoom.fits(rawBytes.total) then foldRaw()
+    }
+
+    private def foldRaw(): Unit =
+      if raw.nonEmpty then
+        val groups = fold.map(_(raw.toVector))
+        raw.clear()
+        rawBytes.clear()
+        rawRows = 0
+        rawRoom.close()
+        groups.foreach(part.add)
+
+    /** All groups of the part, or None when it has none or they are in its file. */
+    def finish(results: Results): Option[ColumnBatch] = synchronized {
+      foldRaw()
+      val groups =
+        if part.empty then None else part.finish().flatMap(results.take(part, _).headOption)
+      close()
+      groups
+    }
+
+    def close(): Unit = synchronized {
+      closed = true
+      raw.clear()
+      rawRoom.close()
+      part.close()
+    }
+
+  /**
+   * Groups that are merged as they come. `write` gets those that do not fit. The `last` part that
+   * they can be split into goes on past the budget, and so does a small one that was split before.
+   */
+  private final class Part(write: ColumnBatch => Unit, last: Boolean, again: Boolean)
+      extends AutoCloseable:
     private val held = new ArrayBuffer[ColumnBatch]
     private val bytes = new HeldBytes
     private val reserved = new SpillReservation(query.memory)
     private var rows = 0
     private var merged = 0
-    private var split = Option.empty[SpillParts]
+    private var wrote = false
+
+    def empty: Boolean = held.isEmpty && !wrote
 
     def add(batch: ColumnBatch): Unit =
       hold(batch)
@@ -167,33 +226,25 @@ private[execution] final class GroupSpill(
      */
     private def fits(want: Long): Boolean =
       reserved.fits(want) || {
-        val whole = level + 1 >= SpillParts.Levels || want <= query.memory.leastPart
+        val whole = last || again && want <= query.memory.leastPart
         if whole then reserved.set(want)
         whole
       }
 
     private def writeHeld(): Unit =
-      val parts = split.getOrElse {
-        val opened = new SpillParts(store, Vector.range(0, keys), level + 1)
-        split = Some(opened)
-        opened
-      }
-      held.foreach(parts.add)
+      wrote = true
+      held.foreach(write)
       clear()
       reserved.close()
 
-    /** All groups of the part, or the files it was split into. */
-    def finish(): Either[ColumnBatch, Vector[SpillFile]] =
-      if split.isEmpty && !fits(merging) then writeHeld()
-      split match
-        case None =>
-          mergeHeld()
-          Left[ColumnBatch, Vector[SpillFile]](
-            held.headOption.getOrElse(throw new IllegalStateException("a spilled part is empty")),
-          )
-        case Some(parts) =>
-          if held.nonEmpty then writeHeld()
-          Right[ColumnBatch, Vector[SpillFile]](publish(parts))
+    /** All groups of the part, or None when some were written, and then all are. */
+    def finish(): Option[ColumnBatch] =
+      if wrote || !fits(merging) then
+        writeHeld()
+        None
+      else
+        mergeHeld()
+        held.headOption
 
     def close(): Unit =
       clear()
@@ -204,7 +255,14 @@ private[execution] final class GroupSpill(
     private val bytes = new HeldBytes
     private var reserved = 0L
 
-    def keep(groups: ColumnBatch): Unit = synchronized {
+    /** The groups of `part` that the query needs, which are reserved here from now on. */
+    def take(part: Part, groups: ColumnBatch): Vector[ColumnBatch] =
+      val kept = wanted(groups)
+      part.close()
+      keep(kept)
+      Vector(kept).filter(_.length > 0)
+
+    private def keep(groups: ColumnBatch): Unit = synchronized {
       bytes.add(groups)
       val _ = query.memory.reserve(bytes.total - reserved)
       reserved = bytes.total
@@ -215,7 +273,10 @@ private[execution] final class GroupSpill(
       reserved = 0L
     }
 
-  def close(): Unit = synchronized(store).foreach(_.close())
+  def close(): Unit = synchronized {
+    rows.foreach(_.buffers.foreach(_.close()))
+    store.foreach(_.close())
+  }
 
 private[execution] object GroupSpill:
 
@@ -227,6 +288,9 @@ private[execution] object GroupSpill:
 
   /** Rows that are folded at once. */
   private val FoldRows = 65536
+
+  /** Rows of one part that are folded at once. */
+  private val RawRows = 32768
 
   private def rowsOf(run: Vector[ColumnBatch]): Long = run.iterator.map(_.length.toLong).sum
 

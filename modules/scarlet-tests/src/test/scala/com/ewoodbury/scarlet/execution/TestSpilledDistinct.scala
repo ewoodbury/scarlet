@@ -89,7 +89,8 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
     (distincts.filterNot(_.contains("distinct hot from")) ++ sets.filterNot(
       _.contains("intersect all select hot from"),
     ) ++ several).foreach { sql =>
-      withClue(s"$sql: ")(spilled(sql, input, Tiny)._2 should be > 0L)
+      // Groups that fit are merged in memory, and 2 KB holds none of these.
+      withClue(s"$sql: ")(spilled(sql, input, 2L << 10)._2 should be > 0L)
     }
   }
 
@@ -193,7 +194,7 @@ class TestSpilledDistinct extends AnyFlatSpec with SpillCheck with SqlQueryCheck
   }
 
   "a stopped distinct or set operation" should "leave no file and no reservation" in {
-    val input = tables(4096)
+    val input = tables(20000)
     Vector(
       "select distinct k, x, w, day, b from t",
       "select k, day from t except all select k, day from u",
