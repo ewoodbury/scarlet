@@ -209,9 +209,7 @@ private[sql] object SqlFinish:
       .orElse(textOrdinal(function, items, tail.spec))
       .orElse(hiddenOrdinal(tail, function, fieldsOf(rows, element))) match
       case Some(ordinal) => (rows, ordinal)
-      case None
-          if (tail.distinct && !aggregate(function)) ||
-            (!tail.distinct && tail.origin.frame.groups.isDefined) =>
+      case None if !aggregate(function) || tail.distinct || tail.origin.frame.groups.isDefined =>
         computedOrdinal(tail, element, function, rows)
       case None => SqlConvert.unsupported(element)
 
@@ -262,7 +260,7 @@ private[sql] object SqlFinish:
       )
       if matched.isDefined then return (rows, matched.get)
     val fields = fieldsOf(rows, element)
-    val named = SqlConvert.frameOf(rows, fields)
+    val named = SqlConvert.frameOf(rows, fields).copy(aliases = orderAliases(tail))
     val frame = (tail.origin, tail.distinct) match
       case (SqlConvert.Origin.Input(input), false) =>
         named.copy(
@@ -294,6 +292,32 @@ private[sql] object SqlFinish:
     (bound._1.rows, bound._2)
 
   private def sortable(kind: ColumnKind): Boolean = SqlConvert.sortableKind(kind)
+
+  /**
+   * Select aliases that an ORDER BY expression may refer to. A name that is a source column keeps
+   * the source column, as DuckDB does inside a grouped expression; the alias is only added when
+   * the name is not in the source input.
+   */
+  private def orderAliases(tail: Tail): Map[String, Int] =
+    val source = tail.origin.frame.groups.map(_.input).getOrElse(tail.origin.frame)
+    val sourceNames =
+      SqlConvert.schema(source).map(_.name.toLowerCase(Locale.ROOT)).toSet
+    SqlConvert
+      .itemsOf(tail.plain)
+      .zipWithIndex
+      .foldLeft(Map.empty[String, Int]) { case (found, (item, index)) =>
+        val alias = Option(item.getAlias)
+          .flatMap(node => Option(node.getName))
+          .filter(_.nonEmpty)
+        val mapped =
+          alias
+            .filter(name => !sourceNames.contains(name.toLowerCase(Locale.ROOT)))
+            .flatMap(name => tail.spec.lift(index).map(pair => (name, pair._1)))
+        mapped match
+          case Some((name, ordinal)) =>
+            found.updated(name.toLowerCase(Locale.ROOT), ordinal)
+          case _ => found
+      }
 
   private def aliasOrdinal(column: Column, tail: Tail): Option[Int] =
     val name = SqlNames.column(column)
