@@ -165,6 +165,7 @@ private[sql] object SqlConvert:
       case plain: PlainSelect => convert(plain, tables, explainOnly = false)
       case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
       case parenthesed: ParenthesedSelect => selectQuery(parenthesed.getSelect, tables)
+      case values: Values => QueryResult.Rows(SqlValues.valuesUnnamed(values))
       case other => unsupported(other)
 
   private def dispatch(

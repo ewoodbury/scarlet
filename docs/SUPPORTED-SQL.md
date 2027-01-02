@@ -225,7 +225,11 @@ name. Temporary tables shadow a same-named main table until dropped.
 create table t (a integer not null, b varchar default 'd')
 insert into t values (1, 'x'), (2, 'y')
 insert into t (a) values (3)
+insert into t default values
+truncate table t
 create table u as select a as x from t
+create table v as values (1, 'x'), (2, 'y')
+create table w (x, y) as values (1, 'x'), (2, 'y')
 create or replace table u as select x + 1 as x from u
 drop table u
 ```
