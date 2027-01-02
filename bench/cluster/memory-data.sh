@@ -1,19 +1,71 @@
 #!/bin/sh
-# Generate TPC-H SF10 as eight uncompressed Parquet files, plus the query text
-# and a Scarlet schema. Runs on the host, on /data, pinned to CPUs 0-7.
+# Generate TPC-H as eight uncompressed Parquet files, plus the query text and
+# a Scarlet schema. SCALE=10 is the existing SF10 set. SCALE=100 writes SF100
+# under /data, in ten dbgen steps so one step stays small, and refuses to
+# start unless 200 GiB is free. Runs on the host, pinned to CPUs 0-7.
 # Does not copy onto the benchmark disk unless COPY_TO_BENCH=1 and no bench pod
-# exists.
+# exists. DRY_RUN=1 prints the plan and does not call DuckDB.
 set -eu
 
-GEN=${GEN_DIR:-/data/opencode-state/memory-1183/tpch-sf10}
+SCALE=${SCALE:-10}
+CHILDREN=${CHILDREN:-10}
 DUCK_BIN=${DUCK_BIN:-/data/opencode-state/memory-1183/tools/duckdb}
-BENCH_DATA=${BENCH_DATA:-/home/ethanw/scarlet-audit-20261226/data/tpch-sf-10.0}
 COPY_TO_BENCH=${COPY_TO_BENCH:-0}
 KUBECTL=${KUBECTL:-kubectl}
+case $SCALE in
+  10)
+    GEN=${GEN_DIR:-/data/opencode-state/memory-1183/tpch-sf10}
+    BENCH_DATA=${BENCH_DATA:-/home/ethanw/scarlet-audit-20261226/data/tpch-sf-10.0}
+    ;;
+  100)
+    GEN=${GEN_DIR:-/data/opencode-state/memory-1183/tpch-sf100}
+    BENCH_DATA=${BENCH_DATA:-/home/ethanw/scarlet-audit-20261226/data/tpch-sf-100.0}
+    ;;
+  *)
+    echo "memory-data: scale must be 10 or 100" >&2
+    exit 1
+    ;;
+esac
+case $CHILDREN in
+  ''|*[!0-9]*) echo "memory-data: children must be a positive integer" >&2; exit 1 ;;
+esac
+[ "$CHILDREN" -ge 1 ] || { echo "memory-data: children must be a positive integer" >&2; exit 1; }
 
 mkdir -p "$GEN/tmp" "$GEN/extensions" "$GEN/queries"
 STATUS=$GEN/status
 DB=$GEN/tpch.duckdb
+
+# 200 GiB, in the 1 KiB blocks df -k prints. SF100 is the only scale that asks.
+if [ "$SCALE" = 100 ]; then
+  need_kb=209715200
+  avail_kb=$(df -k "$(dirname "$GEN")" | awk 'NR==2 { print $4 }')
+  case $avail_kb in
+    ''|*[!0-9]*) echo "memory-data: could not read free space for $GEN" >&2; exit 1 ;;
+  esac
+  if [ "$avail_kb" -lt "$need_kb" ]; then
+    echo "memory-data: $(dirname "$GEN") has ${avail_kb} KiB free, need 200 GiB before SF100" >&2
+    exit 1
+  fi
+fi
+
+if [ "${DRY_RUN:-0}" = 1 ]; then
+  echo "scale=$SCALE"
+  echo "gen=$GEN"
+  echo "bench_data=$BENCH_DATA"
+  if [ "$SCALE" = 100 ]; then
+    echo "free_kb=$avail_kb"
+    echo "need_kb=$need_kb"
+    echo "children=$CHILDREN"
+    step=0
+    while [ "$step" -lt "$CHILDREN" ]; do
+      echo "dbgen sf=100 children=$CHILDREN step=$step"
+      step=$((step + 1))
+    done
+  else
+    echo "dbgen sf=10"
+  fi
+  exit 0
+fi
 
 status() {
   printf '%s\n' "$1" > "$STATUS"
@@ -88,7 +140,25 @@ SELECT query_nr, length(query) FROM tpch_queries() WHERE query_nr = 6;
 if [ ! -f "$GEN/dbgen-done" ]; then
   status dbgen
   rm -f "$DB" "$DB.wal"
-  run_duck "$DB" -batch -c "
+  if [ "$SCALE" = 100 ]; then
+    # Ten steps. Each step is one partition, so the generator does not hold
+    # SF100 at once. 8 GiB is the cap for a step.
+    {
+      echo "SET memory_limit='8GiB';"
+      echo "SET threads=4;"
+      echo "SET temp_directory='$GEN/tmp';"
+      echo "SET preserve_insertion_order=false;"
+      echo "SET extension_directory='$GEN/extensions';"
+      echo "LOAD tpch;"
+      step=0
+      while [ "$step" -lt "$CHILDREN" ]; do
+        echo "CALL dbgen(sf=100, children=$CHILDREN, step=$step);"
+        step=$((step + 1))
+      done
+    } > "$GEN/dbgen.sql"
+    run_duck "$DB" -batch -c "$(cat "$GEN/dbgen.sql")"
+  else
+    run_duck "$DB" -batch -c "
 SET memory_limit='12GiB';
 SET threads=4;
 SET temp_directory='$GEN/tmp';
@@ -97,20 +167,38 @@ SET extension_directory='$GEN/extensions';
 LOAD tpch;
 CALL dbgen(sf=10);
 "
+  fi
   : > "$GEN/dbgen-done"
 fi
 
 expect() {
-  case $1 in
-    lineitem) echo 59986052 ;;
-    orders) echo 15000000 ;;
-    customer) echo 1500000 ;;
-    part) echo 2000000 ;;
-    supplier) echo 100000 ;;
-    partsupp) echo 8000000 ;;
-    nation) echo 25 ;;
-    region) echo 5 ;;
-    *) echo "memory-data: unknown table $1" >&2; exit 1 ;;
+  case $SCALE in
+    100)
+      case $1 in
+        lineitem) echo 600037902 ;;
+        orders) echo 150000000 ;;
+        customer) echo 15000000 ;;
+        part) echo 20000000 ;;
+        supplier) echo 1000000 ;;
+        partsupp) echo 80000000 ;;
+        nation) echo 25 ;;
+        region) echo 5 ;;
+        *) echo "memory-data: unknown table $1" >&2; exit 1 ;;
+      esac
+      ;;
+    *)
+      case $1 in
+        lineitem) echo 59986052 ;;
+        orders) echo 15000000 ;;
+        customer) echo 1500000 ;;
+        part) echo 2000000 ;;
+        supplier) echo 100000 ;;
+        partsupp) echo 8000000 ;;
+        nation) echo 25 ;;
+        region) echo 5 ;;
+        *) echo "memory-data: unknown table $1" >&2; exit 1 ;;
+      esac
+      ;;
   esac
 }
 
@@ -214,6 +302,38 @@ for row in rows:
 if numbers != list(range(1, 23)):
     raise SystemExit(f"query numbers are {numbers}")
 PY
+
+if [ "$SCALE" = 100 ]; then
+  # Extra statements the SF100 measurement runs after Q1 through Q22.
+  # S1 is a full sort. J1 is lineitem joined to orders with no filter.
+  # G1 groups by l_orderkey. W1 is a window over lineitem. K1 groups by
+  # l_returnflag, a few keys, so one key is almost the whole table.
+  cat > "$GEN/queries/S1.sql" <<'EOF'
+SELECT l_orderkey, l_linenumber, l_extendedprice
+FROM lineitem
+ORDER BY l_orderkey, l_linenumber
+EOF
+  cat > "$GEN/queries/J1.sql" <<'EOF'
+SELECT count(*)
+FROM lineitem
+JOIN orders ON l_orderkey = o_orderkey
+EOF
+  cat > "$GEN/queries/G1.sql" <<'EOF'
+SELECT l_orderkey, count(*), sum(l_extendedprice)
+FROM lineitem
+GROUP BY l_orderkey
+EOF
+  cat > "$GEN/queries/W1.sql" <<'EOF'
+SELECT l_orderkey, l_linenumber,
+  sum(l_extendedprice) OVER (PARTITION BY l_orderkey ORDER BY l_linenumber)
+FROM lineitem
+EOF
+  cat > "$GEN/queries/K1.sql" <<'EOF'
+SELECT l_returnflag, count(*)
+FROM lineitem
+GROUP BY l_returnflag
+EOF
+fi
 
 status checksums
 (

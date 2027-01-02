@@ -115,12 +115,15 @@ read_item() {
   case $item_id in *[!A-Za-z0-9._-]*|"") return 1 ;; esac
   case $item_base in *[!0-9a-fA-F]*|"") return 1 ;; esac
   case $item_head in *[!0-9a-fA-F]*|"") return 1 ;; esac
-  case $item_part in all|tpch|click|tpch-sf10|click-10m|click-100m) ;; *) return 1 ;; esac
+  case $item_part in all|tpch|click|tpch-sf10|click-10m|click-100m|tpch-sf100) ;; *) return 1 ;; esac
   case $item_mode in full|check|target|memory|first-run) ;; *) return 1 ;; esac
   case $item_query in *[!A-Za-z0-9,]*) return 1 ;; esac
   case $item_queued in *[!0-9]*|"") return 1 ;; esac
   if [ "$item_mode" = memory ]; then
     memory_item_ok || return 1
+  elif [ "$item_part" = tpch-sf100 ]; then
+    echo "tpch-sf100 is a memory measurement" >&2
+    return 1
   elif [ -n "$item_engine$item_memory$item_settings$item_xmx$item_pool$item_duck_mem$item_duck_threads$item_spark_parts$item_run$item_spill$item_warm$item_build" ]; then
     echo "memory fields on a $item_mode item in $file" >&2
     return 1
@@ -130,13 +133,18 @@ read_item() {
 # A memory item is one engine, one container limit, and the closed knob set.
 memory_item_ok() {
   case $item_engine in scarlet|duckdb|spark|build) ;; *) echo "bad engine in memory item" >&2; return 1 ;; esac
-  case $item_memory in 512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;; *) echo "bad memory quantity" >&2; return 1 ;; esac
+  if [ "$item_part" = tpch-sf100 ]; then
+    [ "$item_memory" = 32Gi ] || { echo "SF100 memory must be 32Gi" >&2; return 1; }
+    [ "$item_suite" = tpch ] || { echo "SF100 suite must be tpch" >&2; return 1; }
+  else
+    [ "$item_part" = tpch-sf10 ] || { echo "memory part must be tpch-sf10" >&2; return 1; }
+    case $item_memory in 512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;; *) echo "bad memory quantity" >&2; return 1 ;; esac
+  fi
   case $item_settings in tuned|default) ;; *) echo "bad settings" >&2; return 1 ;; esac
   case $item_run in 1|2|3) ;; *) echo "bad run" >&2; return 1 ;; esac
   case $item_spill in 64Gi) ;; *) echo "bad spill cap" >&2; return 1 ;; esac
   case $item_warm in 0|1) ;; *) echo "bad warm flag" >&2; return 1 ;; esac
   case $item_build in 0|1) ;; *) echo "bad build flag" >&2; return 1 ;; esac
-  [ "$item_part" = tpch-sf10 ] || { echo "memory part must be tpch-sf10" >&2; return 1; }
   case $item_suite in ""|tpch|click) ;; *) echo "bad suite in memory item" >&2; return 1 ;; esac
   case $item_hits in ""|1m|10m) ;; *) echo "bad hits in memory item" >&2; return 1 ;; esac
   if [ "$item_suite" = click ] && [ "$item_hits" = 10m ]; then
@@ -172,11 +180,19 @@ memory_item_ok() {
     duckdb)
       case $item_duck_mem in 60|80) ;; *) echo "bad duck mem" >&2; return 1 ;; esac
       case $item_duck_threads in 8|4) ;; *) echo "bad duck threads" >&2; return 1 ;; esac
+      if [ "$item_part" = tpch-sf100 ] && [ "$item_duck_threads" != 8 ]; then
+        echo "SF100 duckdb uses 8 threads" >&2
+        return 1
+      fi
       [ -z "$item_xmx$item_pool$item_spark_parts" ] || { echo "duckdb has other knobs" >&2; return 1; }
       ;;
     spark)
       case $item_xmx in 60|75) ;; *) echo "bad xmx" >&2; return 1 ;; esac
       case $item_spark_parts in 8|64) ;; *) echo "bad partitions" >&2; return 1 ;; esac
+      if [ "$item_part" = tpch-sf100 ] && [ "$item_spark_parts" != 8 ]; then
+        echo "SF100 spark uses 8 partitions" >&2
+        return 1
+      fi
       [ -z "$item_pool$item_duck_mem$item_duck_threads" ] || { echo "spark has other knobs" >&2; return 1; }
       ;;
   esac

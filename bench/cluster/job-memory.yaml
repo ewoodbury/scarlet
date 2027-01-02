@@ -12,7 +12,7 @@ metadata:
     bench.scarlet.dev/mode: memory
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 4200
+  activeDeadlineSeconds: __DEADLINE__
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
@@ -50,7 +50,9 @@ spec:
             - name: BENCH_CPUS
               value: "8-15"
             - name: PROFILE_PART
-              value: "tpch-sf10"
+              value: "__PART__"
+            - name: BENCH_PART
+              value: "__PART__"
             - name: PROFILE_QUERY
               value: "__QUERY__"
             - name: BENCH_ENGINE
@@ -82,7 +84,9 @@ spec:
             - name: BENCH_BUILD
               value: "__BUILD__"
             - name: BENCH_DEADLINE_S
-              value: "4200"
+              value: "__DEADLINE__"
+            - name: BENCH_TIMEOUT
+              value: "__TIMEOUT__"
           resources:
             requests:
               cpu: "8"
