@@ -70,6 +70,7 @@ private[scarlet] final class SpillStore private (
 
   private val published = new AtomicReference(Vector.empty[SpillStore.Stored])
   private val closed = new java.util.concurrent.atomic.AtomicBoolean(false)
+  private val scratch = new SpillCodec.Scratch
 
   require(maxFiles > 0, s"maxFiles must be > 0, got $maxFiles")
   require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
@@ -128,7 +129,7 @@ private[scarlet] final class SpillStore private (
           case thrown: Throwable =>
             val _ = Files.deleteIfExists(temporary)
             throw thrown
-      try SpillCodec.writeChannel(channel, tags)(emit)
+      try SpillCodec.writeChannel(channel, tags, scratch)(emit)
       catch
         case thrown: Throwable =>
           discard(channel, temporary)
@@ -275,7 +276,7 @@ private[scarlet] final class SpillStore private (
             val _ = Files.deleteIfExists(temporary)
             throw thrown
       try
-        val inner = SpillCodec.begin(channel, tags)
+        val inner = SpillCodec.begin(channel, tags, scratch)
         val writer = new SpillWriter(this, inner, channel, temporary, destination)
         pendingAdd(writer)
         writer

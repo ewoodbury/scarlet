@@ -86,6 +86,8 @@ private[scarlet] final class SpillWriter private[columnar] (
   private def abortQuietly(): Unit =
     aborted = true
     uncount()
+    try inner.close()
+    catch case NonFatal(_) => ()
     try channel.close()
     catch case NonFatal(_) => ()
     val _ = Files.deleteIfExists(temporary)
