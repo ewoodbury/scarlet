@@ -181,6 +181,28 @@ class TestWideTextPrimitive extends AnyFlatSpec with Matchers:
     )
   }
 
+  "replace with a single-entry search and put" should "replace each entry once and keep any null" in {
+    // Literal `from`/`to` (one dictionary entry each) make one result per entry, reused
+    // by every row with that entry, so a row that is null in any of the three columns
+    // stays null.
+    val search = text(Array("l"), Array(0, 0, 0, 0, 0), _ => true)
+    val put = text(Array("L"), Array(0, 0, 0, 0, 0), _ => true)
+    expect(
+      WideText.replace(base, search, put, count),
+      Array(Some("héLLo"), Some("ABC"), None, Some("e\u0301"), Some("héLLo")),
+    )
+    val nullSearch = text(Array("l"), Array(0, 0, 0, 0, 0), row => row != 1)
+    expect(
+      WideText.replace(base, nullSearch, put, count),
+      Array(Some("héLLo"), None, None, Some("e\u0301"), Some("héLLo")),
+    )
+    val nullPut = text(Array("L"), Array(0, 0, 0, 0, 0), row => row != 3)
+    expect(
+      WideText.replace(base, search, nullPut, count),
+      Array(Some("héLLo"), Some("ABC"), None, None, Some("héLLo")),
+    )
+  }
+
   "chr" should "map code points and keep nulls" in {
     expect(
       WideText.chr(ints(Array(233, 65, 0, 101, 233), _ => true), count),

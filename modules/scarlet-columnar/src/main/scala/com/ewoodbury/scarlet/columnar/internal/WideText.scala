@@ -565,17 +565,36 @@ private[scarlet] object WideText:
     (column, from, to) match
       case (texts: DictUtf8Column, search: DictUtf8Column, put: DictUtf8Column) =>
         TextRows.of(count) { rows =>
+          // The result of one (entry, search, put) triple is made once and reused by
+          // every row with that triple; literal `from`/`to` have one entry each, so the
+          // cache is one result per entry. Too many triples fall back to per row.
+          val space =
+            texts.texts.length.toLong * search.texts.length.toLong * put.texts.length.toLong
+          val known =
+            if space <= math.max(4096L, count.toLong) then new Array[Int](space.toInt)
+            else Array.emptyIntArray
           var row = 0
           while row < count do
             if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
-              val _ = rows.add(
-                row,
-                TextRule.replace(
-                  texts.texts(texts.codes(row)),
-                  search.texts(search.codes(row)),
-                  put.texts(put.codes(row)),
-                ),
-              )
+              val entry = texts.codes(row)
+              val fromCode = search.codes(row)
+              val toCode = put.codes(row)
+              if known.length == 0 then
+                val _ = rows.add(
+                  row,
+                  TextRule.replace(texts.texts(entry), search.texts(fromCode), put.texts(toCode)),
+                )
+              else
+                val at =
+                  (entry.toLong * search.texts.length.toLong + fromCode) * put.texts.length.toLong + toCode
+                val found = known(at.toInt)
+                if found == 0 then
+                  known(at.toInt) = rows.add(
+                    row,
+                    TextRule.replace(texts.texts(entry), search.texts(fromCode), put.texts(toCode)),
+                  ) + 1
+                else
+                  val _ = rows.put(row, found - 1)
             row += 1
         }
       case (other, _, _) =>
