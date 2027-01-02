@@ -63,9 +63,17 @@ private[sql] object SqlExpr:
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue.replace("''", "'"))))
       case cast: CastExpression => SqlCast.bind(cast, frame)
       case add: Addition =>
-        SqlDate.bindLiteral(add, frame).getOrElse(SqlDateMath.add(add, frame))
+        SqlDate
+          .bindLiteral(add, frame, promote = SqlOneRow.carrierOnly(frame))
+          .getOrElse(
+            SqlDateMath.add(add, frame),
+          )
       case sub: Subtraction =>
-        SqlDate.bindLiteral(sub, frame).getOrElse(SqlDateMath.subtract(sub, frame))
+        SqlDate
+          .bindLiteral(sub, frame, promote = SqlOneRow.carrierOnly(frame))
+          .getOrElse(
+            SqlDateMath.subtract(sub, frame),
+          )
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => divide(div, frame)
       case div: IntegerDivision => divideWhole(div, frame)

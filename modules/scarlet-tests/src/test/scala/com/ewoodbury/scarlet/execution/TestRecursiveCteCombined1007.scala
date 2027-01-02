@@ -10,12 +10,12 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * Recursive CTEs combined with joins, `UNION`, NULLs and duplicates, compared against DuckDB
  * through [[SqlQueryCheck.duckPaths]] (optimize on/off, row path, DuckDB oracle). Covers a
- * recursive step joining a second table, a tree with multiple parents, `UNION` versus
- * `UNION ALL`, NULL and duplicate anchors, an empty anchor, filters and CASE in the recursive
- * step, aggregates over the recursive result, and a column list on the recursive name.
+ * recursive step joining a second table, a tree with multiple parents, `UNION` versus `UNION ALL`,
+ * NULL and duplicate anchors, an empty anchor, filters and CASE in the recursive step, aggregates
+ * over the recursive result, and a column list on the recursive name.
  *
- * Four shapes are refused by name instead of answered: a scalar (no-FROM) seed, distinct
- * `UNION`, a CASE in the recursive step's filter, and a second CTE naming the recursive one.
+ * A scalar (no-FROM) seed agrees with DuckDB. Three shapes stay refused by name: distinct `UNION`,
+ * a CASE in the recursive step's filter, and a second CTE naming the recursive one.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestRecursiveCteCombined1007 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -230,15 +230,14 @@ class TestRecursiveCteCombined1007 extends AnyFlatSpec with SqlBatch with SqlQue
     )
   }
 
-  "a scalar seed" should "be refused by name" in {
-    // DuckDB answers 1, 2, 3, 4, 5. A no-FROM select is refused outside SqlRecursive.
-    refused(
+  "a scalar seed" should "agree with DuckDB" in {
+    // DuckDB answers 1, 2, 3, 4, 5.
+    val _ = duckPaths(
       """with recursive t as (
         |  select 1 as id
         |  union all
         |  select id + 1 from t where id < 5
         |) select id from t order by id""".stripMargin,
-      "that SQL syntax is not supported",
       tables,
     )
   }

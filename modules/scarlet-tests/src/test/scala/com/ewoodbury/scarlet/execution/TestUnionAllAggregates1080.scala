@@ -105,13 +105,11 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "a literal branch" should "stay refused by name: a literal-only UNION ALL arm" in {
-    // DuckDB returns k = 1: 3, 2: 2, 3: 1, 4: 1, 9: 1, null: 1. SqlUnion.plainRows takes no
-    // literal-only arm.
-    refused(
+  "a literal branch" should "count the literal arm with DuckDB" in {
+    // DuckDB returns k = 1: 3, 2: 2, 3: 1, 4: 1, 9: 1, null: 1.
+    val _ = duckPaths(
       "select k, count(*) from (select k, v from t union all select 9, 999) x " +
         "group by k order by k asc nulls last",
-      "that SQL syntax is not supported",
       tables,
     )
   }
@@ -156,14 +154,11 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "a cast-compatible branch" should "stay refused by name: a cast in a UNION ALL arm" in {
-    /* DuckDB returns the Int64 groups k = 1: 3, 2: 2, 3: 1, 4: 1, 9: 1, null: 1.
-     * SqlUnion.plainRows */
-    // takes no cast in an arm.
-    refused(
+  "a cast-compatible branch" should "count the cast arm with DuckDB" in {
+    // DuckDB returns the Int64 groups k = 1: 3, 2: 2, 3: 1, 4: 1, 9: 1, null: 1.
+    val _ = duckPaths(
       "select k, count(*) from (select cast(k as bigint) as k, v from t union all select cast(9 as bigint) as k, 999 as v) x " +
         "group by k order by k asc nulls last",
-      "that SQL syntax is not supported",
       tables,
     )
   }

@@ -21,14 +21,15 @@ private[sql] object SqlWith:
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean = false,
   ): Map[String, Dataset[Row]] =
+    val known = SqlOneRow.include(select, tables)
     val items = select.getWithItemsList
-    if items == null || items.isEmpty then tables
+    if items == null || items.isEmpty then known
     else if items.size > 1 && items.asScala.exists(_.isRecursive) then
       throw ScarletFailure.user("a recursive with has one name")
     else
       val listed = items.asScala.toVector
       listed
-        .foldLeft((tables, Set.empty[String])) { (state, item) =>
+        .foldLeft((known, Set.empty[String])) { (state, item) =>
           val (acc, seen) = state
           val name = SqlCte.nameOf(item)
           if seen.exists(already => already.equalsIgnoreCase(name)) then
