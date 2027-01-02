@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import java.nio.charset.StandardCharsets
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, FloatOrder}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
 /**
@@ -13,8 +14,8 @@ import com.ewoodbury.scarlet.parquet.ColumnStatistics
  */
 private[parquet] object ParquetPageEval:
   /**
-   * Usable UTF-8 bounds for one column. An inexact side is dropped, and so is a deprecated side
-   * whose order is unknown.
+   * Usable raw byte bounds for one non-integer column: UTF-8, binary, float, double, or boolean.
+   * An inexact side is dropped, and so is a deprecated side whose order is unknown.
    */
   final case class TextBound(name: String, min: Option[Array[Byte]], max: Option[Array[Byte]])
 
@@ -44,8 +45,8 @@ private[parquet] object ParquetPageEval:
     (min, max)
 
   /**
-   * Whether a row group can contain a match. Integer-like bounds and UTF-8 bounds are decided in
-   * one walk, so an `OR` across a string and an integer is not required to fail both. `NOT` is
+   * Whether a row group can contain a match. Integer-like bounds and raw byte bounds are decided
+   * in one walk, so an `OR` across a string and an integer is not required to fail both. `NOT` is
    * never pruned. A missing bound keeps the group.
    */
   def groupMayMatch(
@@ -89,23 +90,81 @@ private[parquet] object ParquetPageEval:
       for
         field <- schema.find(_.name == column)
         found <- stats.find(_.name == column)
-      yield numericBound(field.kind, value) match
-        case Some(bound) => compareLong(op, bound, found.min, found.max, found.allNull)
-        case None =>
-          text.find(_.name == column) match
-            case Some(bound) =>
-              value match
-                case Cell.Utf8(constant) =>
-                  compareUnsigned(
-                    op,
-                    constant.getBytes(StandardCharsets.UTF_8),
-                    bound.min,
-                    bound.max,
-                    found.allNull,
-                  )
-                case _ => keepWithoutBound(op, found.allNull)
-            case None => keepWithoutBound(op, found.allNull)
+      yield compareColumn(field.kind, op, value, found, text.find(_.name == column))
     decided.getOrElse(true)
+
+  private def compareColumn(
+      kind: ColumnKind,
+      op: TableCompareOp,
+      value: Cell,
+      found: ColumnStatistics,
+      raw: Option[TextBound],
+  ): Boolean =
+    numericBound(kind, value) match
+      case Some(bound) => compareLong(op, bound, found.min, found.max, found.allNull)
+      case None =>
+        (kind, value) match
+          case (ColumnKind.Utf8, Cell.Utf8(constant)) =>
+            compareRawBytes(
+              op,
+              constant.getBytes(StandardCharsets.UTF_8),
+              raw,
+              found.allNull,
+            )
+          case (ColumnKind.Binary, Cell.Binary(constant)) =>
+            compareRawBytes(op, constant.toArray, raw, found.allNull)
+          case (ColumnKind.Float32, Cell.Float32(constant)) =>
+            raw match
+              case Some(bounds) =>
+                compareFloat(
+                  op,
+                  constant.toDouble,
+                  bounds.min.flatMap(floatBound(kind, _)),
+                  bounds.max.flatMap(floatBound(kind, _)),
+                  found.allNull,
+                )
+              case None => keepWithoutBound(op, found.allNull)
+          case (ColumnKind.Float64, Cell.Float64(constant)) =>
+            raw match
+              case Some(bounds) =>
+                compareFloat(
+                  op,
+                  constant,
+                  bounds.min.flatMap(floatBound(kind, _)),
+                  bounds.max.flatMap(floatBound(kind, _)),
+                  found.allNull,
+                )
+              case None => keepWithoutBound(op, found.allNull)
+          case (ColumnKind.Bool, Cell.Bool(constant)) =>
+            raw match
+              case Some(bounds) =>
+                compareBool(
+                  op,
+                  constant,
+                  bounds.min.flatMap(boolBound),
+                  bounds.max.flatMap(boolBound),
+                  found.allNull,
+                )
+              case None => keepWithoutBound(op, found.allNull)
+          case _ => keepWithoutBound(op, found.allNull)
+
+  private def compareRawBytes(
+      op: TableCompareOp,
+      bound: Array[Byte],
+      raw: Option[TextBound],
+      allNull: Boolean,
+  ): Boolean = raw match
+    case Some(bounds) => compareUnsigned(op, bound, bounds.min, bounds.max, allNull)
+    case None => keepWithoutBound(op, allNull)
+
+  private def floatBound(kind: ColumnKind, bytes: Array[Byte]): Option[Double] = kind match
+    case ColumnKind.Float32 =>
+      ParquetMeta.statFloat(ParquetFormat.TypeFloat, bytes).map(_.toDouble)
+    case ColumnKind.Float64 => ParquetMeta.statDouble(ParquetFormat.TypeDouble, bytes)
+    case _ => None
+
+  private def boolBound(bytes: Array[Byte]): Option[Boolean] =
+    if bytes.isEmpty then None else Some((bytes(0) & 1) != 0)
 
   private def keepWithoutBound(op: TableCompareOp, allNull: Boolean): Boolean =
     op match
@@ -127,6 +186,57 @@ private[parquet] object ParquetPageEval:
         case TableCompareOp.Lt => min.forall(_ < bound)
         case TableCompareOp.Le => min.forall(_ <= bound)
         case TableCompareOp.Eq => min.forall(_ <= bound) && max.forall(_ >= bound)
+        case TableCompareOp.Ne => !(min.contains(bound) && max.contains(bound))
+        case TableCompareOp.Like | TableCompareOp.Unlike => true
+
+  /**
+   * A float group may hide a NaN: writers may leave NaN out of the min/max statistics, and Scarlet
+   * orders NaN above every number and equal to itself. A bound above the numeric max therefore
+   * cannot skip the group, and a numeric min cannot rule out `= NaN` or `<> number`.
+   */
+  private def compareFloat(
+      op: TableCompareOp,
+      bound: Double,
+      min: Option[Double],
+      max: Option[Double],
+      allNull: Boolean,
+  ): Boolean =
+    if allNull then false
+    else
+      op match
+        case TableCompareOp.Gt => !bound.isNaN
+        case TableCompareOp.Ge => true
+        case TableCompareOp.Lt => min.forall(value => FloatOrder.above(bound, value))
+        case TableCompareOp.Le => min.forall(value => FloatOrder.atLeast(bound, value))
+        case TableCompareOp.Eq =>
+          bound.isNaN ||
+          (min.forall(value => FloatOrder.atLeast(bound, value)) &&
+            max.forall(value => FloatOrder.atLeast(value, bound)))
+        case TableCompareOp.Ne =>
+          if bound.isNaN then !min.exists(_.isNaN) else true
+        case TableCompareOp.Like | TableCompareOp.Unlike => true
+
+  private def compareBool(
+      op: TableCompareOp,
+      bound: Boolean,
+      min: Option[Boolean],
+      max: Option[Boolean],
+      allNull: Boolean,
+  ): Boolean =
+    if allNull then false
+    else
+      op match
+        case TableCompareOp.Gt =>
+          max.forall(value => java.lang.Boolean.compare(value, bound) > 0)
+        case TableCompareOp.Ge =>
+          max.forall(value => java.lang.Boolean.compare(value, bound) >= 0)
+        case TableCompareOp.Lt =>
+          min.forall(value => java.lang.Boolean.compare(value, bound) < 0)
+        case TableCompareOp.Le =>
+          min.forall(value => java.lang.Boolean.compare(value, bound) <= 0)
+        case TableCompareOp.Eq =>
+          min.forall(value => java.lang.Boolean.compare(value, bound) <= 0) &&
+          max.forall(value => java.lang.Boolean.compare(value, bound) >= 0)
         case TableCompareOp.Ne => !(min.contains(bound) && max.contains(bound))
         case TableCompareOp.Like | TableCompareOp.Unlike => true
 
@@ -195,35 +305,65 @@ private[parquet] object ParquetPageEval:
         val locations =
           indexed.locations.lift(index).getOrElse(Vector.empty[ParquetMeta.PageLocation])
         val pages = indexed.stats.lift(index).getOrElse(Vector.empty[ParquetMeta.PageStats])
+        val needsOrder =
+          leaf.kind == ColumnKind.Utf8 || leaf.kind == ColumnKind.Binary
         if locations.length != pages.length || locations.isEmpty then None
-        else if leaf.kind == ColumnKind.Utf8 && !indexed.orders.lift(index).contains(true) then
-          None
+        else if needsOrder && !indexed.orders.lift(index).contains(true) then None
         else
           Some(locations.zip(pages).zipWithIndex.map { case ((_, page), at) =>
             val rows = pageRows(locations, at, indexed.numRows)
             val allNull = page.nullPage || page.nullCount.contains(rows)
-            numericBound(leaf.kind, value) match
-              case Some(bound) =>
-                compareLong(
-                  op,
-                  bound,
-                  statBound(leaf, page.min),
-                  statBound(leaf, page.max),
-                  allNull,
-                )
-              case None =>
-                (leaf.kind, value) match
-                  case (ColumnKind.Utf8, Cell.Utf8(constant)) =>
-                    compareUnsigned(
-                      op,
-                      constant.getBytes(StandardCharsets.UTF_8),
-                      Some(page.min),
-                      Some(page.max),
-                      allNull,
-                    )
-                  case _ => true
+            pageMayMatch(leaf, op, value, page, allNull)
           })
       }
+
+  private def pageMayMatch(
+      leaf: LeafSchema,
+      op: TableCompareOp,
+      value: Cell,
+      page: ParquetMeta.PageStats,
+      allNull: Boolean,
+  ): Boolean =
+    numericBound(leaf.kind, value) match
+      case Some(bound) =>
+        compareLong(
+          op,
+          bound,
+          statBound(leaf, page.min),
+          statBound(leaf, page.max),
+          allNull,
+        )
+      case None =>
+        (leaf.kind, value) match
+          case (ColumnKind.Utf8, Cell.Utf8(constant)) =>
+            compareUnsigned(
+              op,
+              constant.getBytes(StandardCharsets.UTF_8),
+              Some(page.min),
+              Some(page.max),
+              allNull,
+            )
+          case (ColumnKind.Binary, Cell.Binary(constant)) =>
+            compareUnsigned(op, constant.toArray, Some(page.min), Some(page.max), allNull)
+          case (ColumnKind.Float32, Cell.Float32(constant)) =>
+            compareFloat(
+              op,
+              constant.toDouble,
+              ParquetMeta.statFloat(ParquetFormat.TypeFloat, page.min).map(_.toDouble),
+              ParquetMeta.statFloat(ParquetFormat.TypeFloat, page.max).map(_.toDouble),
+              allNull,
+            )
+          case (ColumnKind.Float64, Cell.Float64(constant)) =>
+            compareFloat(
+              op,
+              constant,
+              ParquetMeta.statDouble(ParquetFormat.TypeDouble, page.min),
+              ParquetMeta.statDouble(ParquetFormat.TypeDouble, page.max),
+              allNull,
+            )
+          case (ColumnKind.Bool, Cell.Bool(constant)) =>
+            compareBool(op, constant, boolBound(page.min), boolBound(page.max), allNull)
+          case _ => true
 
   private def nullPages(
       column: String,
@@ -272,6 +412,22 @@ private[parquet] object ParquetPageEval:
     case (ColumnKind.Date, Cell.Date(days)) => Some(days.toLong)
     case (ColumnKind.Timestamp, Cell.Timestamp(micros)) => Some(micros)
     case (ColumnKind.Time, Cell.Time(micros)) => Some(micros)
-    case (ColumnKind.Decimal(_, scale), Cell.Decimal(_, cellScale, v)) if scale == cellScale =>
-      Some(v)
+    case (ColumnKind.Decimal(_, scale), Cell.Decimal(_, cellScale, v)) =>
+      rescaleDecimal(v, cellScale, scale)
     case _ => None
+
+  /** Exact decimal rescale to the column's scale; `None` keeps the group when it would not fit. */
+  private def rescaleDecimal(value: Long, from: Int, to: Int): Option[Long] =
+    if from == to then Some(value)
+    else if from < to then
+      val digits = to - from
+      if digits > DecimalRules.MaxPrecision then None
+      else
+        try Some(Math.multiplyExact(value, DecimalRules.pow10(digits)))
+        catch case _: ArithmeticException => None
+    else
+      val digits = from - to
+      if digits > DecimalRules.MaxPrecision then if value == 0L then Some(0L) else None
+      else
+        val factor = DecimalRules.pow10(digits)
+        if value % factor == 0L then Some(value / factor) else None
