@@ -88,6 +88,48 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
       case _ => fail("expected a chain over a join")
   }
 
+  "a join below another" should "give up columns when two that stay have one name" in {
+    val names = Option((Vector("id", "day", "x"), Vector("id", "day", "y")))
+    val lower =
+      Tree.Join(scan, scan, 0, 0, true, false, None, Executor.JoinSides(names, Vector.empty))
+    // id, day, x, day, y and a flag: both days are read.
+    val flagged = Tree.Chain(
+      lower,
+      Vector(
+        Piece.Narrow(Vector(Step.Compute(ColumnExpr.Compare(CompareOp.Lt, 1, 3), "flag"))),
+      ),
+    )
+    val above = Option((Vector("id", "day", "x", "day", "y", "flag"), Vector("id", "z")))
+    val upper =
+      Tree.Join(flagged, scan, 0, 0, true, true, None, Executor.JoinSides(above, Vector.empty))
+    JoinLiveness.annotate(Tree.Chain(upper, Vector(project((1, "a"), (3, "b"))))) match
+      case Tree.Chain(Tree.Join(Tree.Chain(below: Tree.Join, _), _, _, _, _, _, _, sides), _) =>
+        below.keep shouldBe Some(Set(0, 1, 3))
+        sides.names.map(_._1) shouldBe Some(Vector("id", "day", "day#2"))
+      case _ => fail("expected a pruned join below a join")
+  }
+
+  it should "give up columns when a project reads one of them twice" in {
+    val join = Tree.Join(scan, scan, 0, 0, true, false, None)
+    val twice = project((1, "a"), (1, "b"), (2, "c"))
+    JoinLiveness.annotate(Tree.Chain(join, Vector(twice, project((0, "a"), (1, "b"))))) match
+      case Tree.Chain(Tree.Join(_, _, _, _, _, _, keep, _), pieces) =>
+        keep shouldBe Some(Set(1))
+        projectSources(pieces) shouldBe Vector(Vector(0, 0), Vector(0, 1))
+      case _ => fail("expected a chain over a join")
+  }
+
+  it should "give the rows of two copies of a table and a left join" in {
+    Vector(
+      """select l.a, m.a, r.v from lefts l join lefts m on l.id = m.id left join rights r
+        |on r.id = m.id where l.b + 1 > m.b order by 1, 2, 3""".stripMargin,
+      """select l.a, m.a, count(r.v) from lefts l join lefts m on l.id = m.id and l.a <= m.a
+        |left join rights r on r.id = m.id and r.v > 4 group by l.a, m.a order by 1, 2""".stripMargin,
+      """select m.id, l.id, m.b, l.b from lefts l join rights r on l.id = r.id
+        |join lefts m on m.id = r.id left join rights q on q.v = r.v order by 1, 2, 3""".stripMargin,
+    ).foreach(sql => withClue(s"$sql: ")(samePaths(sql, tables)))
+  }
+
   "equalities above a join" should "be keys of it, also past a project" in {
     val names = Option((Vector("a", "b", "c"), Vector("d", "e", "f")))
     val join =

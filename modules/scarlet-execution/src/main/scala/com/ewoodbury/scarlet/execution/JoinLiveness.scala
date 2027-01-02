@@ -222,12 +222,26 @@ private[execution] object JoinLiveness:
     lazy val at = kept.zipWithIndex.toMap
     tree match
       case join: Tree.Join if legal => (visitJoin(join, Some(need)), at, chosen)
-      case Tree.Chain(input: Tree.Join, pieces)
-          if legal && chosen.distinct.size == chosen.size && pieces.forall(narrow) =>
+      case Tree.Chain(input: Tree.Join, pieces) if legal && pieces.forall(narrow) =>
         val steps = pieces.collect { case Piece.Narrow(own) => own }.flatten
-        val select = Step.Project(kept.zip(chosen))
-        (visit(Tree.Chain(input, Vector(Piece.Narrow(steps :+ select))), None), at, chosen)
+        val unlike = unlikeNames(chosen)
+        val select = Step.Project(kept.zip(unlike))
+        (visit(Tree.Chain(input, Vector(Piece.Narrow(steps :+ select))), None), at, unlike)
       case _ => (visit(tree, None), identityAt, names)
+
+  /**
+   * `names` with another name for each one that was there before, as when a query reads the same
+   * column of two copies of a table. Every reader goes by position.
+   */
+  private def unlikeNames(names: Vector[String]): Vector[String] =
+    if names.distinct.size == names.size then names
+    else
+      names.zipWithIndex.foldLeft(Vector.empty[String]) { case (before, (name, at)) =>
+        val free = Iterator.iterate(name)(tried => s"$tried#$at").find { tried =>
+          !before.contains(tried) && (tried == name || !names.contains(tried))
+        }
+        before :+ free.getOrElse(name)
+      }
 
   private def narrow(piece: Piece): Boolean = piece match
     case Piece.Narrow(_) => true
@@ -442,7 +456,7 @@ private[execution] object JoinLiveness:
       if mapped < 0 then None else Some((mapped, name, index))
     }
     val remapped = kept.map { case (mapped, name, _) => (mapped, name) }
-    if remapped.isEmpty || remapped.map(_._1).distinct.size != remapped.size then None
+    if remapped.isEmpty then None
     else
       val place = kept.zipWithIndex.map { case ((_, _, old), neu) => old -> neu }.toMap
       val width = spec.size
