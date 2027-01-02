@@ -50,18 +50,47 @@ private[scarlet] object GroupList:
       rows: IterableOnce[Vector[Cell]],
   ): Vector[Vector[Cell]] =
     val groups = mutable.LinkedHashMap.empty[Key, Acc]
-    if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size))
+    if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size, 0))
     val indexed = measures.zipWithIndex
+    val quantileColumns = measures.collect { case quantile: Measure.Quantile =>
+      quantile.source
+    }.distinct
+    val quantiles: Map[Int, QuantileStore] = quantileColumns.map { ordinal =>
+      val kind = fields
+        .lift(ordinal)
+        .map(_.kind)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"quantile column $ordinal outside width ${fields.size}",
+          ),
+        )
+      ordinal -> new QuantileStore(ordinal, kind)
+    }.toMap
     rows.iterator.foreach { row =>
-      val acc = groups.getOrElseUpdate(keyOf(row, keys, fields), new Acc(measures.size))
+      val key = keyOf(row, keys, fields)
+      val acc = groups.get(key) match
+        case Some(found) => found
+        case None =>
+          val created = new Acc(measures.size, groups.size)
+          groups.update(key, created)
+          created
       acc.count += 1L
+      quantileColumns.foreach { ordinal =>
+        quantiles(ordinal).add(acc.groupId, cellAt(row, ordinal))
+      }
       indexed.foreach { (measure, index) =>
-        note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
+        measure match
+          case _: Measure.Quantile => ()
+          case _ => note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
       }
     }
+    quantiles.values.foreach(_.finish(groups.size))
     groups.iterator.map { (key, acc) =>
       key.display.toVector ++ Vector(Cell.Int64(acc.count)) ++ indexed.map { (measure, index) =>
-        value(acc, index, measure, fields)
+        measure match
+          case quantile: Measure.Quantile =>
+            quantiles(quantile.source).value(acc.groupId, quantile)
+          case _ => value(acc, index, measure, fields)
       }
     }.toVector
 
@@ -162,6 +191,7 @@ private[scarlet] object GroupList:
       case Measure.Distinct(_) => addDistinct(acc, index, cell, fields, measure)
       case Measure.Present(_) => addPresent(acc, index, cell, fields, measure)
       case Measure.StdDev(_, _) | Measure.Variance(_, _) => addSpread(acc, index, cell)
+      case Measure.Quantile(_, _, _, _, _) => ()
 
   private def addSum(acc: Acc, index: Int, cell: Cell): Unit = cell match
     case Cell.Null => ()
@@ -261,6 +291,8 @@ private[scarlet] object GroupList:
       case Measure.Present(_) => Cell.Int64(acc.present(index))
       case Measure.StdDev(_, sample) => acc.spread(index, sample, root = true)
       case Measure.Variance(_, sample) => acc.spread(index, sample, root = false)
+      case Measure.Quantile(_, _, _, _, _) =>
+        throw new IllegalStateException("a quantile value is read from its store")
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -270,6 +302,7 @@ private[scarlet] object GroupList:
     case Measure.Present(ordinal) => ordinal
     case Measure.StdDev(ordinal, _) => ordinal
     case Measure.Variance(ordinal, _) => ordinal
+    case Measure.Quantile(ordinal, _, _, _, _) => ordinal
 
   private def fieldKind(fields: Vector[ColumnField], measure: Measure): ColumnKind =
     val ordinal = ordinalOf(measure)
@@ -291,7 +324,7 @@ private[scarlet] object GroupList:
       "org.wartremover.warts.MutableDataStructures",
     ),
   )
-  private final class Acc(width: Int):
+  private final class Acc(width: Int, val groupId: Int = 0):
     var count: Long = 0L
     private val seen = Array.fill(width)(false)
     private val longSum = Array.fill(width)(0L)

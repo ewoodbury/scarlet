@@ -87,6 +87,8 @@ Without `GROUP BY`, one row aggregates the whole table:
 select sum(v), min(v), max(v), avg(v) from t
 select k, stddev_samp(v), var_pop(v) from t group by k order by k
 select stddev(v) / avg(v), variance(v) from t
+select median(v), quantile_cont(v, 0.9), quantile_disc(v, 0.5) from t
+select k, percentile_cont(0.5) within group (order by v) from t group by k order by k
 ```
 
 ## Set operations

@@ -284,6 +284,7 @@ private[sql] object SqlConvert:
       case Some(found) =>
         found match
           case Aggregate.Avg(_) | Aggregate.Spread(_, _, _) => global(plain, frame)
+          case Aggregate.Quantile(_, _, _, _, _) => global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
@@ -397,6 +398,8 @@ private[sql] object SqlConvert:
         throw ScarletFailure.user("avg needs a group")
       case Aggregate.Spread(_, _, _) =>
         throw ScarletFailure.user("spread needs a group")
+      case Aggregate.Quantile(_, _, _, _, _) =>
+        throw ScarletFailure.user("quantile needs a group")
       case Aggregate.Count =>
         QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
@@ -521,6 +524,17 @@ private[sql] object SqlConvert:
     unwrap(expressionOf(item)) match
       case _: MySQLGroupConcat =>
         throw ScarletFailure.unsupported("group_concat is not supported")
+      case analytic: AnalyticExpression if SqlQuantile.nameOf(analytic).isDefined =>
+        val call = SqlQuantile.of(analytic).getOrElse(unsupported(analytic))
+        Some(
+          Aggregate.Quantile(
+            call.name,
+            call.value,
+            call.probability,
+            call.discrete,
+            call.descending,
+          ),
+        )
       case function: Function if SqlExpr.scalar(function) => None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))
@@ -558,6 +572,9 @@ private[sql] object SqlConvert:
   private def plainAggregate(function: Function): Aggregate =
     val name = function.getName
     if name == null then unsupported(function)
+    else if SqlQuantile.nameOf(function).isDefined then
+      val call = SqlQuantile.of(function).getOrElse(unsupported(function))
+      Aggregate.Quantile(call.name, call.value, call.probability, call.discrete, call.descending)
     else if name.equalsIgnoreCase("count") && countStar(function) then Aggregate.Count
     else if name.equalsIgnoreCase("count") then
       arguments(function) match
@@ -588,6 +605,13 @@ private[sql] object SqlConvert:
     case Distinct(expr: Expression)
     case Avg(expr: Expression)
     case Spread(expr: Expression, sample: Boolean, root: Boolean)
+    case Quantile(
+        name: String,
+        expr: Expression,
+        probability: Double,
+        discrete: Boolean,
+        descending: Boolean,
+    )
 
   private[sql] def countStar(function: Function): Boolean =
     val args = arguments(function)

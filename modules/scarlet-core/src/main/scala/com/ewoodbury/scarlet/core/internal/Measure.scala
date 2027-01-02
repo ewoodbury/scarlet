@@ -8,7 +8,9 @@ package com.ewoodbury.scarlet.core.internal
  * an int widens to long. A sum of a float or a double is a double. Min and max keep the source
  * kind. Distinct is an exact count of an int, a long, or a string. StdDev and Variance are double
  * aggregates of a numeric column, with the sample denominator (`n - 1`) or the population one
- * (`n`).
+ * (`n`). Quantile keeps the column's values in one primitive array for all groups and returns the
+ * continuous interpolated value (`discrete = false`) or the discrete order statistic, ascending or
+ * descending; `label` is the SQL function name for the output field.
  */
 private[scarlet] enum Measure:
   case Sum(column: Int)
@@ -18,6 +20,13 @@ private[scarlet] enum Measure:
   case Present(column: Int)
   case StdDev(column: Int, sample: Boolean)
   case Variance(column: Int, sample: Boolean)
+  case Quantile(
+      column: Int,
+      probability: Double,
+      discrete: Boolean,
+      descending: Boolean,
+      label: String,
+  )
 
   /** The source column. */
   def source: Int = this match
@@ -28,6 +37,7 @@ private[scarlet] enum Measure:
     case Present(c) => c
     case StdDev(c, _) => c
     case Variance(c, _) => c
+    case Quantile(c, _, _, _, _) => c
 
   /** The same measure over another ordinal. */
   def moved(at: Int => Int): Measure = this match
@@ -38,3 +48,5 @@ private[scarlet] enum Measure:
     case Present(c) => Present(at(c))
     case StdDev(c, sample) => StdDev(at(c), sample)
     case Variance(c, sample) => Variance(at(c), sample)
+    case Quantile(c, p, discrete, descending, label) =>
+      Quantile(at(c), p, discrete, descending, label)

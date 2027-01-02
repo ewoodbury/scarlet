@@ -64,6 +64,11 @@ private[sql] object SqlGroupScope:
       "variance",
       "var_samp",
       "var_pop",
+      "median",
+      "quantile_cont",
+      "quantile_disc",
+      "percentile_cont",
+      "percentile_disc",
     )
 
   /** Those that no select can hold yet are collected too, so that the refusal names them. */
@@ -71,6 +76,7 @@ private[sql] object SqlGroupScope:
 
   private[sql] def aggregate(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case function: Function => named(function, aggregates)
+    case analytic: AnalyticExpression => SqlQuantile.nameOf(analytic).isDefined
     case _ => false
 
   private def named(function: Function, names: Vector[String]): Boolean =
@@ -89,7 +95,8 @@ private[sql] object SqlGroupScope:
       else super.visit(function, context)
 
     override def visit[S](analytic: AnalyticExpression, context: S): Unit =
-      if filtered(analytic) then found = found :+ analytic
+      if SqlQuantile.nameOf(analytic).isDefined then found = found :+ analytic
+      else if filtered(analytic) then found = found :+ analytic
       else
         val order = Option(analytic.getOrderByElements).toList.flatMap(_.asScala)
         val partition = Option(analytic.getPartitionExpressionList).toList.flatMap(_.asScala)
@@ -107,15 +114,19 @@ private[sql] object SqlGroupScope:
 
   /** A filtered aggregate as the same aggregate of a `CASE` without an `ELSE`. */
   private def grouped(call: Expression): Expression = call match
+    case analytic: AnalyticExpression if analytic.getType == AnalyticType.WITHIN_GROUP =>
+      analytic
     case analytic: AnalyticExpression =>
       val star = analytic.isAllColumns || analytic.getExpression == null ||
         analytic.getExpression.isInstanceOf[AllColumns]
       val value = if star then new LongValue(1L) else analytic.getExpression
       val choice = new CaseExpression(new WhenClause(analytic.getFilterExpression, value))
+      val args = choice :: Option(analytic.getOffset).toList
       val plain = new Function
       plain.setName(analytic.getName)
       plain.setDistinct(analytic.isDistinct)
-      plain.setParameters(new ExpressionList[Expression](choice))
+      plain.setParameters(new ExpressionList[Expression](args.asJava))
+      if analytic.getFuncOrderBy != null then plain.setOrderByElements(analytic.getFuncOrderBy)
       plain
     case other => other
 

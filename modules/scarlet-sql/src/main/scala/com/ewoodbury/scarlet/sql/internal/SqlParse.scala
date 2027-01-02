@@ -44,7 +44,7 @@ private[sql] object SqlParse:
     val parsed =
       try
         CCJSqlParserUtil.parse(
-          rewriteIntegers(SqlDoubleSlash.rewrite(text)),
+          rewriteIntegers(SqlWithinFilter.rewrite(SqlDoubleSlash.rewrite(text))),
           parser =>
             timeoutMillis.foreach(millis => parser.withTimeOut(millis))
             used.set(Some(parser)),

@@ -125,7 +125,7 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | A subquery nested inside a subquery | refused | `SqlSubquery.scala:27`, `SqlFrom.scala:467-468`, `MinMatch.scala:143-144` |
 | `GROUP BY` | supported: columns, 1-based select ordinals, one select alias, arithmetic on ints, date or timestamp literals, a searched case, `extract`, `date_trunc`, the host `regexp_replace`, constants | `SqlConvert.scala:120-129`, `:396-510`, `SqlGroupAlias.scala:18-24` |
 | `HAVING` | supported with `GROUP BY`; refused without it | `SqlConvert.scala:123`, `SqlGroup.scala:616-658`, `:738-774`, `:830-847`, `:918-932` |
-| `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum`, `min`, `max`, `avg` | supported | `SqlConvert.scala:350-375` |
+| `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum`, `min`, `max`, `avg`, `median`, `quantile_cont`, `quantile_disc`, `percentile_cont`, `percentile_disc` | supported; ordered-set percentiles take `WITHIN GROUP (ORDER BY col)` | `SqlConvert.scala:350-375` |
 | `SELECT DISTINCT` | supported | `SqlFinish.scala:34-39` |
 | `DISTINCT ON` | refused | `SqlFinish.scala:55-56` |
 | `ORDER BY` | supported: output column, alias, a listed aggregate, a bare 1-based position, or a computed expression dropped after the sort | `SqlFinish.scala:65-131` |
@@ -232,9 +232,19 @@ copy of it when the statement names it or selects `*` (`SqlReads.scala`).
 ## GROUP BY, HAVING, and aggregates
 
 Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum(col)`,
-`min(col)`, `max(col)`, and `avg(col)`, each with exactly one argument (`SqlConvert.scala:350-375`);
-`DISTINCT` on anything but `count` is refused, and `UNIQUE` names the node
-(`SqlConvert.scala:344-357`).
+`min(col)`, `max(col)`, `avg(col)`, `median(col)`, `quantile_cont(col, p)`,
+`quantile_disc(col, p)`, and `percentile_cont(p) WITHIN GROUP (ORDER BY col)` (with
+`percentile_disc` as the discrete form), each with the arguments shown
+(`SqlConvert.scala:350-375`); `DISTINCT` on anything but `count` is refused, and `UNIQUE` names
+the node (`SqlConvert.scala:344-357`). The quantile functions skip nulls and return NULL for an
+empty or all-null group. `median` is `quantile_cont(col, 0.5)`; `quantile_*` accepts `p` in
+`[-1, 1]` (negative values count from the high end), and `percentile_*` accepts `p` in `[0, 1]`.
+`quantile_cont`/`median` return DOUBLE for ints and floats, the source decimal kind for
+decimals, TIMESTAMP for dates and timestamps, and TIME for times; the discrete forms keep the
+source kind. `ORDER BY ... DESC` in the ordered-set form orders from the high end. The values
+are kept in one primitive array for all groups, counted against the query's memory limit; a
+limit too small fails with the public memory error. `FILTER (WHERE ...)` works on the plain and
+ordered-set forms by mapping excluded rows to NULL, which quantiles skip.
 
 - **Keys.** A group has any number of keys. A column key stays put; a date or timestamp literal is
   one compute; arithmetic appends, then groups (`SqlConvert.scala:441-467`). A key must be Int32,
