@@ -141,15 +141,26 @@ object AllocationBudget:
       finally source.close()
     }
 
-  /** The class with the most allocated bytes in one flight recording of `body`. */
+  /**
+   * The class with the most allocated bytes in one flight recording of `body`.
+   *
+   * One recording is discarded so class loading is not the sample. The kept recording counts
+   * `jdk.ObjectAllocationSample` weights. A new TLAB's size is not the object's size, so those
+   * events are ignored. Large objects allocated outside a TLAB are the fallback when a short run
+   * produced no samples.
+   */
   def hottestAllocatedClass(body: => Unit): Option[String] =
+    val _ = recordHottest(body)
+    recordHottest(body)
+
+  private def recordHottest(body: => Unit): Option[String] =
     val recording = new jdk.jfr.Recording()
     try
       recording.setMaxSize(32L * 1024L * 1024L)
       recording.setDumpOnExit(false)
-      val _ = recording.enable("jdk.ObjectAllocationInNewTLAB")
+      val sample = recording.enable("jdk.ObjectAllocationSample")
+      val _ = sample.`with`("throttle", "1000/s")
       val _ = recording.enable("jdk.ObjectAllocationOutsideTLAB")
-      val _ = recording.enable("jdk.ObjectAllocationSample")
       recording.start()
       body
       recording.stop()
@@ -260,31 +271,36 @@ object AllocationBudget:
   private def hottestIn(path: Path): Option[String] =
     val file = new jdk.jfr.consumer.RecordingFile(path)
     try
-      val totals = readTotals(file)
-      val ranked = totals.toList.sortBy { case (_, bytes) => bytes }
+      val (sample, outside) = readTotals(file)
+      val chosen = if sample.nonEmpty then sample else outside
+      val ranked = chosen.toList.sortBy { case (_, bytes) => bytes }
       ranked.lastOption.map { case (name, _) => name }
     finally file.close()
 
-  private def readTotals(file: jdk.jfr.consumer.RecordingFile): Map[String, Long] =
+  private def readTotals(
+      file: jdk.jfr.consumer.RecordingFile,
+  ): (Map[String, Long], Map[String, Long]) =
     @tailrec
-    def loop(acc: Map[String, Long]): Map[String, Long] =
+    def loop(
+        acc: (Map[String, Long], Map[String, Long]),
+    ): (Map[String, Long], Map[String, Long]) =
       if !file.hasMoreEvents then acc
       else loop(addEvent(acc, file.readEvent()))
-    loop(Map.empty)
+    loop((Map.empty[String, Long], Map.empty[String, Long]))
 
   private def addEvent(
-      acc: Map[String, Long],
+      acc: (Map[String, Long], Map[String, Long]),
       event: jdk.jfr.consumer.RecordedEvent,
-  ): Map[String, Long] =
+  ): (Map[String, Long], Map[String, Long]) =
     val kind = event.getEventType.getName
-    val counted = kind == "jdk.ObjectAllocationInNewTLAB" ||
-      kind == "jdk.ObjectAllocationOutsideTLAB" ||
-      kind == "jdk.ObjectAllocationSample"
-    if !counted then acc
+    if kind != "jdk.ObjectAllocationSample" && kind != "jdk.ObjectAllocationOutsideTLAB" then acc
     else
       val name = className(event)
       val bytes = eventBytes(event, kind)
-      acc.updated(name, acc.getOrElse(name, 0L) + bytes)
+      val (sample, outside) = acc
+      if kind == "jdk.ObjectAllocationSample" then
+        (sample.updated(name, sample.getOrElse(name, 0L) + bytes), outside)
+      else (sample, outside.updated(name, outside.getOrElse(name, 0L) + bytes))
 
   private def className(event: jdk.jfr.consumer.RecordedEvent): String =
     Try(event.getClass("objectClass")).toOption
