@@ -21,6 +21,9 @@ private[sql] final class SqlReads private (plain: Option[PlainSelect]):
     SqlConvert.itemsOf(select).exists(item => item.getExpression.isInstanceOf[AllColumns])
   }
 
+  /** Whether the select lists a plain `*`, so a dropped join key would silently vanish. */
+  def usesStar: Boolean = star
+
   /** The join's own ON clause reads its inputs before the join, so it needs no copy. */
   def rightKey(side: String, name: String, join: Join): Boolean =
     plain.isEmpty || star || {

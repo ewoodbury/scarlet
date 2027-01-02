@@ -39,7 +39,7 @@ private[sql] object SqlPred:
         val (built, ordinal) = boolExpr(or, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case not: NotExpression => negate(not.getExpression, frame)
-      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = false)
+      case exists: ExistsExpression => SqlExists.existsFrame(exists, frame, negated = false)
       case value: BooleanValue =>
         if value.getValue then frame else SqlParams.nothing(frame)
       case _: JdbcParameter =>
@@ -71,7 +71,7 @@ private[sql] object SqlPred:
         val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
         likeFrame(flipped, like, frame)
       case between: Between => SqlBetween.predicate(between, frame, outerNot = true)
-      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
+      case exists: ExistsExpression => SqlExists.existsFrame(exists, frame, negated = true)
       case other =>
         comparison(other) match
           case Some((op, left, right)) =>
