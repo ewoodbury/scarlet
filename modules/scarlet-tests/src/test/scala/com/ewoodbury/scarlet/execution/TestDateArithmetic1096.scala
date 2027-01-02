@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Assignment 1096: date plus and minus intervals and integer days. A date literal shifted by an
- * integer column agrees with DuckDB across the 2024 leap day. Date-column arithmetic, date
- * differences, literal-only date arithmetic, and every INTERVAL over a column are refused;
- * DuckDB's expected rows are recorded in the assignment Results.
+ * integer column agrees with DuckDB across the 2024 leap day. A date column plus or minus a day or
+ * month interval agrees too. Grouping a moved date, negating a date, and a date expression with no
+ * FROM table stay refused.
  */
 final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -83,27 +83,14 @@ final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
     refused("select id, -d from t order by id", "a column is not supported", input)
   }
 
-  "a date column" should "refuse INTERVAL expressions" in {
-    refused(
+  "a date column" should "add and subtract an interval, matching DuckDB" in {
+    Vector(
       "select id, d + interval 1 day from t order by id",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select id, d + interval 2 days from t order by id",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select id, d - interval 1 day from t order by id",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select id, d + interval 1 month from t order by id",
-      "an interval is not supported",
-      input,
-    )
+      "select id, interval 1 day + d from t order by id",
+    ).foreach(sql => withClue(sql)(duckPaths(sql, input)))
   }
 
   it should "refuse literal-only date arithmetic" in {

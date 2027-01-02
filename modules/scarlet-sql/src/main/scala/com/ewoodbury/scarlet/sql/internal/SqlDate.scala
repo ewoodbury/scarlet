@@ -313,7 +313,7 @@ private[sql] object SqlDate:
    * the kind; DuckDB's `interval '1 hour'` carries it inside the quoted parameter, with no kind. A
    * zero count counts for every unit.
    */
-  private def intervalCount(interval: IntervalExpression): Option[(Int, String)] =
+  private[sql] def intervalCount(interval: IntervalExpression): Option[(Int, String)] =
     val parameter = interval.getParameter
     val kind = interval.getIntervalType
     if parameter == null then None
