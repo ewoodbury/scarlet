@@ -153,17 +153,14 @@ private[execution] object CountSumByGroup:
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums
     if parts.isEmpty then Vector.fill(width)(empty)
     else
-      // Reserve the chunk key tables before filling them; an empty input estimates zero.
+      // The chunk key tables charge the account for their real size as they grow.
       publish(
-        PhysicalPlanner.activeQueryContext.memory
-          .withReservation(WideGroupSpill.retainedBytes(parts.map(_.length).sum, 2)) {
-            CountByGroup.chunkedEmit(
-              parts,
-              workers,
-              () => new WideGroup.Keys(!longKey, measureKind),
-              Vector(1),
-            )
-          },
+        CountByGroup.chunkedEmit(
+          parts,
+          workers,
+          () => new WideGroup.Keys(!longKey, measureKind),
+          Vector(1),
+        ),
         width,
         workers,
         longKey,
@@ -192,20 +189,16 @@ private[execution] object CountSumByGroup:
   ): Vector[ColumnBatch] =
     if parts.isEmpty then Vector.fill(width)(ColumnBatches.emptyStringCountSums)
     else
-      // Reserve the partial and merged key tables before building them; an empty input
-      // estimates zero.
-      PhysicalPlanner.activeQueryContext.memory
-        .withReservation(WideGroupSpill.retainedBytes(parts.map(_.length).sum, 2)) {
-          val partials = MorselScheduler.map(parts, workers) { (_, part) =>
-            partialStrings(part)
-          }
-          val buckets = HashExchange.partitionAllUtf8(partials, 0, width, workers)
-          val merged = MorselScheduler.map(buckets, workers) { (_, bucket) =>
-            if bucket.length == 0 then ColumnBatches.emptyStringCountSums
-            else trimStrings(mergeStrings(bucket))
-          }
-          ColumnGroup.padded(merged, width, ColumnBatches.emptyStringCountSums)
-        }
+      // The partial and merged key tables charge the account for their real size as they grow.
+      val partials = MorselScheduler.map(parts, workers) { (_, part) =>
+        partialStrings(part)
+      }
+      val buckets = HashExchange.partitionAllUtf8(partials, 0, width, workers)
+      val merged = MorselScheduler.map(buckets, workers) { (_, bucket) =>
+        if bucket.length == 0 then ColumnBatches.emptyStringCountSums
+        else trimStrings(mergeStrings(bucket))
+      }
+      ColumnGroup.padded(merged, width, ColumnBatches.emptyStringCountSums)
 
   /**
    * One batch's partial: the key column's dictionary codes as the int-keyed table's keys and the
@@ -226,18 +219,21 @@ private[execution] object CountSumByGroup:
       minOnly = false,
       keepNullKeys = false,
     )
-    table.absorb(
-      Seq(
-        new ColumnBatch(
-          Vector(LogicalType.Int32, LogicalType.Int32),
-          Vector(codes, columnAt(part, 1)),
-          dict.length,
-        ),
-      ),
-      0,
-      Vector(1),
-    )
-    val emitted = table.emit()
+    val emitted =
+      try
+        table.absorb(
+          Seq(
+            new ColumnBatch(
+              Vector(LogicalType.Int32, LogicalType.Int32),
+              Vector(codes, columnAt(part, 1)),
+              dict.length,
+            ),
+          ),
+          0,
+          Vector(1),
+        )
+        table.emit()
+      finally table.close()
     val rows = emitted.length
     val emittedKeys = ColumnHash.int32At(emitted, 0)
     stringCountSums(

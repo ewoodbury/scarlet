@@ -24,7 +24,8 @@ private[execution] object ColumnSpill:
     val rows = batches.iterator.map(_.length).foldLeft(0)(_ + _)
     val estimate = WideGroupSpill.retainedBytes(rows, fields.size)
     if !query.memory.shouldSpill(estimate) then
-      query.memory.withReservation(estimate)(fold(batches, measures))
+      if buildsKeys(keys, fields) then fold(batches, measures)
+      else query.memory.withReservation(estimate)(fold(batches, measures))
     else if keys.nonEmpty then
       val merges =
         measures.forall(measure => LocalGroup.mergeable(fields, measure) || spread(measure))
@@ -40,6 +41,23 @@ private[execution] object ColumnSpill:
   private def spread(measure: Measure): Boolean = measure match
     case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
     case _ => false
+
+  /**
+   * True when the fold builds a [[WideGroup.Keys]] table, which charges the account for its real
+   * size as it grows. Then the flat estimate must not be held as well. A single int, long, date,
+   * timestamp, or time key takes that path in both `WideGroup.aggregate` and `WideGroup.listed`; a
+   * decimal key and every wider key keep the flat estimate.
+   */
+  private[execution] def buildsKeys(keys: Vector[Int], fields: Vector[ColumnField]): Boolean =
+    keys.size == 1 && keys.headOption.exists(at =>
+      fields.lift(at).exists { field =>
+        field.kind match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+              ColumnKind.Time =>
+            true
+          case _ => false
+      },
+    )
 
   def classicMeasures(
       fields: Vector[ColumnField],
