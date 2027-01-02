@@ -1029,14 +1029,17 @@ private[scarlet] object WideJoin:
     if (length == 0) then new ColumnBatch(Vector.empty, Vector.empty, 0)
     else
       val placeholders = new AbsentColumns(length)
-      val out = probe.columns.map { column =>
-        if placeholders.isAllAbsent(column) then placeholders.column(column, length)
-        else ColumnBatches.gather(column, chosen, length, length)
-      } ++
-        prototype.columns.zipWithIndex.collect {
-          case (column, ordinal) if ordinal != buildKey =>
-            placeholders.column(column, length)
-        }
+      val leftCols =
+        if identity(chosen, length, probe.length) then probe.columns
+        else
+          probe.columns.map { column =>
+            if placeholders.isAllAbsent(column) then placeholders.column(column, length)
+            else ColumnBatches.gather(column, chosen, length, length)
+          }
+      val rightCols = prototype.columns.zipWithIndex.collect {
+        case (column, ordinal) if ordinal != buildKey => placeholders.column(column, length)
+      }
+      val out = leftCols ++ rightCols
       new ColumnBatch(out.map(_.logicalType), out, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =

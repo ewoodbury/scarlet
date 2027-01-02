@@ -51,9 +51,13 @@ private[scarlet] final class WideColumns private (
       from >= 0 && until >= from && until <= length,
       s"slice $from until $until outside length $length",
     )
-    val count = until - from
-    val indexes = Array.tabulate(count)(offset => from + offset)
-    new WideColumns(buffers.map(_.copyRows(indexes, count)))
+    // A full-range slice shares storage: columns are never mutated after construction, and
+    // `project`/`renamed` already share arrays the same way.
+    if (from == 0 && until == length) then this
+    else
+      val count = until - from
+      val indexes = Array.tabulate(count)(offset => from + offset)
+      new WideColumns(buffers.map(_.copyRows(indexes, count)))
 
   /** `spec` is output order. Each pair is a source ordinal and the output name. */
   def project(spec: Vector[(Int, String)]): WideColumns =
