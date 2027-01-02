@@ -42,6 +42,18 @@ private[parquet] object Rle:
       count: Int,
       bitWidth: Int,
   ): Array[Int] =
+    decodeIntsEnd(bytes, from, count, bitWidth)._1
+
+  /**
+   * [[decodeInts]], also giving the offset just past the last run, so a caller that knows the
+   * section's length can refuse a run that reads into the next section.
+   */
+  def decodeIntsEnd(
+      bytes: Array[Byte],
+      from: Int,
+      count: Int,
+      bitWidth: Int,
+  ): (Array[Int], Int) =
     val out = new Array[Int](count)
     var pos = from
     var produced = 0
@@ -52,14 +64,18 @@ private[parquet] object Rle:
       pos = next
       if (header & 1L) == 0L then
         val runLength = (header >>> 1).toInt
+        if runLength < 0 || runLength > count - produced then
+          throw new IndexOutOfBoundsException(
+            s"an RLE run claims $runLength values with ${count - produced} left",
+          )
         val (value, nextValue) = readRleValue(bytes, pos, widthBytes)
         pos = nextValue
-        val emit = math.min(runLength, count - produced)
-        java.util.Arrays.fill(out, produced, produced + emit, value)
+        java.util.Arrays.fill(out, produced, produced + runLength, value)
         produced += runLength
       else
         val groups = (header >>> 1).toInt
         val total = 8 * groups
+        // Bit-packed runs pad to whole groups of eight, so a final run may pass `count`.
         val emit = math.min(total, count - produced)
         val runEnd = pos + groups * bitWidth
         var k = 0
@@ -109,7 +125,7 @@ private[parquet] object Rle:
           k += 1
         pos = runEnd
         produced += total
-    out
+    (out, pos)
 
   /** The varint header at `from`, and the offset just past it. */
   private def readHeader(bytes: Array[Byte], from: Int): (Long, Int) =
@@ -156,7 +172,7 @@ private[parquet] object Rle:
       shift += 7
       pos += 1
     header |= (bytes(pos) & 0x7f).toLong << shift
-    (header & 1L) == 0L && (header >>> 1) >= count.toLong && bytes(pos + 1) == 1
+    (header & 1L) == 0L && (header >>> 1) == count.toLong && bytes(pos + 1) == 1
 
   /** The bit width a dictionary of `size` entries needs for its indices. */
   def widthFor(size: Int): Int =
