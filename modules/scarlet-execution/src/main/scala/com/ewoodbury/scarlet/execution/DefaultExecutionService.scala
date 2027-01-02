@@ -505,7 +505,11 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     try
       QueryContext.run(context) { query =>
         refuseInput(plan, query)
-        val columnar = PhysicalPlanner.lower(plan, query).isDefined
+        // Lower the bound plan, as `QueryExplain` and execution do: the unbound plan
+        // often refuses lowering (no table-scan schema yet), so lowering it here
+        // reported row while the action ran on columns.
+        val columnar =
+          TableScanRun.withBound(plan)(bound => PhysicalPlanner.lower(bound, query).isDefined)
         val inputRows = sourceRows(plan)
         val ran = body(query)
         ran._3.foreach(rows => refuseResult(rows, query))
