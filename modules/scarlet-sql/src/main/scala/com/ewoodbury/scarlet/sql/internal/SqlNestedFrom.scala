@@ -88,9 +88,9 @@ private[sql] object SqlNestedFrom:
 
   /** The names of the tables of a select. */
   def names(plain: PlainSelect): Vector[String] = items(plain).flatMap { item =>
-    Option(item.getAlias).flatMap(alias => Option(alias.getName)).orElse {
+    Option(item.getAlias).flatMap(alias => Option(SqlNames.alias(alias))).orElse {
       item match
-        case table: Table => Option(table.getName)
+        case table: Table => Option(SqlNames.table(table))
         case _ => None
     }
   }

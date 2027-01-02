@@ -51,3 +51,45 @@ private[sql] object SqlFault:
     case _: ExistsExpression => "EXISTS"
     case _: Pivot => "PIVOT"
     case _ => "that SQL syntax"
+
+  /**
+   * A refusal that names the piece of SQL at fault, not only its kind: the phrase from [[phrase]],
+   * the node's own rendering, and the line and column where the rendering is found in `source`
+   * when it is present. The rendering is query text, never data from a table.
+   */
+  def describe(node: AnyRef, source: Option[String] = None): String =
+    if node.isInstanceOf[Delete] || node.isInstanceOf[JdbcParameter] then
+      s"${phrase(node)} is not supported"
+    else
+      val rendering = render(node)
+      val place = source
+        .flatMap(at => locate(at, rendering))
+        .map { case (line, column) =>
+          s" (line $line, column $column)"
+        }
+        .getOrElse("")
+      s"""${phrase(node)} is not supported: "$rendering"$place"""
+
+  @SuppressWarnings(Array("org.wartremover.warts.ToString"))
+  private def render(node: AnyRef): String =
+    val text =
+      try node.toString
+      catch case _: Exception => phrase(node)
+    val flat = text.replaceAll("\\s+", " ").trim
+    if flat.length > 80 then flat.take(77) + "..." else flat
+
+  private def locate(source: String, rendering: String): Option[(Int, Int)] =
+    val haystack = source.toLowerCase(java.util.Locale.ROOT)
+    val firstWord = rendering.takeWhile(c => c.isLetterOrDigit || c == '_').trim
+    Vector(rendering, rendering.take(40).trim, firstWord)
+      .filter(_.length >= 2)
+      .map { needle =>
+        val at = haystack.indexOf(needle.toLowerCase(java.util.Locale.ROOT))
+        if at >= 0 then
+          val line = source.take(at).count(_ == '\n') + 1
+          val column = at - source.lastIndexOf('\n', at - 1)
+          Some((line, column))
+        else None
+      }
+      .find(_.isDefined)
+      .flatten

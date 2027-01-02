@@ -38,13 +38,13 @@ private[sql] object SqlNested:
 
   /** Called once for each column of a new statement, before it is shared. */
   def mark(column: Column): Unit =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name != null && !marked(column) &&
       (column.getArrayConstructor != null || qualifiers(column).sizeIs > 1)
     then column.setColumnName(name + Mark)
 
   def marked(column: Column): Boolean =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     name != null && name.endsWith(Mark)
 
   /** The failure for a marked column that no struct, list or map in FROM explains. */
@@ -138,7 +138,7 @@ private[sql] object SqlNested:
 
   def bindField(get: RowGetExpression, frame: Frame): (Frame, Int) =
     val (placed, at) = SqlExpr.side(get.getExpression, frame)
-    field(placed, at, get.getColumnName)
+    field(placed, at, SqlNames.bare(get.getColumnName))
 
   private val extracts =
     Set("list_extract", "array_extract", "list_element", "struct_extract")
@@ -241,19 +241,20 @@ private[sql] object SqlNested:
       .flatMap(table => Option(table.getNameParts))
       .toVector
       .flatMap(_.asScala)
+      .map(SqlNames.bare)
       .filter(part => part != null && part.nonEmpty)
       .reverse
 
   private def tablesOf(frame: Frame): Vector[String] = frame.scopes.map(_._1) ++ frame.names
 
-  private def nameOf(column: Column): String = column.getColumnName.stripSuffix(Mark)
+  private def nameOf(column: Column): String = SqlNames.column(column).stripSuffix(Mark)
 
   /**
    * What a column reads, or None when it is a plain column. A table wins over a struct column of
    * the same name, as in DuckDB.
    */
   private[sql] def resolve(frame: Frame, column: Column): Option[Access] =
-    if column.getColumnName == null then None
+    if SqlNames.column(column) == null then None
     else
       val names = qualifiers(column) :+ nameOf(column)
       val tables = tablesOf(frame)
