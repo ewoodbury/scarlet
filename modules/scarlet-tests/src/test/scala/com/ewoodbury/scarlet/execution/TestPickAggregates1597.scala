@@ -298,7 +298,7 @@ final class TestPickAggregates1597
     )
     refused(
       "select first(distinct i) from t",
-      "first(distinct) is not supported",
+      "that function is not supported: \"first(DISTINCT i)\"",
       input,
     )
   }
