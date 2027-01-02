@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
+import java.util.concurrent.ConcurrentHashMap
 
 import scala.annotation.tailrec
 
@@ -221,13 +222,39 @@ private[scarlet] object Validity:
       if tail != 0 then words(full) = source.words(full) & tailMask(tail)
       new Validity(words, live)
 
+  /**
+   * Every row present. One capacity keeps one word array. The words are not written after they are
+   * published: [[except]] copies before it clears a bit. A scan asks for the same capacities on
+   * every fully present column, and a fresh bitmap there was the largest single allocation on a
+   * TPC-H lineitem aggregate.
+   */
   def allValid(capacity: Int): Validity =
     require(capacity >= 0, s"capacity must be >= 0, got $capacity")
+    new Validity(sharedAllValid(capacity), capacity)
+
+  /** Distinct capacities kept. A new size past this cap is filled and not stored. */
+  private val SharedAllValidCap = 64
+
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private val sharedAllValidWords = new ConcurrentHashMap[java.lang.Integer, Array[Long]]
+
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private def sharedAllValid(capacity: Int): Array[Long] =
+    val key = java.lang.Integer.valueOf(capacity)
+    if sharedAllValidWords.size >= SharedAllValidCap && !sharedAllValidWords.containsKey(key) then
+      filledAllValid(capacity)
+    else
+      sharedAllValidWords.computeIfAbsent(
+        key,
+        (same: java.lang.Integer) => filledAllValid(same.intValue),
+      )
+
+  private def filledAllValid(capacity: Int): Array[Long] =
     val words = new Array[Long](wordCount(capacity))
     Arrays.fill(words, -1L)
     val tail = tailBits(capacity)
-    if (tail != 0) then words(liveWords(capacity)) = tailMask(tail)
-    new Validity(words, capacity)
+    if tail != 0 then words(liveWords(capacity)) = tailMask(tail)
+    words
 
   /** `present(row) == true` means row `row` is not null. A plain loop: no row is boxed. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
