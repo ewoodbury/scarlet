@@ -156,22 +156,14 @@ final class TestDifferentialNumericRounding1352
   }
 
   it should "agree on floor over int" in {
-    // Finding (1352): floor over INT yields Float64, and Float64 group keys are refused
-    // ("group key Float64 is not supported"). DuckDB groups by the floored double value.
-    pending
     agree("select floor(i) as r, count(*) as c from t group by floor(i) order by r")
   }
 
   it should "agree on round over double" in {
-    // Finding (1352): Float64 group keys are refused ("group key Float64 is not supported").
-    // DuckDB groups by the rounded double value.
-    pending
     agree("select round(f) as r, count(*) as c from t group by round(f) order by r")
   }
 
   it should "agree on floor over double" in {
-    // Finding (1352): same Float64 group-key refusal as round over double.
-    pending
     agree("select floor(f) as r, count(*) as c from t group by floor(f) order by r")
   }
 

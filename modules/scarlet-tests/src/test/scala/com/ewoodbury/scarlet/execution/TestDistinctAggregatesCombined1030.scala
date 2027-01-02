@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 /**
  * `COUNT(DISTINCT ...)` combined with plain aggregates over joins, `WHERE` filters, one- and
  * two-key `GROUP BY`, and `HAVING`, verified with [[SqlQueryCheck.agreePaths]] against DuckDB.
- * `SUM(DISTINCT ...)` and `AVG(DISTINCT ...)` are refused by name in `SqlConvert`, and a `Float64`
- * distinct key is refused in `SqlGroup`; both are pinned here.
+ * `SUM(DISTINCT ...)` and `AVG(DISTINCT ...)` are refused by name in `SqlConvert`; both are
+ * pinned here.
  */
 final class TestDistinctAggregatesCombined1030
     extends AnyFlatSpec
@@ -200,11 +200,14 @@ final class TestDistinctAggregatesCombined1030
     )
   }
 
-  "COUNT(DISTINCT) on a Float64 column" should "stay refused by name" in {
-    // DuckDB returns 1 per group; SqlGroup's distinctKind takes no Float64.
-    refused(
+  "COUNT(DISTINCT) on a Float64 column" should "agree with DuckDB" in {
+    agreePaths(
       "select k, count(distinct f) from s group by k order by k",
-      "distinct of Float64 is not supported",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1L)),
+        Vector(Cell.Int32(2), Cell.Int64(1L)),
+        Vector(Cell.Int32(3), Cell.Int64(1L)),
+      ),
       tables,
     )
   }

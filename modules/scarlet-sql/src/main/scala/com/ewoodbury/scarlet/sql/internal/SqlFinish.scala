@@ -369,7 +369,7 @@ private[sql] object SqlFinish:
     val wideKey = keys.exists { (ordinal, _, _) =>
       fields.lift(ordinal).exists { field =>
         field.kind match
-          case ColumnKind.Float64 | ColumnKind.Decimal(_, _) => true
+          case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) => true
           case _ => false
       }
     }

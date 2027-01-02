@@ -176,11 +176,10 @@ final class TestStringConcatNulls1103 extends AnyFlatSpec with SqlBatch with Sql
     agree("select k, s || '-' || n from t where s || '-' || n = 'ab-1' order by k")
   }
 
-  "GROUP BY over a concatenation" should "be refused by name" in {
+  "GROUP BY over a concatenation" should "group the concatenated text" in {
     // DuckDB returns ('-22', 1), ('ab-1', 2), ('longer--5', 1), (NULL, 4).
-    refused(
+    val _ = duckPaths(
       "select s || '-' || n as c, count(*) as c2 from t group by s || '-' || n order by c",
-      "that SQL syntax is not supported",
       tables,
     )
   }

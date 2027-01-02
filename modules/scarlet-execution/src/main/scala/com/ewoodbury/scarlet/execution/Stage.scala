@@ -72,11 +72,26 @@ private[scarlet] object Stage {
    */
   def mapPartitions[A, B](f: Iterator[A] => Iterator[B]): Stage[A, B] = fromIterator(f)
 
+  private final case class CanonicalDouble(bits: Long)
+  private final case class CanonicalFloat(bits: Int)
+
+  /** One canonical key per element: all NaNs join and `-0.0` joins `0.0`. */
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  private[execution] def distinctKey(value: Any): Any = value match
+    case d: java.lang.Double =>
+      val raw = d.doubleValue()
+      CanonicalDouble(java.lang.Double.doubleToLongBits(if raw == 0.0 then 0.0 else raw))
+    case f: java.lang.Float =>
+      val raw = f.floatValue()
+      CanonicalFloat(java.lang.Float.floatToIntBits(if raw == 0.0f then 0.0f else raw))
+    case other => other
+
   /**
    * Local distinct of one partition. Global distinct hash-shuffles by the element first, then runs
    * this on each shuffle partition. The view stays stable across traversals of the same partition.
    */
-  def distinct[A]: Stage[A, A] = fromIterator(_.distinct)
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  def distinct[A]: Stage[A, A] = fromIterator(_.distinctBy(distinctKey))
 
   // Key-value operations
   def keys[K, V]: Stage[(K, V), K] = fromIterator(_.map(_._1))

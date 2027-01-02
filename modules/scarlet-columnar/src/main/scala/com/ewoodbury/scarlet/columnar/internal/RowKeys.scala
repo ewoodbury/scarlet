@@ -487,6 +487,12 @@ private[columnar] object RowKeys:
             while row < doubles.length do
               out(from + row) = ofDouble(values(row))
               row += 1
+          case floats: Float32Column =>
+            val values = floats.values
+            var row = 0
+            while row < floats.length do
+              out(from + row) = ofDouble(values(row).toDouble)
+              row += 1
           case other => refuse(other)
       }
       out

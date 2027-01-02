@@ -71,11 +71,9 @@ final class TestCountDistinctExpressions1095 extends AnyFlatSpec with SqlBatch w
 
   "an arithmetic distinct count" should "count the computed values" in {
     scalarLong("select count(distinct k + 1) from t", 4L)
-    // `/` divides as a float, but `distinct` over a Float64 expression is not supported yet
-    // (DuckDB counts 8 distinct quotients). Pinned refusal until Float64 distinct lands.
-    refused(
-      "select count(distinct v / 10) from t",
-      "distinct of Float64 is not supported",
+    agreePaths(
+      "select count(distinct v / 10) as c from t",
+      List(Vector(Cell.Int64(8L))),
       tables,
     )
   }

@@ -244,9 +244,9 @@ private[scarlet] object PhysicalPlanner:
   private def sortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
       field.kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-            ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-            ColumnKind.Binary | ColumnKind.Uuid =>
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+            ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           true
         case _ => false
     }

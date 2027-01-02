@@ -311,11 +311,21 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "group by a double key" should "stay refused by name" in {
-    // Refused: `group key Float64 is not supported` (`SqlConvert.checkKeyKind`). DuckDB
-    // answers with -Infinity:1, -1.5:1, -0.0:2 (signed zeros merged), 1.5:1, 2.0:2,
-    // +Infinity:1, NaN:2, null:2. Recorded in the assignment's `## Results`.
-    refused("select d, count(*) from t group by d order by d asc", "group key Float64", tables)
+  "group by a double key" should "merge signed zeros and NaNs and keep nulls last" in {
+    agreeDoubles(
+      "select d, count(*) from t group by d order by d asc",
+      List(
+        Vector(Cell.Float64(Double.NegativeInfinity), Cell.Int64(1L)),
+        Vector(Cell.Float64(-1.5), Cell.Int64(1L)),
+        Vector(Cell.Float64(-0.0), Cell.Int64(2L)),
+        Vector(Cell.Float64(1.5), Cell.Int64(1L)),
+        Vector(Cell.Float64(2.0), Cell.Int64(2L)),
+        Vector(Cell.Float64(Double.PositiveInfinity), Cell.Int64(1L)),
+        Vector(Cell.Float64(Double.NaN), Cell.Int64(2L)),
+        Vector(Cell.Null, Cell.Int64(2L)),
+      ),
+      tables,
+    )
   }
 
   "distinct doubles" should "merge signed zeros and keep the first" in {
@@ -381,10 +391,12 @@ final class TestNumericEdges966 extends AnyFlatSpec with SqlBatch with SqlQueryC
     keptNegativeFloat(columnar)
   }
 
-  "count distinct doubles" should "stay refused by name" in {
-    // Refused: `distinct of Float64 is not supported` (`SqlConvert.scalar`). DuckDB
-    // answers 7 (signed zeros merged). Recorded in the assignment's `## Results`.
-    refused("select count(distinct d) from t", "distinct of Float64", tables)
+  "count distinct doubles" should "merge signed zeros and NaNs" in {
+    agreeDoubles(
+      "select count(distinct d) as c from t",
+      List(Vector(Cell.Int64(7L))),
+      tables,
+    )
   }
 
   "min and max of a double key" should "take minus infinity and nan" in {

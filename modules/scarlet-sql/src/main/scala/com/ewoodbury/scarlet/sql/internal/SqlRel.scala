@@ -178,9 +178,9 @@ private[sql] object SqlRel:
       throw ScarletFailure.user(s"column $ordinal outside width ${fields.size}")
     }
     field.kind match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-          ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid |
-          ColumnKind.Bool =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+          ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+          ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
         ()
       case other =>
         throw ScarletFailure.user(s"sort column ${field.name} is $other")

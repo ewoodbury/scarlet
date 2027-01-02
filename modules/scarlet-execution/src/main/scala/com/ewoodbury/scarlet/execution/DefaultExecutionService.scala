@@ -726,6 +726,20 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
           case Cell.Null => ()
           case cell =>
             val _ = seen.add(cell)
+      case ColumnKind.Float64 =>
+        cellAt(row, ordinal) match
+          case Cell.Null => ()
+          case Cell.Float64(value) =>
+            val bits = java.lang.Double.doubleToLongBits(if value == 0.0 then 0.0 else value)
+            val _ = seen.add(Cell.Int64(bits))
+          case other => throw ScarletFailure.user(s"column $ordinal is $other, expected Float64")
+      case ColumnKind.Float32 =>
+        cellAt(row, ordinal) match
+          case Cell.Null => ()
+          case Cell.Float32(value) =>
+            val bits = java.lang.Float.floatToIntBits(if value == 0.0f then 0.0f else value)
+            val _ = seen.add(Cell.Int64(bits.toLong))
+          case other => throw ScarletFailure.user(s"column $ordinal is $other, expected Float32")
       case other =>
         throw ScarletFailure.unsupported(s"distinct of $other is not supported")
 

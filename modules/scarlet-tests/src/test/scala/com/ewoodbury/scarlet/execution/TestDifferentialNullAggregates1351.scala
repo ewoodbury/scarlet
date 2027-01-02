@@ -89,10 +89,6 @@ final class TestDifferentialNullAggregates1351
   }
 
   it should "agree on count distinct over double" in {
-    // Finding (1351, same as 913): count(distinct) over Float64 is refused
-    // ("distinct of Float64 is not supported"). DuckDB answers, ordered by g:
-    // NULL -> 1, 1 -> 0, 2 -> 2, 3 -> 1.
-    pending
     agree("select g, count(distinct d) as cd from t group by g order by g")
   }
 

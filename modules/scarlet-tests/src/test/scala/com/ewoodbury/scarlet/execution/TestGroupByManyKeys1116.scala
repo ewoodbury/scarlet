@@ -158,30 +158,14 @@ final class TestGroupByManyKeys1116 extends AnyFlatSpec with SqlBatch with SqlQu
     agree("select g1, g2, count(*) as c from empty group by g1, g2 order by g1")
   }
 
-  "a double group key" should "be refused by name" in {
-    // DuckDB returns (1, a, 1.5, 2, 30), (1, b, 2.0, 1, 30), (2, a, 1.5, 1, 40),
-    // (2, NULL, 2.0, 1, 50), (3, a, NULL, 2, 130), (3, NULL, 2.0, 1, 80),
-    // (4, z, 0.5, 2, 190), (5, q, 9.0, 1, 120), (5, NULL, 9.0, 1, 110).
-    refused(
-      "select g1, g2, g3, count(*) as c, sum(v) as s from t group by g1, g2, g3 order by g1, g2, g3",
-      "group key Float64 is not supported",
-      tables,
-    )
-    refused(
-      "select g3, count(*) as c from t group by g3 order by g3",
-      "group key Float64 is not supported",
-      tables,
-    )
-    refused(
+  "a double group key" should "match DuckDB, NULL keys included" in {
+    agree("select g1, g2, g3, count(*) as c, sum(v) as s from t group by g1, g2, g3 order by g1, g2, g3")
+    agree("select g3, count(*) as c from t group by g3 order by g3")
+    val (rows, _) = samePaths(
       "select g1, g2, g3, g4, count(*) as c, sum(v) as s from t group by g1, g2, g3, g4 order by g1, g2, g3, g4",
-      "group key Float64 is not supported",
       tables,
     )
-    refused(
-      "select g1, g2, g3, g4, g5, count(*) as c, sum(v) as s from t group by g1, g2, g3, g4, g5 order by g1, g2, g3, g4, g5",
-      "group key Float64 is not supported",
-      tables,
-    )
+    rows.nonEmpty shouldBe true
   }
 
   "a boolean group key" should "be refused by name" in {
@@ -190,6 +174,11 @@ final class TestGroupByManyKeys1116 extends AnyFlatSpec with SqlBatch with SqlQu
     // (true, NULL, 1, 60, 60), (NULL, NULL, 1, 70, 70).
     refused(
       "select g5, g3, count(*) as c, min(v) as mn, max(v) as mx from t group by g5, g3 order by g5, g3",
+      "group key Bool is not supported",
+      tables,
+    )
+    refused(
+      "select g1, g2, g3, g4, g5, count(*) as c, sum(v) as s from t group by g1, g2, g3, g4, g5 order by g1, g2, g3, g4, g5",
       "group key Bool is not supported",
       tables,
     )

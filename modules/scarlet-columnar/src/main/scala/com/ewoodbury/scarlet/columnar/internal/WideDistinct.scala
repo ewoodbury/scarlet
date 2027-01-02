@@ -6,19 +6,20 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
 
 /**
- * Exact distinct count of one int, long, decimal, string, date, timestamp, time, binary, or uuid
- * column.
+ * Exact distinct count of one int, long, float, double, decimal, string, date, timestamp, time,
+ * binary, or uuid column.
  *
  * Nulls are skipped. An empty string and an empty binary count. `"é"` and `"e\u0301"` stay
  * distinct because each string keeps one canonical id, not its batch-local dictionary code. Binary
- * compares by bytes and uuid by both halves, each interned once into a canonical id. Empty input,
- * and a column of only nulls, count as zero. The grouped form is a second pass over the same
- * batches: the group kernel is unchanged, and each output row gains the size of that key's set.
- * Primitive and dictionary-coded arguments use open-addressed sets, and binary and uuid keys or
- * values are interned into unboxed canonical ids instead of boxed cells. A dictionary mapping is
- * cached while the same dictionary array recurs, and a run of equal group keys reuses its slot
- * without re-probing the group table. A null key component keeps its own group, so a null group
- * gains the distinct count of its rows. There is no spill.
+ * compares by bytes and uuid by both halves, each interned once into a canonical id.
+ * Floating-point values compare by canonical bits: all NaNs are one value and `-0.0` joins `0.0`.
+ * Empty input, and a column of only nulls, count as zero. The grouped form is a second pass over
+ * the same batches: the group kernel is unchanged, and each output row gains the size of that
+ * key's set. Primitive and dictionary-coded arguments use open-addressed sets, and binary and uuid
+ * keys or values are interned into unboxed canonical ids instead of boxed cells. A dictionary
+ * mapping is cached while the same dictionary array recurs, and a run of equal group keys reuses
+ * its slot without re-probing the group table. A null key component keeps its own group, so a null
+ * group gains the distinct count of its rows. There is no spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] object WideDistinct:
@@ -36,6 +37,10 @@ private[scarlet] object WideDistinct:
             ColumnKind.Time =>
           val seen = new LongSet(64, room)
           batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
+          seen.count
+        case ColumnKind.Float64 | ColumnKind.Float32 =>
+          val seen = new LongSet(64, room)
+          batches.foreach(batch => addFloats(seen, batch, ordinal, kind))
           seen.count
         case ColumnKind.Utf8 =>
           // The ids and the texts grow apart, and each sets what it takes itself.
@@ -137,24 +142,14 @@ private[scarlet] object WideDistinct:
       row += 1
 
   /**
-   * Float distinct for a projected scan. One canonical NaN, and `-0.0` stays apart from `0.0`,
-   * matching wide `SELECT DISTINCT`. [[count]] still refuses these kinds.
+   * Float distinct for a projected scan, with the same canonical bits as [[count]]: all NaNs are
+   * one value and `-0.0` joins `0.0`, matching wide `SELECT DISTINCT`.
    */
   private[scarlet] def countByBits(
       batches: Seq[ColumnBatch],
       ordinal: Int,
       kind: ColumnKind,
-  ): Long =
-    val room = new Reservation(MemoryScope.current)
-    try
-      kind match
-        case ColumnKind.Float64 | ColumnKind.Float32 =>
-          val seen = new LongSet(4, room)
-          batches.foreach(batch => addFloats(seen, batch, ordinal, kind))
-          seen.count
-        case other =>
-          throw new IllegalArgumentException(s"distinct of $other is not supported")
-    finally room.close()
+  ): Long = count(batches, ordinal, kind)
 
   private def addFloats(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
     val column = WideGroup.columnAt(batch, ordinal)
@@ -165,7 +160,7 @@ private[scarlet] object WideDistinct:
           case ColumnKind.Float32 =>
             column match
               case floats: Float32Column =>
-                java.lang.Float.floatToIntBits(floats.values(row)).toLong
+                canonicalFloat(floats.values(row))
               case other =>
                 throw new IllegalStateException(
                   s"column $ordinal is ${other.logicalType}, expected Float32",
@@ -173,13 +168,21 @@ private[scarlet] object WideDistinct:
           case _ =>
             column match
               case doubles: Float64Column =>
-                java.lang.Double.doubleToLongBits(doubles.values(row))
+                canonicalDouble(doubles.values(row))
               case other =>
                 throw new IllegalStateException(
                   s"column $ordinal is ${other.logicalType}, expected Float64",
                 )
         val _ = seen.add(bits)
       row += 1
+
+  private def canonicalDouble(value: Double): Long =
+    val bits = java.lang.Double.doubleToLongBits(value)
+    if bits == Long.MinValue then 0L else bits
+
+  private def canonicalFloat(value: Float): Long =
+    val bits = java.lang.Float.floatToIntBits(value)
+    if bits == Int.MinValue then 0L else bits.toLong
 
   private def addId(table: IntSet, id: Int): Unit =
     val _ = table.add(id)
@@ -498,6 +501,20 @@ private[scarlet] object WideDistinct:
                 throw new IllegalStateException(
                   s"column $distinct is ${other.logicalType}, expected Time",
                 )
+          case ColumnKind.Float64 =>
+            column match
+              case doubles: Float64Column => canonicalDouble(doubles.values(row))
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected Float64",
+                )
+          case ColumnKind.Float32 =>
+            column match
+              case floats: Float32Column => canonicalFloat(floats.values(row))
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected Float32",
+                )
           case ColumnKind.Decimal(_, _) =>
             column match
               case decimals: DecimalColumn =>
@@ -706,6 +723,8 @@ private[scarlet] object WideDistinct:
   private def longOfColumn(column: Column, row: Int): Long = column match
     case found: Int32Column => found.values(row).toLong
     case found: Int64Column => found.values(row)
+    case found: Float64Column => canonicalDouble(found.values(row))
+    case found: Float32Column => canonicalFloat(found.values(row))
     case found: DateColumn => found.values(row).toLong
     case found: TimestampColumn => found.values(row)
     case found: TimeColumn => found.values(row)

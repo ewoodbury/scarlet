@@ -275,26 +275,25 @@ final class TestFastCountDistinct extends AnyFlatSpec with Matchers:
     attached(grouped, plainInputs, fields, 0, None, 1) shouldBe Vector(2L, 1L)
   }
 
-  "unsupported kinds" should "keep the existing float refusal including negative zero and NaN" in {
+  "a float" should "count canonical NaN and signed zero groups" in {
     val floatBatch = batch(
       Vector(
-        float64(Array(0.0, -0.0, Double.NaN)),
+        float64(Array(0.0, -0.0, Double.NaN, Double.NaN, 2.0)),
       ),
     )
-    val thrown = intercept[IllegalArgumentException] {
-      val _ = WideDistinct.count(Seq(floatBatch), 0, ColumnKind.Float64)
-    }
-    thrown.getMessage should include("distinct of Float64 is not supported")
+    WideDistinct.count(Seq(floatBatch), 0, ColumnKind.Float64) shouldBe 3L
     val fields = Vector(
       ColumnField("k", ColumnKind.Int32),
       ColumnField("f", ColumnKind.Float64),
     )
-    val grouped = batch(Vector(int32(Array(1))))
-    val input = batch(Vector(int32(Array(1)), float64(Array(0.0))))
-    val attachedThrown = intercept[IllegalArgumentException] {
-      val _ = attached(grouped, Seq(input), fields, 0, None, 1)
-    }
-    attachedThrown.getMessage should include("distinct of Float64 is not supported")
+    val grouped = batch(Vector(int32(Array(1, 2, 3))))
+    val input = batch(
+      Vector(
+        int32(Array(1, 1, 2, 2, 3)),
+        float64(Array(0.0, -0.0, Double.NaN, Double.NaN, Double.PositiveInfinity)),
+      ),
+    )
+    attached(grouped, Seq(input), fields, 0, None, 1) shouldBe Vector(1L, 1L, 1L)
   }
 
   private def attached(

@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.internal.{HeapArrays, Reservation}
  * real `0`, `0L`, or `""` cannot be confused with it. Each bucket is deduped across its scattered
  * slices without concatenating them first; string slices are unified by interning their dictionary
  * strings into one dictionary as survivors are gathered. A double uses `doubleToLongBits`, with
- * `-0.0` stored as `0.0`'s bits, because Scala `==` treats those two as the same value. `NaN` is
- * not inserted: Scala `==` says `NaN` is not `NaN`, so every `NaN` stays.
+ * `-0.0` stored as `0.0`'s bits and every `NaN` sharing one canonical bit pattern, matching DuckDB
+ * `DISTINCT`.
  */
 @SuppressWarnings(
   Array(
@@ -64,7 +64,7 @@ private[scarlet] object DistinctKernel:
 
   /**
    * Scatter `batches` by the canonical bits of each double and dedupe each output partition.
-   * `-0.0` shares `0.0`'s bucket and set slot. Every `NaN` is kept.
+   * `-0.0` shares `0.0`'s bucket and set slot; all NaNs share one bucket and set slot.
    */
   def doubles(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
     bucketedAcross(batches, partitions, BatchCodec.float64s(Seq.empty), dedupeDoublesAcross)(
@@ -142,8 +142,7 @@ private[scarlet] object DistinctKernel:
     val table = new LongSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
     val kept = walkSlices(
       columns,
-      (column, row) =>
-        java.lang.Double.isNaN(column.values(row)) || table.add(canonicalBits(column.values(row))),
+      (column, row) => table.add(canonicalBits(column.values(row))),
     )
     val column = gatherMany(columns, kept)(_.values)(Float64Column.of)
     new ColumnBatch(slices(0).schema, Vector(column), kept.written)

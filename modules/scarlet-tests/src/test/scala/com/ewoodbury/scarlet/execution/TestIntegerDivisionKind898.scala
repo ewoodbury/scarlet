@@ -69,10 +69,6 @@ final class TestIntegerDivisionKind898 extends AnyFlatSpec with SqlQueryCheck:
     duckPaths("select sum(case when i <> 0 then d / i else 0 end) as a from t", input)
   }
 
-  "a fractional group key" should "be refused with a hint" in {
-    refused(
-      "select i / 2, count(*) from t group by i / 2",
-      "Use // to divide whole numbers",
-      input,
-    )
+  "a fractional group key" should "agree with DuckDB" in {
+    duckPaths("select i / 2, count(*) from t group by i / 2 order by 1", input)
   }
