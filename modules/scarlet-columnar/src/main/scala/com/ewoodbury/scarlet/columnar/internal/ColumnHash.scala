@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.internal.CounterExceeded
+
 /**
  * Mixing and sizing for the open-addressed columnar hash kernels.
  *
@@ -14,7 +16,7 @@ private[scarlet] object ColumnHash:
   /** Next power-of-two capacity. Throws when `capacity` is already [[MaxCapacity]]. */
   def doubled(capacity: Int): Int =
     if (capacity >= MaxCapacity) then
-      throw new IllegalStateException(s"join output reached $capacity rows")
+      throw new CounterExceeded("join output", capacity.toLong, MaxCapacity.toLong)
     capacity << 1
 
   def tableSize(rows: Int): Int =
