@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, QueryOptions, Row}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -85,6 +85,34 @@ class TestGroupSpill extends AnyFlatSpec with Matchers:
       queries.zip(wanted).foreach((sql, want) => answer(path, sql) shouldBe want)
       SpillStore.listForTest(spills) shouldBe empty
     }
+  }
+
+  it should "count each group once while its own groups fill the memory" in withFile {
+    (path, spills) =>
+      EngineConfig.set(
+        EngineConfig.get.copy(
+          threadPoolSize = 4,
+          spillEnabled = true,
+          spillBudgetBytes = 8L << 20,
+          spillDirectory = spills.toString,
+        ),
+      )
+      // Each row is a group, and the groups take most of the smaller limits.
+      val sql =
+        """SELECT COUNT(*) AS c, SUM(s) AS s, SUM(m) AS m FROM (SELECT id, v, COUNT(*) AS n,
+          |SUM(near) AS s, MIN(few) AS f, MAX(v) AS m FROM t GROUP BY id, v) x GROUP BY n""".stripMargin
+      Vector(10L, 12L, 15L).foreach { limit =>
+        val t = Dataset.fromSource(ParquetReader.source(path, fields))
+        val found = Sql.run(sql, Map("t" -> t)) match
+          case QueryResult.Rows(found) =>
+            found.collect(QueryOptions(memoryLimitBytes = Some(limit << 20))).toVector
+          case other => fail(s"not rows: $other")
+        val all = 0L until rows.toLong
+        found.map(_.cells) shouldBe Vector(
+          Vector(rows.toLong, all.map(_ / 40).sum, all.sum).map(Cell.Int64(_)),
+        )
+        SpillStore.listForTest(spills) shouldBe empty
+      }
   }
 
   "a spill file" should "keep only the texts its rows use" in {
