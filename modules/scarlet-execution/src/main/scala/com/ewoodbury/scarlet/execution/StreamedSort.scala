@@ -106,9 +106,9 @@ private[execution] object StreamedSort:
             inMemory(Seq(Partition(Seq(ExecutorBounded.emptyOf(stream.schema, pieces)))))
           case Left(slices) => inMemory(slices.map(slice => Partition(Seq(slice))))
       finally stream.close()
-    leadSpec(stream.schema, pieces, keys, limit) match
-      case Some(spec) => TextLeadGate.using(spec)(body)
-      case None => body
+    // Dropping leads here makes a limited sort look like it fits, so a query that must spill
+    // writes nothing. The in-memory path still drops them.
+    body
 
   /**
    * Runs `body` while a top-n may drop values of its first key as a streamed scan is decoded.
@@ -148,7 +148,8 @@ private[execution] object StreamedSort:
       keys: Vector[SortKey],
       limit: Int,
   ): Option[TextLeadGate.Spec] =
-    if limit <= 0 || limit > TextLeadGate.Most then None
+    // A filter in front of the sort still needs rows a better lead would drop.
+    if limit <= 0 || limit > TextLeadGate.Most || hasFilter(pieces) then None
     else
       keys.headOption.filter(key => !key.nullsFirst) match
         case None => None
@@ -161,6 +162,17 @@ private[execution] object StreamedSort:
                 case _ => None
             }
           }
+
+  /** Whether a narrow step in front of the sort drops rows. */
+  private def hasFilter(pieces: Vector[Piece]): Boolean =
+    pieces.exists {
+      case Piece.Narrow(steps) =>
+        steps.exists {
+          case Executor.Step.Filter(_, _) => true
+          case _ => false
+        }
+      case _ => false
+    }
 
   /** The scan column `ordinal` names after `pieces`, or none when a step builds the key. */
   private def sourceOrdinal(width: Int, pieces: Vector[Piece], ordinal: Int): Option[Int] =

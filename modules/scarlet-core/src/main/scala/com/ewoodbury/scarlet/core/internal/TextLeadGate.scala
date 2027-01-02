@@ -80,6 +80,12 @@ private[scarlet] object TextLeadGate:
         scoped.set(previous)
         heaps.set(saved)
 
+  /**
+   * Runs `body` with the gate off, then restores it. A scan that still has to filter must not drop
+   * a lead the filter can reject.
+   */
+  def suspended[A](body: => A): A = using(null)(body)
+
   /** Whether the heap already holds `limit` leads. Absent rows then sort after the top. */
   def full: Boolean =
     val spec = scoped.get()

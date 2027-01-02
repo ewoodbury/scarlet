@@ -41,11 +41,16 @@ private[parquet] object ParquetGroupDecode:
       bloomColumn: Option[String] = None,
       compares: Vector[ScanColumnCompare] = Vector.empty,
   ): Option[Vector[WideInput]] =
-    try
-      DamagedFile.guard(s"${reader.path}, row group $group")(
-        batchOf(reader, group, schema, indices, predicate, bloom, bloomColumn, compares),
-      )
-    finally reader.building.close()
+    val filtering = predicate.isDefined || bloom.isDefined || compares.nonEmpty
+    def run: Option[Vector[WideInput]] =
+      try
+        DamagedFile.guard(s"${reader.path}, row group $group")(
+          batchOf(reader, group, schema, indices, predicate, bloom, bloomColumn, compares),
+        )
+      finally reader.building.close()
+    // A pushed test keeps rows inside this call. Dropping a lead first would hide a row it needs.
+    if filtering && TextLeadGate.active.isDefined then TextLeadGate.suspended(run)
+    else run
 
   private def batchOf(
       reader: ParquetFileReader,

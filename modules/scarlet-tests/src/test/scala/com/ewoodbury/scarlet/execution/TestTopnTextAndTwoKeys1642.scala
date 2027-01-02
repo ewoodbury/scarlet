@@ -122,6 +122,92 @@ class TestTopnTextAndTwoKeys1642 extends AnyFlatSpec with SpillCheck with SqlQue
       val _ = Files.deleteIfExists(dir)
   }
 
+  it should "match DuckDB when a filter sits in front of a parquet top-n" in {
+    val count = 200
+    val cut = 50
+    def pad(n: Int, width: Int): String =
+      val raw = n.toString
+      val zeros = width - raw.length
+      if zeros <= 0 then raw else "0" * zeros + raw
+    // The first row group holds the best lead and fails every filter. The winner is row `cut`.
+    val table = SqlFixtures.columns(
+      WideInput.strings("c", Array.tabulate(count)(i => "ccccccc-" + pad(i, 3))),
+      WideInput.ints("id", Array.tabulate(count)(i => if i < cut then i else 100 + i)),
+      WideInput.strings(
+        "note",
+        Array.tabulate(count) { i =>
+          if i < cut then "a" + pad(i, 2)
+          else if i == cut then "also"
+          else "zzzz" + pad(i, 4)
+        },
+      ),
+      WideInput.dates(
+        "day",
+        Array.tabulate(count) { i =>
+          if i < cut then 30000 - i
+          else if i == cut then 20000
+          else 1000 + i
+        },
+      ),
+      WideInput.ints(
+        "k",
+        Array.tabulate(count) { i =>
+          if i < cut then -1000 - i
+          else if i == cut then 0
+          else 1000 + i
+        },
+      ),
+    )
+    val dir = Files.createTempDirectory("topn-1642-filter")
+    val path = dir.resolve("rows.parquet")
+    try
+      ParquetWriter.write(table, path, rowGroupRows = cut)
+      val input = Map("t" -> Dataset.fromSource(ParquetReader.source(path)))
+      agreeParquet(
+        "select note from t where char_length(note) > 3 order by note limit 1",
+        input,
+        Vector(Cell.Utf8("also")),
+      )
+      agreeParquet(
+        "select day, note from t where char_length(note) > 3 order by day desc limit 1",
+        input,
+        Vector(Cell.Date(20000), Cell.Utf8("also")),
+      )
+      agreeParquet(
+        "select c, id from t where id > 50 order by c limit 1",
+        input,
+        Vector(Cell.Utf8("ccccccc-050"), Cell.Int32(150)),
+      )
+      agreeParquet(
+        "select c from t where c >= 'ccccccc-050' order by c limit 1",
+        input,
+        Vector(Cell.Utf8("ccccccc-050")),
+      )
+      agreeParquet(
+        "select day, id from t where day < date '2038-06-13' order by day desc limit 1",
+        input,
+        Vector(Cell.Date(20000), Cell.Int32(150)),
+      )
+      agreeParquet(
+        "select day, id from t where id > 50 order by day desc limit 1",
+        input,
+        Vector(Cell.Date(20000), Cell.Int32(150)),
+      )
+      agreeParquet(
+        "select k, id from t where id > 50 order by k limit 1",
+        input,
+        Vector(Cell.Int32(0), Cell.Int32(150)),
+      )
+      agreeParquet(
+        "select k, id from t where k >= 0 order by k limit 1",
+        input,
+        Vector(Cell.Int32(0), Cell.Int32(150)),
+      )
+    finally
+      val _ = Files.deleteIfExists(path)
+      val _ = Files.deleteIfExists(dir)
+  }
+
   /** Parquet top-n against DuckDB, with spilling off and on at one and four threads. */
   private def agreeParquet(
       sql: String,
