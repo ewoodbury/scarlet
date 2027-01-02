@@ -160,11 +160,9 @@ final class TestRoundingCombinedAggregates1008
     )
   }
 
-  "ROUND of a float as a grouping expression" should "stay refused, in SqlConvert" in {
-    // DuckDB groups on the rounded floats; group keys of Float64 are refused by name.
-    refused(
+  "ROUND of a float as a grouping expression" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select g, rx, count(*) as c from (select g, round(x, 0) as rx from m) d group by g, rx order by g, rx",
-      "group key Float64 is not supported",
       tables,
     )
   }

@@ -109,6 +109,8 @@ private[execution] object WideColumnExchange:
       case Some(ColumnKind.Time) => HashExchange.partitionAllTime(batches, key, width, par)
       case Some(ColumnKind.Binary) => HashExchange.partitionAllBinary(batches, key, width, par)
       case Some(ColumnKind.Uuid) => HashExchange.partitionAllUuid(batches, key, width, par)
+      case Some(ColumnKind.Float64) | Some(ColumnKind.Float32) =>
+        HashExchange.partitionAllKeys(batches, Vector(key), width, par, carryNullKeys = false)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
 
@@ -200,6 +202,14 @@ private[execution] object WideColumnExchange:
             HashExchange.partitionBinary(batch, ordinal, numPartitions)
           case Some(ColumnKind.Uuid) =>
             HashExchange.partitionUuid(batch, ordinal, numPartitions)
+          case Some(ColumnKind.Float64) | Some(ColumnKind.Float32) =>
+            HashExchange.partitionAllKeys(
+              Vector(batch),
+              Vector(ordinal),
+              numPartitions,
+              1,
+              carryNullKeys = false,
+            )
           case _ => Vector.empty[ColumnBatch]
         if parts.isEmpty then keyedParts(batch, keys, fields, numPartitions)
         else present(parts)

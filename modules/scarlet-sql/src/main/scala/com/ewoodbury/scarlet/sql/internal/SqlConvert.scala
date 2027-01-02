@@ -390,8 +390,9 @@ private[sql] object SqlConvert:
           case Some(found) => (frame, found)
           case None => SqlExpr.side(expr, frame)
         kindAt(placed, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-              ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+              ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+              ColumnKind.Binary | ColumnKind.Uuid =>
             QueryResult.Value(Some(placed.rows.countDistinctColumn(ordinal)), placed.rows)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
@@ -446,9 +447,9 @@ private[sql] object SqlConvert:
     case _ => false
 
   private[sql] def sortableKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-        ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Bool =>
       true
     case _ => false
 
@@ -642,14 +643,6 @@ private[sql] object SqlConvert:
         unwrap(expression) match
           case _: JdbcParameter =>
             throw ScarletFailure.unsupported("a sql parameter is not supported in GROUP BY")
-          case _: Division =>
-            val (bound, ordinal) = SqlExpr.computed(expression, frame)
-            kindAt(bound, ordinal) match
-              case ColumnKind.Float64 | ColumnKind.Float32 =>
-                throw ScarletFailure.unsupported(
-                  "a group key with / is a float, which is not supported. Use // to divide whole numbers",
-                )
-              case _ => checkKeyKind(bound, ordinal)
           case _ =>
             val (bound, ordinal) = SqlExpr.computed(expression, frame)
             val kind = kindAt(bound, ordinal)
@@ -663,9 +656,9 @@ private[sql] object SqlConvert:
 
   private def checkKeyKind(frame: Frame, ordinal: Int): (Frame, Int) =
     kindAt(frame, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+          ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         (frame, ordinal)
       case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 

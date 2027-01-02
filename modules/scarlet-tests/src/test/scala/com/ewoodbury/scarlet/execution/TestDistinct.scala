@@ -115,7 +115,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
     decoded.flatten shouldBe Seq(0L)
   }
 
-  it should "lower a double column, collapse negative zero, and keep every NaN" in {
+  it should "lower a double column, collapse negative zero and all NaN" in {
     val payload = java.lang.Double.longBitsToDouble(0x7ff8000000000001L)
     val values = Array(
       1.0,
@@ -130,12 +130,12 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
     )
     val distinct = DatasetPlans.ofDoubles(values, 3).distinct()
     val columnar = distinct.collect()
-    distinct.count() shouldBe 7L
+    distinct.count() shouldBe 5L
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val row = DatasetPlans.ofDoubles(values, 3).distinct().collect()
     doubleProfile(columnar) shouldBe doubleProfile(row)
     doubleProfile(columnar) shouldBe (
-      3,
+      1,
       Seq(Double.NegativeInfinity, 0.0, 1.0, Double.PositiveInfinity),
     )
 

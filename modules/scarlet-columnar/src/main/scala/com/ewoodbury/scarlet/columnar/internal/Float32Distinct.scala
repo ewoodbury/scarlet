@@ -4,7 +4,8 @@ package com.ewoodbury.scarlet.columnar.internal
  * Distinct of one `Float32` column.
  *
  * Scatter uses the canonical bits, then each partition keeps one copy. `-0.0f` shares `0.0f`'s
- * bucket and set slot. Every `NaN` is kept. One null is one clear bit.
+ * bucket and set slot; all NaNs share one canonical bucket and set slot. One null is one clear
+ * bit.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object Float32Distinct:
@@ -28,10 +29,7 @@ private[scarlet] object Float32Distinct:
     while (row < rows) do
       if (Validity.isSet(words, row)) then
         val value = values(row)
-        val keep =
-          if (java.lang.Float.isNaN(value)) then true
-          else table.add(canonicalBits(value))
-        if (keep) then
+        if (table.add(canonicalBits(value))) then
           out(written) = value
           Validity.setBit(outWords, written)
           written += 1

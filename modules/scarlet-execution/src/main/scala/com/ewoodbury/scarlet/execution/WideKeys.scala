@@ -17,6 +17,10 @@ private[execution] object WideKeys:
   def cellValue(cell: Cell): Any = cell match
     case Cell.Int32(value) => value
     case Cell.Int64(value) => value
+    case Cell.Float64(value) =>
+      java.lang.Double.doubleToLongBits(if value == 0.0 then 0.0 else value)
+    case Cell.Float32(value) =>
+      java.lang.Float.floatToIntBits(if value == 0.0f then 0.0f else value).toLong
     case Cell.Utf8(value) => value
     case other => other
 

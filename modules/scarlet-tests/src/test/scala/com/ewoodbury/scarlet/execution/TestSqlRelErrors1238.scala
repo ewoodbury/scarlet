@@ -31,9 +31,9 @@ class TestSqlRelErrors1238 extends AnyFlatSpec with Matchers with SqlBatch:
       1,
     )
 
-  private def floatRows: Dataset[Row] =
+  private def decimalRows: Dataset[Row] =
     DatasetPlans.ofColumns(
-      Vector(WideInput.floats("f", Array(1f, 2f, 3f))),
+      Vector(WideInput.decimals("d", 4, 2, Array(150L))),
       1,
     )
 
@@ -79,8 +79,8 @@ class TestSqlRelErrors1238 extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "refuse a sort column of an unsortable kind as a user failure" in {
     val thrown =
-      the[IllegalArgumentException] thrownBy SqlRel.sort(floatRows, 0, descending = false)
-    expectUser(thrown, "sort column f is Float32")
+      the[IllegalArgumentException] thrownBy SqlRel.sort(decimalRows, 0, descending = false)
+    expectUser(thrown, "sort column d is Decimal(4,2)")
   }
 
   it should "refuse a sort without a wide schema as a user failure" in {

@@ -16,12 +16,12 @@ private[scarlet] object KeyHash:
 
   private val Seed = 0x2545f491
 
-  /** False for a float or bool key, which the group kernels take another way. */
+  /** False for a bool key, which the group kernels take another way. */
   def supports(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-        ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+        ColumnKind.Binary | ColumnKind.Uuid | ColumnKind.Decimal(_, _) =>
       true
-    case ColumnKind.Decimal(_, _) => true
     case _ => false
 
   /** A non-negative hash of the key columns `keys` at each row of `batch`. */
@@ -76,8 +76,15 @@ private[scarlet] object KeyHash:
         row => java.lang.Long.hashCode(c.msbs(row) * 31L + c.lssbs(row))
       case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
       case c: Float64Column =>
-        row => java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(c.values(row)))
-      case c: Float32Column => row => java.lang.Float.floatToIntBits(c.values(row))
+        row =>
+          val v = c.values(row)
+          java.lang.Long.hashCode(
+            java.lang.Double.doubleToLongBits(if v == 0.0 then 0.0 else v),
+          )
+      case c: Float32Column =>
+        row =>
+          val v = c.values(row)
+          java.lang.Float.floatToIntBits(if v == 0.0f then 0.0f else v)
       case c: BoolColumn => row => c.values(row).toInt
     row => if Validity.isSet(words, row) then value(row) else NullPart
 

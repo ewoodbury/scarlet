@@ -288,10 +288,14 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
         val pairs = unique.data.iterator.map(element => (element, ())).toList
         Partition(pairs)
       }
+      val distinctPartitioner = new Partitioner {
+        def partition(key: Any, numPartitions: Int): Int =
+          partitioner.partition(Stage.distinctKey(key), numPartitions)
+      }
       val shuffleData = shuffle.partitionByKey[Any, Unit](
         data = keyed,
         numPartitions = numPartitions,
-        partitioner = partitioner,
+        partitioner = distinctPartitioner,
       )
       val actualShuffleId = shuffle.write[Any, Unit](shuffleData)
       logger.debug(

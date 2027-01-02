@@ -104,7 +104,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
     TypedActs.trySumFloat(empty.plan) shouldBe Some(0.0f)
   }
 
-  "float32 distinct" should "collapse negative zero and keep every NaN" in {
+  "float32 distinct" should "collapse negative zero and all NaN" in {
     val payload = java.lang.Float.intBitsToFloat(0x7fc00001)
     val values = Array(
       1.0f,
@@ -119,12 +119,12 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
     )
     val distinct = DatasetPlans.ofFloats(values, 3).distinct()
     val columnar = distinct.collect()
-    distinct.count() shouldBe 7L
+    distinct.count() shouldBe 5L
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val onRows = DatasetPlans.ofFloats(values, 3).distinct().collect()
     floatProfile(columnar) shouldBe floatProfile(onRows)
     floatProfile(columnar) shouldBe (
-      3,
+      1,
       Seq(Float.NegativeInfinity, 0.0f, 1.0f, Float.PositiveInfinity),
     )
   }

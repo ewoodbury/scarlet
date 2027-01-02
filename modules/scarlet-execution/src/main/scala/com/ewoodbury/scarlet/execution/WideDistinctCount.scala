@@ -5,7 +5,8 @@ import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.core.{ColumnKind, Row}
 
 /**
- * Exact distinct count of one int, long, string, date, timestamp, time, binary, or uuid column.
+ * Exact distinct count of one int, long, float, double, string, date, timestamp, time, binary, or
+ * uuid column.
  *
  * Nulls are skipped. An empty string counts. A plan that does not lower, or a column of an
  * unsupported kind, returns [[None]] so the action reruns on rows.
@@ -26,7 +27,8 @@ private[execution] object WideDistinctCount:
         // WideDistinct.count reserves each set size as it grows, so no
         // one-shot estimate is made here. The staged batches are held as well.
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+            ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid |
+            ColumnKind.Float64 | ColumnKind.Float32 =>
           val batches = Executor.batches(op, query)
           Some(query.memory.holding(batches.iterator) {
             WideDistinct.count(batches, ordinal, kind)

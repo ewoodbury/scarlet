@@ -324,7 +324,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
     }
   }
 
-  "a float" should "be refused" in {
+  "a float" should "count distinct and grouped distinct values" in {
     val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1)),
@@ -332,14 +332,9 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
       ),
       2,
     )
-    val grouped = the[IllegalArgumentException] thrownBy {
-      val _ = table.groupDistinct(0, 1, 1)
-    }
-    grouped.getMessage should include("distinct of Float64 is not supported")
-    val counted = the[IllegalArgumentException] thrownBy {
-      val _ = table.countDistinctColumn(1)
-    }
-    counted.getMessage should include("distinct of Float64 is not supported")
+    bothCounts(table, 1, 2L)
+    val rows = both(table.groupDistinct(0, 1, 1))
+    rows.map(_.cells.lastOption) shouldBe List(Some(Cell.Int64(2L)))
   }
 
   "a bool" should "be refused" in {
