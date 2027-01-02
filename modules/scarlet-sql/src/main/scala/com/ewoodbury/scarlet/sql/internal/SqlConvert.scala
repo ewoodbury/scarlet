@@ -701,6 +701,16 @@ private[sql] object SqlConvert:
           case _: ArrayExpression | _: RowGetExpression => SqlExpr.side(bare, frame)
           case function: Function if SqlExpr.scalar(function) =>
             SqlExpr.side(function, frame)
+          case add: Addition =>
+            SqlDate
+              .bindLiteral(add, frame)
+              .orElse(SqlInterval.bind(add, frame))
+              .getOrElse(arithmeticKey(add, frame))
+          case sub: Subtraction =>
+            SqlDate
+              .bindLiteral(sub, frame)
+              .orElse(SqlInterval.bind(sub, frame))
+              .getOrElse(arithmeticKey(sub, frame))
           case _ =>
             if SqlDate.binds(bare) || constantKey(bare) then keyLeaf(bare, frame)
             else if !referencesColumn(bare) then unsupported(bare)

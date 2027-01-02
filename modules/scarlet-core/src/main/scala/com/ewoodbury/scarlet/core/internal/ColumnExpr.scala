@@ -102,6 +102,18 @@ private[scarlet] enum ColumnExpr:
   case Rpad(input: Int, width: Int, pad: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
+
+  /**
+   * A date or timestamp moved by a literal interval. `unit` is a [[DateUnits]] step. The result is
+   * a timestamp. A calendar unit on a date is midnight.
+   */
+  case DateStep(input: Int, count: Int, unit: Int, subtract: Boolean)
+
+  /**
+   * `date_trunc` of a date or timestamp to a [[DateUnits]] day, week, month, quarter, or year. The
+   * result is a timestamp. A week starts on Monday.
+   */
+  case TruncDate(input: Int, unit: Int)
   case Year(input: Int)
   case Month(input: Int)
   case Day(input: Int)
@@ -243,6 +255,8 @@ private[scarlet] object ColumnExpr:
     case Rpad(i, w, p) => Rpad(at(i), at(w), at(p))
     case Minute(i) => Minute(at(i))
     case TruncMinute(i) => TruncMinute(at(i))
+    case DateStep(i, count, unit, subtract) => DateStep(at(i), count, unit, subtract)
+    case TruncDate(i, unit) => TruncDate(at(i), unit)
     case Year(i) => Year(at(i))
     case Month(i) => Month(at(i))
     case Day(i) => Day(at(i))
@@ -372,6 +386,21 @@ private[scarlet] object ColumnExpr:
           case ColumnKind.Int64 => Some(ColumnKind.Int64)
           case ColumnKind.Timestamp => Some(ColumnKind.Timestamp)
           case _ => None
+      }
+    case ColumnExpr.DateStep(input, _, unit, _) =>
+      field(fields, input).flatMap { column =>
+        column.kind match
+          case ColumnKind.Date | ColumnKind.Timestamp if calendarUnit(unit) || clockUnit(unit) =>
+            Some(ColumnKind.Timestamp)
+          case _ => None
+      }
+    case ColumnExpr.TruncDate(input, unit) =>
+      field(fields, input).flatMap { column =>
+        if truncUnit(unit) then
+          column.kind match
+            case ColumnKind.Date | ColumnKind.Timestamp => Some(ColumnKind.Timestamp)
+            case _ => None
+        else None
       }
     case ColumnExpr.Year(input) => datePartKind(fields, input)
     case ColumnExpr.Month(input) => datePartKind(fields, input)
@@ -902,6 +931,16 @@ private[scarlet] object ColumnExpr:
         case ColumnKind.Decimal(precision, _) => Some(ColumnKind.Decimal(precision, 0))
         case _ => None
     }
+
+  private def calendarUnit(unit: Int): Boolean =
+    unit == DateUnits.Day || unit == DateUnits.Month || unit == DateUnits.Year
+
+  private def clockUnit(unit: Int): Boolean =
+    unit == DateUnits.Hour || unit == DateUnits.Minute || unit == DateUnits.Second
+
+  private def truncUnit(unit: Int): Boolean =
+    unit == DateUnits.Day || unit == DateUnits.Week || unit == DateUnits.Month ||
+      unit == DateUnits.Quarter || unit == DateUnits.Year
 
   private def datePartKind(
       fields: Vector[ColumnField],

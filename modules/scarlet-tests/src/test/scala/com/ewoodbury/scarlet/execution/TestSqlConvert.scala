@@ -290,7 +290,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a day truncation" should "name the node" in {
-    named("select date_trunc('day', id) from tiny", "a string")
+    named("select date_trunc('day', id) from tiny", "date_trunc of Int32")
   }
 
   "a minute of an int" should "stay out" in {
