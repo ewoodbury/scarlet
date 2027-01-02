@@ -3,12 +3,13 @@
 #   memory-enqueue.sh <sha> <engine> <memory> <queries> [flags]
 #
 # engine: scarlet, duckdb, spark, or build
-# memory: 512Mi, 1Gi, 2Gi, 4Gi, 8Gi, or 24Gi
+# memory: 512Mi, 1Gi, 2Gi, 4Gi, 8Gi, or 24Gi. SF100 uses 32Gi.
 # queries: Q1,Q6 or empty for a build
 #
 # Flags, each optional except where the settings require them:
 #   --suite tpch|click           default is tpch
 #   --hits 1m|10m                click only, default 1m
+#   --scale 10|100               default is 10. 100 is TPC-H at 32Gi.
 #   --settings tuned|default     default is tuned
 #   --xmx-pct 60|75              scarlet and spark, tuned only
 #   --pool-pct 50|70             scarlet, tuned only
@@ -28,6 +29,7 @@ QUERIES=${4-}
 shift $(( $# < 4 ? $# : 4 ))
 
 SUITE=tpch
+SCALE=10
 HITS=""
 SETTINGS=tuned
 XMX=""
@@ -45,6 +47,7 @@ SPILL=64Gi
 while [ $# -gt 0 ]; do
   case $1 in
     --suite) SUITE=${2:?}; shift 2 ;;
+    --scale) SCALE=${2:?}; shift 2 ;;
     --hits) HITS=${2:?}; shift 2 ;;
     --settings) SETTINGS=${2:?}; shift 2 ;;
     --xmx-pct) XMX=${2:?}; shift 2 ;;
@@ -74,10 +77,22 @@ case $ENGINE in
   scarlet|duckdb|spark|build) ;;
   *) die "engine must be scarlet, duckdb, spark, or build" ;;
 esac
-case $MEMORY in
-  512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;;
-  *) die "memory must be 512Mi, 1Gi, 2Gi, 4Gi, 8Gi, or 24Gi" ;;
+case $SCALE in
+  10|100) ;;
+  *) die "scale must be 10 or 100" ;;
 esac
+if [ "$SCALE" = 100 ]; then
+  [ "$SUITE" = tpch ] || die "SF100 is tpch"
+  [ "$ENGINE" != build ] || die "a build is not an SF100 measurement"
+  [ "$MEMORY" = 32Gi ] || die "SF100 uses the 32Gi container"
+  PART=tpch-sf100
+else
+  case $MEMORY in
+    512Mi|1Gi|2Gi|4Gi|8Gi|24Gi) ;;
+    *) die "memory must be 512Mi, 1Gi, 2Gi, 4Gi, 8Gi, or 24Gi" ;;
+  esac
+  PART=tpch-sf10
+fi
 case $SETTINGS in
   tuned|default) ;;
   *) die "settings must be tuned or default" ;;
@@ -133,11 +148,17 @@ else
     duckdb)
       case $DUCK_MEM in 60|80) ;; *) die "duckdb needs --duck-mem-pct 60 or 80" ;; esac
       case $DUCK_THREADS in 8|4) ;; *) die "duckdb needs --duck-threads 8 or 4" ;; esac
+      if [ "$SCALE" = 100 ] && [ "$DUCK_THREADS" != 8 ]; then
+        die "SF100 duckdb uses 8 threads, the same as scarlet"
+      fi
       [ -z "$XMX$POOL$SPARK_PARTS" ] || die "duckdb does not take jvm or spark knobs"
       ;;
     spark)
       case $XMX in 60|75) ;; *) die "spark needs --xmx-pct 60 or 75" ;; esac
       case $SPARK_PARTS in 8|64) ;; *) die "spark needs --spark-partitions 8 or 64" ;; esac
+      if [ "$SCALE" = 100 ] && [ "$SPARK_PARTS" != 8 ]; then
+        die "SF100 spark uses 8 partitions, the same thread count as scarlet"
+      fi
       [ -z "$POOL$DUCK_MEM$DUCK_THREADS" ] || die "spark does not take pool or duck knobs"
       ;;
     build) ;;
@@ -171,7 +192,7 @@ id=$ID
 queued_at=$queued_at
 base=$SHA
 head=$SHA
-part=tpch-sf10
+part=$PART
 suite=$SUITE
 hits=$HITS
 query=$QUERIES
