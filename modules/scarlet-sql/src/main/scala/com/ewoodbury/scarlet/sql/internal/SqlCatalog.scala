@@ -12,25 +12,23 @@ import net.sf.jsqlparser.expression.operators.relational.{
 import net.sf.jsqlparser.schema.{Column, Table as SqlTable}
 import net.sf.jsqlparser.statement.Statement
 import net.sf.jsqlparser.statement.create.table.{ColumnDefinition, CreateTable}
+import net.sf.jsqlparser.statement.create.view.CreateView
+import net.sf.jsqlparser.statement.delete.Delete
 import net.sf.jsqlparser.statement.drop.Drop
 import net.sf.jsqlparser.statement.insert.Insert
 import net.sf.jsqlparser.statement.select.{PlainSelect, Select, Values}
+import net.sf.jsqlparser.statement.update.Update
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.*
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.internal.{
-  DatasetPlans,
-  EngineCatalog,
-  EngineColumn,
-  EngineSnapshot,
-  EngineTable,
-}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TypedSet, WideInput}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
- * Session tables in an [[EngineCatalog]]: CREATE TABLE, CTAS, INSERT and DROP TABLE.
+ * Session tables and views in an [[EngineCatalog]]: CREATE/DROP TABLE, CTAS, INSERT, CREATE/DROP
+ * VIEW.
  *
  * Resolution keeps caller-supplied tables read-only and reports a referenced name that is both in
  * the caller map and in the catalog as an ambiguity. Every write executes eagerly and atomically
@@ -76,11 +74,13 @@ private[sql] object SqlCatalog:
       case Some(active) =>
         val lower = tables.keys.map(_.toLowerCase(Locale.ROOT)).toSet
         val snapshot = active.snapshot
-        val catalogTables = snapshot.names.flatMap { name =>
-          if lower.contains(name) then None
-          else snapshot.find(name).map(table => name -> table.rows)
-        }.toMap
+        val catalogTables = snapshot.tables.filter((name, _) => !lower.contains(name))
         catalogTables ++ tables
+
+  /** Whether `name` resolves to a catalog view rather than a table visible in `tables`. */
+  def isViewResolution(tables: Map[String, Dataset[Row]], name: String): Boolean =
+    !tables.exists((key, _) => key.equalsIgnoreCase(name)) &&
+      binding.value.exists(active => active.snapshot.findView(name).isDefined)
 
   /** Resolves one relation name, applying CTE precedence, temp shadowing and collision checks. */
   def lookup(tables: Map[String, Dataset[Row]], name: String): Option[Dataset[Row]] =
@@ -89,19 +89,26 @@ private[sql] object SqlCatalog:
       case None => host
       case Some(active) =>
         val snap = active.snapshot
-        val catalog = snap.find(name)
-        val caller = active.caller
-          .find((key, _) => key.equalsIgnoreCase(name))
-          .map(_._2)
-        (host, caller, catalog) match
-          case (Some(found), Some(supplied), Some(_)) if found eq supplied =>
-            throw ambiguous(name)
-          case (Some(found), Some(supplied), Some(_)) if !(found eq supplied) =>
-            Some(found) // a CTE shadows both
-          case (Some(found), _, _) => Some(found)
-          case (None, Some(_), Some(_)) => throw ambiguous(name)
-          case (None, _, Some(stored)) => Some(stored.rows)
-          case (None, _, None) => None
+        val relation = snap.find(name)
+        if SqlViews.inView then
+          host.orElse(relation.map {
+            case table: EngineTable => table.rows
+            case view: EngineView => SqlViews.rowsOf(view, snap)
+          })
+        else
+          val caller = active.caller
+            .find((key, _) => key.equalsIgnoreCase(name))
+            .map(_._2)
+          (host, caller, relation) match
+            case (Some(found), Some(supplied), Some(_)) if found eq supplied =>
+              throw ambiguous(name)
+            case (Some(found), Some(supplied), Some(_)) if !(found eq supplied) =>
+              Some(found) // a CTE shadows both
+            case (Some(found), _, _) => Some(found)
+            case (None, Some(_), Some(_)) => throw ambiguous(name)
+            case (None, _, Some(table: EngineTable)) => Some(table.rows)
+            case (None, _, Some(view: EngineView)) => Some(SqlViews.rowsOf(view, snap))
+            case _ => None
 
   private def ambiguous(name: String): Nothing =
     throw ScarletFailure.user(
@@ -109,7 +116,7 @@ private[sql] object SqlCatalog:
     )
 
   def isWrite(parsed: Statement): Boolean = parsed match
-    case _: CreateTable | _: Insert | _: Drop => true
+    case _: CreateTable | _: CreateView | _: Insert | _: Drop => true
     case _ => false
 
   /** Handles a write statement; None means the statement is an ordinary select. */
@@ -121,10 +128,18 @@ private[sql] object SqlCatalog:
     parsed match
       case create: CreateTable =>
         Some(if explainOnly then explainWrite() else lockedWrite(create, tables))
+      case create: CreateView =>
+        Some(if explainOnly then explainWrite() else lockedWrite(create, tables))
       case insert: Insert =>
         Some(if explainOnly then explainWrite() else lockedWrite(insert, tables))
       case drop: Drop =>
         Some(if explainOnly then explainWrite() else lockedWrite(drop, tables))
+      case update: Update =>
+        refuseViewWrite(update.getTable, "UPDATE")
+        None
+      case delete: Delete =>
+        refuseViewWrite(delete.getTable, "DELETE")
+        None
       case _ => None
 
   private def lockedWrite(parsed: Statement, tables: Map[String, Dataset[Row]]): QueryResult =
@@ -134,8 +149,9 @@ private[sql] object SqlCatalog:
       val result = binding.withValue(Some(fresh)) {
         parsed match
           case create: CreateTable => createTable(create, tables)
+          case create: CreateView => createView(create)
           case insert: Insert => insertRows(insert, tables)
-          case drop: Drop => dropTable(drop)
+          case drop: Drop => dropRelation(drop)
           case other => throw new IllegalArgumentException(s"not a write: $other")
       }
       val (main, temporary) = b.catalog.committed
@@ -148,6 +164,21 @@ private[sql] object SqlCatalog:
     binding.value.getOrElse {
       throw ScarletFailure.user("this statement needs a ScarletEngine: SQL tables are per engine")
     }
+
+  /** UPDATE and DELETE name a view as a base table only; a view is refused by name. */
+  private def refuseViewWrite(table: net.sf.jsqlparser.schema.Table, verb: String): Unit =
+    if table != null then
+      val raw = SqlNames.table(table)
+      if raw != null && raw.nonEmpty then
+        binding.value match
+          case Some(b) =>
+            b.snapshot.findView(raw) match
+              case Some(view) =>
+                throw ScarletFailure.user(
+                  s""""${view.name}" is a view; $verb can only target a base table""",
+                )
+              case None => ()
+          case None => ()
 
   // --- result shapes ---
 
@@ -200,9 +231,12 @@ private[sql] object SqlCatalog:
               s"""table "$name" is caller-supplied and read-only""",
             )
       case None =>
-        stored.getOrElse(
-          throw ScarletFailure.user(s"""table "$name" does not exist"""),
-        )
+        stored match
+          case Some(table: EngineTable) => table
+          case Some(view: EngineView) =>
+            throw ScarletFailure.user(s""""${view.name}" is a view, not a table""")
+          case None =>
+            throw ScarletFailure.user(s"""table "$name" does not exist""")
 
   // --- CREATE TABLE and CTAS ---
 
@@ -234,8 +268,18 @@ private[sql] object SqlCatalog:
       )
     val namespace =
       if temporary then activeBinding.snapshot.temporary else activeBinding.snapshot.main
-    val exists = namespace.contains(key(name)) ||
-      (temporary && activeBinding.snapshot.temporary.contains(key(name)))
+    val existing = namespace.get(key(name))
+    val exists = existing.isDefined
+    def refuseExisting(replacing: Boolean): Unit = existing match
+      case Some(view: EngineView) =>
+        if replacing then
+          throw ScarletFailure.user(
+            s"""existing object "$name" is a view; a table cannot replace it""",
+          )
+        else throw ScarletFailure.user(s"""view "${view.name}" already exists""")
+      case Some(_: EngineTable) =>
+        if !replacing then throw ScarletFailure.user(s"""table "$name" already exists""")
+      case None => ()
     val definitions =
       Option(create.getColumnDefinitions).map(_.asScala.toVector).getOrElse(Vector.empty)
     if create.getSelect != null then
@@ -243,8 +287,8 @@ private[sql] object SqlCatalog:
       val made = sourceColumns(create.getSelect, tables)
       if exists && create.isIfNotExists then emptyResult()
       else
-        if exists && !create.isOrReplace then
-          throw ScarletFailure.user(s"""table "$name" already exists""")
+        if exists && !create.isOrReplace then refuseExisting(replacing = false)
+        else if exists then refuseExisting(replacing = true)
         val renamed = applyColumnListFull(
           made,
           Option(create.getColumns).map(_.asScala.toVector),
@@ -259,10 +303,13 @@ private[sql] object SqlCatalog:
       if exists then
         if create.isIfNotExists then emptyResult()
         else if create.isOrReplace then
+          refuseExisting(replacing = true)
           val rows = emptyRows(columns)
           publishWithColumns(activeBinding, name, columns, rows, 0L, temporary)
           emptyResult()
-        else throw ScarletFailure.user(s"""table "$name" already exists""")
+        else
+          refuseExisting(replacing = false)
+          throw ScarletFailure.user(s"""table "$name" already exists""")
       else
         val rows = emptyRows(columns)
         publishWithColumns(activeBinding, name, columns, rows, 0L, temporary)
@@ -414,6 +461,69 @@ private[sql] object SqlCatalog:
         val rows = made._3
         val projected = rows.projectColumns(cleaned.zipWithIndex.map((name, at) => (at, name)))
         (renamedFields, cleaned, projected, made._4, made._5)
+
+  // --- CREATE VIEW ---
+
+  private def createView(create: CreateView): QueryResult =
+    val b = active()
+    val (name, schemaTemp) = splitName(create.getView, allowSchema = true)
+    if create.isMaterialized then
+      throw ScarletFailure.unsupported("CREATE MATERIALIZED VIEW is not supported")
+    if create.isSecure then throw ScarletFailure.unsupported("CREATE SECURE VIEW is not supported")
+    if create.isWithReadOnly then
+      throw ScarletFailure.unsupported("CREATE VIEW WITH READ ONLY is not supported")
+    val force = Option(create.getForce).map(_.toString).getOrElse("NONE")
+    if force != "NONE" then
+      throw ScarletFailure.unsupported(s"CREATE VIEW $force is not supported")
+    val refresh = Option(create.getAutoRefresh).map(_.toString).getOrElse("NONE")
+    if refresh != "NONE" then
+      throw ScarletFailure.unsupported("CREATE VIEW AUTO REFRESH is not supported")
+    val extra =
+      Option(create.getViewCommentOptions).map(_.asScala.toVector).getOrElse(Vector.empty)
+    if extra.nonEmpty then
+      throw ScarletFailure.unsupported(s"CREATE VIEW option ${extra.head} is not supported")
+    val temporaryOption = Option(create.getTemporary).map(_.toString).getOrElse("NONE")
+    var temporary = schemaTemp.getOrElse(false)
+    temporaryOption match
+      case "TEMP" | "TEMPORARY" => temporary = true
+      case "VOLATILE" => throw ScarletFailure.unsupported("CREATE VOLATILE VIEW is not supported")
+      case _ => ()
+    val aliases = Option(create.getColumnNames).map { list =>
+      val raw = list.asScala.toVector.map(column => SqlNames.column(column))
+      raw.foreach { column =>
+        if column == null || column.isEmpty then
+          throw ScarletFailure.user("a column name must not be empty")
+      }
+      raw
+    }
+    val select = create.getSelect
+    if select == null then throw ScarletFailure.user("a view needs a query")
+    val query = select.toString
+    val view = new EngineView(name, query, aliases, temporary)
+    val snapshot = b.snapshot
+    val namespace = if temporary then snapshot.temporary else snapshot.main
+    val existing = namespace.get(key(name))
+    if existing.isDefined && create.isIfNotExists then emptyResult()
+    else
+      existing match
+        case Some(_: EngineView) if !create.isOrReplace =>
+          throw ScarletFailure.user(s"""view "$name" already exists""")
+        case Some(_: EngineTable) if create.isOrReplace =>
+          throw ScarletFailure.user(
+            s"""existing object "$name" is a table; a view cannot replace it""",
+          )
+        case Some(table: EngineTable) =>
+          throw ScarletFailure.user(s"""table "${table.name}" already exists""")
+        case _ => ()
+      // Bind the definition against the current snapshot (the old view still visible on replace).
+      SqlViews.validate(view, snapshot)
+      b.catalog.write { current =>
+        val main = if temporary then current.main else current.main.updated(key(name), view)
+        val temp =
+          if temporary then current.temporary.updated(key(name), view) else current.temporary
+        (main, temp, ())
+      }
+      emptyResult()
 
   private def publishWithColumns(
       b: Binding,
@@ -626,28 +736,84 @@ private[sql] object SqlCatalog:
       case other => throw ScarletFailure.unsupported(s"a column of $other is not supported")
     new ColDataType(name)
 
-  // --- DROP TABLE ---
+  // --- DROP TABLE and DROP VIEW ---
+
+  private def dropRelation(drop: Drop): QueryResult =
+    val kind = Option(drop.getType).map(_.toUpperCase(Locale.ROOT)).getOrElse("TABLE")
+    kind match
+      case "TABLE" => dropTable(drop)
+      case "VIEW" => dropView(drop)
+      case other => throw ScarletFailure.unsupported(s"DROP $other")
+
+  private def dropParameters(drop: Drop, label: String): Unit =
+    val params = Option(drop.getParameters).map(_.asScala.toVector).getOrElse(Vector.empty)
+    params.foreach { param =>
+      val upper = param.toUpperCase(Locale.ROOT)
+      if upper != "CASCADE" && upper != "RESTRICT" then
+        throw ScarletFailure.unsupported(s"$label ${params.mkString(" ")}")
+    }
+
+  /** The relation a DROP names in its own scope, or in the winning scope when unqualified. */
+  private def dropTarget(
+      b: Binding,
+      name: String,
+      schemaTemp: Option[Boolean],
+  ): Option[(EngineRelation, Boolean)] =
+    val lower = key(name)
+    schemaTemp match
+      case Some(true) => b.snapshot.temporary.get(lower).map((_, true))
+      case Some(false) => b.snapshot.main.get(lower).map((_, false))
+      case None =>
+        b.snapshot.temporary
+          .get(lower)
+          .map((_, true))
+          .orElse(b.snapshot.main.get(lower).map((_, false)))
+
+  private def removeRelation(b: Binding, name: String, temporary: Boolean): Unit =
+    b.catalog.write { snapshot =>
+      val main = if temporary then snapshot.main else snapshot.main - key(name)
+      val temp = if temporary then snapshot.temporary - key(name) else snapshot.temporary
+      (main, temp, ())
+    }
 
   private def dropTable(drop: Drop): QueryResult =
     val b = active()
-    val kind = Option(drop.getType).map(_.toUpperCase(Locale.ROOT)).getOrElse("TABLE")
-    if kind != "TABLE" then throw ScarletFailure.unsupported(s"DROP $kind")
-    if drop.isMaterialized then throw ScarletFailure.unsupported("DROP MATERIALIZED")
-    val params = Option(drop.getParameters).map(_.asScala.toVector).getOrElse(Vector.empty)
-    if params.nonEmpty then throw ScarletFailure.unsupported(s"DROP TABLE ${params.mkString(" ")}")
+    if drop.isMaterialized then
+      throw ScarletFailure.unsupported("DROP MATERIALIZED is not supported")
+    dropParameters(drop, "DROP TABLE")
     val (name, schemaTemp) = splitName(drop.getName, allowSchema = true)
     val hasCaller = callerTable(b, name).nonEmpty
-    val exists = b.snapshot.find(name).nonEmpty
-    if hasCaller && !exists then
-      throw ScarletFailure.user(s"""table "$name" is caller-supplied and read-only""")
-    if !exists then
-      if drop.isIfExists then emptyResult()
-      else throw ScarletFailure.user(s"""table "$name" does not exist""")
-    else
-      val temporary = schemaTemp.getOrElse(b.snapshot.temporary.contains(key(name)))
-      b.catalog.write { snapshot =>
-        val main = if temporary then snapshot.main else snapshot.main - key(name)
-        val temp = if temporary then snapshot.temporary - key(name) else snapshot.temporary
-        (main, temp, ())
-      }
-      emptyResult()
+    dropTarget(b, name, schemaTemp) match
+      case Some((_: EngineView, _)) =>
+        throw ScarletFailure.user(
+          s"""existing object "$name" is a view; use DROP VIEW""",
+        )
+      case Some((_: EngineTable, temporary)) =>
+        removeRelation(b, name, temporary)
+        emptyResult()
+      case None =>
+        if hasCaller then
+          throw ScarletFailure.user(s"""table "$name" is caller-supplied and read-only""")
+        if drop.isIfExists then emptyResult()
+        else throw ScarletFailure.user(s"""table "$name" does not exist""")
+
+  private def dropView(drop: Drop): QueryResult =
+    val b = active()
+    if drop.isMaterialized then
+      throw ScarletFailure.unsupported("DROP MATERIALIZED VIEW is not supported")
+    dropParameters(drop, "DROP VIEW")
+    val (name, schemaTemp) = splitName(drop.getName, allowSchema = true)
+    val hasCaller = callerTable(b, name).nonEmpty
+    dropTarget(b, name, schemaTemp) match
+      case Some((_: EngineTable, _)) =>
+        throw ScarletFailure.user(
+          s"""existing object "$name" is a table; use DROP TABLE""",
+        )
+      case Some((_: EngineView, temporary)) =>
+        removeRelation(b, name, temporary)
+        emptyResult()
+      case None =>
+        if hasCaller then
+          throw ScarletFailure.user(s"""table "$name" is caller-supplied and read-only""")
+        if drop.isIfExists then emptyResult()
+        else throw ScarletFailure.user(s"""view "$name" does not exist""")

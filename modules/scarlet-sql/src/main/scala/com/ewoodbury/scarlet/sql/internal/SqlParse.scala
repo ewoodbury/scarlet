@@ -41,10 +41,11 @@ private[sql] object SqlParse:
   private[sql] def parse(text: String, timeoutMillis: Option[Long] = None): Statement =
     val _ = calls.incrementAndGet()
     val used = new AtomicReference[Option[CCJSqlParser]](None)
+    val (viewText, ifNotExists) = SqlViews.rewriteCreate(text)
     val parsed =
       try
         CCJSqlParserUtil.parse(
-          rewriteIntegers(SqlDoubleSlash.rewrite(text)),
+          rewriteIntegers(SqlDoubleSlash.rewrite(viewText)),
           parser =>
             timeoutMillis.foreach(millis => parser.withTimeOut(millis))
             used.set(Some(parser)),
@@ -61,6 +62,7 @@ private[sql] object SqlParse:
           throw ScarletFailure.user("a number literal does not fit a supported type", failed)
     if used.get.exists(parser => !onlySemicolons(parser, 1)) then
       throw ScarletFailure.unsupported("more than one statement is not supported")
+    SqlViews.markIfNotExists(parsed, ifNotExists)
     SqlClauses.check(parsed)
     parsed
 
