@@ -27,25 +27,28 @@ private[parquet] object XxHash64:
         var v2 = Prime64_2
         var v3 = 0L
         var v4 = -Prime64_1
-        while pos + 32 <= end do
+        val limit = end - 32
+        while pos <= limit do
           v1 = round(v1, read64(data, pos)); pos += 8
           v2 = round(v2, read64(data, pos)); pos += 8
           v3 = round(v3, read64(data, pos)); pos += 8
           v4 = round(v4, read64(data, pos)); pos += 8
         var acc = rotl(v1, 1) + rotl(v2, 7) + rotl(v3, 12) + rotl(v4, 18)
-        acc += round(0L, v1)
-        acc += round(0L, v2)
-        acc += round(0L, v3)
-        acc += round(0L, v4)
+        acc = mergeRound(acc, v1)
+        acc = mergeRound(acc, v2)
+        acc = mergeRound(acc, v3)
+        acc = mergeRound(acc, v4)
         acc
-      else Prime64_5 + length
-    if pos + 16 <= end then
-      h ^= round(0L, read64(data, pos)) * Prime64_1
+      else Prime64_5
+    h += length.toLong
+    while pos + 8 <= end do
+      h ^= round(0L, read64(data, pos))
+      h = rotl(h, 27) * Prime64_1 + Prime64_4
       pos += 8
-      h = rotl(h, 1) * Prime64_1 + Prime64_4
-      h ^= round(0L, read64(data, pos)) * Prime64_1
-      pos += 8
-      h = rotl(h, 1) * Prime64_1 + Prime64_4
+    if pos + 4 <= end then
+      h ^= read32(data, pos) * Prime64_1
+      h = rotl(h, 23) * Prime64_2 + Prime64_3
+      pos += 4
     while pos < end do
       h ^= (data(pos).toLong & 0xffL) * Prime64_5
       pos += 1
@@ -67,5 +70,18 @@ private[parquet] object XxHash64:
       i += 1
     value
 
+  private def read32(data: Array[Byte], at: Int): Long =
+    var value = 0L
+    var shift = 0
+    var i = 0
+    while i < 4 do
+      value |= (data(at + i).toLong & 0xffL) << shift
+      shift += 8
+      i += 1
+    value
+
   private def round(acc: Long, input: Long): Long =
     rotl(acc + input * Prime64_2, 31) * Prime64_1
+
+  private def mergeRound(acc: Long, input: Long): Long =
+    (acc ^ round(0L, input)) * Prime64_1 + Prime64_4

@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
+import scala.util.control.NonFatal
+
 /**
  * A Parquet split-block Bloom filter, read from a column chunk's filter bytes. The header is
  * Thrift compact (`BloomFilterHeader`: numBytes, algorithm, hash, compression); only the
@@ -62,7 +64,7 @@ private[parquet] object SplitBlockBloomFilter:
       }
       if members == 3 && numBytes > 0 && numBytes % 32 == 0 then Some(reader.position + numBytes)
       else None
-    catch case _: Throwable => None
+    catch case NonFatal(_) => None
 
   /** The member id of a union field, skipping its (empty) member struct and the union stop. */
   private def unionMember(reader: ThriftReader): Option[Int] =
@@ -113,4 +115,4 @@ private[parquet] object SplitBlockBloomFilter:
             java.util.Arrays.copyOfRange(bytes, reader.position, reader.position + numBytes),
           ),
         )
-    catch case _: Throwable => None
+    catch case NonFatal(_) => None

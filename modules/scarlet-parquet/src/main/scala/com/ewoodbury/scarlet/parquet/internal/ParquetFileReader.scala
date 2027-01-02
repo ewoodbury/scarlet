@@ -70,7 +70,7 @@ private[parquet] final class ParquetFileReader(
           else Some(probe.take(total))
         }
       }
-    catch case _: Throwable => None
+    catch case NonFatal(_) => None
   private[parquet] def fileLength: Long = file.length()
   private[parquet] def noteDecode(g: Int, l: Int): Unit = onDecode(g, l)
   private[parquet] def readDecompressedPage(
