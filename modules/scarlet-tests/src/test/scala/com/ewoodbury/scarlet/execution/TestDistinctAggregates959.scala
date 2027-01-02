@@ -187,14 +187,18 @@ final class TestDistinctAggregates959 extends AnyFlatSpec with SqlBatch with Sql
   }
 
   "sum(distinct) and avg(distinct)" should "be refused by name" in {
-    refused("select sum(distinct i) from t", "sum(distinct)", input)
-    refused("select avg(distinct i) from t", "avg(distinct)", input)
-    refused("select sum(distinct d) from t", "sum(distinct)", input)
-    refused("select avg(distinct d) from t", "avg(distinct)", input)
-    refused("select sum(distinct i), sum(j) from t group by g order by g", "sum(distinct)", input)
+    refused("select sum(distinct i) from t", "sum(DISTINCT i)", input)
+    refused("select avg(distinct i) from t", "avg(DISTINCT i)", input)
+    refused("select sum(distinct d) from t", "sum(DISTINCT d)", input)
+    refused("select avg(distinct d) from t", "avg(DISTINCT d)", input)
+    refused(
+      "select sum(distinct i), sum(j) from t group by g order by g",
+      "sum(DISTINCT i)",
+      input,
+    )
     refused(
       "select sum(distinct t.i), sum(u.w) from t join u on u.k = t.i",
-      "sum(distinct)",
+      "sum(DISTINCT t.i)",
       joined,
     )
   }

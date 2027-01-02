@@ -355,7 +355,7 @@ private[execution] object FusedScanGroup:
 
           // What the workers cannot keep in memory when spilling is on.
           lazy val partialFields = fold(Seq(ColumnSlices.empty(postFields)), postFields)._1
-          def foldRaw(batch: ColumnBatch): ColumnBatch = fold(Seq(batch), postFields)._2
+          def foldRaw(rows: Vector[ColumnBatch]): ColumnBatch = fold(rows, postFields)._2
           val spill =
             new GroupSpill(
               keys.size,
@@ -683,9 +683,10 @@ private[execution] object FusedScanGroup:
                 own._2.iterator ++ own._3.iterator ++ own._4.iterator.map(_._2),
               )
               if spill.used || large then
-                if finalMode == ModeDirect || finalMode == ModeUndecided then
-                  finished.foreach(own => spill.addRaw(own._3, keys)(foldRaw))
-                else finished.foreach(own => spill.add(own._2))
+                val raw = finalMode == ModeDirect || finalMode == ModeUndecided
+                val _ = query.mapMorsels(finished, par) { (_, own) =>
+                  if raw then spill.addRaw(own._3, keys)(foldRaw) else spill.add(own._2)
+                }
                 // The end of the query closes it when something fails before this.
                 try ColumnGroup.spread(spill.finish(), partialFields, query)
                 finally spill.close()

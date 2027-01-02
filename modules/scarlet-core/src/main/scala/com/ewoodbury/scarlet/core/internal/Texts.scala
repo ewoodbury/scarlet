@@ -207,6 +207,14 @@ private[scarlet] final class Texts private (
     else if ascii then size(code)
     else TextBytes.units(bytes, starts(code), end(code))
 
+  /** [[TextBytes.lead]] of the entry. */
+  def lead(code: Int): Long =
+    if bytes ne null then TextBytes.lead(bytes, starts(code), end(code))
+    else if picked then leaf(code).lead(refs(code).toInt)
+    else
+      val text = made(code)
+      if text eq null then 0L else TextBytes.lead(text)
+
   /** [[TextRule.compare]] of entries `left` and `right` without decoding strings. */
   def compare(left: Int, right: Int): Int =
     if left == right then 0
