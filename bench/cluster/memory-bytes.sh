@@ -13,6 +13,7 @@ memory_bytes() {
     4Gi) echo 4294967296 ;;
     8Gi) echo 8589934592 ;;
     24Gi) echo 25769803776 ;;
+    32Gi) echo 34359738368 ;;
     64Gi) echo 68719476736 ;;
     *) echo "memory-bytes: bad quantity $1" >&2; return 1 ;;
   esac
