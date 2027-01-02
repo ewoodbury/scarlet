@@ -14,6 +14,10 @@
 # to /data/opencode-state/scarlet-bench-results/history.jsonl. Set
 # HISTORY_FILE to move it. HIST_DATE, HIST_COMMIT and HIST_PART override the
 # date, commit and part read from the result folder, for tests.
+#
+# bytes_per_row comes from bytes-per-row.tsv in the result folder
+# (suite, query, bytes for each input row), when that run wrote one.
+# A run without it stores null and does not change the other fields.
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
@@ -73,19 +77,31 @@ record() {
       }
       close(file)
     }
+    function load_bytes(file,   line, n, f) {
+      while ((getline line < file) > 0) {
+        sub(/\r$/, "", line)
+        if (line ~ /^#/ || line == "") continue
+        n = split(line, f, "\t")
+        if (n >= 3 && f[3] ~ /^[0-9]+$/) bpr_of[f[1] SUBSEP f[2]] = f[3]
+      }
+      close(file)
+    }
     BEGIN {
       load_duck(dir "/head1.log")
       load_duck(dir "/head2.log")
+      load_bytes(dir "/bytes-per-row.tsv")
     }
     NF >= 7 && $1 != "SUMMARY" && $1 != "INVALID interference" {
       scarlet = mean($6, $7)
       d = duck[$2 SUBSEP $3]
       ratio = (scarlet != "" && d != "" && (d + 0) > 0) ? sprintf("%.3f", scarlet / d) : ""
-      printf "{\"date\":\"%s\",\"commit\":\"%s\",\"part\":\"%s\",\"suite\":\"%s\",\"query\":\"%s\",\"scarlet_ms\":%s,\"duckdb_ms\":%s,\"ratio\":%s,\"decision\":\"%s\",\"exit_code\":0}\n", \
+      bpr = bpr_of[$2 SUBSEP $3]
+      bpr_json = (bpr ~ /^[0-9]+$/) ? bpr : "null"
+      printf "{\"date\":\"%s\",\"commit\":\"%s\",\"part\":\"%s\",\"suite\":\"%s\",\"query\":\"%s\",\"scarlet_ms\":%s,\"duckdb_ms\":%s,\"ratio\":%s,\"decision\":\"%s\",\"exit_code\":0,\"bytes_per_row\":%s}\n", \
         date, commit, part, $2, $3, \
         (scarlet == "" ? "null" : scarlet), \
         (d == "" ? "null" : sprintf("%.1f", d)), \
-        (ratio == "" ? "null" : ratio), $1
+        (ratio == "" ? "null" : ratio), $1, bpr_json
     }
   ' "$dir/decision.txt" >> "$history"
 }
