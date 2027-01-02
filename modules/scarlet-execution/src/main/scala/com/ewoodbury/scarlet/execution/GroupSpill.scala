@@ -125,7 +125,7 @@ private[execution] final class GroupSpill(
   private final class Split(store: SpillStore, level: Int):
     private lazy val parts = new SpillParts(store, Vector.range(0, keys), level)
 
-    def add(rows: ColumnBatch): Unit = parts.add(rows)
+    def add(rows: Vector[ColumnBatch]): Unit = GroupSpill.runs(rows).foreach(parts.addAll)
 
     def finish(): Vector[SpillFile] = publish(parts)
 
@@ -135,7 +135,11 @@ private[execution] final class GroupSpill(
     private val rawBytes = new HeldBytes
     private val rawRoom = new SpillReservation(query.memory)
     private var rawRows = 0
-    private val part = new Part(parts.write(at, _), last = false, again = false)
+    private val part = new Part(
+      GroupSpill.runs(_).foreach(run => parts.write(at, ColumnBatches.concat(run))),
+      last = false,
+      again = false,
+    )
     private var closed = false
 
     def add(rows: ColumnBatch): Unit = synchronized {
@@ -178,7 +182,7 @@ private[execution] final class GroupSpill(
    * Groups that are merged as they come. `write` gets those that do not fit. The `last` part that
    * they can be split into goes on past the budget, and so does a small one that was split before.
    */
-  private final class Part(write: ColumnBatch => Unit, last: Boolean, again: Boolean)
+  private final class Part(write: Vector[ColumnBatch] => Unit, last: Boolean, again: Boolean)
       extends AutoCloseable:
     private val held = new ArrayBuffer[ColumnBatch]
     private val bytes = new HeldBytes
@@ -205,15 +209,21 @@ private[execution] final class GroupSpill(
       rows = 0
       merged = 0
 
+    /**
+     * Whether a key may be there twice: in two batches, or in one of a file, which is made of the
+     * groups of several.
+     */
+    private def repeats: Boolean = held.sizeIs > 1 || again && rows > merged
+
     /** What the rows, the table that merges them and the groups it gives take together. */
     private def merging: Long =
       val columns = held.headOption.fold(0)(_.columns.size)
-      if held.sizeIs <= 1 then bytes.total
+      if !repeats then bytes.total
       else 2L * bytes.total + GroupSpill.tableBytes(rows, columns)
 
     /** Call this once [[merging]] fits. */
     private def mergeHeld(): Unit =
-      if held.sizeIs > 1 then
+      if repeats then
         val one = merge(held.toVector)
         clear()
         hold(one)
@@ -222,18 +232,24 @@ private[execution] final class GroupSpill(
 
     /**
      * Reserves `want`. False when it does not fit and the part can still be split. A small part is
-     * not worth another file, so it fails only when a limit refuses it.
+     * not worth another file, so it fails only when a limit refuses it. Nor is one that is small
+     * beside the memory that is free: the groups of the parts before it have to stay, and would
+     * leave no more room for its own when they come in pieces.
      */
     private def fits(want: Long): Boolean =
       reserved.fits(want) || {
-        val whole = last || again && want <= query.memory.leastPart
+        val whole = last || again && want <= math.max(query.memory.leastPart, share)
         if whole then reserved.set(want)
         whole
       }
 
+    /** What a part may take of the memory that is free when every worker has one. */
+    private def share: Long =
+      query.memory.free / (GroupSpill.FreeShare * math.max(query.conf.threadPoolSize, 1))
+
     private def writeHeld(): Unit =
       wrote = true
-      held.foreach(write)
+      if held.nonEmpty then write(held.toVector)
       clear()
       reserved.close()
 
@@ -304,6 +320,9 @@ private[execution] object GroupSpill:
 
   /** Partial groups that one merge takes at least. */
   private val MergeRows = 65536
+
+  /** One of this many parts of the free memory is for parts that are not split again. */
+  private val FreeShare = 4L
 
   /** What merging a part takes for each byte of its file, roughly. */
   private val FileGrowth = 6L
