@@ -12,6 +12,20 @@ package com.ewoodbury.scarlet.core.internal
  * write always uses `T`, writes the fraction only when it is non-zero as exactly six digits, and
  * has no text for a year outside 0001..9999.
  */
+/**
+ * Codes for a calendar step or a `date_trunc` unit. Hour, minute, and second are steps only. Week
+ * and quarter are truncations only.
+ */
+private[scarlet] object DateUnits:
+  val Day: Int = 0
+  val Month: Int = 1
+  val Year: Int = 2
+  val Hour: Int = 3
+  val Minute: Int = 4
+  val Second: Int = 5
+  val Week: Int = 6
+  val Quarter: Int = 7
+
 private[scarlet] object DateRule:
 
   /**
@@ -149,6 +163,37 @@ private[scarlet] object DateRule:
   /** `day` minus `count` days. A negative count adds days. */
   def minusDays(day: Int, count: Int): Int =
     day - count
+
+  /**
+   * Move `day` by `count` calendar months, clamping to the target month's last day. `2024-01-31`
+   * plus one month is `2024-02-29`. None when the year leaves 0001..9999.
+   */
+  def shiftMonths(day: Int, months: Int): Option[Int] =
+    val total = yearOfDay(day) * 12 + (monthOfDay(day) - 1) + months
+    val year = Math.floorDiv(total, 12)
+    val month = Math.floorMod(total, 12) + 1
+    dayOf(year, month, 1).flatMap { first =>
+      val clamped = Math.min(dayOfMonth(day), dayOfMonth(lastDayOf(first)))
+      dayOf(year, month, clamped)
+    }
+
+  /** Midnight, in microseconds, of a day count. */
+  def midnightMicros(day: Int): Long = day.toLong * MicrosPerDay
+
+  /**
+   * The first day of `unit` containing `day`. Week is the ISO week, Monday through Sunday. None
+   * when the year leaves 0001..9999.
+   */
+  def truncDay(day: Int, unit: Int): Option[Int] =
+    unit match
+      case DateUnits.Day => Some(day)
+      case DateUnits.Week => Some(minusDays(day, isodowOfDay(day) - 1))
+      case DateUnits.Month => dayOf(yearOfDay(day), monthOfDay(day), 1)
+      case DateUnits.Quarter =>
+        val start = ((monthOfDay(day) - 1) / 3) * 3 + 1
+        dayOf(yearOfDay(day), start, 1)
+      case DateUnits.Year => dayOf(yearOfDay(day), 1, 1)
+      case _ => None
 
   /**
    * The day count of a calendar `year`, `month`, and `day`, or `None` when the date does not

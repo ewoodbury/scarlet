@@ -8,11 +8,8 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Assignment 977: EXTRACT and date_part over date and timestamp columns, verified with
- * [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). Interval arithmetic on
- * a column (`d + interval 1 day`) and `epoch` stay refused by name: shifting a column by an
- * interval needs a new `ColumnExpr` shift node with wide and row kernels, outside the named
- * `SqlDate`/`SqlDateDiff` files. The refusals and DuckDB's expected answers are recorded in the
- * assignment's `## Results`.
+ * [[SqlQueryCheck.agreePaths]] (optimize on/off, row path, DuckDB oracle). EXTRACT of a column
+ * shifted by an interval agrees with DuckDB. `epoch` stays refused by name.
  */
 import DifferentialFixtures.{day, micros}
 
@@ -285,42 +282,16 @@ final class TestExtractDateArithmetic977 extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "EXTRACT over a column interval" should "be refused by name" in {
-    refused(
+  "EXTRACT over a column interval" should "agree with DuckDB" in {
+    Vector(
       "select extract(year from d + interval 1 day) as y from t order by y nulls last",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select extract(month from d - interval 1 day) as m from t order by m nulls last",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select extract(hour from ts - interval 30 minute) as h from t order by h nulls last",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select extract(second from ts + interval 90 second) as s from t order by s nulls last",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select extract(minute from ts - interval 1 hour) as m from t order by m nulls last",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select d from t where extract(year from d + interval 1 day) = 2024 order by d",
-      "an interval is not supported",
-      input,
-    )
-    refused(
       "select case when extract(month from d + interval 1 day) = 3 then 'mar' else 'other' end as c from t order by c",
-      "an interval is not supported",
-      input,
-    )
+    ).foreach(sql => withClue(sql)(duckPaths(sql, input)))
   }
 
   "EXTRACT epoch" should "be refused by name" in {
