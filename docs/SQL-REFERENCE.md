@@ -470,6 +470,10 @@ of DuckDB, and `TestSqlNestedAccess` compares them.
 | `len(l)`, `length(l)`, `array_length(l)` | how many elements a list has, as a `BIGINT` |
 | `cardinality(x)` | how many elements a list or entries a map has |
 | `list_contains(l, v)`, `list_has`, `array_contains`, `array_has` | whether an element equals `v`. Usable as a condition |
+| `list_sort(l)`, `list_sort(l, order)`, `list_sort(l, order, nulls)`, `list_reverse_sort(l)`, `list_reverse_sort(l, nulls)` | the elements in order: `ASC` or `DESC`, nulls last unless `NULLS FIRST`. Ties keep input order. Scalar elements only |
+| `list_distinct(l)` | the distinct non-null elements, in reverse first-occurrence order |
+| `list_unique(l)` | how many distinct non-null elements a list has |
+| `list_grade_up(l)` | the rank of each element, counting from 1 in ascending order; nulls rank last |
 
 These work in the select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows and
 subqueries. A list value also works as an arm of `CASE` and `COALESCE`; a list with an explicit
