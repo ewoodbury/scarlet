@@ -524,6 +524,7 @@ private[sql] object SqlGroup:
             bound.source.getOrElse(refused()),
             separator,
             bound.orders,
+          )
         case SqlConvert.Aggregate.Quantile(name, _, probability, discrete, descending) =>
           acc :+ Measure.Quantile(
             bound.source.getOrElse(refused()),
