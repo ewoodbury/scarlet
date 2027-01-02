@@ -16,6 +16,7 @@ fail() {
 [ "$(memory_bytes 2Gi)" = 2147483648 ] || fail "2Gi bytes"
 [ "$(memory_bytes 512Mi)" = 536870912 ] || fail "512Mi bytes"
 [ "$(memory_bytes 64Gi)" = 68719476736 ] || fail "64Gi bytes"
+[ "$(memory_bytes 32Gi)" = 34359738368 ] || fail "32Gi bytes"
 [ "$(memory_mib 2147483648 60)" = 1228 ] || fail "60% of 2Gi is not 1228 MiB"
 [ "$(memory_mib 2147483648 75)" = 1536 ] || fail "75% of 2Gi is not 1536 MiB"
 [ "$(memory_mib 536870912 60)" = 307 ] || fail "60% of 512Mi is not 307 MiB"
@@ -469,5 +470,81 @@ echo already > "$TMP/close/Q3.done"
 sh "$HERE/memory-close.sh" "$TMP/close" >/dev/null
 grep -q 'killed' "$TMP/close/Q6.done" || fail "close did not mark Q6"
 grep -q '^already$' "$TMP/close/Q3.done" || fail "close rewrote a finished query"
+
+if enqueue "$SHA" scarlet 32Gi Q1 --scale 10 --xmx-pct 60 --pool-pct 50 --id sf10-32 >/dev/null 2>&1; then
+  fail "scale 10 accepted 32Gi"
+fi
+if enqueue "$SHA" scarlet 2Gi Q1 --scale 100 --xmx-pct 60 --pool-pct 50 --id sf-small >/dev/null 2>&1; then
+  fail "SF100 accepted 2Gi"
+fi
+if enqueue "$SHA" duckdb 32Gi Q1 --scale 100 --duck-mem-pct 60 --duck-threads 4 --id sf-threads >/dev/null 2>&1; then
+  fail "SF100 duckdb accepted 4 threads"
+fi
+if enqueue "$SHA" build 32Gi "" --scale 100 --settings default --id sf-build >/dev/null 2>&1; then
+  fail "SF100 accepted a build"
+fi
+enqueue "$SHA" scarlet 32Gi Q1,S1,J1,G1,W1,K1 --scale 100 --xmx-pct 75 --pool-pct 50 --id sf100-s >/dev/null
+enqueue "$SHA" duckdb 32Gi Q1,S1,J1,G1,W1,K1 --scale 100 --duck-mem-pct 60 --duck-threads 8 --id sf100-d >/dev/null
+grep -q '^part=tpch-sf100$' "$TMP/queue/sf100-s" || fail "scarlet SF100 part"
+grep -q '^memory=32Gi$' "$TMP/queue/sf100-s" || fail "scarlet SF100 memory"
+grep -q '^part=tpch-sf100$' "$TMP/queue/sf100-d" || fail "duck SF100 part"
+grep -q '^duck_threads=8$' "$TMP/queue/sf100-d" || fail "duck SF100 threads"
+sf_rendered=$(sh "$HERE/memory-render.sh" "$TMP/queue/sf100-s")
+printf '%s\n' "$sf_rendered" | grep -q 'memory: 32Gi' || fail "rendered SF100 memory"
+sf_reqs=$(printf '%s\n' "$sf_rendered" | grep -c 'memory: 32Gi')
+[ "$sf_reqs" = 2 ] || fail "SF100 requests and limits were not both 32Gi, count $sf_reqs"
+printf '%s\n' "$sf_rendered" | grep -q 'value: "tpch-sf100"' || fail "rendered SF100 part"
+printf '%s\n' "$sf_rendered" | grep -q 'activeDeadlineSeconds: 43200' || fail "rendered SF100 deadline"
+printf '%s\n' "$sf_rendered" | grep -q 'value: "7200"' || fail "rendered SF100 query timeout"
+if printf '%s\n' "$sf_rendered" | grep -q 'value: "4200"'; then
+  fail "SF100 kept the 70 minute deadline"
+fi
+HARNESS=$HERE QUEUE=$TMP/q2 RESULTS=$TMP/r2 LOCK=$TMP/not-used \
+  sh "$HERE/queue.sh" --check-item "$TMP/queue/sf100-s" >/dev/null || fail "SF100 item rejected"
+HARNESS=$HERE QUEUE=$TMP/q2 RESULTS=$TMP/r2 LOCK=$TMP/not-used \
+  sh "$HERE/queue.sh" --check-item "$TMP/queue/sf100-d" >/dev/null || fail "SF100 duck item rejected"
+cat > "$TMP/queue/sf100-check" <<EOF
+id=sf100check
+queued_at=1700000000
+base=$SHA
+head=$SHA
+part=tpch-sf100
+query=Q1
+mode=check
+EOF
+if HARNESS=$HERE QUEUE=$TMP/q2 RESULTS=$TMP/r2 LOCK=$TMP/not-used \
+  sh "$HERE/queue.sh" --check-item "$TMP/queue/sf100-check" >/dev/null 2>&1; then
+  fail "SF100 was accepted outside memory mode"
+fi
+
+mkdir -p "$TMP/df-low" "$TMP/df-high" "$TMP/sfgen"
+cat > "$TMP/df-low/df" <<'EOF'
+#!/bin/sh
+echo "Filesystem 1K-blocks Used Available"
+echo "fake 100 1 1000"
+EOF
+cat > "$TMP/df-high/df" <<'EOF'
+#!/bin/sh
+echo "Filesystem 1K-blocks Used Available"
+echo "fake 999999999999 1 999999999999"
+EOF
+chmod +x "$TMP/df-low/df" "$TMP/df-high/df"
+if SCALE=100 DRY_RUN=1 PATH="$TMP/df-low:$PATH" GEN_DIR="$TMP/sfgen" \
+  sh "$HERE/memory-data.sh" > "$TMP/sf-low.txt" 2> "$TMP/sf-low.err"; then
+  fail "SF100 started without 200 GiB free"
+fi
+grep -q '200 GiB' "$TMP/sf-low.err" || fail "free-space refusal: $(cat "$TMP/sf-low.err")"
+SCALE=100 DRY_RUN=1 CHILDREN=3 PATH="$TMP/df-high:$PATH" GEN_DIR="$TMP/sfgen" \
+  sh "$HERE/memory-data.sh" > "$TMP/sf-plan.txt"
+grep -q '^scale=100$' "$TMP/sf-plan.txt" || fail "dry run scale"
+grep -q '^children=3$' "$TMP/sf-plan.txt" || fail "dry run children"
+grep -q '^dbgen sf=100 children=3 step=0$' "$TMP/sf-plan.txt" || fail "dry run step 0"
+grep -q '^dbgen sf=100 children=3 step=2$' "$TMP/sf-plan.txt" || fail "dry run step 2"
+if grep -q 'step=3' "$TMP/sf-plan.txt"; then fail "dry run ran an extra step"; fi
+grep -q '^need_kb=209715200$' "$TMP/sf-plan.txt" || fail "dry run free-space floor"
+SCALE=10 DRY_RUN=1 PATH="$TMP/df-low:$PATH" GEN_DIR="$TMP/sf10gen" \
+  sh "$HERE/memory-data.sh" > "$TMP/sf10-plan.txt"
+grep -q '^dbgen sf=10$' "$TMP/sf10-plan.txt" || fail "SF10 dry run"
+if grep -q '200 GiB' "$TMP/sf10-plan.txt"; then fail "SF10 required 200 GiB"; fi
 
 echo "ok"
