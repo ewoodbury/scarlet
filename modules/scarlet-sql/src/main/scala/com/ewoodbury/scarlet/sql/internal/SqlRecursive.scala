@@ -81,25 +81,34 @@ private[sql] object SqlRecursive:
       checkBound(total, width)
       iterate(next, accumulated.union(next), total, width, name, names, step, tables)
 
+  @tailrec
+  private def unwrap(select: Select): Select =
+    select match
+      case wrapped: ParenthesedSelect if wrapped.getSelect != null => unwrap(wrapped.getSelect)
+      case other => other
+
+  /** True when the item's body, under any parentheses, is a set operation. */
+  def isSetOperation(item: WithItem[?]): Boolean =
+    val select = item.getSelect
+    select != null && (unwrap(select) match
+      case _: SetOperationList => true
+      case _ => false)
+
   private def operation(item: WithItem[?]): SetOperationList =
     val select = item.getSelect
     if select == null then SqlConvert.unsupported(item)
     else
-      val listed = select.getSetOperationList
-      if listed != null then listed
-      else
-        select.getSelect match
-          case set: SetOperationList => set
-          case _ =>
-            throw ScarletFailure.unsupported("a recursive with must be union all")
+      unwrap(select) match
+        case set: SetOperationList => set
+        case _ =>
+          throw ScarletFailure.unsupported("a recursive with must be union all")
 
   private def read(
       select: Select,
       tables: Map[String, Dataset[Row]],
   ): Dataset[Row] =
-    val plain = select match
+    val plain = unwrap(select) match
       case body: PlainSelect => body
-      case wrapped: ParenthesedSelect if wrapped.getPlainSelect != null => wrapped.getPlainSelect
       case other => SqlConvert.unsupported(other)
     SqlClauses.refuseArmTail(plain)
     SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value) match
