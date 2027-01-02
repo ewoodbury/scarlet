@@ -9,9 +9,10 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
  * `COUNT(DISTINCT ...)` combined with plain aggregates over joins, `WHERE` filters, one- and
- * two-key `GROUP BY`, and `HAVING`, verified with [[SqlQueryCheck.agreePaths]] against DuckDB.
- * `SUM(DISTINCT ...)` and `AVG(DISTINCT ...)` are refused by name in `SqlConvert`, and a `Float64`
- * distinct key is refused in `SqlGroup`; both are pinned here.
+ * two-key `GROUP BY`, several distinct counts, and `HAVING`, verified with
+ * [[SqlQueryCheck.agreePaths]] against DuckDB. `SUM(DISTINCT ...)` and `AVG(DISTINCT ...)` are
+ * refused by name in `SqlConvert`, and a `Float64` distinct key is refused in `SqlGroup`; both
+ * are pinned here.
  */
 final class TestDistinctAggregatesCombined1030
     extends AnyFlatSpec
@@ -132,12 +133,10 @@ final class TestDistinctAggregatesCombined1030
     )
   }
 
-  "COUNT(DISTINCT) in HAVING" should "stay refused by name" in {
-    // DuckDB returns k 1 and 2; SqlGroup counts the select-list and HAVING distincts together
-    // and allows only one per group.
-    refused(
+  "COUNT(DISTINCT) in HAVING" should "agree with DuckDB" in {
+    agreePaths(
       "select k, count(distinct v) as d from s group by k having count(distinct v) > 1 order by k",
-      "a group has one distinct count",
+      List(Vector(Cell.Int32(1), Cell.Int64(2L)), Vector(Cell.Int32(2), Cell.Int64(2L))),
       tables,
     )
   }
@@ -173,11 +172,14 @@ final class TestDistinctAggregatesCombined1030
     )
   }
 
-  "two COUNT(DISTINCT) in one group" should "stay refused by name" in {
-    // DuckDB returns one row per group with both distinct counts; SqlGroup allows one.
-    refused(
+  "two COUNT(DISTINCT) in one group" should "agree with DuckDB" in {
+    agreePaths(
       "select k, count(distinct v), count(distinct w) from s group by k order by k",
-      "a group has one distinct count",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(2L)),
+        Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int64(2L)),
+        Vector(Cell.Int32(3), Cell.Int64(1L), Cell.Int64(2L)),
+      ),
       tables,
     )
   }

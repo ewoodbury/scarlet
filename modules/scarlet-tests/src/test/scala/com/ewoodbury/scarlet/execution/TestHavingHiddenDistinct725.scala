@@ -102,10 +102,14 @@ final class TestHavingHiddenDistinct725 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "several grouped COUNT DISTINCT" should "stay refused" in {
-    refused(
-      "SELECT k, COUNT(DISTINCT i) AS di, COUNT(DISTINCT s) AS ds FROM g GROUP BY k",
-      "a group has one distinct count",
+  "several grouped COUNT DISTINCT" should "agree with DuckDB" in {
+    agreePaths(
+      "SELECT k, COUNT(DISTINCT i) AS di, COUNT(DISTINCT s) AS ds FROM g GROUP BY k ORDER BY k",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1L), Cell.Int64(2L)),
+        Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int64(1L)),
+        Vector(Cell.Int32(3), Cell.Int64(0L), Cell.Int64(0L)),
+      ),
       g,
     )
   }

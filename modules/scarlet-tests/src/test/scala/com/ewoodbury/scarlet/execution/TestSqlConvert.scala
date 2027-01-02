@@ -960,13 +960,12 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     named("select count(distinct *) from tiny", "that function")
   }
 
-  "two distinct counts" should "be refused" in {
-    refused(
+  "two distinct counts" should "agree with DuckDB" in {
+    val sql =
       """select AdvEngineID, count(distinct ResolutionWidth), count(distinct UserID)
-          |from hits group by AdvEngineID""".stripMargin,
-      "a group has one distinct count",
-      Map("hits" -> ClickBenchSlice.scan()),
-    )
+          |from hits group by AdvEngineID order by 1""".stripMargin
+    val input = Map("hits" -> ClickBenchSlice.scan())
+    agreePaths(sql, DuckConformance.query(sql, input), input)
   }
 
   "a bool distinct" should "name the kind" in {
