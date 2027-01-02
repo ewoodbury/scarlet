@@ -18,6 +18,9 @@
 # bytes_per_row comes from bytes-per-row.tsv in the result folder
 # (suite, query, bytes for each input row), when that run wrote one.
 # A run without it stores null and does not change the other fields.
+# peak_heap_kb and peak_pool_kb are the mean of the head passes' queryHeapKb
+# and queryPoolKb columns from head1.log and head2.log; null when absent.
+# Adding them never changes the run's exit code.
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
@@ -57,7 +60,13 @@ record() {
       if (num(b)) { n++; s += b }
       return n == 0 ? "" : sprintf("%.1f", s / n)
     }
-    function load_duck(file,   line, suite, n, f) {
+    function avg_kb(a, b,   n, s) {
+      n = 0; s = 0
+      if (a ~ /^[0-9]+$/) { n++; s += a }
+      if (b ~ /^[0-9]+$/) { n++; s += b }
+      return n == 0 ? "" : sprintf("%.0f", s / n)
+    }
+    function load_duck(file, tag,   line, suite, n, f, key) {
       suite = ""
       while ((getline line < file) > 0) {
         sub(/\r$/, "", line)
@@ -70,8 +79,11 @@ record() {
             # Table header: keep the suite.
           } else if (n < 6 || f[1] !~ /^Q[0-9][0-9]*$/) {
             suite = ""
-          } else if (num(f[3])) {
-            duck[suite SUBSEP f[1]] = f[3]
+          } else {
+            key = suite SUBSEP f[1]
+            if (num(f[3])) duck[key] = f[3]
+            if (n >= 13 && f[13] ~ /^[0-9]+$/) peak_heap[key SUBSEP tag] = f[13]
+            if (n >= 15 && f[15] ~ /^[0-9]+$/) peak_pool[key SUBSEP tag] = f[15]
           }
         }
       }
@@ -87,8 +99,8 @@ record() {
       close(file)
     }
     BEGIN {
-      load_duck(dir "/head1.log")
-      load_duck(dir "/head2.log")
+      load_duck(dir "/head1.log", "h1")
+      load_duck(dir "/head2.log", "h2")
       load_bytes(dir "/bytes-per-row.tsv")
     }
     NF >= 7 && $1 != "SUMMARY" && $1 != "INVALID interference" {
@@ -97,11 +109,15 @@ record() {
       ratio = (scarlet != "" && d != "" && (d + 0) > 0) ? sprintf("%.3f", scarlet / d) : ""
       bpr = bpr_of[$2 SUBSEP $3]
       bpr_json = (bpr ~ /^[0-9]+$/) ? bpr : "null"
-      printf "{\"date\":\"%s\",\"commit\":\"%s\",\"part\":\"%s\",\"suite\":\"%s\",\"query\":\"%s\",\"scarlet_ms\":%s,\"duckdb_ms\":%s,\"ratio\":%s,\"decision\":\"%s\",\"exit_code\":0,\"bytes_per_row\":%s}\n", \
+      heap_av = avg_kb(peak_heap[$2 SUBSEP $3 SUBSEP "h1"], peak_heap[$2 SUBSEP $3 SUBSEP "h2"])
+      pool_av = avg_kb(peak_pool[$2 SUBSEP $3 SUBSEP "h1"], peak_pool[$2 SUBSEP $3 SUBSEP "h2"])
+      heap_json = (heap_av ~ /^[0-9]+$/) ? heap_av : "null"
+      pool_json = (pool_av ~ /^[0-9]+$/) ? pool_av : "null"
+      printf "{\"date\":\"%s\",\"commit\":\"%s\",\"part\":\"%s\",\"suite\":\"%s\",\"query\":\"%s\",\"scarlet_ms\":%s,\"duckdb_ms\":%s,\"ratio\":%s,\"decision\":\"%s\",\"exit_code\":0,\"bytes_per_row\":%s,\"peak_heap_kb\":%s,\"peak_pool_kb\":%s}\n", \
         date, commit, part, $2, $3, \
         (scarlet == "" ? "null" : scarlet), \
         (d == "" ? "null" : sprintf("%.1f", d)), \
-        (ratio == "" ? "null" : ratio), $1, bpr_json
+        (ratio == "" ? "null" : ratio), $1, bpr_json, heap_json, pool_json
     }
   ' "$dir/decision.txt" >> "$history"
 }

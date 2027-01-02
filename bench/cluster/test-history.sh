@@ -96,6 +96,14 @@ if ! grep -q '"bytes_per_row":null' "$HISTORY_FILE"; then
   cat "$HISTORY_FILE" >&2
   fail "history should record bytes_per_row null when the sidecar is absent"
 fi
+if ! grep -q '"peak_heap_kb":null' "$HISTORY_FILE"; then
+  cat "$HISTORY_FILE" >&2
+  fail "history should record peak_heap_kb null when head logs omit it"
+fi
+if ! grep -q '"peak_pool_kb":null' "$HISTORY_FILE"; then
+  cat "$HISTORY_FILE" >&2
+  fail "history should record peak_pool_kb null when head logs omit it"
+fi
 
 : > "$GH_LOG"
 GITHUB_STEP_SUMMARY="$TMP/summary.md" sh "$HERE/report.sh" "$TMP/slow" >/dev/null
@@ -168,6 +176,29 @@ fi
 if ! grep -q '"scarlet_ms":100.0' "$TMP/bytes-history.jsonl"; then
   cat "$TMP/bytes-history.jsonl" >&2
   fail "bytes sidecar should keep the speed fields"
+fi
+
+# Peak heap and pool columns from the head logs; mean of the two head passes.
+make_folder "$TMP/memory" 0
+printf 'noise\tTPC-H\tQ1\t100.0\t100.0\t100.0\t100.0\nSUMMARY scored=1 noise=1\n' > "$TMP/memory/decision.txt"
+{
+  echo "RANKED TPC-H"
+  printf 'query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs\tprocessPeakKb\tqueryHeapKb\tduckPeakKb\tqueryPoolKb\n'
+  printf 'Q1\t100.0\t10.0\t10.0\tgroup and aggregate\tmatch\t1\t0\t1\t0\t0\t100000\t2048\t4096\t1024\n'
+} > "$TMP/memory/head1.log"
+{
+  echo "RANKED TPC-H"
+  printf 'query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs\tprocessPeakKb\tqueryHeapKb\tduckPeakKb\tqueryPoolKb\n'
+  printf 'Q1\t100.0\t10.0\t10.0\tgroup and aggregate\tmatch\t1\t0\t1\t0\t0\t100000\t4096\t4096\t3072\n'
+} > "$TMP/memory/head2.log"
+HIST_DATE=2027-01-01T13:00:00Z sh "$HERE/history.sh" record "$TMP/memory" "$TMP/memory-history.jsonl" >/dev/null
+if ! grep -q '"peak_heap_kb":3072' "$TMP/memory-history.jsonl"; then
+  cat "$TMP/memory-history.jsonl" >&2
+  fail "history should record mean peak_heap_kb from the head logs"
+fi
+if ! grep -q '"peak_pool_kb":2048' "$TMP/memory-history.jsonl"; then
+  cat "$TMP/memory-history.jsonl" >&2
+  fail "history should record mean peak_pool_kb from the head logs"
 fi
 
 echo "all history checks passed"
