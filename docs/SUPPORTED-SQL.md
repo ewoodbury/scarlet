@@ -97,6 +97,8 @@ Without `GROUP BY`, one row aggregates the whole table:
 select sum(v), min(v), max(v), avg(v) from t
 select k, stddev_samp(v), var_pop(v) from t group by k order by k
 select stddev(v) / avg(v), variance(v) from t
+select k, any_value(v), first(v), last(v) from t group by k order by k
+select k, any_value(s) filter (where v > 20) as a, first(s) filter (where v > 20) as f from t group by k order by k
 ```
 
 ## Set operations

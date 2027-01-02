@@ -14,6 +14,7 @@ import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.sql.internal.SqlConvert.{Frame, Origin, Prepared}
 
 /**
@@ -64,6 +65,9 @@ private[sql] object SqlGroupScope:
       "variance",
       "var_samp",
       "var_pop",
+      "any_value",
+      "first",
+      "last",
     )
 
   /** Those that no select can hold yet are collected too, so that the refusal names them. */
@@ -111,15 +115,30 @@ private[sql] object SqlGroupScope:
   /** A filtered aggregate as the same aggregate of a `CASE` without an `ELSE`. */
   private def grouped(call: Expression): Expression = call match
     case analytic: AnalyticExpression =>
-      val star = analytic.isAllColumns || analytic.getExpression == null ||
-        analytic.getExpression.isInstanceOf[AllColumns]
-      val value = if star then new LongValue(1L) else analytic.getExpression
-      val choice = new CaseExpression(new WhenClause(analytic.getFilterExpression, value))
-      val plain = new Function
-      plain.setName(analytic.getName)
-      plain.setDistinct(analytic.isDistinct)
-      plain.setParameters(new ExpressionList[Expression](choice))
-      plain
+      val name = String.valueOf(analytic.getName)
+      val lower = name.toLowerCase(java.util.Locale.ROOT)
+      if SqlConvert.pickName(name).isDefined then
+        if analytic.isDistinct then
+          throw ScarletFailure.unsupported(s"$lower(distinct) is not supported")
+        if analytic.getOrderByElements != null && !analytic.getOrderByElements.isEmpty then
+          throw ScarletFailure.unsupported(s"$lower(order by) is not supported")
+      if lower == "first" || lower == "last" then
+        val plain = new Function
+        plain.setName(s"__scarlet_filtered_$lower")
+        plain.setParameters(
+          new ExpressionList[Expression](analytic.getExpression, analytic.getFilterExpression),
+        )
+        plain
+      else
+        val star = analytic.isAllColumns || analytic.getExpression == null ||
+          analytic.getExpression.isInstanceOf[AllColumns]
+        val value = if star then new LongValue(1L) else analytic.getExpression
+        val choice = new CaseExpression(new WhenClause(analytic.getFilterExpression, value))
+        val plain = new Function
+        plain.setName(analytic.getName)
+        plain.setDistinct(analytic.isDistinct)
+        plain.setParameters(new ExpressionList[Expression](choice))
+        plain
     case other => other
 
   private def callsIn(expr: Expression): Vector[Expression] =
