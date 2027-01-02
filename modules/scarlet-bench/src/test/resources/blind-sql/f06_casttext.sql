@@ -1,0 +1,1 @@
+select count(*) c from lineitem where cast(l_orderkey as varchar) like '%77%'

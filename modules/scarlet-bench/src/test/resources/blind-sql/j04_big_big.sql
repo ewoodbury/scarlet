@@ -1,0 +1,1 @@
+select sum(ps_supplycost * l_quantity) s from lineitem join partsupp on l_partkey = ps_partkey and l_suppkey = ps_suppkey

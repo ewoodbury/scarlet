@@ -1,0 +1,1 @@
+select count(*) c, count(o_orderkey) d from customer left join orders on c_custkey = o_custkey

@@ -1,0 +1,1 @@
+select l_suppkey % 10 k, sum(case when l_shipmode = 'AIR' then 1 else 0 end) a, sum(case when l_tax > 0.04 then l_quantity else 0 end) b from lineitem group by l_suppkey % 10 order by k
