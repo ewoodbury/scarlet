@@ -63,7 +63,7 @@ record() {
         sub(/\r$/, "", line)
         if (line ~ /^RANKED /) {
           split(line, h, " ")
-          suite = (h[2] == "TPC-H" || h[2] == "ClickBench") ? h[2] : ""
+          suite = (h[2] == "TPC-H" || h[2] == "ClickBench" || h[2] == "TPC-DS") ? h[2] : ""
         } else if (suite != "") {
           n = split(line, f, "\t")
           if (n >= 6 && f[1] == "query") {

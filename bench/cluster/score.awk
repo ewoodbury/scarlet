@@ -68,6 +68,12 @@ function build_expect(   i, q) {
       if (query_wanted(q)) add_exp("TPC-H", q)
     }
   }
+  if (part == "tpcds") {
+    for (i = 1; i <= 99; i++) {
+      q = sprintf("Q%d", i)
+      if (query_wanted(q)) add_exp("TPC-DS", q)
+    }
+  }
   if (part == "all" || part == "click" || part == "click-10m" || part == "click-100m") {
     for (i = 0; i <= 42; i++) {
       q = sprintf("Q%02d", i)
@@ -103,7 +109,7 @@ function note(file, key,   line, suite, n, id, k) {
     n = split(line, f, "\t")
     if (line ~ /^RANKED /) {
       split(line, h, " ")
-      if (h[2] == "TPC-H" || h[2] == "ClickBench") suite = h[2]
+      if (h[2] == "TPC-H" || h[2] == "ClickBench" || h[2] == "TPC-DS") suite = h[2]
       else suite = ""
       continue
     }
