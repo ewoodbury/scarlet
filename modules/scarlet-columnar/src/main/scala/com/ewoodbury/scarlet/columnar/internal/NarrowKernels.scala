@@ -512,7 +512,7 @@ private[columnar] object NarrowKernels:
           each1(
             s,
             a,
-            r => s.doubles(d)(r) = DecimalRules.toDouble(s.longs(a)(s.off(a) + r), scale),
+            r => s.doubles(d)(r) = DecimalFast.toDouble(s.longs(a)(s.off(a) + r), scale),
           )
 
   /**
