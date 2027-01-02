@@ -102,6 +102,22 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
 
   final def rows: Int = sizeRef(0)
 
+  /** Ids of present rows. `count == rows` and an empty array means every row is present. */
+  private[parquet] final def presentIds(): (Array[Int], Int) =
+    val count = rows
+    if !anyAbsent then (Array.emptyIntArray, count)
+    else
+      val flags = presentRef(0)
+      val ids = new Array[Int](count)
+      var found = 0
+      var row = 0
+      while row < count do
+        if flags(row) then
+          ids(found) = row
+          found += 1
+        row += 1
+      (ids, found)
+
   protected def capacity: Int
   protected def growValues(next: Int): Unit
   protected def writeAbsent(slot: Int): Unit
@@ -163,6 +179,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
 private[parquet] object ValueBuffer:
   private val ContentStep = 1L << 18
 
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput
@@ -181,6 +198,30 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
+
+  /**
+   * Rows whose signed value can still be in the top, plus absent rows while the heap is not full.
+   * Reads the values already stored. The heap sees each present value once, in row order.
+   */
+  private[parquet] final def leadIds(): (Array[Int], Int) =
+    val count = rows
+    val values = valuesRef(0)
+    val ids = new Array[Int](count)
+    val absent = anyAbsent
+    val flags = presentRef(0)
+    var found = 0
+    var row = 0
+    while row < count do
+      val present = !absent || flags(row)
+      if !present then
+        if !TextLeadGate.full then
+          ids(found) = row
+          found += 1
+      else if !TextLeadGate.rejects(name, TextLeadGate.ordered(values(row).toLong)) then
+        ids(found) = row
+        found += 1
+      row += 1
+    (ids, found)
 
   /** Appends `count` raw little-endian 32-bit values from `page` at `start`, all present. */
   def addPlainInts(page: Array[Byte], start: Int, count: Int): Unit =
@@ -754,9 +795,12 @@ private[parquet] final class Utf8Buffer(
   def add(bytes: Array[Byte], from: Int, until: Int): Unit =
     // A damaged page can claim any length.
     val _ = java.util.Objects.checkFromToIndex(from, until, bytes.length)
-    put(gathering().add(bytes, from, until))
+    if TextLeadGate.rejects(name, TextBytes.lead(bytes, from, until)) then addAbsent()
+    else put(gathering().add(bytes, from, until))
 
-  def add(value: String): Unit = put(gathering().add(value))
+  def add(value: String): Unit =
+    if TextLeadGate.rejects(name, TextBytes.lead(value)) then addAbsent()
+    else put(gathering().add(value))
 
   private def gathering(): TextGather =
     if gather eq null then

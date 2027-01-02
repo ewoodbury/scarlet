@@ -317,7 +317,7 @@ private[parquet] object ParquetGroupDecode:
     val schemaArray = schema.toArray
     val buffers = indices.map(index => bufferFor(reader, group, schemaArray, index))
     decode(reader, group, indices, buffers, predicate)
-    Some(buffers.map(_.input))
+    LeadRows.emit(buffers)
 
   /**
    * Predicate columns are decoded first and the pushed predicate keeps only rows it does not

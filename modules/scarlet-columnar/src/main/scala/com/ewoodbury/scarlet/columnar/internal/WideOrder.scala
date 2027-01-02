@@ -90,7 +90,10 @@ private[scarlet] object WideOrder:
         .flatten
         .toArray
       val candidates = picked(indexed, kept.sorted)
-      gather(Vector(candidates), RowKeys.of(Vector(candidates), keys, 1).first(count, 1))
+      gather(
+        Vector(candidates),
+        RowKeys.of(Vector(candidates), keys, 1, count).first(count, 1),
+      )
 
   /** With more rows to keep than this, all rows are ranked together. */
   private val HeapRows = 1 << 12

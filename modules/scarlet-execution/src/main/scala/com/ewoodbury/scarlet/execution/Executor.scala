@@ -851,9 +851,16 @@ private[execution] object Executor:
               (used, parts) => (pieces.drop(used), parts),
             )
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
-            (pieces.drop(1), ExecutorBounded.narrowSlices(scan.partitions, steps, query))
+            val rest = pieces.drop(1)
+            val read = StreamedSort.decoding(scan.partitions, pieces) {
+              ExecutorBounded.narrowSlices(scan.partitions, steps, query)
+            }
+            (rest, read)
           case (Tree.Scan(scan), _) =>
-            (pieces, ExecutorBounded.narrowSlices(scan.partitions, Vector.empty, query))
+            val read = StreamedSort.decoding(scan.partitions, pieces) {
+              ExecutorBounded.narrowSlices(scan.partitions, Vector.empty, query)
+            }
+            (pieces, read)
           case (other: Tree.Join, Some(first @ Piece.Narrow(_))) =>
             StreamedJoin
               .collect(Tree.Chain(other, Vector(first)), query)
