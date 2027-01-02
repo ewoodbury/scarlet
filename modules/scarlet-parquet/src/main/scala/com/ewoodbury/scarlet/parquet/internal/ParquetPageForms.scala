@@ -172,8 +172,11 @@ private[parquet] object ParquetPageForms:
       System.arraycopy(page, from, value, keep.toInt, more.toInt)
       if prefixed then PlainCodecs.writeLittleEndianInt(out, value.length)
       out.write(value, 0, value.length)
-      if out.size > ParquetCompressionCodecs.MaxPageBytes then
-        throw ScarletFailure.unsupported(s"$where: a page is too large after decoding")
+      if out.size > ParquetCompressionCodecs.MaxArrayBytes then
+        throw ScarletFailure.unsupported(
+          s"$where: a page is too large after decoding; the limit is " +
+            s"${ParquetCompressionCodecs.MaxArrayBytes} bytes",
+        )
       from += more.toInt
       before = value
       at += 1

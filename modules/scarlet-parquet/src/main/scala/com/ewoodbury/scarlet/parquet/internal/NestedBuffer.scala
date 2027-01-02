@@ -1,6 +1,12 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideColumn, WideInput, WideNested}
+import com.ewoodbury.scarlet.core.internal.{
+  HeapArrays,
+  ScarletFailure,
+  WideColumn,
+  WideInput,
+  WideNested,
+}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -192,13 +198,24 @@ private final class NestedLeaf(shape: NestedShape.Leaf):
         case ParquetFormat.DictionaryPage =>
           dictionary = Some(file.dictionaryAt(chunk.codec, page, header, leaf, at))
         case ParquetFormat.DataPage =>
-          dataPage(at, file.readPage(chunk.codec, page, header, at), header, dictionary)
+          holding(file, header.uncompressedSize) {
+            dataPage(at, file.readPage(chunk.codec, page, header, at), header, dictionary)
+          }
           remaining -= header.numValues
         case ParquetFormat.DataPageV2 =>
-          dataPageV2(at, file, chunk.codec, page, header, dictionary)
+          holding(file, header.uncompressedSize) {
+            dataPageV2(at, file, chunk.codec, page, header, dictionary)
+          }
           remaining -= header.numValues
         case other => throw ScarletFailure.user(s"$at: page type $other is not supported")
       offset = page + header.compressedSize
+
+  /** Reserves the page before its array is allocated, and gives the bytes back afterwards. */
+  private def holding(file: ParquetFileReader, bytes: Int)(body: => Unit): Unit =
+    val held = HeapArrays.bytes(math.max(bytes, 0), 1)
+    file.building.add(held)
+    try body
+    finally file.building.add(-held)
 
   private def dataPage(
       where: String,
