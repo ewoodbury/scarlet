@@ -28,7 +28,7 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
  */
 object MemoryQuery:
 
-  private val tables: Vector[String] = Vector(
+  private val defaultTables: Vector[String] = Vector(
     "customer",
     "lineitem",
     "nation",
@@ -38,6 +38,12 @@ object MemoryQuery:
     "region",
     "supplier",
   )
+
+  /** MEMORY_TABLES overrides the TPC-H table list, e.g. `hits` for ClickBench. */
+  private def tables: Vector[String] =
+    sys.env.get("MEMORY_TABLES").filter(_.trim.nonEmpty) match
+      case Some(names) => names.split(",").map(_.trim).filter(_.nonEmpty).toVector
+      case None => defaultTables
 
   def main(args: Array[String]): Unit =
     val savedConf = EngineConfig.get
