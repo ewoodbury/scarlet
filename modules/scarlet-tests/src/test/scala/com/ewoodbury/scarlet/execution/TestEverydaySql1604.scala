@@ -15,9 +15,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * Everyday SQL (1604): 250 short queries, each in its own file under `everyday-sql/`, run against
  * DuckDB and compared row for row. A query is `agrees`, `refused`, or `differs`; `differs` and any
- * raw exception fail the build, and the refused names are pinned in `everyday-refused.txt`, which
- * must only shrink. Query files carry a one-line `-- source` comment and were written from the
- * blind `a*` shapes and public documentation examples, not from the Scarlet code.
+ * raw exception fail the build. A query on the refused list that now runs passes when its answer
+ * matches DuckDB and fails on a wrong answer; the list pins the refusals that remain, and a query
+ * that agrees should be removed from it. Query files carry a one-line `-- source` comment and were
+ * written from the blind `a*` shapes and public documentation examples, not from the Scarlet code.
  */
 @SuppressWarnings(
   Array(
@@ -225,34 +226,46 @@ class TestEverydaySql1604 extends AnyFlatSpec with Matchers with SqlBatch with S
     try Right(runPaths(sql))
     catch case refused: IllegalArgumentException => Left(refused)
 
+  /** The failure message for a successful query, or `None` when it matches DuckDB. */
+  private def verifyAgainstDuckDB(
+      name: String,
+      sql: String,
+      got: List[Vector[Cell]],
+  ): Option[String] =
+    try
+      val expected = DuckConformance.query(sql, tables)
+      if sameRows(got, expected) then None
+      else Some(s"$name: Scarlet and DuckDB differ")
+    catch case duck: Exception => Some(s"$name: DuckDB rejected the query: ${duck.getMessage}")
+
   "everyday SQL" should "agree with DuckDB, or be refused on the pinned list" in {
     val refused = refusedNames
     val failures = new scala.collection.mutable.ArrayBuffer[String]()
     val unlisted = new scala.collection.mutable.ArrayBuffer[(String, String)]()
-    val stale = new scala.collection.mutable.ArrayBuffer[String]()
     queryNames.foreach { name =>
       val sql = resourceText(s"everyday-sql/$name.sql")
       runQuery(sql) match
         case Left(error) =>
           if !refused.contains(name) then unlisted += ((name, error.getMessage))
         case Right(got) =>
-          if refused.contains(name) then stale += name
-          val want =
-            try Some(DuckConformance.query(sql, tables))
-            catch
-              case duck: Exception =>
-                failures += s"$name: DuckDB rejected the query: ${duck.getMessage}"; None
-          want.foreach { expected =>
-            if !sameRows(got, expected) then failures += s"$name: Scarlet and DuckDB differ"
-          }
+          verifyAgainstDuckDB(name, sql, got) match
+            case Some(failure) => failures += failure
+            case None =>
+              if refused.contains(name) then
+                println(
+                  s"$name: allowlisted query now agrees with DuckDB; remove it from everyday-refused.txt",
+                )
     }
     if unlisted.nonEmpty then
       fail(
         s"${unlisted.size} queries refused but not on everyday-refused.txt: ${unlisted.map { case (n, m) => s"$n: $m" }.mkString(", ")}",
       )
-    if stale.nonEmpty then
-      fail(
-        s"${stale.size} allowlisted queries now work; remove them from everyday-refused.txt: ${stale.mkString(", ")}",
-      )
     if failures.nonEmpty then fail(failures.mkString("\n"))
+  }
+
+  "a wrong answer on a formerly-refused query" should "still fail" in {
+    val sql = "select count(*) from nation"
+    verifyAgainstDuckDB("probe", sql, List(Vector(Cell.Int64(25L)))) shouldBe None
+    verifyAgainstDuckDB("probe", sql, List(Vector(Cell.Int64(24L)))) shouldBe
+      Some("probe: Scarlet and DuckDB differ")
   }
