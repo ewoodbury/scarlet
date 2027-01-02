@@ -323,5 +323,7 @@ private[execution] object ColumnGroup:
         HashExchange.partitionAllBinary(batches, key, width, par, carryNullKeys = carryNullKeys)
       case ColumnKind.Uuid =>
         HashExchange.partitionAllUuid(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Bool =>
+        HashExchange.partitionAllBool(batches, key, width, par, carryNullKeys = carryNullKeys)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")

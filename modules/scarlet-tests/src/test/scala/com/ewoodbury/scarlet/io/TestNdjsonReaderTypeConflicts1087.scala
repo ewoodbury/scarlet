@@ -256,17 +256,13 @@ final class TestNdjsonReaderTypeConflicts1087
     )
   }
 
-  "grouping by a boolean column" should "be refused by name" in {
-    withFile(good) { file =>
-      val thrown = the[IllegalArgumentException] thrownBy {
-        Sql.run(
-          "select flag, count(*) from t group by flag order by flag",
-          Map("t" -> NdjsonReader.read(file, schema)),
-        ) match
-          case QueryResult.Rows(rows) => val _ = rows.collect()
-          case QueryResult.Value(Some(_), _) => fail("expected rows")
-          case QueryResult.Value(None, _) => fail("expected a scalar value")
-      }
-      thrown.getMessage should include("group key Bool is not supported")
-    }
+  "grouping by a boolean column" should "agree with DuckDB" in {
+    agreeNdjson(
+      "select flag, count(*) from t group by flag order by flag",
+      List(
+        Vector(Cell.Bool(false), Cell.Int64(2L)),
+        Vector(Cell.Bool(true), Cell.Int64(3L)),
+        Vector(Cell.Null, Cell.Int64(2L)),
+      ),
+    )
   }

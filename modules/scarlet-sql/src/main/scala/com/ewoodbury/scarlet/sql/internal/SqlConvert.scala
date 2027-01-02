@@ -673,7 +673,7 @@ private[sql] object SqlConvert:
     kindAt(frame, ordinal) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
           ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
+          ColumnKind.Uuid | ColumnKind.Bool =>
         (frame, ordinal)
       case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 
@@ -957,7 +957,7 @@ private[sql] object SqlConvert:
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
       if found >= 0 then found
       else
-        SqlFrom
+        SqlFromNames
           .keptHit(frame, column, name)
           .getOrElse(
             throw ScarletFailure.user(SqlNear.missingColumn(name, schema(frame).map(_.name))),
