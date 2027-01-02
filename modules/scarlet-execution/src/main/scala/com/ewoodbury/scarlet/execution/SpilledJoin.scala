@@ -6,9 +6,15 @@ import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.{ChunkSpan, Partition, Reservation, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  ChunkSpan,
+  ColumnExpr,
+  Partition,
+  Reservation,
+  WideInput,
+}
 import com.ewoodbury.scarlet.core.{CancellationToken, ColumnField}
-import com.ewoodbury.scarlet.execution.Executor.{Piece, Step, Tree}
+import com.ewoodbury.scarlet.execution.Executor.{JoinSides, Piece, Step, Tree}
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
 /**
@@ -58,6 +64,7 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
       // `narrow` above guarantees every piece is `Piece.Narrow`.
       pieces.foldLeft(open(input))((flow, piece) => narrowed(flow, stepsOf(piece)))
     case join: Tree.Join => openJoin(join)
+    case Tree.Union(left, right) => Flow.Many(open(left), () => open(right))
     case other => Flow.Ready(Executor.eval(other, query))
 
   /** The steps of a piece the `narrow` guard already admitted; anything else is a bug. */
@@ -69,6 +76,9 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   private def narrowed(flow: Flow, steps: Vector[Step]): Flow = flow match
     case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, pipe.narrow(steps))
     case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, pipe.narrow(steps))
+    case Flow.Held(parts, pipe) => Flow.Held(parts, pipe.narrow(steps))
+    case Flow.Many(first, later) =>
+      Flow.Many(narrowed(first, steps), () => narrowed(later(), steps))
     case Flow.Ready(parts) =>
       Flow.Ready(query.memory.holding(ExecutorBounded.batchesOf(parts)) {
         ExecutorBounded.narrowSlices(parts, steps, query)
@@ -95,8 +105,7 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
         (left, right) match
           case (JoinSide.Held(rows, leftRoom), JoinSide.Held(found, rightRoom)) =>
             leftRoom.close()
-            rightRoom.close()
-            Flow.Ready(Executor.joined(join, rows, found, query))
+            heldJoin(join, rows, found, rightRoom)
           case _ =>
             // A side that is still in memory is written now.
             val wanted = if join.outer then None else wantedBy(right)
@@ -168,20 +177,38 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
       room: SpillReservation,
       filter: Seq[Partition[ColumnSlice]] => Seq[Partition[ColumnSlice]],
   ): Flow =
-    def hashed(pipe: ChunkPipe): ChunkPipe =
-      // From here on the table reserves what it takes, beside the rows it is made of.
-      room.set(HeldBytes.of(ExecutorBounded.batchesOf(found)))
-      val held = new Reservation(Some(query.memory))
-      val _ = owning(new AutoCloseable { def close(): Unit = held.close() })
-      val probing = StreamedJoin.probed(pipe, join, found, held)
-      room.close()
-      probing
     flow match
-      case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, hashed(pipe))
-      case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, hashed(pipe))
-      case Flow.Ready(parts) =>
-        room.close()
-        Flow.Ready(Executor.joined(join, filter(parts), found, query))
+      case Flow.Ready(parts) => heldJoin(join, filter(parts), found, room)
+      case Flow.Many(_, _) if !query.conf.spillEnabled =>
+        heldJoin(join, filter(collected(flow)), found, room)
+      case _ =>
+        val probe = hashed(join, flow.fields, found, room)
+        probing(flow, probe)
+
+  /** `flow` and then `probe` on each of its rows. */
+  private def probing(flow: Flow, probe: StreamedJoin.Probe): Flow = flow match
+    case Flow.Scanned(scan, parts, pipe) => Flow.Scanned(scan, parts, probe.after(pipe))
+    case Flow.Paired(pairs, pipe) => Flow.Paired(pairs, probe.after(pipe))
+    case Flow.Held(parts, pipe) => Flow.Held(parts, probe.after(pipe))
+    case Flow.Ready(parts) =>
+      Flow.Held(parts, probe.after(ChunkPipe.of(flow.fields)))
+    case Flow.Many(first, later) =>
+      Flow.Many(probing(first, probe), () => probing(later(), probe))
+
+  /** The probe of `found`, which is hashed now, for left rows with the columns `left`. */
+  private def hashed(
+      join: Tree.Join,
+      left: Vector[ColumnField],
+      found: Seq[Partition[ColumnSlice]],
+      room: SpillReservation,
+  ): StreamedJoin.Probe =
+    // From here on the table reserves what it takes, beside the rows it is made of.
+    room.set(HeldBytes.of(ExecutorBounded.batchesOf(found)))
+    val held = new Reservation(Some(query.memory))
+    val _ = owning(new AutoCloseable { def close(): Unit = held.close() })
+    val probe = StreamedJoin.probeOf(left, join, found, held)
+    room.close()
+    probe
 
   private def paired(
       join: Tree.Join,
@@ -192,6 +219,28 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   ): Flow =
     val pairs = new PairJoin(join, left, right, leftFields, rightFields, query)
     Flow.Paired(pairs, ChunkPipe.of(pairs.fields))
+
+  /**
+   * Both sides are in memory, and the right one is reserved in `room`. With spilling on, the right
+   * one is hashed and the left rows go through it later, a range at a time on each worker. Without
+   * it, all pairs are built as one result, which is what a tight limit is expected to refuse.
+   */
+  private def heldJoin(
+      join: Tree.Join,
+      left: Seq[Partition[ColumnSlice]],
+      right: Seq[Partition[ColumnSlice]],
+      room: SpillReservation,
+  ): Flow =
+    if query.conf.spillEnabled then
+      val rows = Flow.Ready(left)
+      // The left rows stay until they are read, while the right ones are hashed.
+      val probe = query.memory.holding(ExecutorBounded.batchesOf(left)) {
+        hashed(join, rows.fields, right, room)
+      }
+      probing(rows, probe)
+    else
+      room.close()
+      Flow.Ready(Executor.joined(join, left, right, query))
 
   /** The columns of a left side of `width` columns that its join reads. */
   private def leftColumns(join: Tree.Join, width: Int): Vector[Int] =
@@ -287,11 +336,29 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
     case Flow.Scanned(_, parts, pipe) => scanned(parts, pipe, sink)
     case Flow.Paired(pairs, pipe) =>
       spread(pairs.pairs, pairs.together, pipe, sink)((pair, out) => pairs.run(pair)(out))
-    case Flow.Ready(rows) =>
-      val batches = ExecutorBounded.batchesOf(rows).toVector
-      query.memory.holding(batches.iterator) {
-        spread(batches, workers, ChunkPipe.of(flow.fields), sink)((batch, out) => out(batch))
+    case Flow.Held(rows, pipe) => heldInto(rows, pipe, sink)
+    case Flow.Ready(rows) => heldInto(rows, ChunkPipe.of(flow.fields), sink)
+    case Flow.Many(first, later) =>
+      into(first, sink)
+      into(later(), sink)
+
+  /** Sends `rows`, a range at a time on each worker, through `pipe` to `sink`. */
+  private def heldInto(
+      rows: Seq[Partition[ColumnSlice]],
+      pipe: ChunkPipe,
+      sink: RowSink,
+  ): Unit =
+    val batches = ExecutorBounded.batchesOf(rows).toVector
+    val ranges = batches.flatMap { batch =>
+      ColumnBatches.cuts(batch.length, SpilledJoin.RangeRows).map((batch, _, _))
+    }
+    query.memory.holding(batches.iterator) {
+      spread(ranges, workers, pipe, sink) { case ((batch, from, length), out) =>
+        out(
+          if length == batch.length then batch else ColumnBatches.copyRange(batch, from, length),
+        )
       }
+    }
 
   private final class Worker(pipe: ChunkPipe, sink: RowSink):
     val runner: ChunkPipe.Runner = pipe.open()
@@ -362,29 +429,69 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
   private def collected(flow: Flow): Seq[Partition[ColumnSlice]] = flow match
     case Flow.Ready(parts) => parts
     case Flow.Scanned(_, parts, pipe) => StreamedJoin.collected(parts, pipe, query)
-    case Flow.Paired(_, _) =>
+    case Flow.Paired(_, _) | Flow.Held(_, _) =>
       val sink = new CollectSink(flow.fields)
       into(flow, sink)
       sink.result
+    case Flow.Many(first, later) =>
+      val rows = collected(first)
+      query.memory.holding(ExecutorBounded.batchesOf(rows)) {
+        rows ++ collected(later())
+      }
 
   private def folded(tree: Tree, pieces: Vector[Piece]): (Int, Seq[Partition[ColumnSlice]]) =
     open(tree) match
       case Flow.Ready(parts) => (0, parts)
       case Flow.Scanned(scan, parts, pipe) =>
         StreamedJoin.finished(scan, parts, pipe, pieces, query)
-      case joined: Flow.Paired =>
-        val (steps, rest) = StreamedJoin.split(pieces)
-        val narrow = pieces.size - rest.size
-        val flow = narrowed(joined, steps)
-        val having = Executor.leadingFilters(rest.drop(1))
-        rest.headOption.flatMap(SpilledGroup.of(flow.fields, _, having, query)) match
-          case Some(group) =>
-            val _ = owning(group)
-            into(flow, group)
-            (narrow + 1, group.result())
-          case None => (narrow, collected(flow))
+      case other => foldJoined(other, pieces)
+
+  /** Runs the leading narrow steps of `pieces`, then a group, one batch at a time. */
+  private def foldJoined(flow: Flow, pieces: Vector[Piece]): (Int, Seq[Partition[ColumnSlice]]) =
+    val (steps, rest) = StreamedJoin.split(pieces)
+    val narrow = pieces.size - rest.size
+    val narrowedFlow = narrowed(flow, steps)
+    val having = Executor.leadingFilters(rest.drop(1))
+    rest.headOption.flatMap(SpilledGroup.of(narrowedFlow.fields, _, having, query)) match
+      case Some(group) =>
+        val _ = owning(group)
+        into(narrowedFlow, group)
+        (narrow + 1, group.result())
+      case None => (narrow, collected(narrowedFlow))
+
+  /** The number of rows `tree` gives. Each batch is counted and then dropped. */
+  private def countTree(tree: Tree): Long = countFlow(open(tree))
+
+  private def countFlow(flow: Flow): Long = flow match
+    case Flow.Ready(parts) =>
+      ExecutorBounded.batchesOf(parts).iterator.map(_.length.toLong).sum
+    case other =>
+      val sink = new CountSink
+      into(other, sink)
+      sink.total
+
+  /** Adds row counts and keeps none of the batches. */
+  private final class CountSink extends RowSink:
+    private val totalRows = new java.util.concurrent.atomic.AtomicLong
+
+    def total: Long = totalRows.get()
+
+    def open(elsewhere: HeldBytes.Arrays): RowSink.Worker = new RowSink.Worker:
+      private val rows = new java.util.concurrent.atomic.AtomicLong
+
+      def add(batch: ColumnBatch, at: Int): Unit =
+        val _ = at
+        val _ = rows.addAndGet(batch.length.toLong)
+
+      def finish(): Unit =
+        val _ = totalRows.addAndGet(rows.get())
+
+      def close(): Unit = ()
 
 private[execution] object SpilledJoin:
+
+  /** The rows in memory that a worker takes at once. */
+  private val RangeRows = 1 << 16
 
   /** Rows that a join, or what comes before it, still has to give. */
   private enum Flow:
@@ -401,10 +508,248 @@ private[execution] object SpilledJoin:
     /** Rows in memory. */
     case Ready(parts: Seq[Partition[ColumnSlice]])
 
+    /** What `pipe` makes of rows in memory. */
+    case Held(parts: Seq[Partition[ColumnSlice]], pipe: ChunkPipe)
+
+    /** The rows of `first`, and then those of `later`, which nothing has read yet. */
+    case Many(first: Flow, later: () => Flow)
+
     def fields: Vector[ColumnField] = this match
       case Scanned(_, _, pipe) => pipe.fields
       case Paired(_, pipe) => pipe.fields
+      case Held(_, pipe) => pipe.fields
+      case Many(first, _) => first.fields
       case Ready(parts) => ColumnSlices.fields(parts, "wide join side has no schema")
+
+  /**
+   * How many rows `tree` gives when spilling is on, counting each batch as it arrives. None when
+   * `tree` is not a join tree, or spilling is off and the ordinary count should run.
+   */
+  def countRows(tree: Tree, query: QueryContext): Option[Long] =
+    if !query.conf.spillEnabled || !joins(tree) then None
+    else
+      // Annotate starts from "keep every column", and the count itself reads none, so a filter's
+      // columns never reach the join. Project them here. JoinLiveness is owned by another change.
+      val counted = countInputs(tree).getOrElse(tree)
+      Some(within(query)(_.countTree(JoinLiveness.annotate(counted))))
+
+  /**
+   * Each join input kept down to its key and the columns the count's filters read. [[None]] when
+   * that rewrite is not exact, so the count stays on the tree it was given.
+   */
+  private def countInputs(tree: Tree): Option[Tree] = tree match
+    case Tree.Chain(join: Tree.Join, pieces) => projectCount(join, pieces)
+    case join: Tree.Join => projectCount(join, Vector.empty)
+    case _ => None
+
+  private def projectCount(join: Tree.Join, pieces: Vector[Piece]): Option[Tree] =
+    if join.outer || join.keep.isDefined then None
+    else
+      join.sides.names.flatMap { (leftNames, rightNames) =>
+        val leftW = leftNames.size
+        val rightW = rightNames.size
+        val width = leftW + rightW - 1
+        readsOf(pieces, width).flatMap { wanted =>
+          if wanted.exists(ordinal => ordinal < 0 || ordinal >= width) then None
+          else
+            val leftNeed =
+              Set(join.leftKey) ++ join.sides.others.map(_._1) ++ wanted.filter(_ < leftW)
+            val rightFrom = wanted.filter(_ >= leftW).flatMap { ordinal =>
+              rightInput(ordinal - leftW, join.rightKey, rightW)
+            }
+            val rightNeed = Set(join.rightKey) ++ join.sides.others.map(_._2) ++ rightFrom
+            for
+              leftKept <- keptOrdinals(leftNames, leftNeed)
+              rightKept <- keptOrdinals(rightNames, rightNeed)
+              if leftKept.size < leftW || rightKept.size < rightW
+              leftTree <- projected(join.left, leftNames, leftKept)
+              rightTree <- projected(join.right, rightNames, rightKept)
+              leftKey <- place(leftKept, join.leftKey)
+              rightKey <- place(rightKept, join.rightKey)
+              others <- remapPairs(join.sides.others, leftKept, rightKept)
+              moved = Moved(
+                outputAt(leftW, rightW, join.rightKey, leftKept, rightKept),
+                width,
+                leftKept.size + rightKept.size - 1,
+              )
+              remapped <- remapPieces(pieces, moved)
+            yield
+              val names = (namesOf(leftNames, leftKept), namesOf(rightNames, rightKept))
+              Tree.Chain(
+                join.copy(
+                  left = leftTree,
+                  right = rightTree,
+                  leftKey = leftKey,
+                  rightKey = rightKey,
+                  sides = JoinSides(Some(names), others),
+                ),
+                remapped,
+              )
+        }
+      }
+
+  /** Join-output ordinals `pieces` read, walking from the count back to the join. */
+  private def readsOf(pieces: Vector[Piece], width: Int): Option[Set[Int]] =
+    val widths = pieces.scanLeft(Option(width)) { (before, piece) =>
+      before.flatMap(w => widthAfterPiece(piece, w))
+    }
+    widths.lastOption.flatten.flatMap { _ =>
+      pieces.zip(widths.dropRight(1)).reverse.foldLeft(Option(Set.empty[Int])) { (acc, item) =>
+        val (piece, before) = item
+        acc.flatMap(need => before.flatMap(w => throughPiece(piece, w, need)))
+      }
+    }
+
+  private def widthAfterPiece(piece: Piece, width: Int): Option[Int] = piece match
+    case Piece.Narrow(steps) => Some(steps.foldLeft(width)(widthAfterStep))
+    case _ => None
+
+  private def widthAfterStep(width: Int, step: Step): Int = step match
+    case Step.Filter(_, _) => width
+    case Step.Project(spec) => spec.size
+    case Step.Compute(_, _) => width + 1
+
+  private def throughPiece(piece: Piece, width: Int, needed: Set[Int]): Option[Set[Int]] =
+    piece match
+      case Piece.Narrow(steps) => throughSteps(steps, width, needed)
+      case _ => None
+
+  private def throughSteps(steps: Vector[Step], width: Int, needed: Set[Int]): Option[Set[Int]] =
+    val widths = steps.scanLeft(width)(widthAfterStep)
+    steps.zip(widths).reverse.foldLeft(Option(needed)) { (acc, item) =>
+      val (step, before) = item
+      acc.flatMap(need =>
+        step match
+          case Step.Filter(column, _) =>
+            if column < 0 || column >= before then None else Some(need + column)
+          case Step.Compute(expr, _) =>
+            val ops = ColumnExpr.operands(expr).toSet
+            if ops.exists(ordinal => ordinal < 0 || ordinal >= before) then None
+            else Some(need - before ++ ops)
+          case Step.Project(spec) =>
+            if need.exists(ordinal => ordinal < 0 || ordinal >= spec.size) then None
+            else Some(need.flatMap(ordinal => spec.lift(ordinal).map(_._1))),
+      )
+    }
+
+  /** The right input ordinal that is the `among`-th output column after the key is dropped. */
+  private def rightInput(among: Int, rightKey: Int, rightW: Int): Option[Int] =
+    val ordinal = among + (if among >= rightKey then 1 else 0)
+    Option.when(ordinal >= 0 && ordinal < rightW && ordinal != rightKey)(ordinal)
+
+  private def keptOrdinals(names: Vector[String], need: Set[Int]): Option[Vector[Int]] =
+    val kept = need.toVector.sorted
+    val chosen = kept.flatMap(names.lift)
+    Option.when(
+      kept.nonEmpty && chosen.size == kept.size && chosen.distinct.size == chosen.size &&
+        chosen.forall(_.nonEmpty) && kept.forall(o => o >= 0 && o < names.size),
+    )(kept)
+
+  private def projected(
+      tree: Tree,
+      names: Vector[String],
+      kept: Vector[Int],
+  ): Option[Tree] =
+    if kept.size == names.size then Some(tree)
+    else
+      val spec = kept.flatMap(ordinal => names.lift(ordinal).map(name => (ordinal, name)))
+      if spec.size != kept.size then None else appendProject(tree, spec)
+
+  private def appendProject(tree: Tree, spec: Vector[(Int, String)]): Option[Tree] = tree match
+    case Tree.Scan(_) =>
+      Some(Tree.Chain(tree, Vector(Piece.Narrow(Vector(Step.Project(spec))))))
+    case Tree.Chain(input, pieces) if pieces.forall(isNarrow) =>
+      pieces.lastOption match
+        case Some(Piece.Narrow(steps)) =>
+          val rest = pieces.dropRight(1) :+ Piece.Narrow(steps :+ Step.Project(spec))
+          Some(Tree.Chain(input, rest))
+        case _ =>
+          Some(Tree.Chain(input, pieces :+ Piece.Narrow(Vector(Step.Project(spec)))))
+    case _ => None
+
+  private def isNarrow(piece: Piece): Boolean = piece match
+    case Piece.Narrow(_) => true
+    case _ => false
+
+  private def place(kept: Vector[Int], ordinal: Int): Option[Int] =
+    val at = kept.indexOf(ordinal)
+    Option.when(at >= 0)(at)
+
+  private def namesOf(names: Vector[String], kept: Vector[Int]): Vector[String] =
+    kept.flatMap(names.lift)
+
+  private def remapPairs(
+      pairs: Vector[(Int, Int)],
+      leftKept: Vector[Int],
+      rightKept: Vector[Int],
+  ): Option[Vector[(Int, Int)]] =
+    pairs.foldLeft(Option(Vector.empty[(Int, Int)])) { (acc, pair) =>
+      acc.flatMap { done =>
+        val left = leftKept.indexOf(pair._1)
+        val right = rightKept.indexOf(pair._2)
+        if left < 0 || right < 0 then None else Some(done :+ (left, right))
+      }
+    }
+
+  /** Old join-output ordinal to its place once each side keeps only `kept`, in that order. */
+  private def outputAt(
+      leftW: Int,
+      rightW: Int,
+      rightKey: Int,
+      leftKept: Vector[Int],
+      rightKept: Vector[Int],
+  ): Int => Int =
+    val rightKeyAt = rightKept.indexOf(rightKey)
+    ordinal =>
+      if ordinal < leftW then leftKept.indexOf(ordinal)
+      else
+        rightInput(ordinal - leftW, rightKey, rightW) match
+          case Some(input) =>
+            val at = rightKept.indexOf(input)
+            if at < 0 || rightKeyAt < 0 then -1
+            else leftKept.size + at - (if at > rightKeyAt then 1 else 0)
+          case None => -1
+
+  /** Where a column is, and the width before and after the next compute. */
+  private final case class Moved(at: Int => Int, before: Int, now: Int)
+
+  private def remapPieces(pieces: Vector[Piece], moved: Moved): Option[Vector[Piece]] =
+    pieces
+      .foldLeft(Option((Vector.empty[Piece], moved))) { (acc, piece) =>
+        acc.flatMap { (done, here) =>
+          piece match
+            case Piece.Narrow(steps) =>
+              remapSteps(steps, here).map { (next, after) =>
+                (done :+ Piece.Narrow(next), after)
+              }
+            case _ => None
+        }
+      }
+      .map(_._1)
+
+  private def remapSteps(steps: Vector[Step], moved: Moved): Option[(Vector[Step], Moved)] =
+    steps.foldLeft(Option((Vector.empty[Step], moved))) { (acc, step) =>
+      acc.flatMap { (done, here) =>
+        remapStep(step, here).map { (next, after) => (done :+ next, after) }
+      }
+    }
+
+  private def remapStep(step: Step, moved: Moved): Option[(Step, Moved)] = step match
+    case Step.Filter(column, compare) =>
+      val at = moved.at(column)
+      if at < 0 then None else Some((Step.Filter(at, compare), moved))
+    case Step.Compute(expr, name) =>
+      val ops = ColumnExpr.operands(expr)
+      if ops.exists(ordinal => moved.at(ordinal) < 0) then None
+      else
+        val placed = ColumnExpr.mapOperands(expr, moved.at)
+        val after = Moved(
+          ordinal => if ordinal == moved.before then moved.now else moved.at(ordinal),
+          moved.before + 1,
+          moved.now + 1,
+        )
+        Some((Step.Compute(placed, name), after))
+    case Step.Project(_) => None
 
   /** The rows of a tree of joins, or None when `tree` is not one. */
   def collect(tree: Tree, query: QueryContext): Option[Seq[Partition[ColumnSlice]]] =
@@ -432,7 +777,7 @@ private[execution] object SpilledJoin:
   }
 
   private def joins(tree: Tree): Boolean = tree match
-    case _: Tree.Join => true
+    case Tree.Join(_, _, _, _, _, _, _, _) | Tree.Union(_, _) => true
     case Tree.Chain(input, pieces) => narrow(pieces) && joins(input)
     case _ => false
 

@@ -24,9 +24,10 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, ExecutionService, WideInput}
 
 /**
- * The three INFO events of the execution service, captured with a JUL `Handler` on the service
- * logger: the row fallback when the columnar lowering declines, a query failing by cancellation or
- * timeout, and a query publishing spill files. The asserted strings are the logged messages.
+ * The execution service's log lines, captured with a JUL `Handler` on the service
+ * logger: the row fallback when the columnar lowering declines (DEBUG), a query failing by
+ * cancellation or timeout (INFO), and a query publishing spill files (INFO). The asserted
+ * strings are the logged messages.
  */
 class TestQueryLogging
     extends AnyFlatSpec
@@ -40,7 +41,7 @@ class TestQueryLogging
 
   private val serviceName = "com.ewoodbury.scarlet.execution.DefaultExecutionService"
 
-  "the row fallback" should "log one INFO line with the job id and the plan node" in {
+  "the row fallback" should "log one DEBUG line with the job id and the plan node" in {
     // A null pair is a ColumnarFallback: flatMap's decode declines and the plan runs on rows.
     val plan = DatasetPlans
       .fromIterable(Seq(Option((1, 2)), None), 2)
@@ -172,6 +173,8 @@ class TestQueryLogging
   /** The messages logged on `loggerName` while `body` runs, in record order. */
   private def logged(loggerName: String)(body: => Unit): Vector[String] =
     val logger = Logger.getLogger(loggerName)
+    val previousLevel = logger.getLevel
+    logger.setLevel(Level.ALL)
     val records = new CopyOnWriteArrayList[LogRecord]
     val handler = new Handler:
       override def publish(record: LogRecord): Unit =
@@ -185,4 +188,5 @@ class TestQueryLogging
       records.iterator.asScala.toVector.map(_.getMessage)
     finally
       logger.removeHandler(handler)
+      logger.setLevel(previousLevel)
       handler.close()

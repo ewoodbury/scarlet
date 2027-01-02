@@ -98,6 +98,14 @@ private[execution] object JoinFilters:
         val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
       }
     }
+    // Each arm of a union has scans of its own.
+    if probeScan.isEmpty then
+      for
+        found <- built
+        (parts, field) <- JoinRuntimePushdown.probeScans(join.left, join.leftKey)
+        if field.kind == found.kind
+      do
+        val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
     val probeKind =
       probeScan
         .map(_._2.kind)

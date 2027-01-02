@@ -130,5 +130,5 @@ final class TestSqlUnnest extends NestedAgainstDuckDb:
     refused("select x from t, unnest(l) with ordinality u(x, o)") should include("ordinality")
     refused("select x from t, range(3) u(x)") should include("a table function")
     refused("select x from t, unnest(l) t(x)") should include("already joined")
-    refused("select id from t where unnest(l) = 1").length should be > 0
+    refused("select id from t where unnest(l) = 1") should include("that function is not supported")
   }

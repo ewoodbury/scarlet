@@ -475,6 +475,11 @@ object NarrowPlan:
         case ColumnExpr.Sub(left, right) => arith(left, right, 1)
         case ColumnExpr.Mul(left, right) => arith(left, right, 2)
         case ColumnExpr.Div(left, right) => arith(left, right, 3)
+        case ColumnExpr.Rem(left, right) =>
+          val (a, b, nulls) = bin(left, right, kind)
+          val out = add(Reg.Tmp(kind, nulls))
+          kernels += (if kind == L then remainderByLong(a, b, out) else remainderBy(a, b, out))
+          out
         case ColumnExpr.Compare(op, left, right) =>
           val (test, nulls) = (slots(left), slots(right)) match
             case (l, r)
@@ -755,7 +760,7 @@ object NarrowPlan:
       case _ => false
 
     private def absentSource(reg: Int): Boolean = regs(reg) match
-      case Reg.Src(column, _, _) => !Validity.anySet(column.validity.words, column.length)
+      case Reg.Src(column, _, _) => !column.validity.anySet(column.length)
       case _ => false
 
     private def bind(s: State, r: Int, column: Column): Unit = column match

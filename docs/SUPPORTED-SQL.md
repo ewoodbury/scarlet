@@ -29,6 +29,7 @@ select t.id, u.v from t join u on t.id = u.id order by t.id
 select t.id, u.v from t left join u on t.id = u.id order by t.id
 select t.v, u.id from t right join u on t.id = u.id order by u.id
 select t.id as tid, u.id as uid from t full join u on t.id = u.id order by tid, uid
+select t.id, u.v from t join u on true order by t.id, u.v
 ```
 
 A key can be several columns, and an inner join takes any other condition beside it:
@@ -60,12 +61,20 @@ select id from t where v is not null
 select id from t where not (v < 30)
 select id from t where v / 10 > 2
 select id, v // 10 as tens from t
+select id from t where true order by id
+select id from t where false order by id
+select id from t where true and v > 30 order by id
+select id from t where false or v < 20 order by id
+select id from t where 1 = 1 and v > 30 order by id
 ```
 
 `/` is always a double, as in DuckDB and Spark: `7 / 2` is `3.5`, for whole numbers and for
 decimals. Postgres, Trino and DataFusion give `3` for whole numbers. Use `//` for that; it drops
 the fraction, takes whole numbers only, and can be a group key. Dividing by zero gives an infinity
 or `NaN` with `/` and fails with `//` and `%`. To keep a decimal, cast the quotient.
+
+`WHERE`, `ON`, and `HAVING` accept `true`, `false`, and `NULL`, alone or inside `AND`, `OR`, and
+`NOT`. `NULL` never matches; `WHERE 1 = 1 AND ...` is the same as `WHERE true AND ...`.
 
 ## GROUP BY and HAVING
 
@@ -76,6 +85,7 @@ not list its keys: an aggregate alone answers for each group.
 select k, count(*) as n from t group by k order by k
 select k, sum(v) as total from t group by k order by k
 select k, count(*) as n from t group by k having count(*) > 1 order by k
+select k, count(*) as n from t group by k having true order by k
 select sum(v) from t group by k order by 1
 ```
 
@@ -125,15 +135,24 @@ select id, row_number() over (order by v) as r from t
 
 ## ORDER BY and LIMIT
 
-Order by a column, with `LIMIT` and `OFFSET`. `NULLS LAST` is the default null
-placement for both directions. `NULLS FIRST` puts nulls before present values:
+Order by a column or any scalar expression, with `LIMIT` and `OFFSET`. `NULLS LAST`
+is the default null placement for both directions. `NULLS FIRST` puts nulls before
+present values:
 
 ```sql
 select id from t order by v desc limit 2
 select id from t order by v desc nulls last limit 2
 select id from t order by v nulls first
 select id from t order by id offset 2 limit 2
+select id from t order by length(s), id
+select id, v as w from t order by w % 7, id
+select k, count(*) as n from t group by k order by n + 1, k
+select k, max(s) as ms from t group by k order by length(ms), k
 ```
+
+The sort expression may read selected columns, columns the select list drops,
+select aliases, group keys, and aggregates. A computed sort column is hidden from
+the result.
 
 ## Nested columns
 

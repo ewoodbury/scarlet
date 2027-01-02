@@ -189,8 +189,8 @@ private[scarlet] object WideExpr:
         NestedAccess.size(at(batch, input), length)
       case ColumnExpr.HasElement(input, value) =>
         NestedAccess.hasElement(at(batch, input), at(batch, value), length)
-      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) |
-          ColumnExpr.Half(_, _) =>
+      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) | ColumnExpr.Half(_, _) |
+          ColumnExpr.Rem(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
 
   /** Half away from zero to `digits` fractional digits; a negative count rounds to tens. */
@@ -717,7 +717,7 @@ private[scarlet] object WideExpr:
   private[scarlet] def textAt(column: Column, row: Int): String = column match
     case texts: DictUtf8Column => texts.texts(texts.codes(row))
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+      throw ScarletFailure.user(s"cannot cast ${other.logicalType} to an integer")
 
   private[scarlet] def intOf(text: String): Int =
     try whole(text).intValueExact()
@@ -759,10 +759,10 @@ private[scarlet] object WideExpr:
     if start == 0 && end == text.length then text else text.substring(start, end)
 
   private def notNumber(text: String): Nothing =
-    throw new IllegalArgumentException(s"$text is not a number")
+    throw ScarletFailure.user(s"$text is not a number")
 
   private def outOfRange(text: String, kind: String): Nothing =
-    throw new IllegalArgumentException(s"$text does not fit in an $kind")
+    throw ScarletFailure.user(s"$text does not fit in an $kind")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def floats(column: Column, length: Int): Array[Float] = column match
