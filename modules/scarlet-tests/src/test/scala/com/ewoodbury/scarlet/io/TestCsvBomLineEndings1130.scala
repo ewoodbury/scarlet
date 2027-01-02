@@ -1,9 +1,7 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.{ByteArrayInputStream, File}
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.sql.DriverManager
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -40,31 +38,23 @@ final class TestCsvBomLineEndings1130 extends AnyFlatSpec with Matchers:
     CsvReader.readWithBuffer(in, sch, 1, ',', true, None, buffer).collect().toList.map(_.cells)
 
   private def duck(bytes: Array[Byte], typed: Boolean): List[Vector[Cell]] =
-    val file = File.createTempFile("csv1130", ".csv")
-    try
-      Files.write(file.toPath, bytes)
-      val connection = DriverManager.getConnection("jdbc:duckdb:")
-      try
-        val statement = connection.createStatement()
-        val sql =
-          if typed then
-            s"select * from read_csv('${file.getAbsolutePath}', header = true, columns = {'n': 'INTEGER', 's': 'VARCHAR'}, sample_size = -1) order by 1, 2"
-          else
-            s"select * from read_csv('${file.getAbsolutePath}', header = true, all_varchar = true, sample_size = -1) order by 1, 2"
-        val rs = statement.executeQuery(sql)
-        def loop(): List[Vector[Cell]] =
-          if rs.next() then
-            val first =
-              if rs.getObject(1) == null then Cell.Null
-              else if typed then Cell.Int32(rs.getInt(1))
-              else Cell.Utf8(rs.getString(1))
-            val second =
-              if rs.getObject(2) == null then Cell.Null else Cell.Utf8(rs.getString(2))
-            Vector(first, second) :: loop()
-          else List.empty
-        loop().reverse
-      finally connection.close()
-    finally file.delete()
+    IoTestSupport.duckCsv(
+      "csv1130",
+      bytes,
+      path =>
+        if typed then
+          s"select * from read_csv('${path.getAbsolutePath}', header = true, columns = {'n': 'INTEGER', 's': 'VARCHAR'}, sample_size = -1) order by 1, 2"
+        else
+          s"select * from read_csv('${path.getAbsolutePath}', header = true, all_varchar = true, sample_size = -1) order by 1, 2",
+      rs =>
+        val first =
+          if rs.getObject(1) == null then Cell.Null
+          else if typed then Cell.Int32(rs.getInt(1))
+          else Cell.Utf8(rs.getString(1))
+        val second =
+          if rs.getObject(2) == null then Cell.Null else Cell.Utf8(rs.getString(2))
+        Vector(first, second),
+    )
 
   private def agree(
       bytes: Array[Byte],

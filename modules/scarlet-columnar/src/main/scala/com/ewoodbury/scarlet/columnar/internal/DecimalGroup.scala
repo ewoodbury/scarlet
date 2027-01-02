@@ -78,17 +78,22 @@ private[columnar] object DecimalGroup:
 
   /**
    * Every bit set in the magnitude of some of the first `rows` values, so at least the largest.
+   * `-1` xors with its sign fill to `0`, the same bits as a zero. A caller that skips an add when
+   * the magnitude is `1` would then publish a sum of `-1` as `0`, so a negative row reports `2`.
    */
   def magnitude(values: Array[Long], rows: Int): Long =
     var bits = 0L
+    var negative = false
     var row = 0
     while (row < rows) {
       val value = values(row)
       bits |= value ^ (value >> 63)
+      if (value < 0L) then negative = true
       row += 1
     }
     // The complement of a negative value is one less than its magnitude.
-    bits + 1L
+    val bound = bits + 1L
+    if (bound == 1L && negative) then 2L else bound
 
   /**
    * The most a sum that is at most `held` can be after `rows` more values of `magnitude`, or -1

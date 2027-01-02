@@ -437,7 +437,7 @@ private[scarlet] object WideJoin:
   )(
       inline build: (Array[A], Validity, Int) => Column,
   )(using ClassTag[C], ClassTag[A]): Vector[Column] =
-    if sources.forall(source => !Validity.anySet(validityOf(source).words, source.length)) then
+    if sources.forall(source => !validityOf(source).anySet(source.length)) then
       val values = absentValues(absent)
       val validity = absent.validity
       Vector.tabulate(totals.length) { part =>
@@ -664,7 +664,7 @@ private[scarlet] object WideJoin:
       totals: Array[Int],
       absent: AbsentColumns,
   ): Vector[DictUtf8Column] =
-    if sources.forall(source => !Validity.anySet(source.validity.words, source.length)) then
+    if sources.forall(source => !source.validity.anySet(source.length)) then
       val empty = Array.empty[String]
       val codes = absent.ints
       val validity = absent.validity

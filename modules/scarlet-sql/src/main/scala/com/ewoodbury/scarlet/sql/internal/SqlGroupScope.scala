@@ -88,6 +88,9 @@ private[sql] object SqlGroupScope:
       if named(function, collected) then found = found :+ function
       else super.visit(function, context)
 
+    override def visit[S](trim: TrimFunction, context: S): Unit =
+      SqlString.inputs(trim).foreach(read => found = found ++ callsIn(read))
+
     override def visit[S](analytic: AnalyticExpression, context: S): Unit =
       if filtered(analytic) then found = found :+ analytic
       else
@@ -282,11 +285,11 @@ private[sql] object SqlGroupScope:
     SqlConvert.unwrap(expr) match
       case _: LongValue => false
       case column: Column =>
-        val name = column.getColumnName
+        val name = SqlNames.column(column)
         !listed && !items.exists { item =>
-          Option(item.getAlias).exists(_.getName.equalsIgnoreCase(name)) ||
+          Option(item.getAlias).exists(alias => SqlNames.alias(alias).equalsIgnoreCase(name)) ||
           (SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
-            case other: Column => other.getColumnName.equalsIgnoreCase(name)
+            case other: Column => SqlNames.column(other).equalsIgnoreCase(name)
             case _ => false)
         }
       case _ => !listed
