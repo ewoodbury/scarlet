@@ -65,6 +65,20 @@ private[scarlet] object NarrowPipeline:
       from: Int,
       until: Int,
   ): (Vector[ColumnField], ColumnBatch) =
+    try runSteps(fields, batch, steps, from, until)
+    catch
+      case failure: ScarletUserFailure => throw failure
+      case failure: IllegalArgumentException if failure.getMessage == "integer overflow" =>
+        throw com.ewoodbury.scarlet.core.internal.ScarletFailure.user(failure.getMessage)
+
+  /** [[run]], before a raw integer overflow is a named refusal. */
+  private def runSteps(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+      from: Int,
+      until: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
     require(0 <= from && from <= until && until <= batch.length, s"rows $from until $until")
     var names = fields
     var rows = batch

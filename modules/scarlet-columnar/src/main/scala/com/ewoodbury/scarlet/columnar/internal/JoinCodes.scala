@@ -115,14 +115,20 @@ private[columnar] object JoinCodes:
   private def refused(column: Column): IllegalArgumentException =
     new IllegalArgumentException(s"join key ${column.logicalType} has no code")
 
-  /** The stored value of each row. The view is read-only. */
+  /**
+   * The stored value of each row. The view is read-only. An int or date column may keep spare
+   * slots past its live length. The widened array has to match the validity capacity, which is the
+   * value-array length, or [[Column.check]] rejects the column.
+   */
   private def longs(column: Column): Int64Column = column match
     case c: Int64Column => c
     case c: TimestampColumn => Int64Column.of(c.values, c.validity, c.length)
     case c: TimeColumn => Int64Column.of(c.values, c.validity, c.length)
     case c: DecimalColumn => Int64Column.of(c.values, c.validity, c.length)
-    case c: Int32Column => Int64Column.of(widened(c.values, c.length), c.validity, c.length)
-    case c: DateColumn => Int64Column.of(widened(c.values, c.length), c.validity, c.length)
+    case c: Int32Column =>
+      Int64Column.of(widened(c.values, c.values.length), c.validity, c.length)
+    case c: DateColumn =>
+      Int64Column.of(widened(c.values, c.values.length), c.validity, c.length)
     case other => throw refused(other)
 
   private def widened(values: Array[Int], rows: Int): Array[Long] =
