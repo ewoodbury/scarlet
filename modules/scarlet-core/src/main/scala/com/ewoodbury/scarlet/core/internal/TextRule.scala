@@ -136,7 +136,36 @@ private[scarlet] object TextRule:
   def splitPart(text: String, delim: String, index: Long): String =
     if index == 0L then ""
     else if delim.isEmpty then partAt(codeParts(text), index)
-    else partAt(splitBy(text, delim, 0, Nil), index)
+    else if index > 0L then partFromStart(text, delim, index)
+    else
+      val wanted = partsOf(text, delim) + index + 1L
+      if wanted <= 0L then "" else partFromStart(text, delim, wanted)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def partsOf(text: String, delim: String): Long =
+    var count = 1L
+    var start = 0
+    var at = text.indexOf(delim, start)
+    while at >= 0 do
+      count += 1L
+      start = at + delim.length
+      at = text.indexOf(delim, start)
+    count
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def partFromStart(text: String, delim: String, index: Long): String =
+    if index > text.length.toLong + 1L then ""
+    else
+      var start = 0
+      var part = 1L
+      var at = text.indexOf(delim, 0)
+      while part < index && at >= 0 do
+        start = at + delim.length
+        part += 1L
+        at = text.indexOf(delim, start)
+      if part < index then ""
+      else if at < 0 then text.substring(start)
+      else text.substring(start, at)
 
   def repeat(text: String, units: Long): String =
     if units <= 0L || text.isEmpty then ""
@@ -238,12 +267,6 @@ private[scarlet] object TextRule:
 
   private def codeParts(text: String): List[String] =
     text.codePoints.toArray.toList.map(cp => new String(Array(cp), 0, 1))
-
-  @tailrec
-  private def splitBy(text: String, delim: String, start: Int, acc: List[String]): List[String] =
-    val at = text.indexOf(delim, start)
-    if at < 0 then (text.substring(start) :: acc).reverse
-    else splitBy(text, delim, at + delim.length, text.substring(start, at) :: acc)
 
   private def codesOf(text: String): Set[Int] =
     text.codePoints.toArray.toSet
