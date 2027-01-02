@@ -177,6 +177,7 @@ private[sql] object SqlExpr:
     else if SqlSubstring.mentioned(function) then Some(SqlSubstring.bind)
     else if SqlCoalesce.mentioned(function) then Some(SqlCoalesce.bind)
     else if SqlList.mentioned(function) then Some(SqlList.bindFunction)
+    else if SqlListSearch.mentioned(function) then Some(SqlListSearch.bind)
     else if SqlString.mentioned(function) then Some(SqlString.bind)
     else if SqlTextCall.mentioned(function) then Some(SqlTextCall.bind)
     else if SqlPosition.mentioned(function) then Some(SqlPosition.bind)

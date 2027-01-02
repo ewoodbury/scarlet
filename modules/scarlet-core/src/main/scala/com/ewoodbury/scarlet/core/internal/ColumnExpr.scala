@@ -178,6 +178,20 @@ private[scarlet] enum ColumnExpr:
   case HasElement(input: Int, value: Int)
 
   /**
+   * The first place, counting from 1, of an element equal to `value`; a null when there is none.
+   */
+  case ListPosition(input: Int, value: Int)
+
+  /** Whether some element of the first list equals some element of the second. */
+  case ListHasAny(left: Int, right: Int)
+
+  /** Whether every element of the second list is an element of the first. */
+  case ListHasAll(left: Int, right: Int)
+
+  /** The distinct elements of the first list that are also in the second, in first-list order. */
+  case ListIntersect(left: Int, right: Int)
+
+  /**
    * An exact sum divided once by a count. The result is the double closest to that quotient. A
    * decimal sum cast to double and then divided rounds a second time.
    */
@@ -277,6 +291,10 @@ private[scarlet] object ColumnExpr:
     case Lookup(i, key) => Lookup(at(i), at(key))
     case Size(i) => Size(at(i))
     case HasElement(i, value) => HasElement(at(i), at(value))
+    case ListPosition(i, value) => ListPosition(at(i), at(value))
+    case ListHasAny(l, r) => ListHasAny(at(l), at(r))
+    case ListHasAll(l, r) => ListHasAll(at(l), at(r))
+    case ListIntersect(l, r) => ListIntersect(at(l), at(r))
     case Mean(sum, count) => Mean(at(sum), at(count))
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
     case lit: ListLit => lit
@@ -480,6 +498,30 @@ private[scarlet] object ColumnExpr:
         wanted <- field(fields, value)
         if comparable(element, wanted.kind)
       yield ColumnKind.Bool
+    case ColumnExpr.ListPosition(input, value) =>
+      for
+        case ColumnKind.List(element) <- field(fields, input).map(_.kind)
+        wanted <- field(fields, value)
+        if comparable(element, wanted.kind)
+      yield ColumnKind.Int32
+    case ColumnExpr.ListHasAny(left, right) =>
+      for
+        case ColumnKind.List(leftElement) <- field(fields, left).map(_.kind)
+        case ColumnKind.List(rightElement) <- field(fields, right).map(_.kind)
+        if comparable(leftElement, rightElement)
+      yield ColumnKind.Bool
+    case ColumnExpr.ListHasAll(left, right) =>
+      for
+        case ColumnKind.List(leftElement) <- field(fields, left).map(_.kind)
+        case ColumnKind.List(rightElement) <- field(fields, right).map(_.kind)
+        if comparable(leftElement, rightElement)
+      yield ColumnKind.Bool
+    case ColumnExpr.ListIntersect(left, right) =>
+      for
+        case ColumnKind.List(leftElement) <- field(fields, left).map(_.kind)
+        case ColumnKind.List(rightElement) <- field(fields, right).map(_.kind)
+        if comparable(leftElement, rightElement)
+      yield ColumnKind.List(leftElement)
     case ColumnExpr.Mean(sum, count) =>
       for
         left <- field(fields, sum)
