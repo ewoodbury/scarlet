@@ -135,7 +135,7 @@ class TestWideStageSpill
 
   "a wide group of repeated keys over morsel boundaries" should
     "match the oracle with a 1024-row batch" in {
-      withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
+      withConf(enabled = true, budget = 64L, batchSize = 1024) { dir =>
         val planned = repeated(repeatedRows).groupColumns(0, 1)
         checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
@@ -147,7 +147,7 @@ class TestWideStageSpill
 
   "a wide group of repeated keys with nulls over morsel boundaries" should
     "match the oracle" in {
-      withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
+      withConf(enabled = true, budget = 64L, batchSize = 1024) { dir =>
         val planned = repeatedWithNulls(repeatedRows).groupColumns(0, 1)
         checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L

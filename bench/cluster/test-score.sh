@@ -490,6 +490,15 @@ if ! grep -q '^peak-regression' "$TMP/peakhot/decision.txt"; then
 fi
 echo "peak regression exits 3 and names query, baseline and new peak"
 
+rc=0
+awk -f "$HERE/score.awk" -v out="$TMP/peakhot" -v mode=check -v part=tpch -v query="" \
+  -v known="$HERE/known-mismatch.txt" -v expect="$TMP/peakhot/expect.txt" -v same=0 -v crash="" \
+  -v peaks=off > "$TMP/peakhot/off.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] || grep -q '^peak-regression' "$TMP/peakhot/off.txt"; then
+  fail "a check of answers alone judged peak memory, exit $rc" "$TMP/peakhot/off.txt"
+fi
+echo "a check of answers alone does not judge peak memory"
+
 mkdir -p "$TMP/peakfloor"
 peak_fixture "$TMP/peakfloor" 10000 12000
 rc=$(score "$TMP/peakfloor" check tpch "" "$TMP/peakfloor/expect.txt" 0)
