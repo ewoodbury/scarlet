@@ -218,6 +218,35 @@ memory-enqueue.sh <sha> spark 2Gi Q6 --xmx-pct 60 --spark-partitions 8 --run 1
 memory-enqueue.sh <sha> build 24Gi "" --settings default
 ```
 
+TPC-H SF100 is `--scale 100`. The container is 32Gi for Scarlet and DuckDB,
+and both use 8 threads. Generate on the host, under `/data`, only when 200 GiB
+is free. `DRY_RUN=1` prints the plan and does not generate:
+
+```sh
+SCALE=100 DRY_RUN=1 bench/cluster/memory-data.sh
+SCALE=100 bench/cluster/memory-data.sh
+COPY_TO_BENCH=1 SCALE=100 bench/cluster/memory-data.sh
+```
+
+`dbgen` runs as ten steps (`children=10`, `step` 0 through 9) at an 8 GiB
+DuckDB limit. The files land in `/data/opencode-state/memory-1183/tpch-sf100`.
+Copying them onto the benchmark disk is `COPY_TO_BENCH=1`, and the pod reads
+`/data/tpch-sf-100.0`. Q1 through Q22 come from `tpch_queries()`. Five more
+statements are written beside them: `S1` sorts `lineitem`, `J1` joins it to
+`orders` with no filter, `G1` groups by `l_orderkey`, `W1` is a window over
+`lineitem`, and `K1` groups by `l_returnflag` so one key is almost every row.
+Each query still records time, peak memory, spill bytes, and the file list in
+`<query>.files`. SF100 also records the limits it runs under: 1024 files, 8 GiB
+in one store, the 64Gi shared cap, and fan-in 8. The pod deadline is 12 hours
+and one query may run for 2 hours. This harness does not start that job.
+
+```sh
+memory-enqueue.sh <sha> scarlet 32Gi Q1,Q2,Q3,Q4,Q5,Q6,Q7,Q8,Q9,Q10,Q11,Q12,Q13,Q14,Q15,Q16,Q17,Q18,Q19,Q20,Q21,Q22,S1,J1,G1,W1,K1 \
+  --scale 100 --xmx-pct 75 --pool-pct 50
+memory-enqueue.sh <sha> duckdb 32Gi Q1,Q2,Q3,Q4,Q5,Q6,Q7,Q8,Q9,Q10,Q11,Q12,Q13,Q14,Q15,Q16,Q17,Q18,Q19,Q20,Q21,Q22,S1,J1,G1,W1,K1 \
+  --scale 100 --duck-mem-pct 60 --duck-threads 8
+```
+
 `deploy.sh` installs these files with the rest of the harness. Do not edit the
 live copies.
 

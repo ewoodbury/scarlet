@@ -47,8 +47,11 @@ DEADLINE="${BENCH_DEADLINE_S:-4200}"
 CGROUP="${BENCH_CGROUP:-/sys/fs/cgroup}"
 SUITE="${BENCH_SUITE:-tpch}"
 HITS="${BENCH_HITS:-1m}"
+PART="${BENCH_PART:-tpch-sf10}"
 if [ "$SUITE" = click ]; then
   DATA="$ROOT/data/click"
+elif [ "$PART" = tpch-sf100 ]; then
+  DATA="$ROOT/data/tpch-sf-100.0"
 else
   DATA="$ROOT/data/tpch-sf-10.0"
 fi
@@ -72,6 +75,14 @@ case $SUITE in
   tpch|click) ;;
   *) die "suite must be tpch or click" ;;
 esac
+case $PART in
+  tpch-sf10|tpch-sf100) ;;
+  *) die "part must be tpch-sf10 or tpch-sf100" ;;
+esac
+if [ "$PART" = tpch-sf100 ]; then
+  [ "$SUITE" = tpch ] || die "SF100 is tpch"
+  [ "$MEMORY" = 32Gi ] || die "SF100 uses the 32Gi container"
+fi
 case $HITS in
   1m) HITS_FILE=hits1m.parquet ;;
   10m) HITS_FILE=hits10m.parquet ;;
@@ -133,7 +144,20 @@ now_s() {
   echo "cpus=$CPUS"
   echo "suite=$SUITE"
   echo "hits=$HITS"
+  echo "part=$PART"
 } > "$OUT/meta.txt"
+if [ "$PART" = tpch-sf100 ]; then
+  {
+    echo "scale=100"
+    echo "threads=8"
+    echo "spill_max_files=1024"
+    echo "spill_store_bytes=8589934592"
+    echo "spill_fan_in=8"
+    echo "spill_shared_cap=$CAP"
+    echo "hot_key_query=K1"
+    echo "extra_queries=S1,J1,G1,W1,K1"
+  } >> "$OUT/meta.txt"
+fi
 
 command -v findmnt >/dev/null 2>&1 || die "findmnt is not installed"
 command -v timeout >/dev/null 2>&1 || die "timeout is not installed"
@@ -515,9 +539,22 @@ launch_scarlet() {
     set -- "$@" -Xmx"${mib}m" -Dscarlet.memory.limit="${pool}%"
   fi
   set -- "$@" -cp "$cp_text" com.ewoodbury.scarlet.execution.MemoryQuery
+  # SF100 keeps the engine defaults under the shared spill cap: 1024 files,
+  # 8 GiB in one store, fan-in 8. The 64Gi emptyDir stays the shared cap.
+  store_bytes=""
+  store_files=""
+  store_fan=""
+  if [ "$PART" = tpch-sf100 ]; then
+    store_bytes=8589934592
+    store_files=1024
+    store_fan=8
+  fi
   SCARLET_SPILL=$spill \
     SCARLET_SPILL_DIR="$SPILL" \
     SCARLET_SPILL_CAP="$CAP_BYTES" \
+    SCARLET_SPILL_STORE_BYTES="$store_bytes" \
+    SCARLET_SPILL_FILES="$store_files" \
+    SCARLET_SPILL_FAN_IN="$store_fan" \
     SCARLET_POOL_PCT="${pool:-0}" \
     SCARLET_THREADS=8 \
     SCARLET_WARM_RUNS=$(warm_runs) \
@@ -541,6 +578,9 @@ launch_duck() {
     case ${BENCH_DUCK_THREADS:-} in 8|4) ;; *) die "duckdb needs BENCH_DUCK_THREADS 8 or 4" ;; esac
     threads=$BENCH_DUCK_THREADS
     share=$(memory_share "$want" "$BENCH_DUCK_MEM_PCT")
+  fi
+  if [ "$PART" = tpch-sf100 ] && [ "$threads" != 8 ]; then
+    die "SF100 duckdb uses 8 threads, the same as scarlet"
   fi
   sql=$(sed 's/[[:space:]]*;[[:space:]]*$//' "$sqlfile")
   script="$OUT/$q.duck.sql"
