@@ -111,6 +111,14 @@ object AllocationSlice:
       ),
       Spec("sum-v", "select sum(v) from t", rows, "select sum(v) from " + nulled),
       Spec("sum-plus", "select sum(k + 1) from t", rows, "select sum(i + 1) from " + scan),
+      Spec(
+        "many-key-spread",
+        "select count(*) from (select k // 10000 as g, s, stddev_samp(k), avg(k) " +
+          "from t group by k // 10000, s) q",
+        rows,
+        "select count(*) from (select i // 10000 as g, case when i % 2 = 0 then 'a' else 'b' end " +
+          "as s, stddev_samp(i), avg(i) from " + scan + " group by 1, 2) q",
+      ),
     )
 
   def tables(): Map[String, Dataset[Row]] =
