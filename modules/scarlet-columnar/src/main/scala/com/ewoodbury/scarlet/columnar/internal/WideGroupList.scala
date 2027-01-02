@@ -553,7 +553,7 @@ private[scarlet] object WideGroupList:
       case _ => None
     }
     val rows = batches.map(_.length).sum
-    if keys.size < 2 || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
+    if keys.isEmpty || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
       !tags.forall(_.isDefined) ||
       measures.exists {
         case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
