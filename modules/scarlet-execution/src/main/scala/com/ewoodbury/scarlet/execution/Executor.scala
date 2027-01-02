@@ -241,6 +241,7 @@ private[execution] object Executor:
           .foldIntJoin(tree, None, query)
           .orElse(RunColumns.countIntDistinct(tree, query))
           .orElse(RunColumns.countNarrow(tree, query))
+          .orElse(SpilledJoin.countRows(tree, query))
       }
       .getOrElse {
         stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
