@@ -10,21 +10,21 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 /**
  * SQL INTERSECT and EXCEPT of compatible selects lower onto Executor. Results match optimize off,
  * the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL keep or subtract copies by
- * multiplicity, in left order.
+ * multiplicity, in left order. The distinct forms run as a group over both sides.
  */
 class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "an intersect" should "keep left rows that appear on the right" in {
     val sql = "select id from left_ids intersect select id from both_ids order by id"
     val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
-    agreePaths(sql, expected, tables) should include("WideIntersect")
+    agreePaths(sql, expected, tables) should include("WideGroup")
   }
 
   "an intersect of disjoint arms" should "be empty" in {
     val sql = "select id from left_ids intersect select id from right_ids order by id"
     val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List.empty[Vector[Cell]]
-    shape should include("WideIntersect")
+    shape should include("WideGroup")
   }
 
   "an intersect of duplicates" should "keep the first left copy" in {
@@ -35,14 +35,14 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "an except" should "keep left rows that do not appear on the right" in {
     val sql = "select id from left_ids except select id from both_ids order by id"
     val expected = List(Vector(Cell.Int32(3)))
-    agreePaths(sql, expected, tables) should include("WideExcept")
+    agreePaths(sql, expected, tables) should include("WideGroup")
   }
 
   "an except of an empty right" should "keep the distinct left" in {
     val sql = "select id from dups except select id from empty_ids order by id"
     val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    shape should include("WideExcept")
+    shape should include("WideGroup")
   }
 
   "an intersect of nulls" should "keep one null" in {
@@ -64,13 +64,13 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     columnar shouldBe List(Vector(Cell.Int32(1)))
     sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("WideLimit")
-    shape should include("WideIntersect")
+    shape should include("WideGroup")
   }
 
   "an intersect of partitioned scans" should "keep shared values" in {
     val sql = "select id from split_left intersect select id from split_right order by id"
     agreePaths(sql, List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3))), split) should include(
-      "WideIntersect",
+      "WideGroup",
     )
   }
 

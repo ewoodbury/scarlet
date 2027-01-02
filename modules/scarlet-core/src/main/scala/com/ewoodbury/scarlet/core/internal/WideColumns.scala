@@ -56,7 +56,7 @@ private[scarlet] final class WideColumns private (
     if (from == 0 && until == length) then this
     else
       val count = until - from
-      val indexes = Array.tabulate(count)(offset => from + offset)
+      val indexes = Array.range(from, until)
       new WideColumns(buffers.map(_.copyRows(indexes, count)))
 
   /** `spec` is output order. Each pair is a source ordinal and the output name. */
@@ -320,12 +320,10 @@ private[scarlet] final class WideUtf8 private[scarlet] (
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val source = made
     val bits = new Array[Boolean](count)
-    val (out, all) =
-      if source eq null then
-        (Array.empty[String], ColumnCopy.gatherFlags(present, rows, count, bits))
-      else
-        val copied = new Array[String](count)
-        (copied, ColumnCopy.gatherOr(source, present, rows, count, copied, bits, ""))
+    val out = if source eq null then Array.empty[String] else new Array[String](count)
+    val all =
+      if source eq null then ColumnCopy.gatherFlags(present, rows, count, bits)
+      else ColumnCopy.gatherOr(source, present, rows, count, out, bits, "")
     val kept = coded match
       case Some(view) =>
         val codes = new Array[Int](count)

@@ -469,6 +469,8 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
       scalatest % Test,
       "org.scalacheck" %% "scalacheck" % "1.20.0" % Test,
       "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
+      // Reads the compiled classes in `TestCompiledLoops`.
+      "org.ow2.asm" % "asm-analysis" % "9.7" % Test,
     ),
     // Two forked JVMs. Suites inside a JVM stay sequential: ScarletConf is process-global,
     // and testForkedParallel stays false. parallelExecution only schedules those JVMs.

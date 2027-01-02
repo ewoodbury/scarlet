@@ -215,9 +215,8 @@ private[sql] object SqlShared:
           fields.lift(ordinal).map(field => (ordinal, field.name))
         }))
         val length = read.headOption.map(_.length).getOrElse(0)
-        val nulls = Vector.fill[Cell](length)(Cell.Null)
         fields.zipWithIndex.map { (field, ordinal) =>
-          read.lift(kept.indexOf(ordinal)).getOrElse(WideInput.ofCells(field, nulls))
+          read.lift(kept.indexOf(ordinal)).getOrElse(WideInput.allNull(field, length))
         }
     val estimate =
       columns.headOption.map(_.length.toLong * (8L * columns.size + 16L)).getOrElse(0L)

@@ -69,8 +69,9 @@ private[scarlet] object WideInput:
   private def allPresent(length: Int): Array[Boolean] = WideInputChecks.allPresent(length)
 
   /** An all-null column of `field`'s kind with `length` rows. */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private[scarlet] def allNull(field: ColumnField, length: Int): WideInput =
-    val present = Array.fill(length)(false)
+    val present = new Array[Boolean](length)
     field.kind match
       case ColumnKind.Unsupported(reason) => UnsupportedColumn.refuse(reason)
       case kind: ColumnKind.Nested =>
@@ -80,7 +81,10 @@ private[scarlet] object WideInput:
       case ColumnKind.Float64 => nullableDoubles(field.name, Array.ofDim[Double](length), present)
       case ColumnKind.Float32 => nullableFloats(field.name, Array.ofDim[Float](length), present)
       case ColumnKind.Bool => nullableBools(field.name, Array.ofDim[Boolean](length), present)
-      case ColumnKind.Utf8 => nullableStrings(field.name, Array.fill(length)(""), present)
+      case ColumnKind.Utf8 =>
+        val empty = new Array[String](length)
+        java.util.Arrays.fill(empty.asInstanceOf[Array[AnyRef]], "")
+        ownedCodedStrings(field.name, empty, present, None, length == 0)
       case ColumnKind.Decimal(precision, scale) =>
         // Fresh zero-filled array with every row null: no value can overflow precision.
         trustedNullableDecimals(field.name, precision, scale, Array.ofDim[Long](length), present)

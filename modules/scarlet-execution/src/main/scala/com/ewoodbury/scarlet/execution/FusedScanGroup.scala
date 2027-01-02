@@ -671,8 +671,7 @@ private[execution] object FusedScanGroup:
               folded = states.nonEmpty
               states
             finally
-              val it = trackedAccs.iterator()
-              while it.hasNext do it.next().releaseAll()
+              trackedAccs.forEach(_.releaseAll())
               // A failed fold leaves groups that nobody will finish.
               if !folded then spill.close()
 

@@ -588,7 +588,9 @@ private[scarlet] object FusedUserCalls:
     ),
   )
   private final class Key(private[internal] val plan: FusedUserTemplates.Plan):
-    private val code: Int =
+    private val code: Int = hashed()
+
+    private def hashed(): Int =
       var hash = plan.n
       def mix(values: Array[Int]): Unit =
         var index = 0

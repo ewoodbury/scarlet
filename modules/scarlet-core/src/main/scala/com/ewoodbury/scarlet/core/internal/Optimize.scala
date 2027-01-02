@@ -219,7 +219,7 @@ private[scarlet] object Optimize:
     spec.exists(o => Expr.opaque(o._1) || Expr.userFunction(o._1))
 
   private def readsWithin(expr: Expr, size: Int): Boolean =
-    Expr.columns(expr).forall(o => o >= 0 && o < size)
+    Expr.within(expr, size)
 
   /** Whether `column` is a partition key of a window under the filters of `rel`. */
   private def windowPartition(rel: Rel, column: Int): Boolean = rel match
