@@ -1,9 +1,7 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.{ByteArrayInputStream, File}
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.sql.DriverManager
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -36,36 +34,28 @@ final class TestCsvNullsEmptyStrings1113 extends AnyFlatSpec with Matchers:
       .toList
 
   private def duck(csv: String): List[Vector[Cell]] =
-    val file = File.createTempFile("csv1113", ".csv")
-    try
-      Files.write(file.toPath, bytes(csv))
-      val connection = DriverManager.getConnection("jdbc:duckdb:")
-      try
-        val statement = connection.createStatement()
-        val rs = statement.executeQuery(
-          s"select * from read_csv('${file.getAbsolutePath}', header = true, sample_size = -1, " +
-            "columns = {'s': 'VARCHAR', 'i': 'INTEGER', 'd': 'DOUBLE', 'dt': 'DATE'}) order by 1, 2",
-        )
-        def loop(): List[Vector[Cell]] =
-          if rs.next() then
-            def text: Cell =
-              if rs.getObject(1) == null then Cell.Null else Cell.Utf8(rs.getString(1))
-            def int: Cell =
-              if rs.getObject(2) == null then Cell.Null else Cell.Int32(rs.getInt(2))
-            def dbl: Cell =
-              if rs.getObject(3) == null then Cell.Null else Cell.Float64(rs.getDouble(3))
-            def date: Cell =
-              if rs.getObject(4) == null then Cell.Null
-              else
-                rs.getObject(4) match
-                  case d: java.time.LocalDate => Cell.Date(d.toEpochDay.toInt)
-                  case other =>
-                    throw new IllegalStateException(s"unexpected date ${other.getClass}")
-            Vector(text, int, dbl, date) :: loop()
-          else List.empty
-        loop().reverse
-      finally connection.close()
-    finally file.delete()
+    IoTestSupport.duckCsv(
+      "csv1113",
+      bytes(csv),
+      path =>
+        s"select * from read_csv('${path.getAbsolutePath}', header = true, sample_size = -1, " +
+          "columns = {'s': 'VARCHAR', 'i': 'INTEGER', 'd': 'DOUBLE', 'dt': 'DATE'}) order by 1, 2",
+      rs =>
+        val text: Cell =
+          if rs.getObject(1) == null then Cell.Null else Cell.Utf8(rs.getString(1))
+        val int: Cell =
+          if rs.getObject(2) == null then Cell.Null else Cell.Int32(rs.getInt(2))
+        val dbl: Cell =
+          if rs.getObject(3) == null then Cell.Null else Cell.Float64(rs.getDouble(3))
+        val date: Cell =
+          if rs.getObject(4) == null then Cell.Null
+          else
+            rs.getObject(4) match
+              case d: java.time.LocalDate => Cell.Date(d.toEpochDay.toInt)
+              case other =>
+                throw new IllegalStateException(s"unexpected date ${other.getClass}")
+        Vector(text, int, dbl, date),
+    )
 
   private def agree(csv: String): Unit =
     scarlet(csv).sortBy(_.toString) shouldBe duck(csv).sortBy(_.toString)
