@@ -2,7 +2,13 @@ package com.ewoodbury.scarlet.sql.internal
 
 import java.util.Locale
 
-import net.sf.jsqlparser.expression.{Expression, ExpressionVisitorAdapter, Function, StringValue}
+import net.sf.jsqlparser.expression.{
+  Expression,
+  ExpressionVisitorAdapter,
+  Function,
+  StringValue,
+  TrimFunction,
+}
 
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -112,3 +118,6 @@ private[sql] object SqlUserCall:
       val name = function.getName
       if name != null && names.contains(name.toLowerCase(Locale.ENGLISH)) then found = true
       super.visit(function, context)
+
+    override def visit[S](trim: TrimFunction, context: S): Unit =
+      SqlString.inputs(trim).foreach(expr => { val _ = expr.accept(this, context) })

@@ -11,7 +11,12 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, ExecutionService, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  ExecutionService,
+  ScarletFailure,
+  WideInput,
+}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
@@ -190,6 +195,12 @@ private[sql] object SqlShared:
    */
   private def materializeCounted(rows: Dataset[Row]): (Dataset[Row], Long) =
     val fields = SqlConvert.fieldsOf(rows)
+    if fields.map(_.name).distinct.size != fields.size then
+      val repeated = fields
+        .map(_.name)
+        .groupBy(identity)
+        .collect { case (name, all) if all.size > 1 => name }
+      throw ScarletFailure.user(s"column names must be unique: ${repeated.mkString(", ")}")
     val unread = cache.value.fold(Set.empty[Int])(_.mentions.unread(rows))
     val columns =
       if unread.isEmpty then columnsOf(rows)

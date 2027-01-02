@@ -10,9 +10,8 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 /**
  * Assignment 1208: a plain star beside other select items. `SqlConvert.project` expands each plain
  * star in place over the input schema, keeping the written order and deduplicating repeated
- * ordinals. EXCEPT, qualified stars, and REPLACE keep refusing by name. An inner join's wide
- * output schema dedupes the right equi-key, so a star after an inner join drops it, exactly like a
- * bare star does; the LEFT JOIN form agrees with DuckDB.
+ * ordinals. EXCEPT, qualified stars, and REPLACE keep refusing by name. A star after an inner or
+ * left join keeps both key columns, as DuckDB does.
  */
 final class TestSqlSelectExpressionStar1208 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -129,13 +128,28 @@ final class TestSqlSelectExpressionStar1208 extends AnyFlatSpec with SqlQueryChe
     )
   }
 
-  it should "match bare star behavior over an inner join" in {
-    // The inner-join wide output schema dedupes the right equi-key, so the star drops r.k;
-    // pinned with samePaths rather than agreePaths. DuckDB keeps it.
-    val (rows, _) = samePaths("select l.id, * from l join r on l.k = r.k order by 1", input)
-    rows shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(1), Cell.Int32(10), Cell.Int32(100)),
-      Vector(Cell.Int32(2), Cell.Int32(2), Cell.Int32(2), Cell.Int32(20), Cell.Int32(200)),
+  it should "agree with DuckDB over an inner join, keeping both key columns" in {
+    agreePaths(
+      "select l.id, * from l join r on l.k = r.k order by 1",
+      List(
+        Vector(
+          Cell.Int32(1),
+          Cell.Int32(1),
+          Cell.Int32(1),
+          Cell.Int32(10),
+          Cell.Int32(1),
+          Cell.Int32(100),
+        ),
+        Vector(
+          Cell.Int32(2),
+          Cell.Int32(2),
+          Cell.Int32(2),
+          Cell.Int32(20),
+          Cell.Int32(2),
+          Cell.Int32(200),
+        ),
+      ),
+      input,
     )
   }
 

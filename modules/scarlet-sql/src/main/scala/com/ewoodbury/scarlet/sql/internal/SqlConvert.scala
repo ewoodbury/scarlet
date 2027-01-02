@@ -920,15 +920,22 @@ private[sql] object SqlConvert:
 
   private[sql] def columnOrdinal(frame: Frame, column: Column): Int =
     frame.groups match
-      case None => inputOrdinal(frame, column)
+      case None => aliasOrdinal(frame, column).getOrElse(inputOrdinal(frame, column))
       case Some(groups) =>
-        groups
-          .key(inputOrdinal(groups.input, column))
+        aliasOrdinal(frame, column)
+          .orElse(groups.key(inputOrdinal(groups.input, column)))
           .getOrElse(
             throw ScarletFailure.user(
               s"column $column must be in the GROUP BY or inside an aggregate",
             ),
           )
+
+  private def aliasOrdinal(frame: Frame, column: Column): Option[Int] =
+    if column.getTable != null then None
+    else
+      Option(column.getColumnName).flatMap { name =>
+        frame.aliases.get(name.toLowerCase(Locale.ROOT))
+      }
 
   private def inputOrdinal(frame: Frame, column: Column): Int =
     val found = placeOf(frame, column)
@@ -944,7 +951,7 @@ private[sql] object SqlConvert:
       SqlFrom
         .owned(frame, column)
         .getOrElse(
-          throw ScarletFailure.user(s"column $name is not in the table"),
+          throw ScarletFailure.user(SqlNear.missingColumn(name, schema(frame).map(_.name))),
         )
     else
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
@@ -953,7 +960,7 @@ private[sql] object SqlConvert:
         SqlFrom
           .keptHit(frame, column, name)
           .getOrElse(
-            throw ScarletFailure.user(s"column $name is not in the table"),
+            throw ScarletFailure.user(SqlNear.missingColumn(name, schema(frame).map(_.name))),
           )
 
   private[sql] def kindAt(frame: Frame, ordinal: Int): ColumnKind =
@@ -1031,7 +1038,9 @@ private[sql] object SqlConvert:
       .collectFirst {
         case (table, rows) if table.equalsIgnoreCase(name) => rows
       }
-      .getOrElse(throw ScarletFailure.user(s"table $name is not registered"))
+      .getOrElse(
+        throw ScarletFailure.user(SqlNear.missingTable(name, tables.keys.toVector)),
+      )
 
   /** A scalar call. `DISTINCT` and `UNIQUE` are refused with the function's own message. */
   private[sql] def scalarFunction(function: Function): Unit =
@@ -1069,6 +1078,7 @@ private[sql] object SqlConvert:
       width: Option[Int] = None,
       groups: Option[SqlGroupScope.Groups] = None,
       windowed: Boolean = false,
+      aliases: Map[String, Int] = Map.empty,
   ):
     /** The columns that `FROM` gave. What `WHERE` computed comes after them. */
     def input: Vector[ColumnField] = width.fold(schema(this))(schema(this).take)

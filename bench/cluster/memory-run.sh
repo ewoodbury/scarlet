@@ -45,7 +45,13 @@ CAP="${BENCH_SPILL_CAP:-64Gi}"
 CPUS="${BENCH_CPUS:-8-15}"
 DEADLINE="${BENCH_DEADLINE_S:-4200}"
 CGROUP="${BENCH_CGROUP:-/sys/fs/cgroup}"
-DATA="$ROOT/data/tpch-sf-10.0"
+SUITE="${BENCH_SUITE:-tpch}"
+HITS="${BENCH_HITS:-1m}"
+if [ "$SUITE" = click ]; then
+  DATA="$ROOT/data/click"
+else
+  DATA="$ROOT/data/tpch-sf-10.0"
+fi
 CACHE="$ROOT/cache"
 SPILL="$ROOT/spill/work"
 TMPDIR_SPILL="$ROOT/spill/tmp"
@@ -61,6 +67,28 @@ mkdir -p "$OUT" "$SPILL" "$TMPDIR_SPILL" "$ROOT/work" "$CACHE"
 export HOME="$ROOT/work"
 
 die() { echo "memory-run: $*" | tee -a "$OUT/meta.txt" >&2; exit 1; }
+
+case $SUITE in
+  tpch|click) ;;
+  *) die "suite must be tpch or click" ;;
+esac
+case $HITS in
+  1m) HITS_FILE=hits1m.parquet ;;
+  10m) HITS_FILE=hits10m.parquet ;;
+  *) die "hits must be 1m or 10m" ;;
+esac
+if [ "$SUITE" = tpch ] && [ -n "${BENCH_HITS:-}" ]; then
+  die "tpch takes no hits file"
+fi
+
+# Query text: ClickBench ships in this tree, TPC-H is generated into the data dir.
+query_sql() {
+  if [ "$SUITE" = click ]; then
+    echo "$HERE/click-queries/$1.sql"
+  else
+    echo "$DATA/queries/$1.sql"
+  fi
+}
 
 fstype() {
   findmnt -T "$1" -o FSTYPE -n 2>/dev/null | awk '{ print $1; exit }'
@@ -103,6 +131,8 @@ now_s() {
   echo "build=$BUILD"
   echo "spill_cap=$CAP"
   echo "cpus=$CPUS"
+  echo "suite=$SUITE"
+  echo "hits=$HITS"
 } > "$OUT/meta.txt"
 
 command -v findmnt >/dev/null 2>&1 || die "findmnt is not installed"
@@ -449,9 +479,22 @@ warm_runs() {
 
 launch_scarlet() {
   q=$1
-  sql="$DATA/queries/$q.sql"
+  sql=$(query_sql "$q")
   [ -f "$sql" ] || die "missing $sql"
-  [ -f "$DATA/schema.tsv" ] || die "missing schema.tsv"
+  schema="$DATA/schema.tsv"
+  profile_dir="$DATA"
+  tables=""
+  if [ "$SUITE" = click ]; then
+    [ -f "$DATA/$HITS_FILE" ] || die "missing $DATA/$HITS_FILE"
+    schema="$HERE/click-schema.tsv"
+    # MemoryQuery reads $PROFILE_DIR/<table>.parquet, so stage one view.
+    profile_dir="$ROOT/work/click-view"
+    rm -rf "$profile_dir"
+    mkdir -p "$profile_dir"
+    ln -s "$DATA/$HITS_FILE" "$profile_dir/hits.parquet"
+    tables=hits
+  fi
+  [ -f "$schema" ] || die "missing $schema"
   mib=""
   pool=""
   spill=0
@@ -480,14 +523,15 @@ launch_scarlet() {
     SCARLET_WARM_RUNS=$(warm_runs) \
     MEMORY_SQL="$sql" \
     MEMORY_ROWS="$rows" \
-    MEMORY_SCHEMA="$DATA/schema.tsv" \
-    PROFILE_DIR="$DATA" \
+    MEMORY_SCHEMA="$schema" \
+    MEMORY_TABLES="$tables" \
+    PROFILE_DIR="$profile_dir" \
     run_child "$q" "$@"
 }
 
 launch_duck() {
   q=$1
-  sqlfile="$DATA/queries/$q.sql"
+  sqlfile=$(query_sql "$q")
   [ -f "$sqlfile" ] || die "missing $sqlfile"
   [ -x "$DUCKDB" ] || die "duckdb CLI not executable at $DUCKDB"
   threads=8
@@ -516,9 +560,13 @@ launch_duck() {
     echo "SELECT current_setting('max_temp_directory_size') AS max_temp_directory_size;"
     echo "SELECT current_setting('preserve_insertion_order') AS preserve_insertion_order;"
     # Views, not tables: the query text stays unchanged and the files are read in place.
-    for table in customer lineitem nation orders part partsupp region supplier; do
-      echo "CREATE VIEW $table AS SELECT * FROM read_parquet('$DATA/$table.parquet');"
-    done
+    if [ "$SUITE" = click ]; then
+      echo "CREATE VIEW hits AS SELECT * FROM read_parquet('$DATA/$HITS_FILE');"
+    else
+      for table in customer lineitem nation orders part partsupp region supplier; do
+        echo "CREATE VIEW $table AS SELECT * FROM read_parquet('$DATA/$table.parquet');"
+      done
+    fi
     echo ".timer on"
     times=$(warm_runs)
     n=0
@@ -534,7 +582,7 @@ launch_duck() {
 
 launch_spark() {
   q=$1
-  sql="$DATA/queries/$q.sql"
+  sql=$(query_sql "$q")
   [ -f "$sql" ] || die "missing $sql"
   [ -x "$SPARK_SUBMIT" ] || die "spark-submit not executable at $SPARK_SUBMIT"
   [ -f "$SPARK_JAR" ] || die "missing $SPARK_JAR"
@@ -564,6 +612,8 @@ launch_spark() {
     SPARK_ROWS="$rows" \
     SPARK_SPILL="$SPILL" \
     PROFILE_DIR="$DATA" \
+    SPARK_SUITE="$SUITE" \
+    SPARK_HITS="$HITS_FILE" \
     SPARK_PARTITIONS="$SPARK_PARTITIONS" \
     SPARK_AQE="$SPARK_AQE" \
     SPARK_VECTORIZED="$SPARK_VECTORIZED" \

@@ -181,10 +181,17 @@ private[sql] object SqlFrom:
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
-    val onParts = conjuncts(onOf(join))
+    val rawOnParts = conjuncts(onOf(join)).map(SqlJoinConstants.simplify)
+    val falseOn = rawOnParts.exists(SqlJoinConstants.isFalse)
+    val onParts = rawOnParts.filterNot(SqlJoinConstants.isTrue)
+    if outer(join) && (falseOn || onParts.isEmpty) then
+      return (
+        SqlJoinConstants.join(chain, join, rightName, right, rightAliased, rightFields, !falseOn),
+        pending,
+      )
     val spans = onParts.exists(linksTables(_, chain, rightName, rightFields))
     if !outer(join) && !spans then
-      return (unkeyed(chain, join, tables, rightItem, onParts ::: pushed), pending)
+      return (unkeyed(chain, join, tables, rightItem, rawOnParts ::: pushed), pending)
     val place = (column: Column) => placed(column, chain, rightName, rightFields)
     if outer(join) && !spans then
       SqlComputedKey.outerOnly(
@@ -199,7 +206,7 @@ private[sql] object SqlFrom:
       ) match
         case Some(linked) => return (linked, pending)
         case None => ()
-    val on = splitOn(join, chain, rightName, rightFields)
+    val on = splitOn(join, chain, rightName, rightFields, onParts)
     val (taken, still) =
       if outer(join) then (Nil, pending)
       else here(pending, chain, rightName, rightFields, place)
@@ -478,8 +485,8 @@ private[sql] object SqlFrom:
       chain: Chain,
       rightName: String,
       rightFields: Vector[ColumnField],
+      parts: List[Expression],
   ): On =
-    val parts = conjuncts(onOf(join))
     val (links, rest) = parts.partition(linksTables(_, chain, rightName, rightFields))
     val equations = links.flatMap(equationOf)
     val chosen = equations
@@ -501,8 +508,7 @@ private[sql] object SqlFrom:
     else
       val (filters, crossing) =
         rest.partition(part => sideOf(part, chain, rightName, rightFields).isDefined)
-      if crossing.exists(part => SqlCommaLink.columnsIn(part).isEmpty || SqlSubquery.nested(part))
-      then SqlConvert.unsupported(join)
+      if crossing.exists(SqlJoinConstants.badCrossing) then SqlConvert.unsupported(join)
       On(chosen, Nil, filters, others ::: crossing)
 
   /**
@@ -724,16 +730,18 @@ private[sql] object SqlFrom:
             case more if more.size > 1 =>
               throw ScarletFailure.user(s"column $name is on both sides of the join")
             case _ =>
+              val fields = SqlConvert.fieldsOf(chain.frame.rows)
               keptPlace(chain, column) match
                 case Some(ordinal) => Some((true, ordinal))
-                case None => throw ScarletFailure.user(s"column $name is not in the table")
+                case None => throw ScarletFailure.user(SqlNear.missingColumn(name, fields))
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
     val name = SqlNames.column(column)
     if name == null then SqlConvert.unsupported(column)
     else
+      val fields = SqlConvert.fieldsOf(chain.frame.rows)
       ordinalNamed(chain, side, name).getOrElse(
-        throw ScarletFailure.user(s"column $name is not in the table"),
+        throw ScarletFailure.user(SqlNear.missingColumn(name, fields)),
       )
 
   private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
@@ -745,7 +753,7 @@ private[sql] object SqlFrom:
   private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
     val name = SqlNames.column(column)
     val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-    if found < 0 then throw ScarletFailure.user(s"column $name is not in the table")
+    if found < 0 then throw ScarletFailure.user(SqlNear.missingColumn(name, fields))
     else found
 
   private[sql] def hasJoins(plain: PlainSelect): Boolean =
@@ -765,12 +773,6 @@ private[sql] object SqlFrom:
         "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
           s"a text, a binary, or a uuid, found $leftKind and $rightKind",
       )
-
-  private[sql] def existsFrame(
-      exists: ExistsExpression,
-      frame: SqlConvert.Frame,
-      negated: Boolean,
-  ): SqlConvert.Frame = SqlExists.existsFrame(exists, frame, negated)
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>
