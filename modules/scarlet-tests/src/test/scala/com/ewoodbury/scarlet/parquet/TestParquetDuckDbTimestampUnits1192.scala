@@ -19,8 +19,8 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * with NULLs. Scans, range filters, `MIN`/`MAX` and `date_trunc` are compared with DuckDB reading
  * the same file. Footer and page-statistics bounds for a millisecond leaf are in millis, so the
  * reader scales them to the micros `Timestamp` stores; `min`/`max` over a `TIMESTAMP_MS` column
- * returned raw millis until that scaling was added. Only `date_trunc('minute', …)` is bound, so
- * other units are pinned refusals.
+ * returned raw millis until that scaling was added. `date_trunc` to a minute, day, month, or year
+ * agrees with DuckDB on the same file.
  */
 final class TestParquetDuckDbTimestampUnits1192
     extends AnyFlatSpec
@@ -72,7 +72,9 @@ final class TestParquetDuckDbTimestampUnits1192
         case v: java.sql.Date => Cell.Date(v.toLocalDate.toEpochDay.toInt)
         case v: LocalDate => Cell.Date(v.toEpochDay.toInt)
         case v: java.sql.Timestamp =>
-          val instant = v.toInstant()
+          // toInstant follows the Julian cutover, so year 1 is two days early, and a local
+          // zone shifts every value. The local fields are the civil time DuckDB stored.
+          val instant = v.toLocalDateTime.toInstant(java.time.ZoneOffset.UTC)
           Cell.Timestamp(instant.getEpochSecond * 1000000L + instant.getNano / 1000)
         case v: String if v.matches("""\d{4}-\d{2}-\d{2}""") =>
           Cell.Date(LocalDate.parse(v).toEpochDay.toInt)
@@ -114,11 +116,6 @@ final class TestParquetDuckDbTimestampUnits1192
     val expected = duckQuery(path, sql)
     val found = answers(path, sql)
     found.sortBy(_.toString) shouldBe expected.sortBy(_.toString)
-
-  private def refused(path: Path, sql: String, message: String): Unit =
-    val failure =
-      intercept[IllegalArgumentException] { answers(path, sql) }
-    failure.getMessage should include(message)
 
   private def withFile(data: String, rowGroupSize: Int)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-1192")
@@ -195,19 +192,11 @@ final class TestParquetDuckDbTimestampUnits1192
     }
   }
 
-  "date_trunc other units" should "be refused by name" in {
+  "date_trunc other units" should "agree with DuckDB" in {
     withFile(data, 3) { path =>
-      refused(
-        path,
-        "select id, date_trunc('day', us) from t order by id",
-        "a string is not supported",
-      )
-      refused(
-        path,
-        "select id, date_trunc('month', ms) from t order by id",
-        "a string is not supported",
-      )
-      refused(path, "select date_trunc('year', dt) from t order by 1", "a string is not supported")
+      check(path, "select id, date_trunc('day', us) from t order by id")
+      check(path, "select id, date_trunc('month', ms) from t order by id")
+      check(path, "select date_trunc('year', dt) from t order by 1")
     }
   }
 

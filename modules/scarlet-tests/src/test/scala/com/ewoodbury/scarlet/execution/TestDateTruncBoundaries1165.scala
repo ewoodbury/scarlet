@@ -11,10 +11,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 1165: `date_trunc` and `extract` across month, year and leap-day boundaries, with
- * NULLs and duplicates, through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. Only
- * `minute` truncation works in Scarlet; every other unit is refused by name, as is a join on a
- * truncated date. `extract` values agree (Scarlet returns `Int32`, DuckDB `Int64`; the oracle
- * compares numerically). `date_trunc` on a `Date` and in filters is covered by 957 and 1106.
+ * NULLs and duplicates, through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. Day, week,
+ * month, quarter, and year agree with DuckDB, including a join on a truncated value. An hour
+ * truncation stays refused. `extract` values agree (Scarlet returns `Int32`, DuckDB `Int64`; the
+ * oracle compares numerically).
  */
 final class TestDateTruncBoundaries1165 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -130,55 +130,24 @@ final class TestDateTruncBoundaries1165 extends AnyFlatSpec with SqlBatch with S
     agree("select k, date_trunc('minute', ts) from empty order by k", List.empty)
   }
 
-  "date_trunc to other units" should "be refused by name" in {
-    // DuckDB truncates to day, month, quarter, year and hour; Scarlet only floors to a minute.
-    refusedAtCollect(
+  "date_trunc to other units" should "agree with DuckDB" in {
+    Vector(
       "select k, date_trunc('day', d) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select k, date_trunc('day', ts) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select k, date_trunc('month', d) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select k, date_trunc('month', ts) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select k, date_trunc('quarter', ts) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select k, date_trunc('year', ts) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
       "select k, date_trunc('year', d) from t order by k",
-      "a string is not supported",
-      tables,
-    )
+      "select date_trunc('day', ts) as v, count(*) as c from t group by date_trunc('day', ts) order by v",
+      "select k from t where date_trunc('day', ts) = timestamp '2024-02-29 00:00:00' order by k",
+      "select k from t where date_trunc('month', d) = timestamp '2024-02-01 00:00:00' order by k",
+    ).foreach(sql => withClue(sql)(duckPaths(sql, tables)))
+  }
+
+  "date_trunc to an hour" should "stay refused" in {
     refusedAtCollect(
       "select k, date_trunc('hour', ts) from t order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select date_trunc('day', ts) as v, count(*) as c from t group by date_trunc('day', ts) order by v",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
-      "select k from t where date_trunc('day', ts) = date '2024-02-29' order by k",
       "a string is not supported",
       tables,
     )
@@ -191,15 +160,13 @@ final class TestDateTruncBoundaries1165 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "joins on truncated dates" should "be refused by name" in {
-    refusedAtCollect(
+  "joins on truncated dates" should "agree with DuckDB" in {
+    duckPaths(
       "select t.k from t join other on date_trunc('day', t.ts) = other.ots order by t.k",
-      "a string is not supported",
       tables,
     )
-    refusedAtCollect(
-      "select t.k from t join other on date_trunc('month', t.d) = other.od order by t.k",
-      "a string is not supported",
+    duckPaths(
+      "select t.k from t join other on date_trunc('month', t.d) = other.ots order by t.k",
       tables,
     )
   }

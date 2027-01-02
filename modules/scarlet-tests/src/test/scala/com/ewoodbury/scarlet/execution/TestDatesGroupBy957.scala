@@ -13,9 +13,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `min`/`max` of a `Date` key is pinned with `samePaths`, since the DuckDB oracle reads a bare
  * `DATE` result back as an int day count while Scarlet returns `Cell.Date`.
  *
- * `date_trunc` only floors to a minute of a timestamp; other units, date-plus-interval, and
- * date-minus-date stay refused, and the refusals are pinned below with DuckDB's expected answers
- * recorded in the assignment's `## Results`.
+ * `date_trunc` floors a timestamp to a minute, and a date or timestamp to a day, week, month,
+ * quarter, or year. A date or timestamp column plus or minus an interval agrees with DuckDB, and
+ * both return a timestamp. `sum` of that timestamp stays refused. A date difference agrees with
+ * DuckDB.
  */
 import DifferentialFixtures.{day, input, micros}
 
@@ -351,41 +352,26 @@ final class TestDatesGroupBy957 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "date_trunc units other than minute" should "stay refused" in {
-    refused(
+  "date_trunc units other than minute" should "agree with DuckDB" in {
+    Vector(
       "select date_trunc('month', d) as m, count(*) as c from events " +
         "group by date_trunc('month', d) order by m",
-      "is not supported",
-      tables,
-    )
-    refused(
       "select date_trunc('day', ts) as m, count(*) as c from events " +
         "group by date_trunc('day', ts) order by m",
-      "is not supported",
-      tables,
-    )
-    refused(
       "select date_trunc('year', d) as y, count(*) as c from events " +
         "group by date_trunc('year', d) order by y",
-      "is not supported",
-      tables,
-    )
+      "select date_trunc('week', d) as w, count(*) as c from events group by w order by w",
+      "select date_trunc('quarter', ts) as q, count(*) as c from events group by q order by q",
+    ).foreach(sql => withClue(sql)(duckPaths(sql, tables)))
   }
 
-  "a date or timestamp plus an interval" should "stay refused, even inside aggregates" in {
-    refused(
-      "select k, d + interval 7 day as shifted from events order by k",
-      "an interval is not supported",
-      tables,
-    )
-    refused(
-      "select k, ts + interval 1 hour as shifted from events order by k",
-      "an interval is not supported",
-      tables,
-    )
+  "a date or timestamp plus an interval" should "agree with DuckDB" in {
+    duckPaths("select k, d + interval 7 day as shifted from events order by k", tables)
+    duckPaths("select k, ts + interval 1 hour as shifted from events order by k", tables)
+    // DuckDB also refuses summing a date or a timestamp. The sum is of the timestamp result.
     refused(
       "select sum(d + interval 7 day) as s from events",
-      "an interval is not supported",
+      "sum of Timestamp is not supported",
       tables,
     )
   }

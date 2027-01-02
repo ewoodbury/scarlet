@@ -11,12 +11,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 1106: timestamps compared with dates and truncated. Comparing a timestamp column with
- * a date column directly, and `date_trunc` to day, month or year, are refused (see the pins
- * below); the supported shapes compare a timestamp with a date literal or a `CAST`, truncate to a
- * minute, and group, join-filter and order on timestamps, all through [[SqlQueryCheck.agreePaths]]
- * against the DuckDB oracle. Queries whose output carries `Cell.Date` values are pinned with
- * `samePaths`, because the DuckDB oracle reads a bare `DATE` result back as an int day count while
- * Scarlet returns `Cell.Date` (the same asymmetry `TestDatesGroupBy957` pins).
+ * a date column directly stays refused. `date_trunc` to a day, month, or year, and a date column
+ * plus an interval, agree with DuckDB. The other shapes compare a timestamp with a date literal or
+ * a `CAST`, truncate to a minute, and group, join-filter and order on timestamps.
  * `date_trunc('minute', ...)` as a grouping key is covered by 957; here it floors timestamps with
  * seconds.
  */
@@ -320,23 +317,13 @@ final class TestTimestampDateMixing1106 extends AnyFlatSpec with SqlBatch with S
     refusedAtCollect("select k from events where ts < d order by k", "does not apply", tables)
   }
 
-  "date_trunc to day, month or year" should "be refused by name" in {
-    // DuckDB floors to midnight / the first of the month / the first of the year.
-    refusedAtCollect(
-      "select k, date_trunc('day', ts) as t from events order by k",
-      "a string is not supported",
-      tables,
-    )
-    refusedAtCollect(
+  "date_trunc to day, month or year" should "agree with DuckDB" in {
+    duckPaths("select k, date_trunc('day', ts) as t from events order by k", tables)
+    duckPaths(
       "select date_trunc('month', ts) as t, count(*) from events group by t order by t",
-      "a string is not supported",
       tables,
     )
-    refusedAtCollect(
-      "select k, date_trunc('year', ts) as t from events order by k",
-      "a string is not supported",
-      tables,
-    )
+    duckPaths("select k, date_trunc('year', ts) as t from events order by k", tables)
   }
 
   "a cast in a join condition" should "agree with DuckDB" in {
@@ -353,13 +340,8 @@ final class TestTimestampDateMixing1106 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "date and timestamp arithmetic" should "be refused by name" in {
-    // DuckDB adds the day to the date and returns timestamps; ts - d returns no rows.
-    refusedAtCollect(
-      "select k, d + interval 1 day from events order by k",
-      "an interval is not supported",
-      tables,
-    )
+  "date and timestamp arithmetic" should "add an interval and still refuse a timestamp minus a date" in {
+    duckPaths("select k, d + interval 1 day from events order by k", tables)
     refusedAtCollect(
       "select k from events where ts - d > interval 1 day order by k",
       "does not apply",

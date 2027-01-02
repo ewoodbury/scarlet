@@ -11,9 +11,7 @@ import com.ewoodbury.scarlet.core.*
  * literal dates and timestamps shifted by day, month, year, hour, minute, and second intervals,
  * including month-end clamping and leap days. Date results are read back through `extract` parts,
  * since DuckDB reads a bare `DATE` result as an int day count and `duckPaths` compares `Cell.Date`
- * values exactly. Arithmetic on date and timestamp *columns* (`d + 1`, `d - e`,
- * `t + interval ...`) still needs a `ColumnExpr` kernel, so those stay pinned as refusals here
- * rather than being silently wrong.
+ * values exactly. An interval beside a timestamp column agrees with DuckDB.
  */
 import DifferentialFixtures.{day, input, micros}
 
@@ -112,6 +110,6 @@ final class TestDateArithmeticDifferential890 extends AnyFlatSpec with SqlBatch 
     )
   }
 
-  it should "still refuse an interval beside a column" in {
-    refused("select k, t + interval '1 hour' from w", "an interval", tables)
+  it should "add an interval to a timestamp column, matching DuckDB" in {
+    duckPaths("select k, t + interval '1 hour' from w order by k", tables)
   }
