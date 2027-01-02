@@ -35,7 +35,14 @@ private[parquet] object ParquetPageValues:
         else 0
       val ones = leaf.optional && defLength >= 2 && Rle.allOnes(page, 4, count)
       val levels =
-        if leaf.optional && !ones then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+        if leaf.optional && !ones then
+          val (decoded, end) = Rle.decodeIntsEnd(page, 4, count, 1)
+          if end != 4 + defLength then
+            throw new IllegalArgumentException(
+              s"$where: the definition-level section decodes to $end bytes, its length says ${4 + defLength}",
+            )
+          decoded
+        else Array.emptyIntArray
       var nonNull = 0
       if leaf.optional && !ones then
         var index = 0
