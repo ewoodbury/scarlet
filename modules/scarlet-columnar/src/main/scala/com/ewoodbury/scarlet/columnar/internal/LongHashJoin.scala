@@ -450,9 +450,7 @@ private[scarlet] object LongHashJoin:
               outProbe(filled) = row
               filled += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesIntUnique(
         room: Reservation,
@@ -496,9 +494,7 @@ private[scarlet] object LongHashJoin:
               outProbe(filled) = row
               filled += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesDense(
         room: Reservation,
@@ -551,9 +547,7 @@ private[scarlet] object LongHashJoin:
                 filled += 1
                 pos += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesInt(
         room: Reservation,
@@ -619,9 +613,7 @@ private[scarlet] object LongHashJoin:
                   filled += 1
                   buildRow = after(buildRow)
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     private def writeIndicesLong(
         room: Reservation,
@@ -681,9 +673,7 @@ private[scarlet] object LongHashJoin:
                 filled += 1
                 buildRow = after(buildRow)
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      (outBuild, outProbe, filled)
 
     def write(
         buildValues: Int64Column,
