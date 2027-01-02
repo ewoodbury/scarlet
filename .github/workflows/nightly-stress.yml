@@ -56,3 +56,6 @@ jobs:
 
       - name: Nightly stress at 1 GB and 2 GB
         run: make stress-nightly STRESS_DATA_DIR="$RUNNER_TEMP/stress-data"
+
+      - name: Spill faults
+        run: make spill-faults
