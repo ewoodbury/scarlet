@@ -51,7 +51,11 @@ private[parquet] object ParquetPageForms:
       val count =
         if !leaf.optional then header.numValues
         else
-          val levels = Rle.decodeInts(page, 4, header.numValues, 1)
+          val (levels, end) = Rle.decodeIntsEnd(page, 4, header.numValues, 1)
+          if end != 4 + levelBytes(where, page) then
+            throw ScarletFailure.user(
+              s"$where: the definition-level section decodes to $end bytes, its length says ${4 + levelBytes(where, page)}",
+            )
           var present = 0
           var at = 0
           while at < levels.length do

@@ -41,7 +41,7 @@ case $MODE in
   *) echo "bad BENCH_MODE $MODE" >&2; exit 1 ;;
 esac
 case $PART in
-  all|tpch|click|tpch-sf10|click-10m|click-100m) ;;
+  all|tpch|click|tpcds|tpch-sf10|click-10m|click-100m) ;;
   *) echo "bad PROFILE_PART $PART" >&2; exit 1 ;;
 esac
 case $QUERY in
@@ -235,6 +235,11 @@ if [ "$PART" = "click-100m" ]; then
 elif [ "$PART" = "click-10m" ]; then
   if [ ! -r "$ROOT/data/hits10m.parquet" ]; then
     echo "click-10m data missing: $ROOT/data/hits10m.parquet" >&2
+    exit 1
+  fi
+elif [ "$PART" = "tpcds" ]; then
+  if [ ! -r "$ROOT/data/tpcds-sf-1.0/store_sales.parquet" ]; then
+    echo "tpcds data missing: $ROOT/data/tpcds-sf-1.0/store_sales.parquet" >&2
     exit 1
   fi
 elif [ "$PART" = "tpch-sf10" ]; then
@@ -895,8 +900,10 @@ withdraw() {
 }
 
 confirm_calls() {
-  for suite in TPC-H ClickBench; do
-    if [ "$suite" = ClickBench ]; then
+  for suite in TPC-H ClickBench TPC-DS; do
+    if [ "$suite" = TPC-DS ]; then
+      part_name=tpcds
+    elif [ "$suite" = ClickBench ]; then
       if [ "$PART" = "click-10m" ]; then part_name=click-10m; else part_name=click; fi
     elif [ "$PART" = "tpch-sf10" ]; then
       part_name=tpch-sf10

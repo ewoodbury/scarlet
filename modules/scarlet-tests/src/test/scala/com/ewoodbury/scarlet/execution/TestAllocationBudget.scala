@@ -78,7 +78,7 @@ class TestAllocationBudget extends AnyFlatSpec with Matchers:
     AllocationSlice.specs.foreach { spec =>
       file.rows.exists(_.name == spec.name) shouldBe true
     }
-    AllocationSlice.specs.length shouldBe 20
+    AllocationSlice.specs.length shouldBe 21
     file.rows.foreach { row =>
       row.bytesPerRow should be > 0L
       row.bytesPerRow should not be 100000000L

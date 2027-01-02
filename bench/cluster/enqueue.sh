@@ -25,8 +25,8 @@ valid_sha() {
 valid_sha "$BASE" || { echo "enqueue: bad base sha" >&2; exit 1; }
 valid_sha "$HEAD" || { echo "enqueue: bad head sha" >&2; exit 1; }
 case $PART in
-  all|tpch|click|tpch-sf10|click-10m|click-100m) ;;
-  *) echo "enqueue: part must be all, tpch, click, tpch-sf10, click-10m, or click-100m" >&2; exit 1 ;;
+  all|tpch|click|tpcds|tpch-sf10|click-10m|click-100m) ;;
+  *) echo "enqueue: part must be all, tpch, click, tpcds, tpch-sf10, click-10m, or click-100m" >&2; exit 1 ;;
 esac
 case $MODE in
   full|check|target|first-run) ;;

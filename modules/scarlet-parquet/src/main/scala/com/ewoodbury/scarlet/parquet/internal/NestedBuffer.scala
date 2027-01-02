@@ -233,16 +233,27 @@ private final class NestedLeaf(shape: NestedShape.Leaf):
     if header.numValues < 0 || repeated < 0 || defined < 0 || size < 0L ||
       repeated.toLong + defined > header.compressedSize
     then throw ScarletFailure.user(s"$where: a v2 data page has level lengths that do not fit it")
-    def section(from: Long, length: Int, max: Int): Array[Int] =
+    def sectionBytes(from: Long, length: Int): Array[Byte] =
+      val bytes = new Array[Byte](length)
+      file.readBytes(from, bytes, 0, length, where)
+      bytes
+    def decode(bytes: Array[Byte], max: Int): Array[Int] =
       if max == 0 then Array.emptyIntArray
-      else
-        val bytes = new Array[Byte](length)
-        file.readBytes(from, bytes, 0, length, where)
-        levels(where, bytes, 0, header.numValues, max)
-    val repeats = section(start, repeated, shape.repetition)
-    val defines = section(start + repeated, defined, shape.definition)
+      else levels(where, bytes, 0, header.numValues, max)
+    val repBytes = sectionBytes(start, repeated)
+    val defBytes = sectionBytes(start + repeated, defined)
+    val repeats = decode(repBytes, shape.repetition)
+    val defines = decode(defBytes, shape.definition)
     val values = ParquetV2Pages
-      .decompressValues(where, codec, start, header, size.toInt, file.readBytes)
+      .decompressValues(
+        where,
+        codec,
+        start,
+        header,
+        size.toInt,
+        file.readBytes,
+        Vector(repBytes, defBytes),
+      )
     add(where, repeats, defines, values, 0, header, dictionary)
 
   private def levels(

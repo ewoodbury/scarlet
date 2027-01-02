@@ -284,6 +284,16 @@ object PeakRss:
           )
         }
         true
+      case "tpcds" =>
+        val root = Paths.get(sys.env.getOrElse("PROFILE_DIR", "."))
+        TpcdsPart.tables.foreach { name =>
+          val path = TpcdsPart.file(root, sys.env.getOrElse("PROFILE_SF", "1.0"), name)
+          execute(
+            connection,
+            s"CREATE VIEW $name AS SELECT * FROM read_parquet('${sqlPath(path)}')",
+          )
+        }
+        true
       case "click" =>
         hitsPath() match
           case Some(path) =>
@@ -297,7 +307,7 @@ object PeakRss:
             System.err.println("PROFILE_HITS_PATH is unset; not measuring DuckDB peak")
             false
       case other =>
-        System.err.println(s"PROFILE_PART $other is not tpch or click")
+        System.err.println(s"PROFILE_PART $other is not tpch, tpcds or click")
         false
 
   private def hitsPath(): Option[Path] =
