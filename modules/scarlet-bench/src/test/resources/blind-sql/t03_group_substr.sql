@@ -1,0 +1,1 @@
+select substring(l_comment, 1, 6) p, count(*) c from lineitem group by substring(l_comment, 1, 6) order by c desc, p limit 20

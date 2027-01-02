@@ -608,7 +608,7 @@ private[sql] object SqlGroup:
       at: AggAt,
   ): SqlConvert.Frame =
     val expr = plain.getHaving
-    if expr == null then frame else havingExpr(expr, frame, pre, at)
+    if expr == null then frame else havingExpr(expr, frame, pre, at.copy(select = Some(plain)))
 
   private def havingExpr(
       expr: Expression,
@@ -626,6 +626,9 @@ private[sql] object SqlGroup:
     case flag: (OrExpression | NotExpression | IsNullExpression) =>
       val (built, ordinal) = havingBool(flag, frame, pre, at)
       built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    case value: BooleanValue =>
+      if value.getValue then frame else SqlParams.nothing(frame)
+    case _: NullValue => SqlParams.nothing(frame)
     case other => compare(other, frame, pre, at)
 
   /** A bool column. Nested AND and OR use the same three-valued compute as WHERE. */
@@ -646,6 +649,9 @@ private[sql] object SqlGroup:
     case not: NotExpression =>
       val (built, ordinal) = havingBool(not.getExpression, frame, pre, at)
       built.bind(ColumnExpr.Not(ordinal))
+    case value: BooleanValue =>
+      frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
+    case _: NullValue => SqlParams.unknownBool(frame)
     case other => compareBool(other, frame, pre, at)
 
   private def compareBool(
@@ -856,6 +862,23 @@ private[sql] object SqlGroup:
         .orElse(aggregateColumn(name, post, at))
         // The select may give the key another name.
         .orElse(SqlFrom.owned(pre, column).flatMap(at.places.get))
+        .orElse(aliasAggregate(name, pre, post, at))
+
+  /**
+   * `having t > 50` where `t` is `sum(amt)`. The alias is resolved on a copy that does not look up
+   * aliases again, so `select t as t` cannot recurse. The parsed select is not written.
+   */
+  private def aliasAggregate(
+      name: String,
+      pre: SqlConvert.Frame,
+      post: SqlConvert.Frame,
+      at: AggAt,
+  ): Option[Int] =
+    at.select.flatMap { plain =>
+      SqlGroupAlias.expression(name, plain, pre).flatMap { expr =>
+        resolveAgg(expr, pre, post, at.copy(select = None))
+      }
+    }
 
   private def aggregateColumn(name: String, post: SqlConvert.Frame, at: AggAt): Option[Int] =
     val fields = SqlConvert.schema(post)
@@ -938,6 +961,7 @@ private[sql] object SqlGroup:
       keys: List[(String, Int)] = Nil,
       places: Map[Int, Int] = Map.empty,
       spread: Map[(Int, Boolean, Boolean), Int] = Map.empty,
+      select: Option[PlainSelect] = None,
   )
 
   private[sql] enum Piece:

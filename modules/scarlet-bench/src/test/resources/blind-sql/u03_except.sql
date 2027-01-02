@@ -1,0 +1,1 @@
+select count(*) c from (select o_custkey from orders except select c_custkey from customer where c_acctbal > 0) t

@@ -49,6 +49,28 @@ private[parquet] final class ParquetFileReader(
   def leafOf(index: Int): LeafSchema = leafArray(index)
 
   private[parquet] def chunkMeta(g: Int, l: Int): ParquetMeta.ColumnChunkMeta = chunkArrays(g)(l)
+
+  /**
+   * The bloom filter bytes of one chunk, when the footer names one. Reads the header first when
+   * the length field is absent, then the bitset. Any truncation or damage returns `None`, so the
+   * group is kept.
+   */
+  private[parquet] def bloomBytes(group: Int, leaf: Int): Option[Array[Byte]] =
+    try
+      val chunk = chunkArrays(group)(leaf)
+      chunk.bloomFilterOffset.flatMap { offset =>
+        val probe = readRange(offset, 64, s"row group $group, bloom filter")
+        val total = chunk.bloomFilterLength
+          .filter(v => v >= 0 && v <= (1 << 24))
+          .orElse(SplitBlockBloomFilter.totalLength(probe))
+        total.flatMap { total =>
+          if total > 64 then
+            building.add(total.toLong)
+            Some(readRange(offset, total, s"row group $group, bloom filter"))
+          else Some(probe.take(total))
+        }
+      }
+    catch case NonFatal(_) => None
   private[parquet] def fileLength: Long = file.length()
   private[parquet] def noteDecode(g: Int, l: Int): Unit = onDecode(g, l)
   private[parquet] def readDecompressedPage(

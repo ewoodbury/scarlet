@@ -437,7 +437,7 @@ private[scarlet] object WideJoin:
   )(
       inline build: (Array[A], Validity, Int) => Column,
   )(using ClassTag[C], ClassTag[A]): Vector[Column] =
-    if sources.forall(source => !Validity.anySet(validityOf(source).words, source.length)) then
+    if sources.forall(source => !validityOf(source).anySet(source.length)) then
       val values = absentValues(absent)
       val validity = absent.validity
       Vector.tabulate(totals.length) { part =>
@@ -664,7 +664,7 @@ private[scarlet] object WideJoin:
       totals: Array[Int],
       absent: AbsentColumns,
   ): Vector[DictUtf8Column] =
-    if sources.forall(source => !Validity.anySet(source.validity.words, source.length)) then
+    if sources.forall(source => !source.validity.anySet(source.length)) then
       val empty = Array.empty[String]
       val codes = absent.ints
       val validity = absent.validity
@@ -1029,14 +1029,17 @@ private[scarlet] object WideJoin:
     if (length == 0) then new ColumnBatch(Vector.empty, Vector.empty, 0)
     else
       val placeholders = new AbsentColumns(length)
-      val out = probe.columns.map { column =>
-        if placeholders.isAllAbsent(column) then placeholders.column(column, length)
-        else ColumnBatches.gather(column, chosen, length, length)
-      } ++
-        prototype.columns.zipWithIndex.collect {
-          case (column, ordinal) if ordinal != buildKey =>
-            placeholders.column(column, length)
-        }
+      val leftCols =
+        if identity(chosen, length, probe.length) then probe.columns
+        else
+          probe.columns.map { column =>
+            if placeholders.isAllAbsent(column) then placeholders.column(column, length)
+            else ColumnBatches.gather(column, chosen, length, length)
+          }
+      val rightCols = prototype.columns.zipWithIndex.collect {
+        case (column, ordinal) if ordinal != buildKey => placeholders.column(column, length)
+      }
+      val out = leftCols ++ rightCols
       new ColumnBatch(out.map(_.logicalType), out, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =

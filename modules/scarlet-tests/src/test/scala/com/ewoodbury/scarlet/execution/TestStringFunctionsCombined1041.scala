@@ -289,14 +289,10 @@ final class TestStringFunctionsCombined1041 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "ORDER BY length" should "be refused by name" in {
-    /* DuckDB returns (3, ''), (5, 'x'), (4, 'CAFÉ'), (1, ' Hello '), (2, 'hello world'), (6,
-     * null). */
-    refused("select k, s from a order by length(s), k", "ORDER BY is not supported", tables)
+  "ORDER BY length" should "agree with DuckDB" in {
+    val _ = duckPaths("select k, s from a order by length(s), k", tables)
   }
 
-  "ORDER BY upper" should "be refused by name" in {
-    /* DuckDB returns (3, ''), (1, ' Hello '), (4, 'CAFÉ'), (2, 'hello world'), (5, 'x'), (6,
-     * null). */
-    refused("select k, s from a order by upper(s), k", "ORDER BY is not supported", tables)
+  "ORDER BY upper" should "agree with DuckDB" in {
+    val _ = duckPaths("select k, s from a order by upper(s), k", tables)
   }

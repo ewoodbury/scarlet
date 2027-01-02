@@ -102,6 +102,22 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
 
   final def rows: Int = sizeRef(0)
 
+  /** Ids of present rows. `count == rows` and an empty array means every row is present. */
+  private[parquet] final def presentIds(): (Array[Int], Int) =
+    val count = rows
+    if !anyAbsent then (Array.emptyIntArray, count)
+    else
+      val flags = presentRef(0)
+      val ids = new Array[Int](count)
+      var found = 0
+      var row = 0
+      while row < count do
+        if flags(row) then
+          ids(found) = row
+          found += 1
+        row += 1
+      (ids, found)
+
   protected def capacity: Int
   protected def growValues(next: Int): Unit
   protected def writeAbsent(slot: Int): Unit
@@ -163,6 +179,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
 private[parquet] object ValueBuffer:
   private val ContentStep = 1L << 18
 
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput
@@ -181,6 +198,35 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
+
+  /**
+   * Rows whose signed value can still be in the top, plus absent rows while the heap is not full.
+   * Every present value is recorded first. A row kept before a better lead arrived is then
+   * dropped. A tie stays.
+   */
+  private[parquet] final def leadIds(bound: TextLeadGate.Bound): (Array[Int], Int) =
+    val count = rows
+    val values = valuesRef(0)
+    val ids = new Array[Int](count)
+    val absent = anyAbsent
+    val flags = presentRef(0)
+    var row = 0
+    while row < count do
+      if !absent || flags(row) then bound.observe(TextLeadGate.ordered(values(row).toLong))
+      row += 1
+    val open = !bound.full
+    var found = 0
+    row = 0
+    while row < count do
+      if !absent || flags(row) then
+        if !bound.worse(TextLeadGate.ordered(values(row).toLong)) then
+          ids(found) = row
+          found += 1
+      else if open then
+        ids(found) = row
+        found += 1
+      row += 1
+    (ids, found)
 
   /** Appends `count` raw little-endian 32-bit values from `page` at `start`, all present. */
   def addPlainInts(page: Array[Byte], start: Int, count: Int): Unit =
@@ -740,6 +786,9 @@ private[parquet] final class Utf8Buffer(
   // The dictionary that `mapped` is for: the code in `gather` of each entry plus one, or zero.
   private var source: Texts = null
   private var mapped = Array.emptyIntArray
+  // This column's lead, or null when it is not gated. Resolved on the first plain value.
+  private var leadGate: TextLeadGate.Bound = null
+  private var leadKnown = false
 
   protected def capacity: Int = codes.length
   protected def growValues(next: Int): Unit = codes = java.util.Arrays.copyOf(codes, next)
@@ -754,9 +803,26 @@ private[parquet] final class Utf8Buffer(
   def add(bytes: Array[Byte], from: Int, until: Int): Unit =
     // A damaged page can claim any length.
     val _ = java.util.Objects.checkFromToIndex(from, until, bytes.length)
-    put(gathering().add(bytes, from, until))
+    val bound = leadBound
+    if (bound ne null) && bound.rejects(TextBytes.lead(bytes, from, until)) then addAbsent()
+    else put(gathering().add(bytes, from, until))
 
-  def add(value: String): Unit = put(gathering().add(value))
+  def add(value: String): Unit =
+    val bound = leadBound
+    if (bound ne null) && bound.rejects(TextBytes.lead(value)) then addAbsent()
+    else put(gathering().add(value))
+
+  /**
+   * The lead gate for this column, or null when this column is not gated. Resolved once, so later
+   * values do not look up the thread or compare the column name.
+   */
+  private def leadBound: TextLeadGate.Bound =
+    if !leadKnown then
+      leadKnown = true
+      leadGate = TextLeadGate.active match
+        case Some(spec) if spec.column == name => TextLeadGate.bind(spec)
+        case _ => null
+    leadGate
 
   private def gathering(): TextGather =
     if gather eq null then

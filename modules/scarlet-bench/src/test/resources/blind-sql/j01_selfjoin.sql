@@ -1,0 +1,1 @@
+select count(*) c from lineitem a join lineitem b on a.l_orderkey = b.l_orderkey where a.l_linenumber < b.l_linenumber

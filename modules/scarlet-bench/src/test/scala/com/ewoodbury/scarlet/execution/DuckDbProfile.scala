@@ -35,7 +35,7 @@ final case class ProfileIntPair(k: Int, v: Int)
  */
 object DuckDbProfile:
 
-  private val tpchTables: Vector[String] = Vector(
+  private[execution] val tpchTables: Vector[String] = Vector(
     "customer",
     "lineitem",
     "nation",
@@ -113,16 +113,17 @@ object DuckDbProfile:
         println(banner(connection, settings))
         if settings.jfrDir.nonEmpty && settings.query.isEmpty then
           System.err.println("PROFILE_JFR_DIR is set but PROFILE_QUERY is empty; not recording")
-        runSuite(settings, "embedded")(embedded(connection, settings))
-        runSuite(settings, "tpch")(tpch(connection, settings))
-        runSuite(settings, "click")(click(connection, settings))
+        BlindPart.runSuite(settings, "embedded")(embedded(connection, settings))
+        BlindPart.runSuite(settings, "tpch")(tpch(connection, settings))
+        BlindPart.runSuite(settings, "click")(click(connection, settings))
+        BlindPart.runSuite(settings, "blind")(BlindPart.blind(connection, settings))
         if sys.env.get("PROFILE_FRESH_CHILD").exists(_.trim == "1") then
           println(
             s"SCARLET_PEAK_KB=${PeakRss.peakKb().fold("")(_.toString)}\nSCARLET_HEAP_KB=${PeakRss.heapPeakKb()}",
           )
         else
           if UserFunctionBench.wanted(settings) then UserFunctionBench.run(settings, connection)
-          if matchGate && !gatePassed(settings) then sys.exit(1)
+          if DuckDbProfile.matchGate && !BlindPart.gatePassed(settings) then sys.exit(1)
       finally connection.close()
     finally
       try scheduler.shutdown()
@@ -161,10 +162,12 @@ object DuckDbProfile:
       )
       .toOption
       .filter(Files.exists(_))
-    path.flatMap { p =>
-      val quoted = sqlPath(p.toAbsolutePath)
-      Try(scalar(connection, s"SELECT count(*) FROM read_parquet('$quoted')").toLong).toOption
-    }.getOrElse(settings.hits.toLong)
+    path
+      .flatMap { p =>
+        val quoted = sqlPath(p.toAbsolutePath)
+        Try(scalar(connection, s"SELECT count(*) FROM read_parquet('$quoted')").toLong).toOption
+      }
+      .getOrElse(settings.hits.toLong)
 
   private def banner(connection: Connection, settings: Settings): String =
     val version = scalar(connection, "SELECT version()")
@@ -182,7 +185,7 @@ object DuckDbProfile:
       s"gcOpts=$gcOpts ${PeakRss.bannerNote()} " +
       "officialHitsBytes=14779976446 (not downloaded; 16 GiB RAM)"
 
-  private def wanted(settings: Settings, name: String): Boolean =
+  private[execution] def wanted(settings: Settings, name: String): Boolean =
     settings.part == "all" || settings.part == name ||
       (name == "tpch" && settings.part == "tpch-sf10") ||
       (name == "click" && (settings.part == "click-10m" || settings.part == "click-100m"))
@@ -191,7 +194,10 @@ object DuckDbProfile:
   private def queryNames(settings: Settings): Set[String] =
     settings.query.split(',').iterator.map(_.trim).filter(_.nonEmpty).toSet
 
-  private def selected(settings: Settings, queries: Vector[NamedSql]): Vector[NamedSql] =
+  private[execution] def selected(
+      settings: Settings,
+      queries: Vector[NamedSql],
+  ): Vector[NamedSql] =
     val names = queryNames(settings)
     if names.isEmpty then queries
     else
@@ -201,61 +207,26 @@ object DuckDbProfile:
       picked
 
   /** `PROFILE_MATCH_GATE=1`: exit 1 when a TPC-H or ClickBench query errors or stops matching. */
-  private val matchGate: Boolean = sys.env.get("PROFILE_MATCH_GATE").exists(_.trim == "1")
+  private[execution] val matchGate: Boolean =
+    sys.env.get("PROFILE_MATCH_GATE").exists(_.trim == "1")
 
-  private val gateRows =
+  private[execution] val gateRows =
     new java.util.concurrent.atomic.AtomicReference(Vector.empty[(String, String, String)])
-  private val gateSuiteFailures =
+  private[execution] val gateSuiteFailures =
+    new java.util.concurrent.atomic.AtomicReference(Vector.empty[String])
+  private[execution] val blindBudgetFailures =
     new java.util.concurrent.atomic.AtomicReference(Vector.empty[String])
 
   /**
    * Statuses that pass the match gate. `tie` and `tie-limit` are accepted LIMIT and order ties.
    */
-  private val acceptedStatuses: Set[String] = Set("match", "tie", "tie-limit")
+  private[execution] val acceptedStatuses: Set[String] = Set("match", "tie", "tie-limit")
 
   /**
    * Known mismatches the gate lets through, as (suite, query). Only ClickBench Q32 (assignment
    * 633). Remove an entry when its query is fixed.
    */
-  private val knownMismatches: Set[(String, String)] = Set(("ClickBench", "Q32"))
-
-  private def gatePassed(settings: Settings): Boolean =
-    val failures = gateSuiteFailures.get.toList ++ gateRows.get.toList.collect {
-      case (suite, name, status)
-          if !acceptedStatuses.contains(status) &&
-            !(knownMismatches.contains((suite, name)) && status.startsWith("mismatch")) =>
-        s"$suite $name: $status"
-    }
-    val missing =
-      if settings.query.nonEmpty then Nil
-      else
-        List(("TPC-H", 22), ("ClickBench", 43))
-          .collect {
-            case (suite, expected) if wanted(settings, suiteKey(suite)) =>
-              val found = gateRows.get.count((s, _, _) => s == suite)
-              s"$suite ran $found of $expected queries"
-          }
-          .filterNot(s => s.contains("ran 22 of 22") || s.contains("ran 43 of 43"))
-    val problems = failures ++ missing
-    if problems.isEmpty then println("MATCH_GATE pass")
-    else
-      println(s"MATCH_GATE fail: ${problems.mkString("; ")}")
-      System.err.println(s"match gate failed: ${problems.mkString("; ")}")
-    problems.isEmpty
-
-  private def suiteKey(suite: String): String = if suite == "TPC-H" then "tpch" else "click"
-
-  private def runSuite(settings: Settings, name: String)(body: => Unit): Unit =
-    if wanted(settings, name) then
-      attempt(body) match
-        case scala.util.Success(_) => ()
-        case scala.util.Failure(error) =>
-          val message = Option(error.getMessage).getOrElse("")
-          gateSuiteFailures.updateAndGet(
-            _ :+ s"SUITE $name failed: ${error.getClass.getSimpleName}: $message",
-          )
-          System.err.println(s"SUITE $name failed: ${error.getClass.getSimpleName}: $message")
-          error.printStackTrace(System.err)
+  private[execution] val knownMismatches: Set[(String, String)] = Set(("ClickBench", "Q32"))
 
   private def embedded(connection: Connection, settings: Settings): Unit =
     println("SUITE embedded")
@@ -388,8 +359,7 @@ object DuckDbProfile:
         execute(connection, s"COPY $name TO '$path' (FORMAT PARQUET, COMPRESSION UNCOMPRESSED)")
       }
     tpchTables.foreach { name =>
-      execute(connection, s"DROP TABLE IF EXISTS $name")
-      execute(connection, s"DROP VIEW IF EXISTS $name")
+      BlindPart.dropRelation(connection, name)
       val path = sqlPath(dir.resolve(s"$name.parquet").toAbsolutePath)
       execute(connection, s"CREATE VIEW $name AS SELECT * FROM read_parquet('$path')")
     }
@@ -434,9 +404,13 @@ object DuckDbProfile:
     val sources = Map("hits" -> ParquetReader.source(path, hitsSchema))
     val rowCount = scalar(connection, "SELECT count(*) FROM hits")
     if settings.part == "click-10m" && rowCount != "10000000" then
-      throw new IllegalStateException(s"click-10m needs hits10m.parquet with 10000000 rows, found $rowCount")
+      throw new IllegalStateException(
+        s"click-10m needs hits10m.parquet with 10000000 rows, found $rowCount",
+      )
     if settings.part == "click-100m" && rowCount != "100000000" then
-      throw new IllegalStateException(s"click-100m needs hits100m.parquet with 100000000 rows, found $rowCount")
+      throw new IllegalStateException(
+        s"click-100m needs hits100m.parquet with 100000000 rows, found $rowCount",
+      )
     println(
       s"click parquetBytes=${Files.size(path)} rows=$rowCount columns=${hitsSchema.length}",
     )
@@ -448,7 +422,7 @@ object DuckDbProfile:
       runQueries(connection, selected(settings, queries), sources, settings, "click"),
     )
 
-  private def hitsSchema: Vector[ColumnField] =
+  private[execution] def hitsSchema: Vector[ColumnField] =
     HitsLoad.fields.map { field =>
       val kind = field.kind match
         case LoadKind.Int64 => ColumnKind.Int64
@@ -458,7 +432,7 @@ object DuckDbProfile:
       ColumnField(field.name, kind)
     }
 
-  private def hitsSelect(rows: Int): String =
+  private[execution] def hitsSelect(rows: Int): String =
     val columns = HitsLoad.fields.map { field =>
       val expr = field.kind match
         case LoadKind.Int64 => s"CAST(${longExpr(field.name)} AS BIGINT)"
@@ -506,97 +480,116 @@ object DuckDbProfile:
     case "MobilePhoneModel" => "CASE WHEN row_nr % 2 = 0 THEN '' ELSE 'phone' || (row_nr % 5) END"
     case _ => "'x'"
 
-  private def runQueries(
+  private[execution] def runQueries(
       connection: Connection,
       queries: Vector[NamedSql],
       sources: Map[String, TableSource],
       settings: Settings,
       suite: String,
+      budget: Map[String, Double] = Map.empty,
   ): Vector[Timed] =
     val tables = sources.map((name, source) => name -> Dataset.fromSource(source))
+
+    /** In the blind part a refusal is printed as `refused` and counted, not gated. */
+    def showLine(line: Timed): Timed =
+      if suite == "blind" && line.status.startsWith("unsupported") then
+        line.copy(status = "refused")
+      else line
     queries.map { query =>
       FirstRun.line(connection, query, tables, settings, suite).getOrElse {
-      val scarlet = attempt(render(Sql.run(query.sql, tables)))
-      val duck = attempt(duckRows(connection, query.sql))
-      (scarlet.toOption, duck.toOption) match
-        case (Some(left), Some(right)) =>
-          timedStatus(query.sql, left, right)
-            .orElse(tieLimitStatus(connection, query.sql, left, right)) match
-            case Some(status) =>
-              attempt {
-                val _ = Vector.fill(settings.warmup) {
-                  consume(Sql.run(query.sql, tables))
-                  consumeDuck(connection, query.sql)
-                }
-                val scarlet = timeScarlet(settings, query.name) { () =>
-                  consume(Sql.run(query.sql, tables))
-                }
-                val duckMs = time(0, settings.rounds) { () =>
-                  consumeDuck(connection, query.sql)
-                }
-                // Fresh process per query gives a per-query VmHWM; fall back
-                // to the in-process figures when the fresh child cannot run.
-                val (scarletPeak, scarletHeap) =
-                  PeakRss.scarletFreshPeak(suite, query.name, settings)
-                    .map((peak, heap) => (peak.toString, heap.toString))
-                    .getOrElse((PeakRss.processPeakText(), scarlet.queryHeapKb.toString))
-                Timed(
-                  query.name,
-                  ms(scarlet.medianMs),
-                  ms(duckMs),
-                  ms(ratio(scarlet.medianMs, duckMs)),
-                  hypothesis(query.sql),
-                  status,
-                  java.lang.String.format(Locale.ROOT, "%.2f", Double.box(scarlet.coresBusy)),
-                  String.format(Locale.ROOT, "%.1f%%", Double.box(scarlet.gcShare * 100.0)),
-                  String.format(Locale.ROOT, "%.2f", Double.box(scarlet.allocMbPerRound)),
-                  scarlet.gcPauses.toString,
-                  java.lang.String.format(Locale.ROOT, "%.1f", Double.box(scarlet.maxGcMs)),
-                  scarletPeak,
-                  scarletHeap,
-                  PeakRss.duckPeakText(suite, query.sql, settings),
-                )
-              } match
-                case scala.util.Success(line) =>
-                  println(show(line))
-                  line
-                case scala.util.Failure(error) =>
-                  val line = Timed(
-                    query.name,
-                    "",
-                    "",
-                    "",
-                    hypothesis(query.sql),
-                    "unsupported " + clip(errorText(error)),
+        val scarlet = attempt(render(Sql.run(query.sql, tables)))
+        val duck = attempt(duckRows(connection, query.sql))
+        (scarlet.toOption, duck.toOption) match
+          case (Some(left), Some(right)) =>
+            timedStatus(query.sql, left, right)
+              .orElse(tieLimitStatus(connection, query.sql, left, right)) match
+              case Some(status) =>
+                attempt {
+                  val _ = Vector.fill(settings.warmup) {
+                    consume(Sql.run(query.sql, tables))
+                    consumeDuck(connection, query.sql)
+                  }
+                  val scarlet = timeScarlet(settings, query.name) { () =>
+                    consume(Sql.run(query.sql, tables))
+                  }
+                  val duckMs = time(0, settings.rounds) { () =>
+                    consumeDuck(connection, query.sql)
+                  }
+                  BlindPart.checkBudget(
+                    connection,
+                    query,
+                    tables,
+                    settings,
+                    budget,
+                    scarlet.medianMs,
+                    duckMs,
                   )
-                  println(show(line))
-                  line
-            case None =>
-              val line = Timed(
-                query.name,
-                "",
-                "",
-                "",
-                hypothesis(query.sql),
-                "mismatch " + clip(diffText(left, right)),
-              )
-              println(show(line))
-              line
-        case _ =>
-          val status = "unsupported " + clip(failureText(scarlet) + " | " + failureText(duck))
-          val line = Timed(query.name, "", "", "", hypothesis(query.sql), status)
-          println(show(line))
-          line
+                  // Fresh process per query gives a per-query VmHWM; fall back
+                  // to the in-process figures when the fresh child cannot run.
+                  val (scarletPeak, scarletHeap) =
+                    PeakRss
+                      .scarletFreshPeak(suite, query.name, settings)
+                      .map((peak, heap) => (peak.toString, heap.toString))
+                      .getOrElse((PeakRss.processPeakText(), scarlet.queryHeapKb.toString))
+                  Timed(
+                    query.name,
+                    ms(scarlet.medianMs),
+                    ms(duckMs),
+                    ms(ratio(scarlet.medianMs, duckMs)),
+                    hypothesis(query.sql),
+                    status,
+                    java.lang.String.format(Locale.ROOT, "%.2f", Double.box(scarlet.coresBusy)),
+                    String.format(Locale.ROOT, "%.1f%%", Double.box(scarlet.gcShare * 100.0)),
+                    String.format(Locale.ROOT, "%.2f", Double.box(scarlet.allocMbPerRound)),
+                    scarlet.gcPauses.toString,
+                    java.lang.String.format(Locale.ROOT, "%.1f", Double.box(scarlet.maxGcMs)),
+                    scarletPeak,
+                    scarletHeap,
+                    PeakRss.duckPeakText(suite, query.sql, settings),
+                  )
+                } match
+                  case scala.util.Success(line) =>
+                    println(show(showLine(line)))
+                    showLine(line)
+                  case scala.util.Failure(error) =>
+                    val line = Timed(
+                      query.name,
+                      "",
+                      "",
+                      "",
+                      hypothesis(query.sql),
+                      "unsupported " + clip(errorText(error)),
+                    )
+                    println(show(showLine(line)))
+                    showLine(line)
+              case None =>
+                val line = Timed(
+                  query.name,
+                  "",
+                  "",
+                  "",
+                  hypothesis(query.sql),
+                  "mismatch " + clip(diffText(left, right)),
+                )
+                println(show(showLine(line)))
+                showLine(line)
+          case _ =>
+            val status = "unsupported " + clip(failureText(scarlet) + " | " + failureText(duck))
+            val line = Timed(query.name, "", "", "", hypothesis(query.sql), status)
+            println(show(showLine(line)))
+            showLine(line)
       }
     }
 
   private[execution] val columnsHeader: String = PeakRss.columnsHeader
 
-  private def report(title: String, rows: Vector[Timed]): Unit =
+  private[execution] def report(title: String, rows: Vector[Timed]): Unit =
     gateRows.updateAndGet(_ ++ rows.map(row => (title, row.name, row.status)))
     println(s"RANKED $title")
     println(columnsHeader)
-    rows.sortBy(row => -row.ratio.toDoubleOption.getOrElse(-1.0)).foreach(row => println(show(row)))
+    rows
+      .sortBy(row => -row.ratio.toDoubleOption.getOrElse(-1.0))
+      .foreach(row => println(show(row)))
 
   private[execution] def show(row: Timed): String = PeakRss.show(row)
 
@@ -671,7 +664,10 @@ object DuckDbProfile:
       else None
     ProfileCompare.keysAgree(left, right, indexes)
 
-  private[execution] def diffText(left: Vector[Vector[String]], right: Vector[Vector[String]]): String =
+  private[execution] def diffText(
+      left: Vector[Vector[String]],
+      right: Vector[Vector[String]],
+  ): String =
     s"scarletRows=${left.length} duckRows=${right.length} scarlet=${clip(left.take(2).toString)} " +
       s"duck=${clip(right.take(2).toString)}"
 
@@ -823,7 +819,9 @@ object DuckDbProfile:
    * collection time as a share of wall time, allocated bytes per round, and GC pause count and
    * maximum pause over the timed rounds.
    */
-  private[execution] def measureScarlet(warmup: Int, rounds: Int)(action: () => Unit): ScarletTiming =
+  private[execution] def measureScarlet(warmup: Int, rounds: Int)(
+      action: () => Unit,
+  ): ScarletTiming =
     val _ = Vector.fill(warmup)(action())
     PeakRss.resetHeapPeak()
     val cpuBefore =
@@ -903,10 +901,10 @@ object DuckDbProfile:
     val sorted = samples.sorted
     sorted.lift(sorted.length / 2).getOrElse(0.0)
 
-  private def ratio(scarletMs: Double, duckMs: Double): Double =
+  private[execution] def ratio(scarletMs: Double, duckMs: Double): Double =
     if duckMs <= 0.0 then scarletMs else scarletMs / duckMs
 
-  private def execute(connection: Connection, sql: String): Unit =
+  private[execution] def execute(connection: Connection, sql: String): Unit =
     val statement = connection.createStatement()
     try
       val _ = statement.execute(sql)
@@ -946,7 +944,7 @@ object DuckDbProfile:
 
   private def quote(name: String): String = "\"" + name.replace("\"", "\"\"") + "\""
 
-  private def sqlPath(path: Path): String = path.toString.replace("'", "''")
+  private[execution] def sqlPath(path: Path): String = path.toString.replace("'", "''")
 
   private def envInt(name: String, default: Int): Int =
     sys.env.get(name).flatMap(_.toIntOption).getOrElse(default)

@@ -1,0 +1,1 @@
+select count(*) c from customer a join customer b on a.c_phone = b.c_phone

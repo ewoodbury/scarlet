@@ -1,0 +1,1 @@
+select l_partkey, l_suppkey, sum(l_extendedprice) s from lineitem group by l_partkey, l_suppkey order by s desc, l_partkey, l_suppkey limit 10

@@ -29,6 +29,7 @@ select t.id, u.v from t join u on t.id = u.id order by t.id
 select t.id, u.v from t left join u on t.id = u.id order by t.id
 select t.v, u.id from t right join u on t.id = u.id order by u.id
 select t.id as tid, u.id as uid from t full join u on t.id = u.id order by tid, uid
+select t.id, u.v from t join u on true order by t.id, u.v
 ```
 
 A key can be several columns, and an inner join takes any other condition beside it:
@@ -60,12 +61,20 @@ select id from t where v is not null
 select id from t where not (v < 30)
 select id from t where v / 10 > 2
 select id, v // 10 as tens from t
+select id from t where true order by id
+select id from t where false order by id
+select id from t where true and v > 30 order by id
+select id from t where false or v < 20 order by id
+select id from t where 1 = 1 and v > 30 order by id
 ```
 
 `/` is always a double, as in DuckDB and Spark: `7 / 2` is `3.5`, for whole numbers and for
 decimals. Postgres, Trino and DataFusion give `3` for whole numbers. Use `//` for that; it drops
 the fraction, takes whole numbers only, and can be a group key. Dividing by zero gives an infinity
 or `NaN` with `/` and fails with `//` and `%`. To keep a decimal, cast the quotient.
+
+`WHERE`, `ON`, and `HAVING` accept `true`, `false`, and `NULL`, alone or inside `AND`, `OR`, and
+`NOT`. `NULL` never matches; `WHERE 1 = 1 AND ...` is the same as `WHERE true AND ...`.
 
 ## GROUP BY and HAVING
 
@@ -76,6 +85,7 @@ not list its keys: an aggregate alone answers for each group.
 select k, count(*) as n from t group by k order by k
 select k, sum(v) as total from t group by k order by k
 select k, count(*) as n from t group by k having count(*) > 1 order by k
+select k, count(*) as n from t group by k having true order by k
 select sum(v) from t group by k order by 1
 ```
 
@@ -125,15 +135,24 @@ select id, row_number() over (order by v) as r from t
 
 ## ORDER BY and LIMIT
 
-Order by a column, with `LIMIT` and `OFFSET`. `NULLS LAST` is the default null
-placement for both directions. `NULLS FIRST` puts nulls before present values:
+Order by a column or any scalar expression, with `LIMIT` and `OFFSET`. `NULLS LAST`
+is the default null placement for both directions. `NULLS FIRST` puts nulls before
+present values:
 
 ```sql
 select id from t order by v desc limit 2
 select id from t order by v desc nulls last limit 2
 select id from t order by v nulls first
 select id from t order by id offset 2 limit 2
+select id from t order by length(s), id
+select id, v as w from t order by w % 7, id
+select k, count(*) as n from t group by k order by n + 1, k
+select k, max(s) as ms from t group by k order by length(ms), k
 ```
+
+The sort expression may read selected columns, columns the select list drops,
+select aliases, group keys, and aggregates. A computed sort column is hidden from
+the result.
 
 ## Nested columns
 
@@ -153,12 +172,26 @@ or without `LATERAL`; a row whose list is null or empty is dropped. In the
 select list it opens the rows that `WHERE` left, and with `GROUP BY` it has to
 be a key.
 
-A whole struct, list, or map is not a value on its own: comparing, grouping
-by, sorting, `DISTINCT`, and joining on a whole one are refused, as is a list
-slice such as `l[1:2]`. `unnest` of a map, `WITH ORDINALITY`, `unnest` as the
-first table of `FROM`, and `unnest` inside another expression or beside a
-window function are refused. See the "Structs, lists, and maps" section of
-[SQL-REFERENCE.md](SQL-REFERENCE.md) for the full list.
+A list value can also be built in SQL, cast from text, cast to text, and cast
+between element types. Elements share one type: `NULL` takes its sibling's
+type, numeric types promote, and nested lists unify recursively. A list result
+prints as DuckDB prints it, with quoted strings when needed and `NULL` for a
+missing element.
+
+```sql
+select id, [id, id + 1] as pair from t order by id limit 2
+select id, list_value(id, null, id + 1) as with_null from t order by id limit 2
+select '[1, 2, 3]'::INT[] as parsed, [1, 2, 3]::VARCHAR as printed from t limit 2
+select ['a,b', 'x"y']::VARCHAR as quoted, [[1, 2], [3]]::VARCHAR as nested from t limit 2
+```
+
+A whole struct, list, or map cannot be compared, grouped by, sorted, put under
+`DISTINCT`, or used as a join key; a list slice such as `l[1:2]` is refused, as
+are fixed-size array types such as `INT[2]`. `unnest` of a map,
+`WITH ORDINALITY`, `unnest` as the first table of `FROM`, and `unnest` inside
+another expression or beside a window function are refused. See the "Structs,
+lists, and maps" section of [SQL-REFERENCE.md](SQL-REFERENCE.md) for the full
+list.
 
 ## Literals and casts
 
@@ -182,6 +215,24 @@ select id, date '2024-03-01' - date '2024-01-15' as days from t
 select case when v >= 40 then 'big' else 'small' end from t
 ```
 
+## In-memory tables
+
+An engine owns a session catalog of in-memory tables. `engine.sql(statement, Map.empty)` creates,
+fills, queries, replaces and drops them; `Sql.run` stays stateless and refuses table statements by
+name. Temporary tables shadow a same-named main table until dropped.
+
+```text
+create table t (a integer not null, b varchar default 'd')
+insert into t values (1, 'x'), (2, 'y')
+insert into t (a) values (3)
+create table u as select a as x from t
+create or replace table u as select x + 1 as x from u
+drop table u
+```
+
+Column constraints other than `NULL`, `NOT NULL` and a constant `DEFAULT` (including `PRIMARY KEY`),
+sized types such as `VARCHAR(10)`, and table options are refused by name.
+
 ## Refused
 
 These shapes are refused with a named error rather than silently answered:
@@ -192,4 +243,13 @@ select t.id from t left join u on t.id = u.id and t.v < u.v
 
 A condition in the `ON` of an outer join that names both sides, other than equal columns, is
 refused: `JOIN is not supported`. An inner join takes it.
+
+List elements of different families, a fixed-size array cast, and a whole-list compare are
+refused by name:
+
+```sql
+select [1, 'a'] from t limit 1
+select [1, 2]::INT[2] from t limit 1
+select [1, 2] = [1, 2] from t limit 1
+```
 

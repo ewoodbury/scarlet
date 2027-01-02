@@ -6,13 +6,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.statement.create.table.ColDataType
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  BoolText,
-  ColumnExpr,
-  ColumnLiteral,
-  DateRule,
-  DecimalRules,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * `CAST` of a column or expression onto the existing [[ColumnExpr.Cast]] compute.
@@ -38,10 +32,13 @@ import com.ewoodbury.scarlet.core.internal.{
  * differently. A string casts to boolean: `true`, `false`, `t`, `f`, `1`, `0`, `yes`, `no`, `y`,
  * `n` in any case; anything else fails. `BINARY`, `BYTEA`, and `UUID` targets are the identity for
  * a column of that kind only: a string literal or another kind is refused, and no cast from text
- * to binary or uuid runs. A sized varchar or a conversion the kernel does not run names the node.
- * A `decimal` target must name precision and scale, at most 18 digits. A `NULL` operand is a typed
- * null of the target kind, for every target `kindOf` recognizes; a target it does not recognize,
- * such as a sized varchar, stays refused.
+ * to binary or uuid runs. A string of `0` and `1` cast to `BIT`, then to `INTEGER`, `BIGINT`,
+ * `FLOAT`, or `DOUBLE`, is that bit value: the integer is the binary number, and a float
+ * reinterprets the bits, zero-padded on the left. A plain varchar of the same digits stays a
+ * decimal. A bit string longer than the target is refused by name. A sized varchar or a conversion
+ * the kernel does not run names the node. A `decimal` target must name precision and scale, at
+ * most 18 digits. A `NULL` operand is a typed null of the target kind, for every target `kindOf`
+ * recognizes; a target it does not recognize, such as a sized varchar, stays refused.
  *
  * `TRY_CAST` is the same cast, except a value that does not parse or does not fit becomes a typed
  * null instead of failing. A literal is a string, an integer, a fractional token, or one under a
@@ -58,7 +55,65 @@ private[sql] object SqlCast:
 
   def bind(cast: CastExpression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if isTryCast(cast) then tryBind(cast, frame)
-    else SqlDate.bindLiteral(cast, frame).getOrElse(column(cast, frame))
+    else
+      bitToNumber(cast, frame)
+        .orElse(SqlDate.bindLiteral(cast, frame))
+        .getOrElse(column(cast, frame))
+
+  /**
+   * `'00001111'::BIT::INTEGER` is 15, not the decimal 1111. Only a string literal of bit digits
+   * folds here. A varchar column still casts through the decimal parser.
+   */
+  private def bitToNumber(
+      cast: CastExpression,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    kindOf(cast.getColDataType).filter(bitTarget).flatMap { to =>
+      SqlConvert.unwrap(cast.getLeftExpression) match
+        case bits: CastExpression if bitType(bits) =>
+          SqlConvert.unwrap(bits.getLeftExpression) match
+            case value: StringValue =>
+              Some(frame.bind(ColumnExpr.Lit(bitLiteral(value.getValue, to))))
+            case _ => None
+        case _ => None
+    }
+
+  private def bitTarget(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
+    case _ => false
+
+  private def bitType(cast: CastExpression): Boolean =
+    val typ = cast.getColDataType
+    typ != null && typ.getDataType != null && typ.getDataType.trim.equalsIgnoreCase("bit") &&
+    (typ.getArgumentsStringList == null || typ.getArgumentsStringList.isEmpty)
+
+  private def bitLiteral(text: String, to: ColumnKind): ColumnLiteral =
+    val bits = if text.isEmpty then "0" else text
+    if bits.exists(ch => ch != '0' && ch != '1') then
+      throw ScarletFailure.user(s"'$text' is not a BIT")
+    to match
+      case ColumnKind.Int32 => ColumnLiteral.Int32(bitInteger(bits, 32, "INTEGER").toInt)
+      case ColumnKind.Int64 => ColumnLiteral.Int64(bitInteger(bits, 64, "BIGINT"))
+      case ColumnKind.Float32 =>
+        if bits.length > 32 then throw ScarletFailure.user(s"BIT '$text' does not fit FLOAT")
+        val pattern = new java.math.BigInteger(padBits(bits, 32), 2).intValue
+        ColumnLiteral.Float32(java.lang.Float.intBitsToFloat(pattern))
+      case ColumnKind.Float64 =>
+        if bits.length > 64 then throw ScarletFailure.user(s"BIT '$text' does not fit DOUBLE")
+        val pattern = new java.math.BigInteger(padBits(bits, 64), 2).longValue
+        ColumnLiteral.Float64(java.lang.Double.longBitsToDouble(pattern))
+      case _ => throw ScarletFailure.unsupported(s"CAST of BIT to $to is not supported")
+
+  private def padBits(bits: String, width: Int): String =
+    if bits.length >= width then bits else "0" * (width - bits.length) + bits
+
+  /** Shorter than `width` is an unsigned magnitude. Exactly `width` bits are two's complement. */
+  private def bitInteger(bits: String, width: Int, name: String): Long =
+    if bits.length > width then throw ScarletFailure.user(s"BIT '$bits' does not fit $name")
+    val value = new java.math.BigInteger(bits, 2)
+    if bits.length == width && bits.charAt(0) == '1' then
+      value.subtract(java.math.BigInteger.ONE.shiftLeft(width)).longValueExact()
+    else value.longValueExact()
 
   private def isTryCast(cast: CastExpression): Boolean =
     Option(cast.keyword).exists(_.equalsIgnoreCase("try_cast"))
@@ -404,26 +459,32 @@ private[sql] object SqlCast:
           to == ColumnKind.Int32 || to == ColumnKind.Int64 || to == ColumnKind.Bool
         case _ => false)
 
-  private def kindOf(typ: ColDataType): Option[ColumnKind] =
+  private[sql] def kindOf(typ: ColDataType): Option[ColumnKind] =
     if typ == null || typ.getDataType == null then None
     else
-      val name = typ.getDataType.trim.toLowerCase(Locale.ROOT)
-      val sized = typ.getArgumentsStringList != null && !typ.getArgumentsStringList.isEmpty
-      name match
-        case "varchar" | "text" | "string" | "character varying" if !sized => Some(ColumnKind.Utf8)
-        case "int" | "integer" | "int4" | "int32" | "signed" => Some(ColumnKind.Int32)
-        case "bigint" | "int8" | "int64" | "long" => Some(ColumnKind.Int64)
-        case "real" | "float4" | "float" => Some(ColumnKind.Float32)
-        case "double" | "float8" | "double precision" => Some(ColumnKind.Float64)
-        case "date" => Some(ColumnKind.Date)
-        case "boolean" | "bool" => Some(ColumnKind.Bool)
-        case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
-        case "time" | "time without time zone" => Some(ColumnKind.Time)
-        case "binary" | "bytea" if !sized => Some(ColumnKind.Binary)
-        case "uuid" if !sized => Some(ColumnKind.Uuid)
-        case DecimalName(_, precision, scale) if precision != null =>
-          decimalKind(precision, Option(scale).getOrElse("0"))
-        case _ => None
+      val dims = Option(typ.getArrayData).map(_.size).getOrElse(0)
+      baseKindOf(typ).map(kind =>
+        (0 until dims).foldLeft(kind)((inner, _) => ColumnKind.List(inner)),
+      )
+
+  private def baseKindOf(typ: ColDataType): Option[ColumnKind] =
+    val name = typ.getDataType.trim.toLowerCase(Locale.ROOT)
+    val sized = typ.getArgumentsStringList != null && !typ.getArgumentsStringList.isEmpty
+    name match
+      case "varchar" | "text" | "string" | "character varying" if !sized => Some(ColumnKind.Utf8)
+      case "int" | "integer" | "int4" | "int32" | "signed" => Some(ColumnKind.Int32)
+      case "bigint" | "int8" | "int64" | "long" => Some(ColumnKind.Int64)
+      case "real" | "float4" | "float" => Some(ColumnKind.Float32)
+      case "double" | "float8" | "double precision" => Some(ColumnKind.Float64)
+      case "date" => Some(ColumnKind.Date)
+      case "boolean" | "bool" => Some(ColumnKind.Bool)
+      case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
+      case "time" | "time without time zone" => Some(ColumnKind.Time)
+      case "binary" | "bytea" if !sized => Some(ColumnKind.Binary)
+      case "uuid" if !sized => Some(ColumnKind.Uuid)
+      case DecimalName(_, precision, scale) if precision != null =>
+        decimalKind(precision, Option(scale).getOrElse("0"))
+      case _ => None
 
   private def decimalKind(precisionText: String, scaleText: String): Option[ColumnKind] =
     try
@@ -470,4 +531,16 @@ private[sql] object SqlCast:
     case (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time, ColumnKind.Utf8) => true
     case (ColumnKind.Binary, ColumnKind.Binary) => true
     case (ColumnKind.Uuid, ColumnKind.Uuid) => true
+    case (ColumnKind.Utf8, to: ColumnKind.List) if textListTarget(to) => true
+    case (_: ColumnKind.List, ColumnKind.Utf8) => true
+    case (from: ColumnKind.List, to: ColumnKind.List) =>
+      from == to || allowed(from.element, to.element)
+    case _ => false
+
+  private def textListTarget(kind: ColumnKind.List): Boolean = kind.element match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+        ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Decimal(_, _) =>
+      true
+    case nested: ColumnKind.List => textListTarget(nested)
     case _ => false
