@@ -1,0 +1,1 @@
+select l_shipmode, min(l_comment) a, max(l_comment) b from lineitem group by l_shipmode order by l_shipmode
