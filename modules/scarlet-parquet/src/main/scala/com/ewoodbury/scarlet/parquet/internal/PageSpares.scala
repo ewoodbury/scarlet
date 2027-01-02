@@ -60,8 +60,16 @@ private[parquet] final class PageSpares:
     found
 
 private[parquet] object PageSpares:
-  /** Values, codes, marks and levels of one row, as decoded and again as gathered. */
+  /** Values, codes, marks, levels and scratch of one decoded row: UTF-8 is the largest. */
   private inline val RowBytes = 30L
 
-  /** What the arrays for one chunk of `columns` columns take. */
-  def working(columns: Int): Long = columns.toLong * RowBytes * ParquetChunkDecode.ChunkSize
+  /** The arrays of one gathered row: the largest kind is a wide decimal or a UUID. */
+  private inline val GatheredRowBytes = 17L
+
+  /** What the decoded chunk arrays for one chunk of `columns` columns take. */
+  def working(columns: Int): Long =
+    columns.toLong * RowBytes * ParquetChunkDecode.ChunkSize
+
+  /** What the gathered output arrays for one chunk of `columns` columns take. */
+  def gathered(columns: Int): Long =
+    columns.toLong * GatheredRowBytes * ParquetChunkDecode.ChunkSize
