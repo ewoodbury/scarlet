@@ -122,14 +122,24 @@ private[execution] final class SpilledGroup private (
 
 private[execution] object SpilledGroup:
 
-  private type Fold = (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch)
+  private[execution] type Fold =
+    (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch)
 
   /** Rows that a worker folds at once. */
-  private val FoldRows = 65536
+  private[execution] val FoldRows = 65536
 
   /** A worker merges this many partial tables when they have few groups. */
   private val MergeCount = 16
   private val MergeRows = 16384
+
+  /** The sink for a group whose measures [[LocalGroup.mergeable]] accepts. */
+  def over(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      fold: Fold,
+      query: QueryContext,
+  ): SpilledGroup = new SpilledGroup(fields, keys, measures, Vector.empty, fold, query)
 
   /** The sink for `piece`, or None when its groups cannot be made of partial ones. */
   def of(

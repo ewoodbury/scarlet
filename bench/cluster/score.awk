@@ -243,7 +243,7 @@ function duck_moved(k,   b1, b2, h1, h2, bl, bh, hl, hh) {
 # allocation noise, from failing on percentage alone. On a flag, peak_base
 # and peak_head carry the figures the failure message names.
 function peak_regressed(k,   i, n, p, bases, heads, bl, bh, hl, hh) {
-  if (same + 0 == 1) return 0
+  if (same + 0 == 1 || peaks == "off") return 0
   n = pass_count()
   bases = 0; heads = 0; bl = 0; bh = 0; hl = 0; hh = 0
   for (i = 1; i <= n; i++) {
@@ -357,7 +357,7 @@ BEGIN {
       peakregressions++
       emit("peak-regression", k)
       split(k, name, SUBSEP)
-      fail(sprintf("peak regression %s %s baseline %d KiB new %d KiB", name[1], name[2], peak_base, peak_head))
+      if (peaks != "report") fail(sprintf("peak regression %s %s baseline %d KiB new %d KiB", name[1], name[2], peak_base, peak_head))
       continue
     }
     if (mode == "check") {

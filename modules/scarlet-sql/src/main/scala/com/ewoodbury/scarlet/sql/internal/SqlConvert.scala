@@ -94,8 +94,14 @@ private[sql] object SqlConvert:
   private[sql] val userFunctions: scala.util.DynamicVariable[Option[SqlFunctions]] =
     scala.util.DynamicVariable(None)
 
+  /** The statement text currently being converted, so refusals can name a line and column. */
+  private[sql] val source: scala.util.DynamicVariable[Option[String]] =
+    scala.util.DynamicVariable(None)
+
   def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
-    dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, None)
+    source.withValue(Some(statement)) {
+      dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, None)
+    }
 
   /** Like [[run]], with one engine's set of user functions active during binding. */
   private[sql] def runWithFunctions(
@@ -103,7 +109,9 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): QueryResult =
-    dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, Some(functions))
+    source.withValue(Some(statement)) {
+      dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, Some(functions))
+    }
 
   /** Converts a statement that was already parsed. Does not call the parser. */
   private[sql] def runParsed(
@@ -150,7 +158,7 @@ private[sql] object SqlConvert:
       statement: String,
       tables: Map[String, Dataset[Row]],
   ): Dataset[Row] =
-    explainParsed(SqlSubstring.parse(statement), tables)
+    source.withValue(Some(statement))(explainParsed(SqlSubstring.parse(statement), tables))
 
   /** Like [[explainable]], with one engine's set of user functions active during binding. */
   private[sql] def explainableWithFunctions(
@@ -158,7 +166,9 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): Dataset[Row] =
-    explainParsedWithFunctions(SqlSubstring.parse(statement), tables, functions)
+    source.withValue(Some(statement)) {
+      explainParsedWithFunctions(SqlSubstring.parse(statement), tables, functions)
+    }
 
   /** The rows `explain` describes for a statement that was already parsed. */
   private[sql] def explainParsed(
@@ -525,10 +535,7 @@ private[sql] object SqlConvert:
         arguments(function) match
           case List(only) => Aggregate.Distinct(only)
           case _ => unsupported(function)
-    else
-      throw ScarletFailure.unsupported(
-        s"${name.toLowerCase(Locale.ROOT)}(distinct) is not supported",
-      )
+    else unsupported(function)
 
   private[sql] def spreadOf(name: String): Option[(Boolean, Boolean)] =
     val lower = name.toLowerCase(Locale.ROOT)
@@ -764,8 +771,8 @@ private[sql] object SqlConvert:
 
   /** One name on both sides of a join is two columns, so the ordinals have to agree as well. */
   private def sameColumn(left: Column, right: Column, frame: Frame): Boolean =
-    val leftName = left.getColumnName
-    val rightName = right.getColumnName
+    val leftName = SqlNames.column(left)
+    val rightName = SqlNames.column(right)
     leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
     (frame.scopes.isEmpty || SqlFrom.owned(frame, left) == SqlFrom.owned(frame, right))
 
@@ -874,8 +881,11 @@ private[sql] object SqlConvert:
 
   private def outputName(item: SelectItem[?], frame: Frame, ordinal: Int): String =
     val alias = item.getAlias
-    if alias != null && alias.getName != null && alias.getName.nonEmpty then alias.getName
-    else writtenName(expressionOf(item), kindName(frame, ordinal), frame)
+    if alias == null then writtenName(expressionOf(item), kindName(frame, ordinal), frame)
+    else
+      val label = SqlNames.alias(alias)
+      if label != null && label.nonEmpty then label
+      else writtenName(expressionOf(item), kindName(frame, ordinal), frame)
 
   /**
    * An inner join keeps one of its two equal keys. A select of the other key reads that one, and
@@ -883,12 +893,12 @@ private[sql] object SqlConvert:
    */
   private def writtenName(expr: Expression, stored: String, frame: Frame): String =
     unwrap(expr) match
-      case column: Column if !stored.equalsIgnoreCase(column.getColumnName) =>
+      case column: Column if !stored.equalsIgnoreCase(SqlNames.column(column)) =>
         frame.groups
           .fold(frame)(_.input)
           .keptKeys
           .collectFirst {
-            case (_, name, _) if name.equalsIgnoreCase(column.getColumnName) => name
+            case (_, name, _) if name.equalsIgnoreCase(SqlNames.column(column)) => name
           }
           .getOrElse(stored)
       case _ => stored
@@ -933,7 +943,7 @@ private[sql] object SqlConvert:
     found
 
   private def placeOf(frame: Frame, column: Column): Int =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then unsupported(column)
     if SqlNested.marked(column) then SqlNested.refuse(column)
     SqlFrom.requireTable(frame, column)
@@ -994,7 +1004,7 @@ private[sql] object SqlConvert:
     case table: Table =>
       if table.getPivot != null then unsupported(table.getPivot)
       if table.getUnPivot != null then unsupported(table.getUnPivot)
-      val stored = table.getName
+      val stored = SqlNames.table(table)
       if stored == null || stored.isEmpty then unsupported(table)
       val alias = Option(table.getAlias)
       alias.foreach { a =>
@@ -1002,7 +1012,7 @@ private[sql] object SqlConvert:
         if listed.exists(!_.isEmpty) then unsupported(a)
       }
       alias
-        .flatMap(a => Option(a.getName))
+        .flatMap(a => Option(SqlNames.alias(a)))
         .filter(l => l.nonEmpty && !l.equalsIgnoreCase(stored)) match
         case Some(label) => Relation(label, stored, true)
         case None => Relation(stored, stored, false)
@@ -1039,7 +1049,7 @@ private[sql] object SqlConvert:
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in this position")
       case _ =>
-        throw ScarletFailure.unsupported(s"${SqlFault.phrase(node)} is not supported")
+        throw ScarletFailure.unsupported(SqlFault.describe(node, source.value))
 
   /** A select before order, project, and limit. `spec` names the output columns. */
   private[sql] enum Prepared:

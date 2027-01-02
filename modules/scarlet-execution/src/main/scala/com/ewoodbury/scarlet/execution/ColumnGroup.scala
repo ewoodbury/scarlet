@@ -154,9 +154,8 @@ private[execution] object ColumnGroup:
         val (outFields, groups) = fold(batches, fields)
         splitDone(batches, keys, outFields, groups, query)
       else if rows > 0L && spills(batches, fields, keys, measures(fields), query) then
-        // The rows are in files then. What is left to group of them at once is little.
-        spilled(batches, fields, keys, measures(fields), query)(
-          reserving(fields, query)(kernel(_, fields, measures(fields))),
+        spilled(batches, fields, keys, measures(fields), query)((rows, in) =>
+          kernel(rows, in, measures(in)),
         )
       else if rows > 0L && spillsSpread(batches, fields, keys, measures(fields), query) then
         val (outFields, groups) = fold(batches, fields)
@@ -210,6 +209,10 @@ private[execution] object ColumnGroup:
       measures.forall(LocalGroup.mergeable(fields, _)) &&
       !query.memory.fitsSpillable(3L * HeldBytes.of(batches.iterator))
 
+  /**
+   * Folds a few rows at a time on every worker. Only the groups that this gives have to fit, and
+   * they go to files when they do not.
+   */
   private def spilled(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
@@ -217,18 +220,26 @@ private[execution] object ColumnGroup:
       measures: Vector[Measure],
       query: QueryContext,
   )(
-      fold: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
+      fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val (outFields, _) = fold(Seq(ColumnSlices.empty(fields)))
-    val partials =
-      LocalGroup.Partials(Vector.empty, outFields, LocalGroup.mergeOf(keys.size, measures))
-    val spill = new GroupSpill(keys.size, partials.finish(_)._2, identity, query)
+    val groups = SpilledGroup.over(fields, keys, measures, fold, query)
     try
       query.memory.holding(batches.iterator) {
-        spill.addRaw(batches, keys)(batch => fold(Seq(batch))._2)
+        val par = math.max(query.conf.threadPoolSize, 1)
+        val runs = LocalGroup.split(batches, batches.iterator.map(_.length).sum, par)
+        val held = HeldBytes.arrays(batches.iterator)
+        val _ = query.mapMorsels(runs, par) { (_, run) =>
+          val worker = groups.open(held)
+          try
+            run.iterator
+              .flatMap(ColumnBatches.slice(_, SpilledGroup.FoldRows))
+              .foreach(worker.add(_, 0))
+            worker.finish()
+          finally worker.close()
+        }
       }
-      spread(spill.finish(), outFields, query)
-    finally spill.close()
+      groups.result()
+    finally groups.close()
 
   /** Finished groups in the usual number of partitions. */
   private[execution] def spread(

@@ -50,7 +50,10 @@ private[execution] object ColumnSort:
     val fields = ColumnSlices.fields(parts, "wide sort child has no schema")
     val input = ColumnSlices.batchesOrEmpty(parts, fields).toVector
     val workers = math.max(query.conf.threadPoolSize, 1)
-    val sorted = SortSpill.sort(input, keys, limit, query)(WideOrder.sort(input, keys, workers))
+    val sorted = SortSpill.sort(input, keys, limit, query) {
+      if limit == Int.MaxValue then WideOrder.sort(input, keys, workers)
+      else WideOrder.top(input, keys, limit, workers)
+    }
     Seq(Partition(sorted.map(WideColumnExchange.ColumnSlice(fields, _))))
 
   /**

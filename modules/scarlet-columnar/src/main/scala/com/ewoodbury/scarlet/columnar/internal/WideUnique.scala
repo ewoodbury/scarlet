@@ -19,7 +19,8 @@ private[scarlet] object WideUnique:
   def apply(batches: Seq[ColumnBatch]): ColumnBatch =
     require(batches.nonEmpty, "distinct needs a batch")
     val indexed = batches.toIndexedSeq
-    val kept = firstSeen(indexed)
+    val kept =
+      singleKey(indexed).map(key => firstSeenSingle(indexed)(key)).getOrElse(firstSeen(indexed))
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
     if kept.length == total && indexed.size == 1 then atBatch(indexed, 0)
     else WideOrder.gather(indexed, kept)
@@ -42,7 +43,10 @@ private[scarlet] object WideUnique:
     val rights = right.toIndexedSeq
     val kept =
       if all then bagMatching(lefts, rights, present)
-      else firstSeenMatching(lefts, rights, present)
+      else
+        singleKey(lefts, rights)
+          .map(key => firstSeenMatchingSingle(lefts, rights, present)(key))
+          .getOrElse(firstSeenMatching(lefts, rights, present))
     val total = lefts.foldLeft(0)((sum, batch) => sum + batch.length)
     if kept.length == total && lefts.size == 1 then atBatch(lefts, 0)
     else WideOrder.gather(lefts, kept)
@@ -244,6 +248,182 @@ private[scarlet] object WideUnique:
       ordinal += 1
     same
 
+  private def int32Column(batch: ColumnBatch): Int32Column =
+    batch.columns match
+      case (ints: Int32Column) +: _ => ints
+      case other =>
+        throw new IllegalArgumentException(s"single-key path needs an Int32 column, found $other")
+
+  private def int64Column(batch: ColumnBatch): Int64Column =
+    batch.columns match
+      case (longs: Int64Column) +: _ => longs
+      case other =>
+        throw new IllegalArgumentException(s"single-key path needs an Int64 column, found $other")
+
+  /** One Int32 or Int64 column, the same kind in every batch of both sides. */
+  private enum SingleKey:
+    case Int32
+    case Int64
+
+  private def singleKey(batches: IndexedSeq[ColumnBatch]): Option[SingleKey] =
+    if (batches.isEmpty) then None
+    else if (batches.forall(singleInt32)) then Some(SingleKey.Int32)
+    else if (batches.forall(singleInt64)) then Some(SingleKey.Int64)
+    else None
+
+  private def singleKey(
+      lefts: IndexedSeq[ColumnBatch],
+      rights: IndexedSeq[ColumnBatch],
+  ): Option[SingleKey] =
+    (singleKey(lefts), singleKey(rights)) match
+      case (Some(left), Some(right)) if left == right => Some(left)
+      case _ => None
+
+  private def singleInt32(batch: ColumnBatch): Boolean =
+    batch.columns match
+      case (_: Int32Column) +: Nil => true
+      case _ => false
+
+  private def singleInt64(batch: ColumnBatch): Boolean =
+    batch.columns match
+      case (_: Int64Column) +: Nil => true
+      case _ => false
+
+  /**
+   * First-seen globals for a single int or long key, through the primitive sets of
+   * [[DistinctKernel]]. A null is one value, as in the generic path.
+   */
+  private def firstSeenSingle(batches: IndexedSeq[ColumnBatch])(key: SingleKey): Array[Int] =
+    val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)
+    if (total == 0) then Array.emptyIntArray
+    else
+      val kept = new Array[Int](total)
+      var count = 0
+      var global = 0
+      var hasNull = false
+      var batch = 0
+      key match
+        case SingleKey.Int32 =>
+          val set = new DistinctKernel.IntSet(total)
+          while (batch < batches.size) do
+            val column = int32Column(atBatch(batches, batch))
+            var row = 0
+            while (row < column.length) do
+              if (column.isValid(row)) then
+                if (set.add(column.values(row))) then
+                  kept(count) = global
+                  count += 1
+              else if (!hasNull) then
+                hasNull = true
+                kept(count) = global
+                count += 1
+              global += 1
+              row += 1
+            batch += 1
+        case SingleKey.Int64 =>
+          val set = new DistinctKernel.LongSet(total)
+          while (batch < batches.size) do
+            val column = int64Column(atBatch(batches, batch))
+            var row = 0
+            while (row < column.length) do
+              if (column.isValid(row)) then
+                if (set.add(column.values(row))) then
+                  kept(count) = global
+                  count += 1
+              else if (!hasNull) then
+                hasNull = true
+                kept(count) = global
+                count += 1
+              global += 1
+              row += 1
+            batch += 1
+      java.util.Arrays.copyOf(kept, count)
+
+  /**
+   * First-seen left globals present (or absent) on the right, for a single int or long key. The
+   * right side is one set, the left side one more for first-seen; nulls are one value on each
+   * side, as in the generic path.
+   */
+  private def firstSeenMatchingSingle(
+      lefts: IndexedSeq[ColumnBatch],
+      rights: IndexedSeq[ColumnBatch],
+      present: Boolean,
+  )(key: SingleKey): Array[Int] =
+    val total = lefts.foldLeft(0)((sum, batch) => sum + batch.length)
+    if (total == 0) then Array.emptyIntArray
+    else
+      val kept = new Array[Int](total)
+      var count = 0
+      var global = 0
+      key match
+        case SingleKey.Int32 =>
+          val right =
+            new DistinctKernel.IntSet(rights.foldLeft(0)((sum, batch) => sum + batch.length))
+          var rightHasNull = false
+          rights.foreach { batch =>
+            val column = int32Column(batch)
+            var row = 0
+            while (row < column.length) do
+              if (column.isValid(row)) then
+                val _ = right.add(column.values(row))
+              else rightHasNull = true
+              row += 1
+          }
+          val seen = new DistinctKernel.IntSet(total)
+          var seenNull = false
+          var batch = 0
+          while (batch < lefts.size) do
+            val column = int32Column(atBatch(lefts, batch))
+            var row = 0
+            while (row < column.length) do
+              if (column.isValid(row)) then
+                if (seen.add(column.values(row)) && right.contains(column.values(row)) == present)
+                then
+                  kept(count) = global
+                  count += 1
+              else if (!seenNull) then
+                seenNull = true
+                if (rightHasNull == present) then
+                  kept(count) = global
+                  count += 1
+              global += 1
+              row += 1
+            batch += 1
+        case SingleKey.Int64 =>
+          val right =
+            new DistinctKernel.LongSet(rights.foldLeft(0)((sum, batch) => sum + batch.length))
+          var rightHasNull = false
+          rights.foreach { batch =>
+            val column = int64Column(batch)
+            var row = 0
+            while (row < column.length) do
+              if (column.isValid(row)) then
+                val _ = right.add(column.values(row))
+              else rightHasNull = true
+              row += 1
+          }
+          val seen = new DistinctKernel.LongSet(total)
+          var seenNull = false
+          var batch = 0
+          while (batch < lefts.size) do
+            val column = int64Column(atBatch(lefts, batch))
+            var row = 0
+            while (row < column.length) do
+              if (column.isValid(row)) then
+                if (seen.add(column.values(row)) && right.contains(column.values(row)) == present)
+                then
+                  kept(count) = global
+                  count += 1
+              else if (!seenNull) then
+                seenNull = true
+                if (rightHasNull == present) then
+                  kept(count) = global
+                  count += 1
+              global += 1
+              row += 1
+            batch += 1
+      java.util.Arrays.copyOf(kept, count)
+
   private def firstSeen(batches: IndexedSeq[ColumnBatch]): Array[Int] =
     val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)
     if total == 0 then Array.emptyIntArray
@@ -287,12 +467,13 @@ private[scarlet] object WideUnique:
     starts
 
   private def locate(starts: Array[Int], global: Int): (Int, Int) =
-    var batch = 0
-    var found = 0
-    while batch < starts.length && starts(batch) <= global do
-      found = batch
-      batch += 1
-    (found, global - starts(found))
+    var lo = 0
+    var hi = starts.length - 1
+    while lo < hi do
+      val mid = (lo + hi + 1) >>> 1
+      if starts(mid) <= global then lo = mid
+      else hi = mid - 1
+    (lo, global - starts(lo))
 
   private def sameRow(
       batches: IndexedSeq[ColumnBatch],

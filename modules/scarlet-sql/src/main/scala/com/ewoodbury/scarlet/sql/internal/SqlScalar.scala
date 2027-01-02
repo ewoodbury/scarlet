@@ -189,7 +189,7 @@ private[sql] object SqlScalar:
     else expressions.asScala.toList.flatMap(expr => SqlCommaLink.columnsIn(expr))
 
   private def outerOnly(column: Column, inner: Set[String], outer: SqlConvert.Frame): Boolean =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then false
     else
       qualifier(column) match
@@ -210,13 +210,13 @@ private[sql] object SqlScalar:
     from match
       case table: Table =>
         Option(table.getAlias)
-          .flatMap(a => Option(a.getName))
+          .flatMap(a => Option(SqlNames.alias(a)))
           .filter(_.nonEmpty)
-          .orElse(Option(table.getName).filter(_.nonEmpty))
+          .orElse(Option(SqlNames.table(table)).filter(_.nonEmpty))
       case _ => None
 
   private def qualifier(column: Column): Option[String] =
-    Option(column.getTable).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
+    Option(column.getTable).flatMap(t => Option(SqlNames.table(t))).filter(_.nonEmpty)
 
   private def has(names: Set[String], name: String): Boolean =
     names.exists(known => known.equalsIgnoreCase(name))

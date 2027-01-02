@@ -12,6 +12,7 @@ import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
  * Sorts the rows of a scan while it is read, for a sort or a window, when spilling is on. Rows are
  * held until they and what sorting them takes do not fit. Then they go to disk as one sorted run,
  * so the input need never be in memory as a whole. Rows that all fit are sorted as without this.
+ * With a limit, rows that cannot be among the first are dropped every now and then.
  */
 @SuppressWarnings(
   Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -80,7 +81,7 @@ private[execution] object StreamedSort:
   )(inMemory: Slices => A)(spilled: Sorted => A): A =
     try
       query.memory.holder { ahead =>
-        val rows = new Rows(stream, pieces, keys, query, ahead)
+        val rows = new Rows(stream, pieces, keys, limit, query, ahead)
         try
           val first = rows.piece()
           if rows.cut || rows.more() then
@@ -109,6 +110,7 @@ private[execution] object StreamedSort:
       stream: StreamedPartitions,
       pieces: Vector[Piece],
       keys: Vector[SortKey],
+      limit: Int,
       query: QueryContext,
       ahead: MemoryAccount#Holder,
   ) extends AutoCloseable:
@@ -121,6 +123,8 @@ private[execution] object StreamedSort:
     // What the scan took at most to make its first batches, while nothing was held here.
     private var reading = 0L
     private val before = query.memory.usedBytes
+    // So many rows at once are cut to the limit.
+    private val most = math.max(limit.toLong * Rows.RowsPerKept, Rows.LeastRows)
 
     /** Whether the last piece ended because the scan needs the room that is left. */
     var cut: Boolean = false
@@ -163,7 +167,8 @@ private[execution] object StreamedSort:
     def piece(): Vector[ColumnSlice] =
       own.set(0L)
       val taken = new ArrayBuffer[ColumnSlice]
-      val cost = new SortSpill.Cost(keys)
+      var cost = new SortSpill.Cost(keys)
+      var rows = 0L
       var full = false
       cut = false
       while !full && !cut && more() do
@@ -176,6 +181,16 @@ private[execution] object StreamedSort:
         if first || fits(cost.bytes) then
           taken += slice
           if !first then ahead.drop(slice.batch)
+          rows += slice.batch.length
+          if rows >= most then
+            // Rows that the limit drops for certain make room for the next ones.
+            val kept = WideOrder.top(taken.iterator.map(_.batch).toVector, keys, limit, workers)
+            taken.clear()
+            taken += ColumnSlice(slice.fields, kept)
+            cost = new SortSpill.Cost(keys)
+            cost.add(kept)
+            own.set(cost.bytes)
+            rows = kept.length.toLong
           cut = waiting.isEmpty && query.memory.free < reading
         else
           waiting.prepend(slice)
@@ -196,3 +211,7 @@ private[execution] object StreamedSort:
   private object Rows:
     /** A scan is left room for so many batches at most. */
     val BatchesRead = 16L
+
+    /** A limit is applied when there are this many times as many rows, and no fewer than these. */
+    val RowsPerKept = 4L
+    val LeastRows: Long = 1L << 19
