@@ -193,19 +193,44 @@ private[execution] object DuckConformance:
           timestampCell(raw)
         case java.sql.Types.TIME | java.sql.Types.TIME_WITH_TIMEZONE =>
           timeCell(raw)
+        case java.sql.Types.ARRAY =>
+          valueCell(raw, typed)
         case _ =>
-          raw match
-            case value: java.lang.Integer => Cell.Int32(value.intValue())
-            case value: java.lang.Long => Cell.Int64(value.longValue())
-            case value: java.lang.Double => Cell.Float64(value.doubleValue())
-            case value: java.math.BigDecimal => decimalCell(value)
-            case value: java.math.BigInteger => Cell.Int64(value.longValueExact())
-            case value: String => Cell.Utf8(value)
-            case value: java.time.LocalDateTime => timestampCell(value)
-            case value: java.time.LocalTime => timeCell(value)
-            case value: java.time.LocalDate => Cell.Date(value.toEpochDay.toInt)
-            case other =>
-              throw new IllegalArgumentException(s"unsupported duckdb type ${other.getClass}")
+          valueCell(raw, typed)
+
+  private def valueCell(raw: AnyRef, typed: Boolean): Cell = raw match
+    case null => Cell.Null
+    case array: java.sql.Array =>
+      val content = array.getArray
+      if content == null then Cell.Null
+      else
+        val length = java.lang.reflect.Array.getLength(content)
+        Cell.List(
+          Vector.tabulate(length)(index =>
+            valueCell(java.lang.reflect.Array.get(content, index), typed),
+          ),
+        )
+    case value: java.lang.Integer => Cell.Int32(value.intValue())
+    case value: java.lang.Short => Cell.Int32(value.intValue())
+    case value: java.lang.Byte => Cell.Int32(value.intValue())
+    case value: java.lang.Long => Cell.Int64(value.longValue())
+    case value: java.lang.Double => Cell.Float64(value.doubleValue())
+    case value: java.lang.Float => Cell.Float32(value.floatValue())
+    case value: java.lang.Boolean => Cell.Bool(value.booleanValue())
+    case value: java.math.BigDecimal => decimalCell(value)
+    case value: java.math.BigInteger => Cell.Int64(value.longValueExact())
+    case value: String => Cell.Utf8(value)
+    case value: java.time.LocalDateTime => timestampCell(value)
+    case value: java.sql.Timestamp => timestampCell(value)
+    case value: java.time.LocalTime => timeCell(value)
+    case value: java.sql.Time => timeCell(value)
+    case value: java.time.LocalDate =>
+      if typed then Cell.Date(value.toEpochDay.toInt) else Cell.Int32(value.toEpochDay.toInt)
+    case value: java.sql.Date =>
+      val day = value.toLocalDate.toEpochDay.toInt
+      if typed then Cell.Date(day) else Cell.Int32(day)
+    case other =>
+      throw new IllegalArgumentException(s"unsupported duckdb type ${other.getClass}")
 
   private def localTimestamp(micros: Long): java.time.LocalDateTime =
     val seconds = Math.floorDiv(micros, 1_000_000L)

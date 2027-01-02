@@ -143,6 +143,11 @@ private[sql] object SqlDate:
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
     SqlConvert.unwrap(expr) match
+      case cast: CastExpression
+          if cast.getColDataType != null &&
+            cast.getColDataType.getArrayData != null &&
+            !cast.getColDataType.getArrayData.isEmpty =>
+        None
       case cast: CastExpression if cast.isTimeStamp =>
         val left = cast.getLeftExpression
         val dateCast = left != null && (SqlConvert.unwrap(left) match
