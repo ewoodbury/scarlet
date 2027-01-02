@@ -13,9 +13,11 @@ import NarrowPipeline.Step
  * Evaluates a run of numeric user calls in one loop.
  *
  * Int, long, and double calls share input reads. A numeric cast between two calls stays in the
- * loop, so its column is not a separate pass. Other calls keep [[WideUserCall]]. Each call still
- * runs once per row whose mask is true and whose primitive arguments are present. Hidden classes
- * are cached and dropped after [[MaxClasses]], so a plan that is no longer referenced can unload.
+ * loop, so its column is not a separate pass. A single-argument boolean call may close a run, so
+ * its predicate is evaluated in the same pass instead of reading the materialized chain result.
+ * Other calls keep [[WideUserCall]]. Each call still runs once per row whose mask is true and
+ * whose primitive arguments are present. Hidden classes are cached and dropped after
+ * [[MaxClasses]], so a plan that is no longer referenced can unload.
  */
 @SuppressWarnings(
   Array(
@@ -55,6 +57,10 @@ private[scarlet] object FusedUserCalls:
           users += 1
           at += 1
           if users >= 2 then end = at
+        case Some(Step.Compute(call: ColumnExpr.UserCall, name)) if acceptsBool(call, fields) =>
+          // A boolean predicate may close a numeric run, but never start one.
+          if users >= 1 then end = at + 1
+          at = limit
         case Some(Step.Compute(ColumnExpr.Cast(input, to), name)) if users > 0 =>
           (
             castCode(fields, input, to),
@@ -135,6 +141,17 @@ private[scarlet] object FusedUserCalls:
       fields.lift(ordinal).exists(_.kind == ColumnKind.Bool)
     }
 
+  private def acceptsBool(call: ColumnExpr.UserCall, fields: Vector[ColumnField]): Boolean =
+    val expected = call.function.arguments
+    call.function.result == UserType.Bool &&
+    call.args.length == expected.length &&
+    call.args.zip(expected).forall { (ordinal, kind) =>
+      fields.lift(ordinal).exists(field => matches(field.kind, kind))
+    } &&
+    call.mask.forall { ordinal =>
+      fields.lift(ordinal).exists(_.kind == ColumnKind.Bool)
+    }
+
   private def matches(kind: ColumnKind, expected: UserType): Boolean =
     (kind, expected) match
       case (ColumnKind.Int32, UserType.Int) => true
@@ -150,6 +167,9 @@ private[scarlet] object FusedUserCalls:
       case (Vector(UserType.Long, UserType.Long), UserType.Long) => 4
       case (Vector(UserType.Int), UserType.Int) => 5
       case (Vector(UserType.Int, UserType.Int), UserType.Int) => 6
+      case (Vector(UserType.Double), UserType.Bool) => 7
+      case (Vector(UserType.Long), UserType.Bool) => 8
+      case (Vector(UserType.Int), UserType.Bool) => 9
       case _ => 0
 
   private def castCode(fields: Vector[ColumnField], input: Int, to: ColumnKind): Option[Int] =
@@ -319,6 +339,8 @@ private[scarlet] object FusedUserCalls:
     val decimalWords = scala.collection.mutable.ArrayBuffer.empty[Array[Long]]
     val maskValues = scala.collection.mutable.ArrayBuffer.empty[Array[Byte]]
     val maskWords = scala.collection.mutable.ArrayBuffer.empty[Array[Long]]
+    val boolOut = scala.collection.mutable.ArrayBuffer.empty[Array[Byte]]
+    val boolPresent = scala.collection.mutable.ArrayBuffer.empty[Array[Boolean]]
     val bound = new Array[Src](width + steps.length)
     val maskBound = new Array[Int](width + steps.length)
     java.util.Arrays.fill(maskBound, -1)
@@ -373,6 +395,16 @@ private[scarlet] object FusedUserCalls:
       ints += values
       intWords += words
       intPresent += present
+      remember(ordinal, src)
+
+    def pushBool(
+        ordinal: Int,
+        values: Array[Byte],
+        present: Array[Boolean],
+    ): Src =
+      val src = Src(6, boolOut.size, 0, 0)
+      boolOut += values
+      boolPresent += present
       remember(ordinal, src)
 
     def bindInput(ordinal: Int): Option[Src] =
@@ -437,6 +469,8 @@ private[scarlet] object FusedUserCalls:
                   pushLong(ordinal, new Array[Long](length), null, present)
                 case ColumnKind.Int32 =>
                   pushInt(ordinal, new Array[Int](length), null, present)
+                case ColumnKind.Bool =>
+                  pushBool(ordinal, new Array[Byte](length), present)
                 case _ =>
                   failed = true
                   null
@@ -487,6 +521,8 @@ private[scarlet] object FusedUserCalls:
       banks.mv = decimalWords.toArray
       banks.maskV = maskValues.toArray
       banks.maskW = maskWords.toArray
+      banks.boolOut = boolOut.toArray
+      banks.boolPresent = boolPresent.toArray
       banks.dense = dense
       Some(new Binding(banks, argSlots, maskSlots, outK, outB))
 
@@ -515,6 +551,7 @@ private[scarlet] object FusedUserCalls:
     case ColumnKind.Float64 => 1
     case ColumnKind.Int64 => 2
     case ColumnKind.Int32 => 3
+    case ColumnKind.Bool => 4
     case _ => 0
 
   private def cached(key: Key, plan: FusedUserTemplates.Plan): FusedUserTemplates.Pass =
