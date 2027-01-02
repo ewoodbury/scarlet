@@ -269,7 +269,7 @@ private[scarlet] object WideGroup:
       case Measure.Max(at) => Some((columns.indexOf(at), 3))
       case Measure.Present(at) => Some((columns.indexOf(at), 4))
       case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-          Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+          Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
         None
     }
     def groups(ordinal: Int) =
@@ -394,6 +394,8 @@ private[scarlet] object WideGroup:
       throw new IllegalArgumentException("pick is not a listed group")
     case Measure.StringAgg(_, _, _) =>
       throw new IllegalArgumentException("string_agg is not a listed group")
+    case Measure.Quantile(_, _, _, _, _) =>
+      throw new IllegalArgumentException("quantile is not a listed group")
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an

@@ -286,6 +286,7 @@ private[sql] object SqlConvert:
           case Aggregate.Avg(_) | Aggregate.Spread(_, _, _) => global(plain, frame)
           case Aggregate.Pick(_, _, _) => global(plain, frame)
           case Aggregate.StringAgg(_, _, _) => global(plain, frame)
+          case Aggregate.Quantile(_, _, _, _, _) => global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
@@ -403,6 +404,8 @@ private[sql] object SqlConvert:
         throw ScarletFailure.user("pick needs a group")
       case Aggregate.StringAgg(_, _, _) =>
         throw ScarletFailure.user("string_agg needs a group")
+      case Aggregate.Quantile(_, _, _, _, _) =>
+        throw ScarletFailure.user("quantile needs a group")
       case Aggregate.Count =>
         QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
@@ -527,6 +530,17 @@ private[sql] object SqlConvert:
     unwrap(expressionOf(item)) match
       case _: MySQLGroupConcat =>
         throw ScarletFailure.unsupported("group_concat is not supported")
+      case analytic: AnalyticExpression if SqlQuantile.nameOf(analytic).isDefined =>
+        val call = SqlQuantile.of(analytic).getOrElse(unsupported(analytic))
+        Some(
+          Aggregate.Quantile(
+            call.name,
+            call.value,
+            call.probability,
+            call.discrete,
+            call.descending,
+          ),
+        )
       case function: Function if SqlExpr.scalar(function) => None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))
@@ -580,6 +594,9 @@ private[sql] object SqlConvert:
       arguments(function) match
         case List(only, condition) => Aggregate.Pick("last", only, Some(condition))
         case _ => unsupported(function)
+    else if SqlQuantile.nameOf(function).isDefined then
+      val call = SqlQuantile.of(function).getOrElse(unsupported(function))
+      Aggregate.Quantile(call.name, call.value, call.probability, call.discrete, call.descending)
     else if name.equalsIgnoreCase("count") && countStar(function) then Aggregate.Count
     else if name.equalsIgnoreCase("count") then
       arguments(function) match
@@ -664,6 +681,13 @@ private[sql] object SqlConvert:
         expr: Expression,
         separator: Option[String],
         orders: Vector[(Expression, Boolean, Boolean)],
+    )
+    case Quantile(
+        name: String,
+        expr: Expression,
+        probability: Double,
+        discrete: Boolean,
+        descending: Boolean,
     )
 
   private[sql] def countStar(function: Function): Boolean =

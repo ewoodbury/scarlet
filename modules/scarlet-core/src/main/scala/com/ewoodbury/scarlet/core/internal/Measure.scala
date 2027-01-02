@@ -11,7 +11,10 @@ package com.ewoodbury.scarlet.core.internal
  * (`n`). Pick keeps a value of the source column: AnyValue the first non-null, First the first
  * row's value, Last the last row's value; a present `when` column keeps only rows whose value is
  * true. StringAgg joins the non-null Utf8 values with a separator (None when SQL NULL) in the
- * optional order keys' order, each key ascending or descending and nulls first or last.
+ * optional order keys' order, each key ascending or descending and nulls first or last. Quantile
+ * keeps the column's values in one primitive array for all groups and returns the continuous
+ * interpolated value (`discrete = false`) or the discrete order statistic, ascending or
+ * descending; `label` is the SQL function name for the output field.
  */
 private[scarlet] enum Measure:
   case Sum(column: Int)
@@ -27,6 +30,13 @@ private[scarlet] enum Measure:
       separator: Option[String],
       orders: Vector[(Int, Boolean, Boolean)],
   )
+  case Quantile(
+      column: Int,
+      probability: Double,
+      discrete: Boolean,
+      descending: Boolean,
+      label: String,
+  )
 
   /** The source column. */
   def source: Int = this match
@@ -39,11 +49,13 @@ private[scarlet] enum Measure:
     case Variance(c, _) => c
     case Pick(c, _, _) => c
     case StringAgg(c, _, _) => c
+    case Quantile(c, _, _, _, _) => c
 
   /** Every input column the measure reads: its source, any filter column, and any order keys. */
   def columns: List[Int] = this match
     case Pick(c, _, when) => c :: when.toList
     case StringAgg(c, _, orders) => c :: orders.map(_._1).toList
+    case Quantile(c, _, _, _, _) => c :: Nil
     case Sum(c) => c :: Nil
     case Min(c) => c :: Nil
     case Max(c) => c :: Nil
@@ -64,6 +76,8 @@ private[scarlet] enum Measure:
     case Pick(c, how, when) => Pick(at(c), how, when.map(at))
     case StringAgg(c, separator, orders) =>
       StringAgg(at(c), separator, orders.map((o, d, n) => (at(o), d, n)))
+    case Quantile(c, p, discrete, descending, label) =>
+      Quantile(at(c), p, discrete, descending, label)
 
 private[scarlet] enum PickKind:
   case AnyValue, First, Last

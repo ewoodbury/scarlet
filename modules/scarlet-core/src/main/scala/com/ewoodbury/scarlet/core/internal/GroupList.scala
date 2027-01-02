@@ -50,21 +50,51 @@ private[scarlet] object GroupList:
       rows: IterableOnce[Vector[Cell]],
   ): Vector[Vector[Cell]] =
     val groups = mutable.LinkedHashMap.empty[Key, Acc]
-    if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size))
+    if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size, 0))
     val indexed = measures.zipWithIndex
+    val quantileColumns = measures.collect { case quantile: Measure.Quantile =>
+      quantile.source
+    }.distinct
+    val quantiles: Map[Int, QuantileStore] = quantileColumns.map { ordinal =>
+      val kind = fields
+        .lift(ordinal)
+        .map(_.kind)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"quantile column $ordinal outside width ${fields.size}",
+          ),
+        )
+      ordinal -> new QuantileStore(ordinal, kind)
+    }.toMap
     rows.iterator.foreach { row =>
-      val acc = groups.getOrElseUpdate(keyOf(row, keys, fields), new Acc(measures.size))
+      val key = keyOf(row, keys, fields)
+      val acc = groups.get(key) match
+        case Some(found) => found
+        case None =>
+          val created = new Acc(measures.size, groups.size)
+          groups.update(key, created)
+          created
       acc.count += 1L
+      quantileColumns.foreach { ordinal =>
+        quantiles(ordinal).add(acc.groupId, cellAt(row, ordinal))
+      }
       indexed.foreach { (measure, index) =>
-        val active = measure match
-          case Measure.Pick(_, _, Some(when)) => truthy(cellAt(row, when))
-          case _ => true
-        if active then note(acc, index, measure, cellAt(row, ordinalOf(measure)), row, fields)
+        measure match
+          case _: Measure.Quantile => ()
+          case _ =>
+            val active = measure match
+              case Measure.Pick(_, _, Some(when)) => truthy(cellAt(row, when))
+              case _ => true
+            if active then note(acc, index, measure, cellAt(row, ordinalOf(measure)), row, fields)
       }
     }
+    quantiles.values.foreach(_.finish(groups.size))
     groups.iterator.map { (key, acc) =>
       key.display.toVector ++ Vector(Cell.Int64(acc.count)) ++ indexed.map { (measure, index) =>
-        value(acc, index, measure, fields)
+        measure match
+          case quantile: Measure.Quantile =>
+            quantiles(quantile.source).value(acc.groupId, quantile)
+          case _ => value(acc, index, measure, fields)
       }
     }.toVector
 
@@ -176,6 +206,7 @@ private[scarlet] object GroupList:
               acc.addString(index, value, keys, acc.count)
             case other =>
               throw new IllegalArgumentException(s"string_agg of $other is not supported")
+      case Measure.Quantile(_, _, _, _, _) => ()
 
   private def addPick(acc: Acc, index: Int, how: PickKind, cell: Cell): Unit =
     how match
@@ -284,6 +315,8 @@ private[scarlet] object GroupList:
       case Measure.Pick(_, _, _) => acc.picked(index)
       case Measure.StringAgg(_, separator, orders) =>
         acc.stringAgg(index, separator, orders)
+      case Measure.Quantile(_, _, _, _, _) =>
+        throw new IllegalStateException("a quantile value is read from its store")
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -295,6 +328,7 @@ private[scarlet] object GroupList:
     case Measure.Variance(ordinal, _) => ordinal
     case Measure.Pick(ordinal, _, _) => ordinal
     case Measure.StringAgg(ordinal, _, _) => ordinal
+    case Measure.Quantile(ordinal, _, _, _, _) => ordinal
 
   private def fieldKind(fields: Vector[ColumnField], measure: Measure): ColumnKind =
     val ordinal = ordinalOf(measure)
@@ -365,7 +399,7 @@ private[scarlet] object GroupList:
       "org.wartremover.warts.MutableDataStructures",
     ),
   )
-  private final class Acc(width: Int):
+  private final class Acc(width: Int, val groupId: Int = 0):
     var count: Long = 0L
     private val stringItems = new Array[mutable.ArrayBuffer[TextItem]](width)
     private val seen = Array.fill(width)(false)

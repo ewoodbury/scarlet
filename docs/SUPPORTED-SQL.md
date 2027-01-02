@@ -101,6 +101,8 @@ select k, any_value(v), first(v), last(v) from t group by k order by k
 select k, any_value(s) filter (where v > 20) as a, first(s) filter (where v > 20) as f from t group by k order by k
 select k, string_agg(s, ',' order by v desc) from t group by k order by k
 select k, sum(v), avg(v), count(distinct v), count(distinct id) from t group by k order by k
+select median(v), quantile_cont(v, 0.9), quantile_disc(v, 0.5) from t
+select k, percentile_cont(0.5) within group (order by v) from t group by k order by k
 ```
 
 ## Set operations

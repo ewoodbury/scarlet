@@ -291,6 +291,9 @@ private[sql] object SqlGroup:
             (next, found :+ (ordinal, descending, nullsFirst))
         }
       (withOrders, Some(source), None, boundOrders)
+    case SqlConvert.Aggregate.Quantile(_, expr, _, _, _) =>
+      val (next, ordinal) = place(expr, frame)
+      (next, Some(ordinal), None, Vector.empty)
 
   /** A column stays put. Arithmetic, length, and the host replace append a compute. */
   private def place(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -322,6 +325,8 @@ private[sql] object SqlGroup:
         case SqlConvert.Aggregate.StringAgg(_, _, _) =>
           stringAggKind(frame, bound.source)
           bound.orders.foreach((ordinal, _, _) => orderKind(frame, ordinal))
+        case SqlConvert.Aggregate.Quantile(name, _, _, _, _) =>
+          quantileKind(frame, bound.source, name)
         case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) => ()
     }
 
@@ -347,6 +352,15 @@ private[sql] object SqlGroup:
         ()
       case other =>
         throw ScarletFailure.unsupported(s"string_agg order of ${other.label} is not supported")
+
+  private def quantileKind(frame: SqlConvert.Frame, source: Option[Int], name: String): Unit =
+    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+        ()
+      case ColumnKind.Decimal(precision, _) if precision <= 18 => ()
+      case other =>
+        throw ScarletFailure.unsupported(s"$name of ${other.label} is not supported")
 
   private def sumKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -473,6 +487,22 @@ private[sql] object SqlGroup:
             havingAsked(between.getBetweenExpressionStart) ++
             havingAsked(between.getBetweenExpressionEnd)
         case signed: SignedExpression => havingAsked(signed.getExpression)
+        case analytic: AnalyticExpression if SqlQuantile.nameOf(analytic).isDefined =>
+          SqlQuantile
+            .of(analytic)
+            .map { call =>
+              Asked(
+                SqlConvert.Aggregate.Quantile(
+                  call.name,
+                  call.value,
+                  call.probability,
+                  call.discrete,
+                  call.descending,
+                ),
+                None,
+              )
+            }
+            .toList
         case _ => Nil
 
   private def havingAggregate(function: Function): Option[SqlConvert.Aggregate] =
@@ -505,6 +535,17 @@ private[sql] object SqlGroup:
           val (sample, root) = SqlConvert.spreadOf(name).getOrElse((true, true))
           Some(SqlConvert.Aggregate.Spread(only, sample, root))
         case _ => None
+    else if SqlQuantile.nameOf(function).isDefined then
+      val call = SqlQuantile.of(function).getOrElse(SqlConvert.unsupported(function))
+      Some(
+        SqlConvert.Aggregate.Quantile(
+          call.name,
+          call.value,
+          call.probability,
+          call.discrete,
+          call.descending,
+        ),
+      )
     else if Set("sum", "min", "max").contains(name.toLowerCase(java.util.Locale.ROOT)) then
       SqlConvert.arguments(function) match
         case List(only) =>
@@ -557,6 +598,13 @@ private[sql] object SqlGroup:
             bound.source.getOrElse(refused()),
             separator,
             bound.orders,
+        case SqlConvert.Aggregate.Quantile(name, _, probability, discrete, descending) =>
+          acc :+ Measure.Quantile(
+            bound.source.getOrElse(refused()),
+            probability,
+            discrete,
+            descending,
+            name,
           )
         case SqlConvert.Aggregate.Avg(_) =>
           val ordinal = bound.source.getOrElse(refused())
@@ -584,7 +632,7 @@ private[sql] object SqlGroup:
     measures.exists {
       case Measure.Sum(column) => column == ordinal
       case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
         false
     }
 
@@ -592,7 +640,7 @@ private[sql] object SqlGroup:
     measures.exists {
       case Measure.Present(column) => column == ordinal
       case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
         false
     }
 
@@ -641,11 +689,12 @@ private[sql] object SqlGroup:
     case Measure.Variance(_, sample) => if sample then "var_samp" else "var_pop"
     case Measure.Pick(_, how, _) => SqlConvert.pickLabel(how)
     case Measure.StringAgg(_, _, _) => "string_agg"
+    case Measure.Quantile(_, _, _, _, label) => label
 
   private def isSum(measure: Measure): Boolean = measure match
     case Measure.Sum(_) => true
     case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) |
-        Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+        Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
       false
 
   private def placed(aligned: List[(Measure, Int)], keyCount: Int): AggAt =
@@ -665,6 +714,11 @@ private[sql] object SqlGroup:
             at.copy(pick = putPick(at.pick, (column, how), ordinal))
           case Measure.StringAgg(column, separator, orders) =>
             at.copy(stringAgg = putStringAgg(at.stringAgg, (column, separator, orders), ordinal))
+          case Measure.Quantile(column, probability, discrete, descending, _) =>
+            at.copy(
+              quantiles =
+                putQuantile(at.quantiles, (column, probability, discrete, descending), ordinal),
+            )
     }
 
   private def putStringAgg(
@@ -672,6 +726,13 @@ private[sql] object SqlGroup:
       key: (Int, Option[String], Vector[(Int, Boolean, Boolean)]),
       ordinal: Int,
   ): Map[(Int, Option[String], Vector[(Int, Boolean, Boolean)]), Int] =
+    if columns.contains(key) then columns else columns.updated(key, ordinal)
+
+  private def putQuantile(
+      columns: Map[(Int, Double, Boolean, Boolean), Int],
+      key: (Int, Double, Boolean, Boolean),
+      ordinal: Int,
+  ): Map[(Int, Double, Boolean, Boolean), Int] =
     if columns.contains(key) then columns else columns.updated(key, ordinal)
 
   private def putSpread(
@@ -885,8 +946,23 @@ private[sql] object SqlGroup:
       functionOrdinal(function, pre, at).orElse {
         if knownAggregate(function) then SqlConvert.unsupported(function) else None
       }
+    case analytic: AnalyticExpression if SqlQuantile.nameOf(analytic).isDefined =>
+      quantileOrdinal(analytic, pre, at)
     case column: Column => columnAggregate(column, pre, post, at)
     case _ => None
+
+  private def quantileOrdinal(
+      expr: Expression,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): Option[Int] =
+    SqlQuantile.of(expr).flatMap { call =>
+      SqlConvert
+        .plainColumn(call.value, pre)
+        .flatMap(source =>
+          at.quantiles.get((source, call.probability, call.discrete, call.descending)),
+        )
+    }
 
   private def functionOrdinal(
       function: Function,
@@ -926,6 +1002,7 @@ private[sql] object SqlGroup:
         orders <- orderOrdinals(spec.orders, pre)
         ordinal <- at.stringAgg.get((source, spec.separator, orders))
       yield ordinal
+    else if SqlQuantile.nameOf(function).isDefined then quantileOrdinal(function, pre, at)
     else None
 
   private def orderOrdinals(
@@ -966,7 +1043,7 @@ private[sql] object SqlGroup:
       name.equalsIgnoreCase("min") || name.equalsIgnoreCase("max") ||
       name.equalsIgnoreCase("avg") || SqlConvert.spreadOf(name).isDefined ||
       SqlConvert.pickName(name).isDefined || name.equalsIgnoreCase("string_agg") ||
-      name.equalsIgnoreCase("listagg"))
+      name.equalsIgnoreCase("listagg") || SqlQuantile.nameOf(function).isDefined)
 
   /** A qualified column is the key it names, not another key or alias with the same name. */
   private def columnAggregate(
@@ -1014,7 +1091,8 @@ private[sql] object SqlGroup:
       at.pick.values.exists(ordinal => ordinal == found) ||
       at.spread.values.exists(ordinal => ordinal == found) ||
       at.stringAgg.values.exists(ordinal => ordinal == found) ||
-      at.distinct.values.exists(ordinal => ordinal == found)
+      at.distinct.values.exists(ordinal => ordinal == found) ||
+      at.quantiles.values.exists(ordinal => ordinal == found)
     then Some(found)
     else None
 
@@ -1028,19 +1106,20 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Spread(_, sample, root) =>
       SqlConvert.spreadLabel(sample, root)
     case SqlConvert.Aggregate.StringAgg(_, _, _) => "string_agg"
+    case SqlConvert.Aggregate.Quantile(name, _, _, _, _) => name
 
   private def named(name: String)(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Of(found, _) => found == name
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
         SqlConvert.Aggregate.Distinct(_) | SqlConvert.Aggregate.Avg(_) |
-        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) =>
+        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
       false
 
   private def isAvg(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Avg(_) => true
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
         SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Distinct(_) |
-        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) =>
+        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
       false
 
   private def isSpread(bound: Bound): Boolean = bound.kind match
@@ -1051,7 +1130,8 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Distinct(_) => true
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
         SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) |
-        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) =>
+        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) |
+        SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
       false
 
   private[sql] def refused(): Nothing =
@@ -1087,6 +1167,7 @@ private[sql] object SqlGroup:
       spread: Map[(Int, Boolean, Boolean), Int] = Map.empty,
       pick: Map[(Int, PickKind), Int] = Map.empty,
       stringAgg: Map[(Int, Option[String], Vector[(Int, Boolean, Boolean)]), Int] = Map.empty,
+      quantiles: Map[(Int, Double, Boolean, Boolean), Int] = Map.empty,
       select: Option[PlainSelect] = None,
   )
 

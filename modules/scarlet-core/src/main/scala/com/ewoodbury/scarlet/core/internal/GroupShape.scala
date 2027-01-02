@@ -90,7 +90,7 @@ private[scarlet] object GroupShape:
     measures.dropRight(1).exists {
       case Measure.Distinct(_) => true
       case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
         false
     }
 
@@ -147,6 +147,7 @@ private[scarlet] object GroupShape:
         case PickKind.First => "first"
         case PickKind.Last => "last"
     case Measure.StringAgg(_, _, _) => "string_agg"
+    case Measure.Quantile(_, _, _, _, label) => label
 
   private def measureKind(fields: Vector[ColumnField], measure: Measure): Option[ColumnKind] =
     fieldAt(fields, ordinalOf(measure)).flatMap { field =>
@@ -164,7 +165,20 @@ private[scarlet] object GroupShape:
           if comparable(field.kind) then Some(field.kind) else None
         case Measure.StringAgg(_, _, _) =>
           if field.kind == ColumnKind.Utf8 then Some(ColumnKind.Utf8) else None
+        case Measure.Quantile(_, _, discrete, _, _) =>
+          quantileKind(field.kind, discrete)
     }
+
+  private def quantileKind(kind: ColumnKind, discrete: Boolean): Option[ColumnKind] = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
+      if discrete then Some(kind) else Some(ColumnKind.Float64)
+    case ColumnKind.Date | ColumnKind.Timestamp =>
+      if discrete then Some(kind) else Some(ColumnKind.Timestamp)
+    case ColumnKind.Time =>
+      Some(ColumnKind.Time)
+    case ColumnKind.Decimal(precision, scale) =>
+      if precision <= 18 then Some(ColumnKind.Decimal(precision, scale)) else None
+    case _ => None
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -176,6 +190,7 @@ private[scarlet] object GroupShape:
     case Measure.Variance(ordinal, _) => ordinal
     case Measure.Pick(ordinal, _, _) => ordinal
     case Measure.StringAgg(ordinal, _, _) => ordinal
+    case Measure.Quantile(ordinal, _, _, _, _) => ordinal
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     fields.lift(ordinal)

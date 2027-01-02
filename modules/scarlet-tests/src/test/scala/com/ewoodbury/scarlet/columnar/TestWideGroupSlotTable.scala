@@ -183,6 +183,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     case Measure.Variance(s, _) => s
     case Measure.Pick(s, _, _) => fail(s"model has no Pick, got $s")
     case Measure.StringAgg(s, _, _) => fail(s"model has no StringAgg, got $s")
+    case Measure.Quantile(s, _, _, _, _) => fail(s"model has no Quantile, got $s")
 
   private def less(left: Val, right: Val): Boolean = (left, right) match
     case (Val.Num(a), Val.Num(b)) => a < b
@@ -251,6 +252,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
             fail("model has no spread")
           case Measure.Pick(_, _, _) => fail("model has no Pick")
           case Measure.StringAgg(_, _, _) => fail("model has no StringAgg")
+          case Measure.Quantile(_, _, _, _, _) => fail("model has no Quantile")
       }
     }.toVector
 

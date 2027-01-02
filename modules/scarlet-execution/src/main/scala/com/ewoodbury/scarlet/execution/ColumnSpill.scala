@@ -30,7 +30,7 @@ private[execution] object ColumnSpill:
       val merges =
         measures.forall(measure => LocalGroup.mergeable(fields, measure) || spread(measure))
       RowGroupSpill.keyed(batches, fields, keys, merges, query)(fold(_, measures))
-    else if measures.exists(isStringAgg) then
+    else if measures.exists(isStringAgg) || measures.exists(isQuantile) then
       query.memory.withReservation(estimate)(fold(batches, measures))
     else if measures.exists(_.isInstanceOf[Measure.Distinct]) then
       if measures.exists(spread) then
@@ -63,6 +63,10 @@ private[execution] object ColumnSpill:
 
   private def isStringAgg(measure: Measure): Boolean = measure match
     case Measure.StringAgg(_, _, _) => true
+    case _ => false
+
+  private def isQuantile(measure: Measure): Boolean = measure match
+    case Measure.Quantile(_, _, _, _, _) => true
     case _ => false
 
   def classicMeasures(

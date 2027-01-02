@@ -70,6 +70,11 @@ private[sql] object SqlGroupScope:
       "last",
       "string_agg",
       "listagg",
+      "median",
+      "quantile_cont",
+      "quantile_disc",
+      "percentile_cont",
+      "percentile_disc",
     )
 
   /** Those that no select can hold yet are collected too, so that the refusal names them. */
@@ -77,6 +82,7 @@ private[sql] object SqlGroupScope:
 
   private[sql] def aggregate(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case function: Function => named(function, aggregates)
+    case analytic: AnalyticExpression => SqlQuantile.nameOf(analytic).isDefined
     case _ => false
 
   private def named(function: Function, names: Vector[String]): Boolean =
@@ -95,7 +101,8 @@ private[sql] object SqlGroupScope:
       else super.visit(function, context)
 
     override def visit[S](analytic: AnalyticExpression, context: S): Unit =
-      if filtered(analytic) then found = found :+ analytic
+      if SqlQuantile.nameOf(analytic).isDefined then found = found :+ analytic
+      else if filtered(analytic) then found = found :+ analytic
       else
         val order = Option(analytic.getOrderByElements).toList.flatMap(_.asScala)
         val partition = Option(analytic.getPartitionExpressionList).toList.flatMap(_.asScala)
@@ -113,6 +120,8 @@ private[sql] object SqlGroupScope:
 
   /** A filtered aggregate as the same aggregate of a `CASE` without an `ELSE`. */
   private def grouped(call: Expression): Expression = call match
+    case analytic: AnalyticExpression if analytic.getType == AnalyticType.WITHIN_GROUP =>
+      analytic
     case analytic: AnalyticExpression =>
       val name = String.valueOf(analytic.getName)
       val lower = name.toLowerCase(java.util.Locale.ROOT)

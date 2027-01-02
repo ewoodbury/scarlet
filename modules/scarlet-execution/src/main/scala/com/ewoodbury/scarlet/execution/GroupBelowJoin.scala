@@ -109,7 +109,7 @@ private[execution] object GroupBelowJoin:
         case Measure.Min(_) | Measure.Max(_) => !Expr.floating(field.kind)
         case Measure.Present(_) => true
         case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-            Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+            Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
           false
       )
     yield measure.moved(_ => column)
@@ -130,6 +130,8 @@ private[execution] object GroupBelowJoin:
       throw new IllegalArgumentException("pick is not a partial group-below-join measure")
     case Measure.StringAgg(_, _, _) =>
       throw new IllegalArgumentException("string_agg is not a partial group-below-join measure")
+    case Measure.Quantile(_, _, _, _, _) =>
+      throw new IllegalArgumentException("quantile is not a partial group-below-join measure")
 
   /** The group keys, the joined rows each left row stands for, and each partial result. */
   private def finalSpec(

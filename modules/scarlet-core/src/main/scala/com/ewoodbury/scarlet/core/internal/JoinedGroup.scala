@@ -67,7 +67,7 @@ private[core] object JoinedGroup:
       kind != ColumnKind.Float64 && kind != ColumnKind.Float32
     case Measure.Present(_) => true
     case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-        Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
+        Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
       false
 
   private def counted(measure: Measure): Boolean = measure match
