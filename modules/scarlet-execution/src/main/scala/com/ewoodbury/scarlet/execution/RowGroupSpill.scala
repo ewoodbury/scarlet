@@ -3,13 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.LongAdder
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.{
-  GroupList,
-  GroupShape,
-  Measure,
-  SpillHotKeyException,
-  SpreadState,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 
 /**
@@ -116,6 +110,30 @@ private[execution] object RowGroupSpill:
     case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
     case _ => false
 
+  /** One picked cell across the slice rows of a partial file, in row order. */
+  private def pickCell(
+      partials: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      measure: Measure,
+      index: Int,
+  ): Cell =
+    val how = measure match
+      case Measure.Pick(_, found, _) => found
+      case _ => PickKind.AnyValue
+    val rows = partials.iterator.flatMap { batch =>
+      Iterator.range(0, batch.length).map(row => WideBatch.cellAt(batch, fields, index + 1, row))
+    }
+    how match
+      case PickKind.First => rows.nextOption().getOrElse(Cell.Null)
+      case PickKind.Last => rows.foldLeft(Cell.Null)((_, cell) => cell)
+      case PickKind.AnyValue =>
+        rows
+          .find {
+            case Cell.Null => false
+            case _ => true
+          }
+          .getOrElse(Cell.Null)
+
   private def logical(kind: ColumnKind): LogicalType = kind match
     case ColumnKind.Int32 => LogicalType.Int32
     case ColumnKind.Int64 => LogicalType.Int64
@@ -200,12 +218,20 @@ private[execution] object RowGroupSpill:
         file.foreach(written => query.metrics.spillPublished(written.size))
         val loaded = file.fold(Vector.empty[ColumnBatch])(_.read())
         val partials = if loaded.isEmpty then Vector(emptyOther) else loaded
-        val otherProjected =
-          partials.map(batch => WideBatch.project(batch, Vector.range(0, otherFields.size)))
+        val picks = otherMeasures.indices.filter { index =>
+          otherMeasures(index) match
+            case Measure.Pick(_, _, _) => true
+            case _ => false
+        }.toVector
+        val mergeIndexes = otherMeasures.indices.filterNot(picks.contains).toVector
+        val mergeMeasures = mergeIndexes.map(otherMeasures)
+        val mergePositions = 0 +: mergeIndexes.map(_ + 1)
+        val mergeFields = mergePositions.map(otherFields)
+        val otherProjected = partials.map(batch => WideBatch.project(batch, mergePositions))
         val merged = FusedScanGroup.mergePartialBatches(
           otherProjected,
-          otherFields,
-          LocalGroup.mergeOf(0, otherMeasures),
+          mergeFields,
+          LocalGroup.mergeOf(0, mergeMeasures),
         )
         val states = Array.fill(spreadMeasures.size)(SpreadState(0L, 0.0, 0.0))
         loaded.foreach { batch =>
@@ -227,8 +253,15 @@ private[execution] object RowGroupSpill:
               index += 1
             row += 1
         }
+        val picked = picks
+          .map(index => index -> pickCell(partials, otherFields, otherMeasures(index), index))
+          .toMap
+        val mergeAt = mergeIndexes.zipWithIndex.toMap
         val otherValues = otherMeasures.indices.map { index =>
-          WideBatch.cellAt(merged, otherFields, index + 1, 0)
+          picked.getOrElse(
+            index,
+            WideBatch.cellAt(merged, mergeFields, 1 + mergeAt.getOrElse(index, -1), 0),
+          )
         }.toVector
         val spreadValues = spreadMeasures.zipWithIndex.map { (measure, index) =>
           val state = states(index)
@@ -237,7 +270,7 @@ private[execution] object RowGroupSpill:
             case Measure.Variance(_, sample) => state.cell(sample, root = false)
             case _ => Cell.Null
         }
-        val count = WideBatch.cellAt(merged, otherFields, 0, 0)
+        val count = WideBatch.cellAt(merged, mergeFields, 0, 0)
         var otherAt = 0
         var spreadAt = 0
         val cells = Vector(count) ++ measures.map { measure =>
@@ -297,7 +330,8 @@ private[execution] object RowGroupSpill:
       .output(fields, Vector.empty, measures)
       .getOrElse(throw new IllegalStateException("a distinct count has no type"))
     val others = measures.collect {
-      case measure @ (Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_)) =>
+      case measure @ (Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
+          Measure.Pick(_, _, _)) =>
         measure
     }
     val counts = measures

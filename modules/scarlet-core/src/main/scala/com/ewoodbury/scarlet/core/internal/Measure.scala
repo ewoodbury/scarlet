@@ -8,7 +8,9 @@ package com.ewoodbury.scarlet.core.internal
  * an int widens to long. A sum of a float or a double is a double. Min and max keep the source
  * kind. Distinct is an exact count of an int, a long, or a string. StdDev and Variance are double
  * aggregates of a numeric column, with the sample denominator (`n - 1`) or the population one
- * (`n`).
+ * (`n`). Pick keeps a value of the source column: AnyValue the first non-null, First the first
+ * row's value, Last the last row's value; a present `when` column keeps only rows whose value is
+ * true.
  */
 private[scarlet] enum Measure:
   case Sum(column: Int)
@@ -18,6 +20,7 @@ private[scarlet] enum Measure:
   case Present(column: Int)
   case StdDev(column: Int, sample: Boolean)
   case Variance(column: Int, sample: Boolean)
+  case Pick(column: Int, how: PickKind, when: Option[Int])
 
   /** The source column. */
   def source: Int = this match
@@ -28,6 +31,18 @@ private[scarlet] enum Measure:
     case Present(c) => c
     case StdDev(c, _) => c
     case Variance(c, _) => c
+    case Pick(c, _, _) => c
+
+  /** Every input column the measure reads: its source and any filter column. */
+  def columns: List[Int] = this match
+    case Pick(c, _, when) => c :: when.toList
+    case Sum(c) => c :: Nil
+    case Min(c) => c :: Nil
+    case Max(c) => c :: Nil
+    case Distinct(c) => c :: Nil
+    case Present(c) => c :: Nil
+    case StdDev(c, _) => c :: Nil
+    case Variance(c, _) => c :: Nil
 
   /** The same measure over another ordinal. */
   def moved(at: Int => Int): Measure = this match
@@ -38,3 +53,7 @@ private[scarlet] enum Measure:
     case Present(c) => Present(at(c))
     case StdDev(c, sample) => StdDev(at(c), sample)
     case Variance(c, sample) => Variance(at(c), sample)
+    case Pick(c, how, when) => Pick(at(c), how, when.map(at))
+
+private[scarlet] enum PickKind:
+  case AnyValue, First, Last

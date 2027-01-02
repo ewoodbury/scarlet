@@ -434,7 +434,7 @@ private[scarlet] object Optimize:
    * are kept.
    */
   private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
-    val read = (keys ++ measures.map(_.source)).distinct.sorted
+    val read = (keys ++ measures.flatMap(_.columns)).distinct.sorted
     // A count reads no column, and a project has to have one: the first of the narrowest.
     val used =
       if read.isEmpty then WideFields.knownRel(input).flatMap(narrowest).toVector else read
