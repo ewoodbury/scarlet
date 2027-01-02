@@ -22,6 +22,51 @@ private[scarlet] object TextBytes:
   def string(bytes: Array[Byte], from: Int, until: Int): String =
     new String(bytes, from, until - from, StandardCharsets.UTF_8)
 
+  /** The bytes of a text that [[lead]] holds. */
+  inline val LeadBytes = 7L
+
+  /**
+   * The first seven bytes, and below them the length, or 8 when there are more. Read without a
+   * sign, leads compare as the texts do. Equal leads are equal texts unless both are longer.
+   */
+  def lead(bytes: Array[Byte], from: Int, until: Int): Long =
+    val size = until - from
+    val head =
+      if from + 8 <= bytes.length then java.lang.Long.reverseBytes(Longs.get(bytes, from): Long)
+      else
+        var word = 0L
+        var at = 0
+        while at < 8 do
+          word = (word << 8) | (if from + at < bytes.length then bytes(from + at) & 0xffL else 0L)
+          at += 1
+        word
+    if size > LeadBytes then (head & -256L) | 8L
+    else if size == 0 then 0L
+    else (head & (-1L << (64 - 8 * size))) | size.toLong
+
+  /** [[lead]] of the bytes of `text`. Half of a surrogate pair counts as three bytes. */
+  def lead(text: String): Long =
+    var word = 0L
+    var size = 0
+    def add(byte: Int): Unit =
+      if size < LeadBytes then word |= (byte & 0xffL) << (56 - 8 * size)
+      size += 1
+    var at = 0
+    while at < text.length && size <= LeadBytes do
+      val code = text.codePointAt(at)
+      if code < 0x80 then add(code)
+      else
+        if code < 0x800 then add(0xc0 | (code >> 6))
+        else
+          if code < 0x10000 then add(0xe0 | (code >> 12))
+          else
+            add(0xf0 | (code >> 18))
+            add(0x80 | ((code >> 12) & 0x3f))
+          add(0x80 | ((code >> 6) & 0x3f))
+        add(0x80 | (code & 0x3f))
+      at += Character.charCount(code)
+    word | math.min(size, 8).toLong
+
   /** The first index in `[from, until)` whose byte is not ASCII, or `until`. */
   private[internal] def asciiEnd(bytes: Array[Byte], from: Int, until: Int): Int =
     var at = from

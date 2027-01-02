@@ -189,8 +189,8 @@ private[scarlet] object WideExpr:
         NestedAccess.size(at(batch, input), length)
       case ColumnExpr.HasElement(input, value) =>
         NestedAccess.hasElement(at(batch, input), at(batch, value), length)
-      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) |
-          ColumnExpr.Half(_, _) =>
+      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) | ColumnExpr.Half(_, _) |
+          ColumnExpr.Rem(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
 
   /** Half away from zero to `digits` fractional digits; a negative count rounds to tens. */

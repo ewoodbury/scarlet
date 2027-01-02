@@ -61,7 +61,7 @@ private[scarlet] class TaskExecutionWrapper private (
             TaskExecutionWrapper.sleep(delay)
             attempt += 1
           } else {
-            logger.error(s"Task $taskId failed permanently after $attempt attempts")
+            logger.error(s"Task $taskId failed permanently after $attempt attempts", exception)
             throw exception
           }
       }

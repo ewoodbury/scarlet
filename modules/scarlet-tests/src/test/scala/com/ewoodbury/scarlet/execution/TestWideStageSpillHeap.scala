@@ -35,11 +35,11 @@ class TestWideStageSpillHeap
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
-  "a wide group of repeated keys with string payloads" should
+  "a wide group of as many keys as rows with string payloads" should
     "pass under a 128 MB heap with spill on" in {
       onlyOnSpillHeap()
-      withConf(enabled = true, budget = 2L * 1024L * 1024L, shufflePartitions = 1) { dir =>
-        val planned = groupSource(groupRows).groupColumns(0, 1)
+      withConf(enabled = true, budget = 1L * 1024L * 1024L, shufflePartitions = 1) { dir =>
+        val planned = groupSource(groupRows).groupColumns(1, 0)
         checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L

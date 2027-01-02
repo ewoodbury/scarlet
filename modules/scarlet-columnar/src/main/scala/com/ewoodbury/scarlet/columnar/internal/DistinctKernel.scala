@@ -285,6 +285,13 @@ private[scarlet] object DistinctKernel:
 
     def count: Long = size.toLong
 
+    def contains(value: Int): Boolean =
+      var slot = ColumnHash.mixHash(value) & (keys.length - 1)
+      while (used(slot)) do
+        if (keys(slot) == value) then return true
+        slot = (slot + 1) & (keys.length - 1)
+      false
+
     def add(value: Int): Boolean =
       if (size * 4 >= keys.length * 3) then grow()
       var slot = ColumnHash.mixHash(value) & (keys.length - 1)
@@ -325,6 +332,18 @@ private[scarlet] object DistinctKernel:
     room.set(HeapArrays.bytes(keys.length, 8))
 
     def count: Long = size.toLong
+
+    def contains(value: Long): Boolean =
+      if value == 0L then hasZero
+      else
+        val mask = keys.length - 1
+        var slot = ColumnHash.mixLong(value) & mask
+        while true do
+          val current = keys(slot)
+          if current == value then return true
+          if current == 0L then return false
+          slot = (slot + 1) & mask
+        false
 
     def add(value: Long): Boolean =
       if value == 0L then

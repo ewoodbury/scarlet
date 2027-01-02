@@ -35,67 +35,51 @@ private[scarlet] object WideWindow:
   ): ColumnBatch =
     require(calls.nonEmpty, "window needs a function")
     require(batches.nonEmpty, "window needs a batch")
-    val combined = combine(batches)
-    val sorted = order(combined, partitions, keys)
-    val ranks = numbering(sorted, partitions, keys, calls)
-    val aggregates = measures(sorted, partitions, keys, calls, frame)
-    val shifted = values(sorted, partitions, keys, calls, frame)
-    val ratios = WideWindowRatios.ratiosOf(
-      sorted,
-      partitions,
-      keys,
-      calls,
-      compareOrdinals,
-      compareKeys,
-    )
-    append(sorted, calls, ranks, aggregates, shifted, ratios)
+    sorted(WideWindowSort.ordered(batches, partitions, keys), partitions, keys, calls, frame)
 
-  private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
-    val indexed = batches.toIndexedSeq
-    val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
-    indexed.headOption match
-      case Some(first) if indexed.size == 1 || total == 0 => first
-      case _ => WideOrder.gather(indexed, Array.tabulate(total)(index => index))
-
-  private def order(
-      batch: ColumnBatch,
+  /** [[rank]] over rows that are already in partition and window order. */
+  private[scarlet] def rankSorted(
+      batches: Seq[ColumnBatch],
       partitions: Vector[Int],
       keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
   ): ColumnBatch =
-    val length = batch.length
-    if length <= 1 then batch
-    else
-      val sortKeys = partitions.map(ordinal => SortKey(ordinal, descending = false)) ++ keys
-      WideOrder.gather(IndexedSeq(batch), sortIndices(length, batch, sortKeys))
+    require(calls.nonEmpty, "window needs a function")
+    require(batches.nonEmpty, "window needs a batch")
+    val joined =
+      if batches.sizeIs == 1 then
+        batches.headOption.getOrElse(
+          throw new IllegalArgumentException("window needs a batch"),
+        )
+      else ColumnBatches.concat(batches.toVector)
+    sorted(joined, partitions, keys, calls, frame)
 
-  private def sortIndices(
-      length: Int,
-      batch: ColumnBatch,
-      keys: Vector[SortKey],
-  ): Array[Int] =
-    val boxed: Array[Integer] = Array.tabulate(length)(index => Integer.valueOf(index))
-    java.util.Arrays.sort(
-      boxed,
-      (left: Integer, right: Integer) =>
-        val compared = compareKeys(batch, keys, left.intValue, right.intValue)
-        if compared != 0 then compared else Integer.compare(left.intValue, right.intValue),
-    )
-    val order = new Array[Int](length)
-    var slot = 0
-    while slot < length do
-      order(slot) = boxed(slot).intValue
-      slot += 1
-    order
-
-  private def numbering(
+  private def sorted(
       batch: ColumnBatch,
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): ColumnBatch =
+    val bounds = WideWindowBounds.of(batch, partitions, keys)
+    val ranks = numbering(batch, bounds, calls)
+    val aggregates = measures(batch, keys, calls, frame, bounds)
+    val shifted = values(batch, keys, calls, frame, bounds)
+    val ratios = WideWindowRatios.ratiosOf(batch, bounds, calls)
+    append(batch, calls, ranks, aggregates, shifted, ratios)
+
+  private def numbering(
+      batch: ColumnBatch,
+      bounds: WideWindowBounds,
+      calls: Vector[WindowCall],
   ): Vector[Array[Long]] =
     val length = batch.length
     val callArr = calls.toArray
-    val sizes = partitionSizes(batch, partitions)
+    val needsSizes = callArr.exists(_.fn match
+      case WindowFn.Ntile(_) => true
+      case _ => false)
+    val sizes = if needsSizes then bounds.partitionSizes() else Array.emptyIntArray
     val values = Array.fill(callArr.length)(new Array[Long](length))
     var row = 0
     var part = 0
@@ -103,14 +87,14 @@ private[scarlet] object WideWindow:
     var rank = 0L
     var dense = 0L
     while row < length do
-      if row == 0 || compareOrdinals(batch, partitions, row, row - 1) != 0 then
+      if bounds.opens(row) then
         rowNumber = 1L
         rank = 1L
         dense = 1L
         part += (if row == 0 then 0 else 1)
       else
         rowNumber += 1L
-        if compareKeys(batch, keys, row, row - 1) != 0 then
+        if bounds.turns(row) then
           rank = rowNumber
           dense += 1L
       var fn = 0
@@ -126,26 +110,6 @@ private[scarlet] object WideWindow:
       row += 1
     values.toVector
 
-  /** Run lengths of equal partition keys, in the sorted order `numbering` walks. */
-  private def partitionSizes(batch: ColumnBatch, partitions: Vector[Int]): Array[Int] =
-    val length = batch.length
-    var runs = 0
-    var row = 0
-    while row < length do
-      runs += 1
-      row += 1
-      while row < length && compareOrdinals(batch, partitions, row, row - 1) == 0 do row += 1
-    val sizes = new Array[Int](runs)
-    var run = 0
-    var start = 0
-    while start < length do
-      var end = start + 1
-      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
-      sizes(run) = end - start
-      run += 1
-      start = end
-    sizes
-
   /** 1-based bucket of a row at 1-based `position` in a partition of `size`. */
   private[columnar] def tileBucket(position: Long, size: Long, buckets: Int): Long =
     val base = size / buckets
@@ -156,23 +120,22 @@ private[scarlet] object WideWindow:
 
   private def measures(
       batch: ColumnBatch,
-      partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
       frame: WindowFrame,
+      bounds: WideWindowBounds,
   ): Vector[Option[Column]] =
-    if WindowFrame.isWholePartition(frame) then wholeMeasures(batch, partitions, calls)
-    else if WindowFrame.isRangeToCurrent(frame) then
-      runningPeerMeasures(batch, partitions, keys, calls)
+    if WindowFrame.isWholePartition(frame) then wholeMeasures(batch, bounds, calls)
+    else if WindowFrame.isRangeToCurrent(frame) then runningPeerMeasures(batch, bounds, calls)
     else
       frame.units match
-        case WindowUnits.Rows => rowMeasures(batch, partitions, calls, frame)
-        case WindowUnits.Range => rangePeerMeasures(batch, partitions, keys, calls, frame)
+        case WindowUnits.Rows => rowMeasures(batch, bounds, calls, frame)
+        case WindowUnits.Range => rangePeerMeasures(batch, keys, calls, frame, bounds)
 
   /** Default no-ORDER-BY path, or an explicit unbounded-to-unbounded frame. */
   private def wholeMeasures(
       batch: ColumnBatch,
-      partitions: Vector[Int],
+      bounds: WideWindowBounds,
       calls: Vector[WindowCall],
   ): Vector[Option[Column]] =
     val writers = calls.map(call => WideWindowWriters.writerOf(batch, call))
@@ -181,7 +144,7 @@ private[scarlet] object WideWindow:
     while row < length do
       val start = row
       var end = row + 1
-      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      while end < length && !bounds.opens(end) do end += 1
       writers.foreach(_.reset())
       var at = start
       while at < end do
@@ -197,8 +160,7 @@ private[scarlet] object WideWindow:
   /** Default ORDER BY path: RANGE unbounded preceding to the current row, peers included. */
   private def runningPeerMeasures(
       batch: ColumnBatch,
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
+      bounds: WideWindowBounds,
       calls: Vector[WindowCall],
   ): Vector[Option[Column]] =
     val writers = calls.map(call => WideWindowWriters.writerOf(batch, call))
@@ -207,14 +169,8 @@ private[scarlet] object WideWindow:
     while row < length do
       val start = row
       var end = row + 1
-      if keys.isEmpty then
-        while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
-      else
-        while end < length && compareOrdinals(batch, partitions, end, start) == 0 &&
-          compareKeys(batch, keys, end, start) == 0
-        do end += 1
-      if start == 0 || compareOrdinals(batch, partitions, start, start - 1) != 0 then
-        writers.foreach(_.reset())
+      while end < length && !bounds.turns(end) do end += 1
+      if bounds.opens(start) then writers.foreach(_.reset())
       var at = start
       while at < end do
         writers.foreach(_.add(at))
@@ -228,11 +184,12 @@ private[scarlet] object WideWindow:
 
   private def rowMeasures(
       batch: ColumnBatch,
-      partitions: Vector[Int],
+      bounds: WideWindowBounds,
       calls: Vector[WindowCall],
       frame: WindowFrame,
   ): Vector[Option[Column]] =
-    val writers = calls.map(call => WideWindowWriters.writerOf(batch, call))
+    val writers = calls.map(call => WideWindowWriters.writerOf(batch, call)).toArray
+    val writerCount = writers.length
     // Each frame is the one of the row before and one row more.
     val running = frame.start match
       case WindowBound.UnboundedPreceding =>
@@ -245,29 +202,51 @@ private[scarlet] object WideWindow:
     while row < length do
       val start = row
       var end = row + 1
-      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
-      if running then writers.foreach(_.reset())
+      while end < length && !bounds.opens(end) do end += 1
+      if running then
+        var w = 0
+        while w < writerCount do
+          writers(w).reset()
+          w += 1
       var at = start
       while at < end do
-        if running then writers.foreach(_.add(at))
+        if running then
+          var w = 0
+          while w < writerCount do
+            writers(w).add(at)
+            w += 1
         else
-          val (lo, hi) = rowRange(at, frame.start, frame.end, start, end)
-          writers.foreach(_.reset())
+          val first = inclusive(at, frame.start, start, end)
+          val last = inclusive(at, frame.end, start, end)
+          val lo = if first > last then start else math.max(start.toLong, first).toInt
+          val hi =
+            if first > last then start
+            else math.min(end.toLong, math.max(start.toLong, last + 1L)).toInt
+          var w = 0
+          while w < writerCount do
+            writers(w).reset()
+            w += 1
           var slot = lo
           while slot < hi do
-            writers.foreach(_.add(slot))
+            w = 0
+            while w < writerCount do
+              writers(w).add(slot)
+              w += 1
             slot += 1
-        writers.foreach(_.write(at))
+        var w = 0
+        while w < writerCount do
+          writers(w).write(at)
+          w += 1
         at += 1
       row = end
-    writers.map(_.column)
+    writers.map(_.column).toVector
 
   private def rangePeerMeasures(
       batch: ColumnBatch,
-      partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
       frame: WindowFrame,
+      bounds: WideWindowBounds,
   ): Vector[Option[Column]] =
     val writers = calls.map(call => WideWindowWriters.writerOf(batch, call))
     val length = batch.length
@@ -275,16 +254,12 @@ private[scarlet] object WideWindow:
     while row < length do
       val partStart = row
       var partEnd = row + 1
-      while partEnd < length && compareOrdinals(batch, partitions, partEnd, partStart) == 0 do
-        partEnd += 1
+      while partEnd < length && !bounds.opens(partEnd) do partEnd += 1
       var group = partStart
       while group < partEnd do
         val groupStart = group
         var groupEnd = group + 1
-        if keys.isEmpty then groupEnd = partEnd
-        else
-          while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
-            groupEnd += 1
+        while groupEnd < partEnd && !bounds.turns(groupEnd) do groupEnd += 1
         val (lo, hi) = rangeSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
         writers.foreach(_.reset())
         var slot = lo
@@ -447,33 +422,37 @@ private[scarlet] object WideWindow:
 
   private def values(
       batch: ColumnBatch,
-      partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
       frame: WindowFrame,
+      bounds: WideWindowBounds,
   ): Vector[Option[Column]] =
-    calls.map(call => valueOf(batch, partitions, keys, call, frame))
+    calls.map(call => valueOf(batch, keys, call, frame, bounds))
 
   private def valueOf(
       batch: ColumnBatch,
-      partitions: Vector[Int],
       keys: Vector[SortKey],
       call: WindowCall,
       frame: WindowFrame,
+      bounds: WideWindowBounds,
   ): Option[Column] =
     call.fn match
       case WindowFn.Lag(column, offset, default, ignoreNulls) =>
-        Some(offsetColumn(batch, partitions, column, offset, lag = true, default, ignoreNulls))
+        Some(
+          offsetColumn(batch, bounds, column, offset, lag = true, default, ignoreNulls),
+        )
       case WindowFn.Lead(column, offset, default, ignoreNulls) =>
-        Some(offsetColumn(batch, partitions, column, offset, lag = false, default, ignoreNulls))
+        Some(
+          offsetColumn(batch, bounds, column, offset, lag = false, default, ignoreNulls),
+        )
       case WindowFn.FirstValue(column, ignoreNulls) =>
         Some(
           framePick(
             batch,
-            partitions,
             keys,
             frame,
             column,
+            bounds,
             (source, lo, hi) => edgeIn(source, lo, hi, true, ignoreNulls),
           ),
         )
@@ -481,10 +460,10 @@ private[scarlet] object WideWindow:
         Some(
           framePick(
             batch,
-            partitions,
             keys,
             frame,
             column,
+            bounds,
             (source, lo, hi) => edgeIn(source, lo, hi, false, ignoreNulls),
           ),
         )
@@ -492,10 +471,10 @@ private[scarlet] object WideWindow:
         Some(
           framePick(
             batch,
-            partitions,
             keys,
             frame,
             column,
+            bounds,
             (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
           ),
         )
@@ -503,7 +482,7 @@ private[scarlet] object WideWindow:
 
   private def offsetColumn(
       batch: ColumnBatch,
-      partitions: Vector[Int],
+      bounds: WideWindowBounds,
       column: Int,
       offset: Int,
       lag: Boolean,
@@ -518,7 +497,7 @@ private[scarlet] object WideWindow:
     while row < length do
       val start = row
       var end = row + 1
-      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      while end < length && !bounds.opens(end) do end += 1
       var at = start
       while at < end do
         val from = offsetFrom(source, at, start, end, offset, lag, ignoreNulls)
@@ -553,10 +532,10 @@ private[scarlet] object WideWindow:
 
   private def framePick(
       batch: ColumnBatch,
-      partitions: Vector[Int],
       keys: Vector[SortKey],
       frame: WindowFrame,
       column: Int,
+      bounds: WideWindowBounds,
       pick: (Column, Int, Int) => Int,
   ): Column =
     val source = WideGroup.columnAt(batch, column)
@@ -567,8 +546,7 @@ private[scarlet] object WideWindow:
     while row < length do
       val partStart = row
       var partEnd = row + 1
-      while partEnd < length && compareOrdinals(batch, partitions, partEnd, partStart) == 0 do
-        partEnd += 1
+      while partEnd < length && !bounds.opens(partEnd) do partEnd += 1
       if WindowFrame.isWholePartition(frame) then
         val chosen = pick(source, partStart, partEnd)
         if chosen >= 0 then
@@ -591,10 +569,7 @@ private[scarlet] object WideWindow:
         while group < partEnd do
           val groupStart = group
           var groupEnd = group + 1
-          if keys.isEmpty then groupEnd = partEnd
-          else
-            while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
-              groupEnd += 1
+          while groupEnd < partEnd && !bounds.turns(groupEnd) do groupEnd += 1
           val (lo, hi) = rangeSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
           val chosen = pick(source, lo, hi)
           if chosen >= 0 then
@@ -660,73 +635,3 @@ private[scarlet] object WideWindow:
       }
       .take(calls.size)
     new ColumnBatch(batch.schema ++ added.map(_.logicalType), batch.columns ++ added, batch.length)
-
-  private def compareOrdinals(
-      batch: ColumnBatch,
-      ordinals: Vector[Int],
-      left: Int,
-      right: Int,
-  ): Int =
-    compareKeys(batch, ordinals.map(ordinal => SortKey(ordinal, descending = false)), left, right)
-
-  private def compareKeys(
-      batch: ColumnBatch,
-      keys: Vector[SortKey],
-      left: Int,
-      right: Int,
-  ): Int =
-    val it = keys.iterator
-    var compared = 0
-    while it.hasNext && compared == 0 do compared = compareAt(batch, it.next(), left, right)
-    compared
-
-  private def compareAt(batch: ColumnBatch, key: SortKey, left: Int, right: Int): Int =
-    val column = WideGroup.columnAt(batch, key.ordinal)
-    val leftPresent = column.isValid(left)
-    val rightPresent = column.isValid(right)
-    if leftPresent != rightPresent then
-      if key.nullsFirst then if leftPresent then 1 else -1
-      else if leftPresent then -1
-      else 1
-    else if !leftPresent then 0
-    else
-      val compared = column match
-        case ints: Int32Column => Integer.compare(ints.values(left), ints.values(right))
-        case dates: DateColumn => Integer.compare(dates.values(left), dates.values(right))
-        case longs: Int64Column => java.lang.Long.compare(longs.values(left), longs.values(right))
-        case stamps: TimestampColumn =>
-          java.lang.Long.compare(stamps.values(left), stamps.values(right))
-        case times: TimeColumn => java.lang.Long.compare(times.values(left), times.values(right))
-        case reals: Float64Column =>
-          FloatOrder.compare(reals.values(left), reals.values(right))
-        case texts: DictUtf8Column =>
-          texts.texts.compare(texts.codes(left), texts.codes(right))
-        case decimals: DecimalColumn if decimals.isWide =>
-          Decimal128Expr.orderAt(decimals, left, decimals, right)
-        case decimals: DecimalColumn =>
-          DecimalRules.compare(
-            decimals.values(left),
-            decimals.scale,
-            decimals.values(right),
-            decimals.scale,
-          )
-        case binaries: BinaryColumn =>
-          BinaryKey.compareBinary(
-            binaries.bytes,
-            binaries.offsets(left),
-            binaries.offsets(left + 1),
-            binaries.bytes,
-            binaries.offsets(right),
-            binaries.offsets(right + 1),
-          )
-        case uuids: UuidColumn =>
-          BinaryKey.compareUuid(
-            uuids.msbs(left),
-            uuids.lssbs(left),
-            uuids.msbs(right),
-            uuids.lssbs(right),
-          )
-        case nested: NestedColumn => UnsupportedColumn.nested(nested.kind)
-        case other =>
-          throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")
-      if key.descending then -compared else compared

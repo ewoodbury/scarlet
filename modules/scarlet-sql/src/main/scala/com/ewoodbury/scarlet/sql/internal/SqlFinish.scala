@@ -79,8 +79,8 @@ private[sql] object SqlFinish:
     expr match
       case value: LongValue => val _ = SqlOrder.positionOrdinal(value, 1, element)
       case column: Column =>
-        val name = Option(column.getColumnName).getOrElse(SqlConvert.unsupported(element))
-        val alias = Option(item.getAlias).map(_.getName)
+        val name = Option(SqlNames.column(column)).getOrElse(SqlConvert.unsupported(element))
+        val alias = Option(item.getAlias).map(SqlNames.alias)
         if alias.exists(_.equalsIgnoreCase(name)) then ()
         else if alias.isEmpty && scalarName(item).equalsIgnoreCase(name) then ()
         else SqlConvert.unsupported(element)
@@ -90,11 +90,13 @@ private[sql] object SqlFinish:
       case _ => SqlConvert.unsupported(element)
 
   private def scalarName(item: SelectItem[?]): String =
-    Option(item.getAlias).flatMap(alias => Option(alias.getName).filter(_.nonEmpty)).getOrElse {
-      SqlConvert.expressionOf(item) match
-        case function: Function if star(function) => "count_star()"
-        case other => String.valueOf(other).toLowerCase(Locale.ROOT)
-    }
+    Option(item.getAlias)
+      .flatMap(alias => Option(SqlNames.alias(alias)).filter(_.nonEmpty))
+      .getOrElse {
+        SqlConvert.expressionOf(item) match
+          case function: Function if star(function) => "count_star()"
+          case other => String.valueOf(other).toLowerCase(Locale.ROOT)
+      }
 
   private def isSelectDistinct(plain: PlainSelect): Boolean =
     val node = plain.getDistinct
@@ -294,12 +296,13 @@ private[sql] object SqlFinish:
   private def sortable(kind: ColumnKind): Boolean = SqlConvert.sortableKind(kind)
 
   private def aliasOrdinal(column: Column, tail: Tail): Option[Int] =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     if name == null then None
     else
       val explicit = SqlConvert.itemsOf(tail.plain).zipWithIndex.collectFirst {
         case (item, index)
-            if Option(item.getAlias).exists(alias => name.equalsIgnoreCase(alias.getName)) =>
+            if Option(item.getAlias)
+              .exists(alias => name.equalsIgnoreCase(SqlNames.alias(alias))) =>
           index
       }
       explicit
@@ -312,11 +315,11 @@ private[sql] object SqlFinish:
 
   /** Two select items that are different columns of one name are a tie, as in the select list. */
   private def requireOneItem(tail: Tail, column: Column): Unit =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     val same = SqlConvert.itemsOf(tail.plain).flatMap { item =>
       SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
         case listed: Column if item.getAlias == null && name != null =>
-          if name.equalsIgnoreCase(listed.getColumnName) then
+          if name.equalsIgnoreCase(SqlNames.column(listed)) then
             SqlFrom.owned(tail.origin.frame, listed)
           else None
         case _ => None
@@ -331,7 +334,7 @@ private[sql] object SqlFinish:
       case _ => None
 
   private def columnOrdinal(column: Column, fields: Vector[ColumnField]): Option[Int] =
-    Option(column.getColumnName).flatMap(name => SqlOrder.namedOrdinal(fields, name))
+    Option(SqlNames.column(column)).flatMap(name => SqlOrder.namedOrdinal(fields, name))
 
   /** `count(*)` has no column to compare. */
   private def sameText(item: Expression, key: Function): Boolean = item match
