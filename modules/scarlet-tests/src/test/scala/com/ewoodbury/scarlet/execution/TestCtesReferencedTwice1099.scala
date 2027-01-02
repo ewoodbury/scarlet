@@ -12,11 +12,11 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * CTEs here are aggregating, so the same definition feeds a self-join, a triple join, a nested
  * CTE, and a join back to the base table, with NULL keys and an empty input included. A CTE
  * referenced through an `IN` subquery and a CTE that shadows a base table are covered too. Every
- * agreeing query runs through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. Shapes
- * Scarlet cannot evaluate — a recursive CTE, a global-aggregate CTE, an inequality join condition
- * and a comma join of two CTE references — are pinned as named refusals with DuckDB's expected
- * rows in the comments. Plain twice-referenced CTEs and nested filter chains are already covered
- * by `TestCteReuseJoins956`.
+ * agreeing query runs through [[SqlQueryCheck.agreePaths]] against the DuckDB oracle. A recursive
+ * `select 1` seed agrees with DuckDB. A global-aggregate CTE, an inequality join condition, and a
+ * comma join of two CTE references stay named refusals, with DuckDB's expected rows in the
+ * comments. Plain twice-referenced CTEs and nested filter chains are already covered by
+ * `TestCteReuseJoins956`.
  */
 final class TestCtesReferencedTwice1099 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -231,12 +231,11 @@ final class TestCtesReferencedTwice1099 extends AnyFlatSpec with SqlBatch with S
     )
   }
 
-  "a recursive cte" should "be refused by name" in {
+  "a recursive cte" should "agree with DuckDB" in {
     // DuckDB returns (1), (2), (3).
-    refused(
+    val _ = duckPaths(
       "with recursive a(k) as (select 1 union all select k + 1 from a where k < 3) " +
         "select k from a order by k",
-      "that SQL syntax is not supported",
       tables,
     )
   }

@@ -11,11 +11,11 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1034: scalar subqueries in SELECT and WHERE, combined with GROUP BY, joins, and
  * NULL-producing subqueries, against the DuckDB oracle through [[SqlQueryCheck.agreePaths]]
  * (optimize on and off, the row path, and the DuckDB oracle). NULL keys, NULL values, duplicate
- * keys, and empty inputs are included. A bare scalar select with no FROM is refused by name and
- * pinned with `refused`. Grouped select lists agree with DuckDB on a correlated scalar subquery
- * with one outer equi-key. Two plain select-list scalar cases use [[SqlQueryCheck.samePaths]] because
- * Scarlet widens a scalar aggregate to Int64 where DuckDB keeps Int32 (the same pin as
- * TestSqlSharedSubquery).
+ * keys, and empty inputs are included. A bare scalar select with no FROM agrees with DuckDB,
+ * including a NULL when the inner aggregate matches nothing. Grouped select lists agree with
+ * DuckDB on a correlated scalar subquery with one outer equi-key. Two plain select-list scalar
+ * cases use [[SqlQueryCheck.samePaths]] because Scarlet widens a scalar aggregate to Int64 where
+ * DuckDB keeps Int32 (the same pin as TestSqlSharedSubquery).
  */
 final class TestScalarSubqueriesGrouped1034 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -185,16 +185,12 @@ final class TestScalarSubqueriesGrouped1034 extends AnyFlatSpec with SqlBatch wi
     )
   }
 
-  "a bare scalar select" should "be refused when it matches no rows" in {
+  "a bare scalar select" should "be NULL when it matches no rows" in {
     // DuckDB returns a single NULL row.
-    refused(
-      "select (select max(v) from a where g = 99) as m",
-      "that SQL syntax is not supported",
-      tables,
-    )
+    val _ = duckPaths("select (select max(v) from a where g = 99) as m", tables)
   }
 
-  "a bare scalar select" should "be refused over an empty input" in {
+  "a bare scalar select" should "be NULL over an empty input" in {
     // DuckDB returns a single NULL row.
-    refused("select (select max(v) from empty) as m", "that SQL syntax is not supported", tables)
+    val _ = duckPaths("select (select max(v) from empty) as m", tables)
   }

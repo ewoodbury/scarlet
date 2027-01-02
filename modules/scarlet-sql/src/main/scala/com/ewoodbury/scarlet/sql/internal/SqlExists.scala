@@ -194,11 +194,12 @@ private[sql] object SqlExists:
     if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
     SqlClauses.refuseTail(plain)
+    val tables = SqlOneRow.include(plain, frame.tables)
     val from = plain.getFromItem
     if from == null then SqlConvert.unsupported(plain)
     val inner =
       if joined then SqlSubquery.joinedExists(plain, frame)
-      else SqlConvert.bind(frame.tables, from)
+      else SqlConvert.bind(tables, from)
     if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
       throw ScarletFailure.user("exists does not aggregate")
     val (links, local, extra, computed) =
