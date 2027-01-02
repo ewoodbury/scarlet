@@ -71,18 +71,16 @@ private[parquet] object ParquetV2Pages:
     )
     validateRepetition(where, repBytes, header.numValues)
     validateDefinition(where, leaf, defBytes, header)
-    val values = decompressValues(where, codec, pageStart, header, valuesSize, readBytes)
-    header.crc.foreach { expected =>
-      // The CRC covers the whole uncompressed page: repetition levels, definition levels, values.
-      val actual = new java.util.zip.CRC32()
-      actual.update(repBytes)
-      actual.update(defBytes)
-      actual.update(values)
-      if actual.getValue.toInt != expected then
-        throw ScarletFailure.user(
-          s"$where: the page CRC does not match the decompressed page; the file is damaged",
-        )
-    }
+    val values =
+      decompressValues(
+        where,
+        codec,
+        pageStart,
+        header,
+        valuesSize,
+        readBytes,
+        Vector(repBytes, defBytes),
+      )
     val out = ByteArrayOutputStream()
     if leaf.optional then
       PlainCodecs.writeLittleEndianInt(out, defBytes.length)
@@ -158,6 +156,7 @@ private[parquet] object ParquetV2Pages:
       header: ParquetMeta.PageHeaderInfo,
       valuesSize: Int,
       readBytes: (Long, Array[Byte], Int, Int, String) => Unit,
+      prefix: Vector[Array[Byte]] = Vector.empty,
   ): Array[Byte] =
     val packedSize =
       header.compressedSize - header.repetitionLevelByteLength - header.definitionLevelByteLength
@@ -171,12 +170,41 @@ private[parquet] object ParquetV2Pages:
       val out = new Array[Byte](valuesSize)
       val packed = new Array[Byte](packedSize)
       readBytes(valuesAt, packed, 0, packed.length, where)
+      checkPageCrc(where, header, prefix, packed)
       ParquetCompressionCodecs.decompress(codec, packed, packed.length, out, 0, valuesSize, where)
       out
     else
       ParquetCompressionCodecs.requireWhole(packedSize, valuesSize, where)
       val out = new Array[Byte](valuesSize)
       readBytes(valuesAt, out, 0, valuesSize, where)
+      checkPageCrc(where, header, prefix, out)
       out
+
+  /**
+   * The v2 page CRC covers the stored page: repetition/definition bytes then compressed values.
+   */
+  private def checkPageCrc(
+      where: String,
+      header: ParquetMeta.PageHeaderInfo,
+      prefix: Vector[Array[Byte]],
+      values: Array[Byte],
+  ): Unit =
+    header.crc.foreach { expected =>
+      val actual = new java.util.zip.CRC32()
+      var total = values.length
+      prefix.foreach { bytes =>
+        actual.update(bytes)
+        total += bytes.length
+      }
+      actual.update(values)
+      if total != header.compressedSize then
+        throw ScarletFailure.user(
+          s"$where: a v2 data page has $total stored bytes, its header says ${header.compressedSize}",
+        )
+      if actual.getValue.toInt != expected then
+        throw ScarletFailure.user(
+          s"$where: the page CRC does not match the page stored in the file; the file is damaged",
+        )
+    }
 
 end ParquetV2Pages

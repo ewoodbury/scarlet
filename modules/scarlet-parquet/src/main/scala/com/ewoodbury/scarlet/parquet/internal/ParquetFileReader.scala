@@ -507,20 +507,33 @@ private[parquet] final class ParquetFileReader(
     if codec == ParquetFormat.Uncompressed then
       ParquetCompressionCodecs.requireWhole(size, header.uncompressedSize, where)
       readBytes(pageStart, out, at, size, where)
+      checkPageCrc(header, out, at, size, where)
     else
       if packed.length < size then
         val length = math.max(size, packed.length * 2)
         spares.count(length, packed.length)
         packed = new Array[Byte](length)
       readBytes(pageStart, packed, 0, size, where)
+      checkPageCrc(header, packed, 0, size, where)
       ParquetCompressionCodecs
         .decompress(codec, packed, size, out, at, header.uncompressedSize, where)
+
+  /**
+   * The page CRC covers the bytes stored in the file, before decompression and without the header.
+   */
+  private def checkPageCrc(
+      header: ParquetMeta.PageHeaderInfo,
+      bytes: Array[Byte],
+      at: Int,
+      size: Int,
+      where: String,
+  ): Unit =
     header.crc.foreach { expected =>
       val actual = new java.util.zip.CRC32()
-      actual.update(out, at, header.uncompressedSize)
+      actual.update(bytes, at, size)
       if actual.getValue.toInt != expected then
         throw ScarletFailure.user(
-          s"$where: the page CRC does not match the decompressed page; the file is damaged",
+          s"$where: the page CRC does not match the page stored in the file; the file is damaged",
         )
     }
 

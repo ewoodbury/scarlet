@@ -92,7 +92,9 @@ private[parquet] object ParquetMeta:
       definitionLevelByteLength: Int = 0,
       repetitionLevelByteLength: Int = 0,
       isCompressed: Boolean = true,
-      /** The page header's CRC over the decompressed page, when the writer recorded one. */
+      /**
+       * The page header's CRC over the stored page (without header), when the writer recorded one.
+       */
       crc: Option[Int] = None,
   )
 
@@ -644,7 +646,8 @@ private[parquet] object ParquetMeta:
         case 2 => uncompressedSize = reader.zigZagInt()
         case 3 => compressedSize = reader.zigZagInt()
         case 4 =>
-          // The page CRC: an i32 over the decompressed page bytes, checked by the reader.
+          /* The page CRC: an i32 over the stored page bytes (without the header), checked by the
+           * reader. */
           if (header & 0x0f) == Thrift.I32 then crc = Some(reader.zigZagInt())
           else reader.skip(header & 0x0f)
         case 5 =>
