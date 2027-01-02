@@ -460,9 +460,7 @@ private[sql] object SqlFrom:
         case _ =>
           val found = SqlConvert.relation(item)
           (found.name, SqlConvert.resolve(tables, found.stored), found.aliased)
-    case _ =>
-      val found = SqlConvert.relation(item)
-      (found.name, SqlConvert.resolve(tables, found.stored), found.aliased)
+    case _ => SqlSeries.opened(item, tables)
 
   /**
    * An ON clause: the equality that is the join key, `more` keys of an outer join, `filters` that

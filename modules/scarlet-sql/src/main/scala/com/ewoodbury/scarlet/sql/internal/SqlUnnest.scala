@@ -29,7 +29,10 @@ private[sql] object SqlUnnest:
 
   private def lower(name: String): String = name.toLowerCase(Locale.ROOT)
 
-  def called(join: Join): Boolean = join.getRightItem.isInstanceOf[TableFunction]
+  /** An `unnest` join. `range` and `generate_series` are ordinary tables, not an unnest. */
+  def called(join: Join): Boolean = join.getRightItem match
+    case table: TableFunction => Option(table.getFunction).exists(named)
+    case _ => false
 
   def onOf(join: Join): List[Expression] =
     Option(join.getOnExpressions).toList.flatMap(_.asScala)
