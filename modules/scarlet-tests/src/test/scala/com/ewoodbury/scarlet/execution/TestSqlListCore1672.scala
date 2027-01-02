@@ -215,8 +215,8 @@ final class TestSqlListCore1672 extends AnyFlatSpec with SqlBatch with SqlQueryC
       tables,
     )
     refused(
-      "select [1, 2, 3][1:2] from t where i = 1",
-      "not supported",
+      "select [1, 2, 3][1:2:0] from t where i = 1",
+      "a slice step of 0",
       tables,
     )
   }

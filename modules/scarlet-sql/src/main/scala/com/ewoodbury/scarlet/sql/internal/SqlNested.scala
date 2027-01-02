@@ -53,10 +53,15 @@ private[sql] object SqlNested:
       throw ScarletFailure.unsupported("a schema or database name is not supported")
     else throw ScarletFailure.unsupported(s"an array index is not supported here: $column")
 
+  /** An index into a list or a map, or a slice of a list. */
+  enum Index:
+    case Key(expr: Expression)
+    case Slice(begin: Option[Expression], end: Option[Expression], step: Option[Expression])
+
   private[sql] final case class Access(
       base: Int,
       fields: Vector[String],
-      index: Option[Expression],
+      index: Option[Index],
   ):
 
     /** Two accesses of one key read the same. Two `?` need not have the same value. */
@@ -132,9 +137,20 @@ private[sql] object SqlNested:
     placed.bind(expr)
 
   def bindArray(array: ArrayExpression, frame: Frame): (Frame, Int) =
-    if array.getIndexExpression == null then noSlice(array)
-    val (placed, at) = SqlExpr.side(array.getObjExpression, frame)
-    index(placed, at, array.getIndexExpression)
+    array.getIndexExpression match
+      case null => noSlice(array)
+      case other =>
+        val (placed, at) = SqlExpr.side(array.getObjExpression, frame)
+        decodeSlice(other) match
+          case Some(parts) =>
+            val (next, expr) = sliceOf(placed, at, parts)
+            next.bind(expr)
+          case None =>
+            other match
+              case _: JsonExpression => noSlice(array)
+              case signed: SignedExpression if signed.getExpression.isInstanceOf[JsonExpression] =>
+                noSlice(array)
+              case _ => index(placed, at, other)
 
   def bindField(get: RowGetExpression, frame: Frame): (Frame, Int) =
     val (placed, at) = SqlExpr.side(get.getExpression, frame)
@@ -148,7 +164,7 @@ private[sql] object SqlNested:
   def mentioned(function: Function): Boolean =
     function.getName != null && {
       val name = lower(function.getName)
-      extracts(name) || contains(name) || sizes(name)
+      extracts(name) || contains(name) || sizes(name) || name == "list_slice"
     }
 
   def boolean(function: Function): Boolean =
@@ -158,6 +174,14 @@ private[sql] object SqlNested:
     SqlConvert.scalarFunction(function)
     val name = lower(function.getName)
     SqlConvert.arguments(function) match
+      case List(list, begin, end) if name == "list_slice" =>
+        val (placed, at) = SqlExpr.side(list, frame)
+        val (next, expr) = sliceOf(placed, at, (Some(begin), Some(end), None))
+        next.bind(expr)
+      case List(list, begin, end, step) if name == "list_slice" =>
+        val (placed, at) = SqlExpr.side(list, frame)
+        val (next, expr) = sliceOf(placed, at, (Some(begin), Some(end), Some(step)))
+        next.bind(expr)
       case List(only) if sizes(name) =>
         val (placed, at) = SqlExpr.side(only, frame)
         sized(placed, at).getOrElse(notFor(name, placed, at))
@@ -206,6 +230,96 @@ private[sql] object SqlNested:
         val (placed, wanted) = keyOf(key, held, frame)
         (placed, applied(placed, at, wanted, ColumnExpr.Lookup(at, wanted), "a key"))
       case other => throw ScarletFailure.unsupported(s"an index into ${other.label}")
+
+  /** The bound expressions of an access index, for a lookup at the frame that owns it. */
+  private[sql] def indexExprs(index: Option[Index]): Vector[Expression] =
+    index match
+      case Some(Index.Key(expr)) => Vector(expr)
+      case Some(Index.Slice(begin, end, step)) => Vector(begin, end, step).flatten
+      case None => Vector.empty[Expression]
+
+  /** A slice of the list at `at`, from the bounds of one `l[a:b:s]` or `list_slice` call. */
+  private def sliceOf(
+      frame: Frame,
+      at: Int,
+      parts: (Option[Expression], Option[Expression], Option[Expression]),
+  ): (Frame, ColumnExpr) =
+    SqlConvert.kindAt(frame, at) match
+      case ColumnKind.List(_) =>
+        val (begin, end, step) = parts
+        if step.exists(isZero) then
+          throw ScarletFailure.unsupported("a slice step of 0 is not supported")
+        val (placed, beginOrdinal, endOrdinal, stepOrdinal) = boundOf(begin, end, step, frame)
+        val expr = ColumnExpr.Slice(at, beginOrdinal, endOrdinal, stepOrdinal)
+        if ColumnExpr.resultKind(expr, SqlConvert.schema(placed)).isEmpty then
+          throw ScarletFailure.unsupported(
+            s"a slice of ${SqlConvert.kindAt(placed, at).label} is not supported",
+          )
+        (placed, expr)
+      case other =>
+        throw ScarletFailure.unsupported(s"a slice of ${other.label} is not supported")
+
+  private def boundOf(
+      begin: Option[Expression],
+      end: Option[Expression],
+      step: Option[Expression],
+      frame: Frame,
+  ): (Frame, Option[Int], Option[Int], Option[Int]) =
+    def one(expr: Option[Expression], soFar: Frame): (Frame, Option[Int]) =
+      expr match
+        case None => (soFar, None)
+        case Some(value) =>
+          val (placed, wanted) = keyOf(value, ColumnKind.Int64, soFar)
+          (placed, Some(wanted))
+    val (afterBegin, beginOrdinal) = one(begin, frame)
+    val (afterEnd, endOrdinal) = one(end, afterBegin)
+    val (afterStep, stepOrdinal) = one(step, afterEnd)
+    (afterStep, beginOrdinal, endOrdinal, stepOrdinal)
+
+  private def isZero(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => value.getValue == 0L
+      case signed: SignedExpression => isZero(signed.getExpression)
+      case _ => false
+
+  /**
+   * The bounds of a slice the parser gave as a `JsonExpression` chain: the first bound, then one
+   * `:` entry per further bound, each entry a leaf or a deeper chain. A sign on the first bound
+   * rides on a `SignedExpression` around the chain.
+   */
+  private def decodeSlice(
+      expr: Expression,
+  ): Option[(Option[Expression], Option[Expression], Option[Expression])] =
+    expr match
+      case bind: NumericBind =>
+        val end = new LongValue(bind.getBindId.toLong)
+        Some((None, Some(end), None))
+      case _ =>
+        chainOf(expr) match
+          case Some(parts) if parts.sizeIs >= 2 && parts.sizeIs <= 3 =>
+            Some((parts.lift(0), parts.lift(1), parts.lift(2)))
+          case _ => None
+
+  private def chainOf(expr: Expression): Option[Vector[Expression]] =
+    expr match
+      case signed: SignedExpression =>
+        signed.getExpression match
+          case _: JsonExpression =>
+            chainOf(signed.getExpression).flatMap(parts =>
+              parts.headOption.map(head => Vector(freshSigned(signed, head)) ++ parts.drop(1)),
+            )
+          case _ => Some(Vector(expr))
+      case json: JsonExpression =>
+        val entries = json.getIdentList
+        if entries.size() != 1 || entries.get(0).getValue != ":" then None
+        else chainOf(entries.get(0).getKey).map(tail => Vector(json.getExpression) ++ tail)
+      case _ => Some(Vector(expr))
+
+  private def freshSigned(signed: SignedExpression, head: Expression): Expression =
+    val fresh = new SignedExpression()
+    fresh.setSign(signed.getSign)
+    fresh.setExpression(head)
+    fresh
 
   /** The column of a key. A null has no kind of its own, so it takes `kind`. */
   private def keyOf(key: Expression, kind: ColumnKind, frame: Frame): (Frame, Int) =
@@ -281,11 +395,21 @@ private[sql] object SqlNested:
         from(new Column(first), names.drop(1))
       })
 
-  private def only(array: ArrayConstructor, column: Column): Expression =
+  private def only(array: ArrayConstructor, column: Column): Index =
     val keys = Option(array.getExpressions).toVector.flatMap(_.asScala)
     keys match
-      case Vector(_: RangeExpression | _: JsonExpression | _: NumericBind) => noSlice(column)
-      case Vector(key) => key
+      case Vector(key: JsonExpression) =>
+        decodeSlice(key)
+          .map(parts => Index.Slice(parts._1, parts._2, parts._3))
+          .getOrElse(noSlice(column))
+      case Vector(signed: SignedExpression) if signed.getExpression.isInstanceOf[JsonExpression] =>
+        decodeSlice(signed)
+          .map(parts => Index.Slice(parts._1, parts._2, parts._3))
+          .getOrElse(noSlice(column))
+      case Vector(bind: NumericBind) =>
+        val end = new LongValue(bind.getBindId.toLong)
+        Index.Slice(None, Some(end), None)
+      case Vector(key) => Index.Key(key)
       case _ => throw ScarletFailure.unsupported(s"$column is not supported")
 
   private def placeAll(
@@ -321,7 +445,11 @@ private[sql] object SqlNested:
     val start: (Frame, Option[ColumnExpr], Int) = (frame, None, access.base)
     val steps =
       access.fields.map(name => (f: Frame, at: Int) => (f, fieldOf(f, at, name))) ++
-        access.index.map(key => (f: Frame, at: Int) => indexOf(f, at, key))
+        access.index.map {
+          case Index.Key(key) => (f: Frame, at: Int) => indexOf(f, at, key)
+          case Index.Slice(begin, end, step) =>
+            (f: Frame, at: Int) => sliceOf(f, at, (begin, end, step))
+        }
     val (ready, last, _) = steps.foldLeft(start) { case ((current, waiting, base), step) =>
       val (held, at) = waiting.fold((current, base))(current.bind)
       val (next, expr) = step(held, at)
@@ -344,7 +472,14 @@ private[sql] object SqlNested:
     SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
       case column: Column if item.getAlias == null =>
         resolve(frame, column).foreach { access =>
-          val name = access.index.fold(nameOf(column))(key => s"${nameOf(column)}[$key]")
+          val name = access.index.fold(nameOf(column)) {
+            case Index.Key(key) => s"${nameOf(column)}[$key]"
+            case Index.Slice(begin, end, step) =>
+              val head =
+                begin.map(_.toString).getOrElse("") + ":" + end.map(_.toString).getOrElse("")
+              val text = step.map(s => head + ":" + s).getOrElse(head)
+              s"${nameOf(column)}[$text]"
+          }
           item.setAlias(new Alias(name, false))
         }
       case _ => ()

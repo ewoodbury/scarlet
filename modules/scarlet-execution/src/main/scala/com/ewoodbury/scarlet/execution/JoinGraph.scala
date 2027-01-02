@@ -374,7 +374,7 @@ private[execution] object JoinGraph:
         case _: ColumnExpr.Compare | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
             _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue | _: ColumnExpr.Lit | _: ColumnExpr.Field |
             _: ColumnExpr.Element | _: ColumnExpr.Lookup | _: ColumnExpr.Size |
-            _: ColumnExpr.HasElement =>
+            _: ColumnExpr.HasElement | _: ColumnExpr.Slice =>
           true
         case _ => false)
     case Expr.Opaque(_, _, _, _) => false

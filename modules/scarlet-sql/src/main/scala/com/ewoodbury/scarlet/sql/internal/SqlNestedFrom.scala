@@ -131,7 +131,7 @@ private[sql] object SqlNestedFrom:
         SqlNested
           .resolve(frame, column)
           .filter { access =>
-            SqlNestedReads.in(access.index.toVector).columns.forall { key =>
+            SqlNestedReads.in(SqlNested.indexExprs(access.index)).columns.forall { key =>
               SqlFrom.owned(frame, key).isDefined
             }
           }

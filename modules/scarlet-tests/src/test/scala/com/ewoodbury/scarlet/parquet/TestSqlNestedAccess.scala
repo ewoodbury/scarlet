@@ -280,7 +280,7 @@ final class TestSqlNestedAccess extends NestedAgainstDuckDb:
     refusal("select l['a'] from t") should include("is not supported")
     refusal("select m[1] from t") should include("a key of Int32")
     refusal("select s[1] from t") should include("the name of a field")
-    refusal("select l[1:2] from t") should include("slice")
+    refusal("select l[1:2:0] from t") should include("a slice step of 0")
     refusal("select k[1] from t") should include("index")
     refusal("select other.s.a from t") should include("schema or database name")
     refusal("select len(m) from t") should include("len")
