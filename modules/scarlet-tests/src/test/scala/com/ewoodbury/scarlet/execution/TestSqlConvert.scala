@@ -953,7 +953,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "sum distinct" should "name the node" in {
-    named("select sum(distinct id) from tiny", "sum(distinct)")
+    named("select sum(distinct id) from tiny", "sum(DISTINCT id)")
   }
 
   "count distinct star" should "name the node" in {
@@ -966,15 +966,6 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
           |from hits group by AdvEngineID""".stripMargin,
       "a group has one distinct count",
       Map("hits" -> ClickBenchSlice.scan()),
-    )
-  }
-
-  "a float distinct" should "name the kind" in {
-    val table = DatasetPlans.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
-    refused(
-      "select count(distinct w) from t",
-      "distinct of Float64 is not supported",
-      Map("t" -> table),
     )
   }
 

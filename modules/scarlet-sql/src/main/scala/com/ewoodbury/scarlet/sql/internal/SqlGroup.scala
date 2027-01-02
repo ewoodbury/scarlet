@@ -222,8 +222,10 @@ private[sql] object SqlGroup:
 
   private[sql] def aliasOf(item: SelectItem[?]): Option[String] =
     val alias = item.getAlias
-    if alias != null && alias.getName != null && alias.getName.nonEmpty then Some(alias.getName)
-    else None
+    if alias == null then None
+    else
+      val label = SqlNames.alias(alias)
+      if label != null && label.nonEmpty then Some(label) else None
 
   private def bindAll(
       asked: List[Asked],
@@ -624,6 +626,9 @@ private[sql] object SqlGroup:
     case flag: (OrExpression | NotExpression | IsNullExpression) =>
       val (built, ordinal) = havingBool(flag, frame, pre, at)
       built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    case value: BooleanValue =>
+      if value.getValue then frame else SqlParams.nothing(frame)
+    case _: NullValue => SqlParams.nothing(frame)
     case other => compare(other, frame, pre, at)
 
   /** A bool column. Nested AND and OR use the same three-valued compute as WHERE. */
@@ -644,6 +649,9 @@ private[sql] object SqlGroup:
     case not: NotExpression =>
       val (built, ordinal) = havingBool(not.getExpression, frame, pre, at)
       built.bind(ColumnExpr.Not(ordinal))
+    case value: BooleanValue =>
+      frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
+    case _: NullValue => SqlParams.unknownBool(frame)
     case other => compareBool(other, frame, pre, at)
 
   private def compareBool(
@@ -844,7 +852,7 @@ private[sql] object SqlGroup:
       post: SqlConvert.Frame,
       at: AggAt,
   ): Option[Int] =
-    val name = column.getColumnName
+    val name = SqlNames.column(column)
     val source = SqlFrom.qualified(pre, column)
     if name == null then None
     else if SqlFrom.isQualified(column) then source.flatMap(at.places.get)

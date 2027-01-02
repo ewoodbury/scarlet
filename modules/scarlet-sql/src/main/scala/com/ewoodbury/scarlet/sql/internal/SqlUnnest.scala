@@ -63,14 +63,14 @@ private[sql] object SqlUnnest:
     if join.isRight || join.isFull || join.isSemi || join.isNatural || join.isApply then
       SqlConvert.unsupported(join)
     val alias = Option(call.getAlias)
-    val table = alias.map(_.getName).getOrElse(WideFields.UnnestName)
+    val table = alias.map(SqlNames.alias).getOrElse(WideFields.UnnestName)
     if frame.names.exists(_.equalsIgnoreCase(table)) then
       throw ScarletFailure.user(s"table $table is already joined")
     val column = alias
       .flatMap(found => Option(found.getAliasColumns))
       .map(_.asScala.toList) match
       case None | Some(Nil) => table
-      case Some(List(only)) => only.name
+      case Some(List(only)) => SqlNames.bare(only.name)
       case Some(_) => throw ScarletFailure.user("unnest gives one column")
     val tests = onOf(join)
       .filterNot(test => lower(SqlConvert.unwrap(test).toString) == "true")
@@ -166,7 +166,7 @@ private[sql] object SqlUnnest:
     Option(plain.getGroupBy.getGroupByExpressionList).toVector.flatMap(_.asScala).exists {
       case place: LongValue => places.contains(place.getValue)
       case column: Column if column.getTable == null =>
-        aliases.exists(_.getName.equalsIgnoreCase(column.getColumnName))
+        aliases.exists(label => SqlNames.alias(label).equalsIgnoreCase(SqlNames.column(column)))
       case other: Expression => same(other, call)
     }
 

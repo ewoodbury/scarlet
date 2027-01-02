@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.{Expression, ExpressionVisitorAdapter}
+import net.sf.jsqlparser.expression.{Expression, ExpressionVisitorAdapter, TrimFunction}
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
@@ -21,11 +21,13 @@ private[sql] object SqlCte:
 
   def aliasName(entry: SelectItem[?], node: WithItem[?]): String =
     val alias = entry.getAlias
-    val fromAlias = Option(alias).flatMap(value => Option(value.getName)).filter(_.nonEmpty)
+    val fromAlias =
+      Option(alias).flatMap(value => Option(SqlNames.alias(value))).filter(_.nonEmpty)
     fromAlias.getOrElse {
       SqlConvert.unwrap(entry.getExpression) match
-        case column: Column if column.getColumnName != null && column.getColumnName.nonEmpty =>
-          column.getColumnName
+        case column: Column
+            if SqlNames.column(column) != null && SqlNames.column(column).nonEmpty =>
+          SqlNames.column(column)
         case _ => SqlConvert.unsupported(node)
     }
 
@@ -71,8 +73,9 @@ private[sql] object SqlCte:
       case _ => 0
 
     private def fromItem(item: FromItem): Int = Option(item) match
-      case Some(table: Table) if table.getName != null && table.getName.equalsIgnoreCase(name) =>
-        1
+      case Some(table: Table) =>
+        val found = SqlNames.table(table)
+        if found != null && found.equalsIgnoreCase(name) then 1 else 0
       case Some(wrapped: ParenthesedSelect) => in(wrapped)
       case _ => 0
 
@@ -90,3 +93,5 @@ private[sql] object SqlCte:
       val _ = nested.addAndGet(in(select))
     override def visit[S](select: Select, context: S): Unit =
       val _ = nested.addAndGet(in(select))
+    override def visit[S](trim: TrimFunction, context: S): Unit =
+      SqlString.inputs(trim).foreach(expr => { val _ = expr.accept(this, context) })

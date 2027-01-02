@@ -1,5 +1,9 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import java.util.concurrent.locks.{Lock, ReentrantReadWriteLock}
+
+import com.ewoodbury.scarlet.core.MemoryLimitExceededException
+
 /**
  * Rows that did not fit in memory, split on their keys into [[SpillParts.Width]] files. All rows
  * of one key go to one file. Several threads may [[add]] at once.
@@ -37,6 +41,9 @@ private[scarlet] final class SpillParts(store: SpillStore, route: SpillParts.Rou
 
   private val parts = Vector.fill(SpillParts.Width)(new Part)
 
+  // Threads split rows together. One that finds no room for it splits alone.
+  private val splitting = new ReentrantReadWriteLock
+
   def add(batch: ColumnBatch): Unit =
     // One slice at a time, so that writing rows out takes little memory on top of the rows.
     ColumnBatches.slice(batch, SpillParts.SliceRows).foreach(slice => addAll(Vector(slice)))
@@ -45,8 +52,36 @@ private[scarlet] final class SpillParts(store: SpillStore, route: SpillParts.Rou
   def addAll(batches: Vector[ColumnBatch]): Unit =
     val live = batches.filter(_.length > 0)
     if live.nonEmpty then
-      val split = DirectScatter.directPublish(live, SpillParts.Width, 1)(route)
-      split.zip(parts).foreach((rows, part) => if rows.length > 0 then part.write(rows))
+      split(live, splitting.readLock()) match
+        case Right(rows) => write(rows)
+        case Left(_) => live.foreach(alone)
+
+  /**
+   * Only the split is ever tried again, never a write: that would write rows twice. So this gives
+   * the failure back, and a failed write is not caught.
+   */
+  private def split(
+      live: Vector[ColumnBatch],
+      turn: Lock,
+  ): Either[MemoryLimitExceededException, Vector[ColumnBatch]] =
+    turn.lock()
+    try
+      val rows = DirectScatter.directPublish(live, SpillParts.Width, 1)(route)
+      Right[MemoryLimitExceededException, Vector[ColumnBatch]](rows)
+    catch
+      case failure: MemoryLimitExceededException =>
+        Left[MemoryLimitExceededException, Vector[ColumnBatch]](failure)
+    finally turn.unlock()
+
+  private def write(split: Vector[ColumnBatch]): Unit =
+    split.zip(parts).foreach((rows, part) => if rows.length > 0 then part.write(rows))
+
+  /** Splits `batch` while no other thread splits rows, in halves when even that takes too much. */
+  private def alone(batch: ColumnBatch): Unit =
+    split(Vector(batch), splitting.writeLock()) match
+      case Right(rows) => write(rows)
+      case Left(failure) if batch.length <= SpillParts.LeastRows => throw failure
+      case Left(_) => ColumnBatches.slice(batch, (batch.length + 1) / 2).foreach(alone)
 
   /** The files that hold rows. Nothing may be added after this. */
   def finish(): Vector[SpillFile] = finishAll().flatten
@@ -68,6 +103,9 @@ private[scarlet] object SpillParts:
 
   /** Rows that one split takes at most. */
   val SliceRows: Int = 65536
+
+  /** Rows that are not split into smaller pieces to save memory. */
+  private val LeastRows = 256
 
   private def byKeys(
       batch: ColumnBatch,

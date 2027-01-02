@@ -26,7 +26,7 @@ private[sql] object SqlDerived:
     if select.getPivot != null || select.getUnPivot != null then SqlConvert.unsupported(select)
     val alias = select.getAlias
     if alias == null then SqlConvert.unsupported(select)
-    val name = alias.getName
+    val name = SqlNames.alias(alias)
     if name == null || name.isEmpty then SqlConvert.unsupported(select)
     select.getSelect match
       case plain: PlainSelect =>
@@ -54,7 +54,7 @@ private[sql] object SqlDerived:
       if columns.size > fields.size then
         throw ScarletFailure.user("the derived table names a different width")
       val spec = columns.zipWithIndex.map { (column, index) =>
-        val renamed = column.name
+        val renamed = SqlNames.bare(column.name)
         if renamed == null || renamed.isEmpty then SqlConvert.unsupported(alias)
         else (index, renamed)
       } ++ fields.drop(columns.size).zipWithIndex.map { case (field, offset) =>

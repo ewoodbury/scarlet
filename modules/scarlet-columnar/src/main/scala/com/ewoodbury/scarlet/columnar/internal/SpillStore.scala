@@ -206,16 +206,14 @@ private[scarlet] final class SpillStore private (
 
   /** Drops one published file and frees its share of the caps. */
   private def forget(location: Path): Unit =
+    // A disk can take a while for this, and the writers of all other files wait for the lock.
+    // A failed delete keeps the record, so `close` can retry and the caps still count the bytes.
+    val _ = Files.deleteIfExists(location)
     synchronized {
-      // Untrack only after the file is gone. A failed delete keeps the record so `close` can retry
-      // and the caps still count the bytes.
-      published.get.find(_.path == location) match
-        case Some(record) =>
-          val _ = Files.deleteIfExists(location)
-          val _ = published.updateAndGet(current => current.filterNot(_.path == location))
-          releaseShared(record.bytes)
-        case None =>
-          val _ = Files.deleteIfExists(location)
+      published.get.find(_.path == location).foreach { record =>
+        val _ = published.updateAndGet(current => current.filterNot(_.path == location))
+        releaseShared(record.bytes)
+      }
     }
 
   /**

@@ -66,7 +66,7 @@ private[execution] object WindowSpill:
       WindowStream.refusal(calls, frame) match
         case Some(reason) =>
           val whole = new WholePartitions(partitions, reason, query)(
-            WideWindow.rank(_, partitions, keys, calls, frame),
+            WideWindow.rankSorted(_, partitions, keys, calls, frame),
             keep,
           )
           try

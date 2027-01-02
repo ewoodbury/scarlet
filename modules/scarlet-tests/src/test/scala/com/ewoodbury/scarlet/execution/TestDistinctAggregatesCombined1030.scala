@@ -10,10 +10,13 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 /**
  * `COUNT(DISTINCT ...)` combined with plain aggregates over joins, `WHERE` filters, one- and
  * two-key `GROUP BY`, and `HAVING`, verified with [[SqlQueryCheck.agreePaths]] against DuckDB.
- * `SUM(DISTINCT ...)` and `AVG(DISTINCT ...)` are refused by name in `SqlConvert`, and a
- * `Float64` distinct key is refused in `SqlGroup`; both are pinned here.
+ * `SUM(DISTINCT ...)` and `AVG(DISTINCT ...)` are refused by name in `SqlConvert`, and a `Float64`
+ * distinct key is refused in `SqlGroup`; both are pinned here.
  */
-final class TestDistinctAggregatesCombined1030 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+final class TestDistinctAggregatesCombined1030
+    extends AnyFlatSpec
+    with SqlBatch
+    with SqlQueryCheck:
 
   private def input(name: String, kind: ColumnKind, cells: Vector[Cell]): WideInput =
     WideInput.ofCells(ColumnField(name, kind), cells)
@@ -25,17 +28,38 @@ final class TestDistinctAggregatesCombined1030 extends AnyFlatSpec with SqlBatch
       input(
         "v",
         ColumnKind.Int32,
-        Vector(Cell.Int32(10), Cell.Int32(20), Cell.Int32(20), Cell.Int32(30), Cell.Null, Cell.Int32(30)),
+        Vector(
+          Cell.Int32(10),
+          Cell.Int32(20),
+          Cell.Int32(20),
+          Cell.Int32(30),
+          Cell.Null,
+          Cell.Int32(30),
+        ),
       ),
       input(
         "w",
         ColumnKind.Int64,
-        Vector(Cell.Int64(100L), Cell.Int64(200L), Cell.Int64(200L), Cell.Int64(300L), Cell.Int64(300L), Cell.Int64(400L)),
+        Vector(
+          Cell.Int64(100L),
+          Cell.Int64(200L),
+          Cell.Int64(200L),
+          Cell.Int64(300L),
+          Cell.Int64(300L),
+          Cell.Int64(400L),
+        ),
       ),
       input(
         "f",
         ColumnKind.Float64,
-        Vector(Cell.Float64(1.5), Cell.Float64(1.5), Cell.Float64(2.5), Cell.Float64(2.5), Cell.Float64(3.5), Cell.Float64(3.5)),
+        Vector(
+          Cell.Float64(1.5),
+          Cell.Float64(1.5),
+          Cell.Float64(2.5),
+          Cell.Float64(2.5),
+          Cell.Float64(3.5),
+          Cell.Float64(3.5),
+        ),
       ),
     ),
     2,
@@ -162,7 +186,7 @@ final class TestDistinctAggregatesCombined1030 extends AnyFlatSpec with SqlBatch
     // DuckDB returns 30, 50, 30 for the groups; SqlConvert takes only count(distinct).
     refused(
       "select k, sum(distinct v) from s group by k order by k",
-      "sum(distinct) is not supported",
+      "sum(DISTINCT v)",
       tables,
     )
   }
@@ -171,7 +195,7 @@ final class TestDistinctAggregatesCombined1030 extends AnyFlatSpec with SqlBatch
     // DuckDB returns 15.0, 25.0, 30.0 for the groups; SqlConvert takes only count(distinct).
     refused(
       "select k, avg(distinct v) from s group by k order by k",
-      "avg(distinct) is not supported",
+      "avg(DISTINCT v)",
       tables,
     )
   }

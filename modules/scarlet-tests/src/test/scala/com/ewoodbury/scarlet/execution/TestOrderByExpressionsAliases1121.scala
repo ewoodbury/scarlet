@@ -13,9 +13,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * input. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the
  * row path, and the DuckDB oracle.
  *
- * Function expressions in `ORDER BY` are pinned as refusals, as are ordinals out of range and
- * unknown columns (DuckDB errors on those too). DuckDB expected rows for the refused shapes are
- * recorded in the assignment's `## Results`.
+ * Function expressions in `ORDER BY` now agree with DuckDB; ordinals out of range and unknown
+ * columns stay refused (DuckDB errors on those too).
  */
 final class TestOrderByExpressionsAliases1121 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -150,13 +149,10 @@ final class TestOrderByExpressionsAliases1121 extends AnyFlatSpec with SqlBatch 
     val _ = duckPaths("select k, g, v from t order by v desc nulls first, k", tables)
   }
 
-  "function expressions in ORDER BY" should "be refused by name" in {
-    // DuckDB returns (1, b, 30), (2, a, 10), (3, a, 20), (5, c, 20), (6, a, 10), (7, b, NULL),
-    // (4, NULL, NULL), (8, NULL, 30) for `length(g)`, and (4, NULL, NULL), (7, b, NULL),
-    // (2, a, 10), ... for `coalesce(v, 0)`.
-    refused("select k, g, v from t order by length(g)", "ORDER BY is not supported", tables)
-    refused("select k, g, v from t order by upper(g)", "ORDER BY is not supported", tables)
-    refused("select k, g, v from t order by coalesce(v, 0)", "ORDER BY is not supported", tables)
+  "function expressions in ORDER BY" should "agree with DuckDB" in {
+    agree("select k, g, v from t order by length(g), k")
+    agree("select k, g, v from t order by upper(g), k")
+    agree("select k, g, v from t order by coalesce(v, 0), k")
   }
 
   "ordinals out of range and unknown columns" should "be refused by name, as DuckDB errors" in {
