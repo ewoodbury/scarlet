@@ -459,7 +459,7 @@ private[sql] object SqlCast:
           to == ColumnKind.Int32 || to == ColumnKind.Int64 || to == ColumnKind.Bool
         case _ => false)
 
-  private def kindOf(typ: ColDataType): Option[ColumnKind] =
+  private[sql] def kindOf(typ: ColDataType): Option[ColumnKind] =
     if typ == null || typ.getDataType == null then None
     else
       val name = typ.getDataType.trim.toLowerCase(Locale.ROOT)

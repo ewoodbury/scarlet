@@ -4,7 +4,7 @@ import scala.deriving.Mirror
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.internal.{Products, RetainedQueryOptions}
+import com.ewoodbury.scarlet.api.internal.{EngineCatalog, Products, RetainedQueryOptions}
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{QueryOptions, Row}
 import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
@@ -86,10 +86,20 @@ object Sql:
       params: Seq[SqlParam],
       options: QueryOptions,
   ): QueryResult =
+    runWithFunctions(statement, tables, functions, params, options, None)
+
+  private[scarlet] def runWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      params: Seq[SqlParam],
+      options: QueryOptions,
+      catalog: Option[EngineCatalog],
+  ): QueryResult =
     withParams(statement, params) {
       val result =
         QueryOptions.using(options)(
-          SqlBind(SqlConvert.runWithFunctions(statement, tables, functions)),
+          SqlBind(SqlConvert.runWithFunctions(statement, tables, functions, catalog)),
         )
       result match
         case QueryResult.Rows(rows) =>
@@ -104,9 +114,17 @@ object Sql:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): QueryResult =
+    runWithFunctions(statement, tables, functions, None)
+
+  private[scarlet] def runWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      catalog: Option[EngineCatalog],
+  ): QueryResult =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
-    SqlBind(SqlConvert.runWithFunctions(statement, tables, functions))
+    SqlBind(SqlConvert.runWithFunctions(statement, tables, functions, catalog))
 
   /**
    * Introspection: Returns the stable, readable description of what `statement` will run — the
@@ -138,8 +156,17 @@ object Sql:
       functions: SqlFunctions,
       params: Seq[SqlParam],
   ): String =
+    explainWithFunctions(statement, tables, functions, params, None)
+
+  private[scarlet] def explainWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      params: Seq[SqlParam],
+      catalog: Option[EngineCatalog],
+  ): String =
     withParams(statement, params) {
-      SqlConvert.explainableWithFunctions(statement, tables, functions).explain()
+      SqlConvert.explainableWithFunctions(statement, tables, functions, catalog).explain()
     }
 
   private def withParams[A](statement: String, params: Seq[SqlParam])(body: => A): A =

@@ -45,7 +45,9 @@ final class Engine private (
   /** Runs `sql` over `tables` on this engine. Row actions on the result use this engine too. */
   def sql(sql: String, tables: java.util.Map[String, Table]): QueryResult =
     new QueryResult(
-      bound.scoped(ScalaSql.runWithFunctions(sql, SqlAccess.tables(tables), functions)),
+      bound.scoped(
+        ScalaSql.runWithFunctions(sql, SqlAccess.tables(tables), functions, Some(bound.sqlCatalog)),
+      ),
       Some(bound),
     )
 
@@ -63,6 +65,7 @@ final class Engine private (
           functions,
           SqlAccess.params(params),
           CoreQueryOptions(),
+          Some(bound.sqlCatalog),
         ),
       ),
       Some(bound),
@@ -82,6 +85,7 @@ final class Engine private (
           functions,
           Seq.empty,
           QueryOptionsHandles.options(options),
+          Some(bound.sqlCatalog),
         ),
       ),
       Some(bound),
@@ -102,6 +106,7 @@ final class Engine private (
           functions,
           SqlAccess.params(params),
           QueryOptionsHandles.options(options),
+          Some(bound.sqlCatalog),
         ),
       ),
       Some(bound),
@@ -110,7 +115,13 @@ final class Engine private (
   /** The stable description of what `sql` will run. Executes nothing. */
   def explain(sql: String, tables: java.util.Map[String, Table]): String =
     bound.scoped(
-      ScalaSql.explainWithFunctions(sql, SqlAccess.tables(tables), functions, Seq.empty),
+      ScalaSql.explainWithFunctions(
+        sql,
+        SqlAccess.tables(tables),
+        functions,
+        Seq.empty,
+        Some(bound.sqlCatalog),
+      ),
     )
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
@@ -125,6 +136,7 @@ final class Engine private (
         SqlAccess.tables(tables),
         functions,
         SqlAccess.params(params),
+        Some(bound.sqlCatalog),
       ),
     )
 
