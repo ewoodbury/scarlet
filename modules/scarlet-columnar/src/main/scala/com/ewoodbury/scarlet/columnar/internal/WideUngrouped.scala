@@ -123,9 +123,9 @@ private[scarlet] object WideUngrouped:
       case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
           Measure.Pick(_, _, _) =>
         throw new IllegalArgumentException("distinct, spread, or pick in body")
-        case Measure.StringAgg(_, _, _) =>
+      case Measure.StringAgg(_, _, _) =>
         throw new IllegalArgumentException("distinct, spread, or string_agg in body")
-        case Measure.Quantile(_, _, _, _, _) =>
+      case Measure.Quantile(_, _, _, _, _) =>
         throw new IllegalArgumentException("distinct, spread, or quantile in body")
     }
 
