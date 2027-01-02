@@ -259,9 +259,6 @@ final class TestGroupByNullKeys919 extends AnyFlatSpec with SqlBatch with SqlQue
   }
 
   "a bool key" should "put all nulls in one group" in {
-    // Finding: `SqlConvert.checkKeyKind` refuses Bool group keys ("group key Bool is not
-    // supported") while DuckDB groups them; test-only assignment, so no engine change.
-    pending
     val expected = List(
       Vector(Cell.Bool(false), Cell.Int64(2L), Cell.Int64(2L), Cell.Int64(90L), Cell.Int32(30)),
       Vector(Cell.Bool(true), Cell.Int64(2L), Cell.Int64(2L), Cell.Int64(50L), Cell.Int32(10)),

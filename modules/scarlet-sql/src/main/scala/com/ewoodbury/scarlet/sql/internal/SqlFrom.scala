@@ -155,7 +155,11 @@ private[sql] object SqlFrom:
     // A right or full join keeps rows that a filter below it would seem to have no match for.
     val open = !later.exists(turned)
     val rightItem = join.getRightItem
+    val using = SqlUsing.equations(chain, join)
     if rightItem == null then SqlConvert.unsupported(join)
+    else if using.nonEmpty then
+      val (linked, pending) = link(chain, join, tables, rest, open && !outer(join), using)
+      (SqlUsing.dropRight(linked, SqlUsing.names(join)), pending)
     else if missingOn(join) then
       if (join.isSimple || join.isCross) && open then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
@@ -176,15 +180,18 @@ private[sql] object SqlFrom:
       tables: Map[String, Dataset[Row]],
       rest: List[Expression],
       push: Boolean,
+      supplied: List[Expression] = Nil,
   ): (Chain, List[Expression]) =
     val rightItem = join.getRightItem
     val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
       if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
-    val rawOnParts = conjuncts(onOf(join)).map(SqlJoinConstants.simplify)
-    val falseOn = rawOnParts.exists(SqlJoinConstants.isFalse)
-    val onParts = rawOnParts.filterNot(SqlJoinConstants.isTrue)
-    if outer(join) && (falseOn || onParts.isEmpty) then
+    val rawOnParts =
+      if supplied.isEmpty then conjuncts(onOf(join)).map(SqlJoinConstants.simplify) else supplied
+    val falseOn = supplied.isEmpty && rawOnParts.exists(SqlJoinConstants.isFalse)
+    val onParts =
+      if supplied.isEmpty then rawOnParts.filterNot(SqlJoinConstants.isTrue) else rawOnParts
+    if supplied.isEmpty && outer(join) && (falseOn || onParts.isEmpty) then
       return (
         SqlJoinConstants.join(chain, join, rightName, right, rightAliased, rightFields, !falseOn),
         pending,

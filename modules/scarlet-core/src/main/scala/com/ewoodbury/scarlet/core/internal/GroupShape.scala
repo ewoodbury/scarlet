@@ -184,9 +184,9 @@ private[scarlet] object GroupShape:
     case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
         ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-        ColumnKind.Uuid =>
+        ColumnKind.Uuid | ColumnKind.Bool =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Float64 | ColumnKind.Float32 => false
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => None

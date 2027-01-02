@@ -8,10 +8,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
- * Assignment 1118: `JOIN ... USING (...)` and `NATURAL JOIN`. Equivalent `ON` joins agree with
- * DuckDB (null keys match nothing, duplicates fan out). Every USING / NATURAL form is refused in
- * lead-owned `SqlFrom` with `JOIN is not supported`; DuckDB's expected rows are recorded in the
- * assignment Results.
+ * Assignment 1118: `JOIN ... USING (...)` and `NATURAL JOIN`. Equivalent `ON` joins and `USING`
+ * agree with DuckDB (null keys match nothing, duplicates fan out, each listed name appears once).
+ * `NATURAL` stays refused with `JOIN is not supported`.
  */
 final class TestJoinUsingNatural1118 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -101,34 +100,17 @@ final class TestJoinUsingNatural1118 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  "USING joins" should "be refused by name" in {
-    refused(
-      "select k, lv, rv from l join r using (k) order by k, lv",
-      "JOIN is not supported",
-      input,
-    )
-    refused(
-      "select k, lv, rv from l left join r using (k) order by k, lv",
-      "JOIN is not supported",
-      input,
-    )
-    refused(
-      "select k, j, lv, rv from l join r using (k, j) order by k, j",
-      "JOIN is not supported",
-      input,
-    )
-    refused("select * from l join r using (k) order by 1", "JOIN is not supported", input)
-    refused("select k from l join r using (k) order by k", "JOIN is not supported", input)
-    refused(
-      "select k, count(*) from l join r using (k) group by k order by k",
-      "JOIN is not supported",
-      input,
-    )
-    refused(
-      "select k, lv, rv from l join re using (k) order by k",
-      "JOIN is not supported",
-      input,
-    )
+  "USING joins" should "agree with DuckDB" in {
+    duckPaths("select k, lv, rv from l join r using (k) order by k, lv, rv", input)
+    duckPaths("select k, lv, rv from l left join r using (k) order by k, lv, rv", input)
+    duckPaths("select k, j, lv, rv from l join r using (k, j) order by k, j", input)
+    duckPaths("select k, j, lv, rv from l left join r using (k, j) order by k, j, lv", input)
+    duckPaths("select * from l join r using (k) order by 1, 2, 3, 4, 5", input)
+    duckPaths("select k from l join r using (k) order by k", input)
+    duckPaths("select k, count(*) from l join r using (k) group by k order by k", input)
+    duckPaths("select k, lv, rv from l join re using (k) order by k", input)
+    duckPaths("select k, lv, rv from l left join re using (k) order by k, lv", input)
+    duckPaths("select k, lv, rv from le join r using (k) order by k", input)
   }
 
   "NATURAL joins" should "be refused by name" in {
