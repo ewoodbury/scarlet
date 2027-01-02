@@ -265,7 +265,11 @@ private[execution] object Executor:
   ): Seq[WideColumnExchange.ColumnSlice] =
     val tree = compiled(op).map(JoinLiveness.annotate).getOrElse(refuse(op))
     scoped(query) {
-      eval(tree, query).iterator.flatMap(WideColumnExchange.slicesOf).toVector
+      RepeatedParts
+        .once(tree, query)(eval(_, query))
+        .iterator
+        .flatMap(WideColumnExchange.slicesOf)
+        .toVector
     }
 
   private def refuse(op: PhysicalOp): Nothing =
@@ -336,7 +340,7 @@ private[execution] object Executor:
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[Row]]] =
     compiled(op).map(JoinLiveness.annotate).map { tree =>
       scoped(query) {
-        val finished = eval(tree, query)
+        val finished = RepeatedParts.once(tree, query)(eval(_, query))
         query.memory.holding(ExecutorBounded.batchesOf(finished)) {
           ResultRows.scoped(query.memory) { rows =>
             finished.map { part =>
@@ -358,7 +362,7 @@ private[execution] object Executor:
   def columnarBatches(op: PhysicalOp, query: QueryContext): Option[Vector[ColumnarBatch]] =
     compiled(op).map(JoinLiveness.annotate).map { tree =>
       scoped(query) {
-        val finished = eval(tree, query)
+        val finished = RepeatedParts.once(tree, query)(eval(_, query))
         query.memory.holding(ExecutorBounded.batchesOf(finished)) {
           ColumnarResult.of(finished, WideLowering.fieldsOf(op), query)
         }
@@ -373,7 +377,9 @@ private[execution] object Executor:
   def each(op: PhysicalOp, query: QueryContext)(
       use: WideColumnExchange.ColumnSlice => Unit,
   ): Option[Unit] =
-    compiled(op).map(JoinLiveness.annotate).map(tree => scoped(query)(each(tree, query)(use)))
+    compiled(op).map(JoinLiveness.annotate).map { tree =>
+      scoped(query)(RepeatedParts.once(tree, query)(each(_, query)(use)))
+    }
 
   private def each(tree: Tree, query: QueryContext)(
       use: WideColumnExchange.ColumnSlice => Unit,
