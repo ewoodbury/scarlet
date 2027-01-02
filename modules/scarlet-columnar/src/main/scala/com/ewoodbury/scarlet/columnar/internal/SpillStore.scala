@@ -13,7 +13,7 @@ import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess}
-import com.ewoodbury.scarlet.core.{NonRetryable, QueryOptions}
+import com.ewoodbury.scarlet.core.{QueryOptions, ScarletResourceException}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -355,8 +355,8 @@ private[scarlet] final class SpillStore private (
     records.foreach { record =>
       try
         val _ = Files.deleteIfExists(record.path)
-        releaseShared(record.bytes)
       catch case NonFatal(_) => ()
+      finally releaseShared(record.bytes)
     }
     if firstClose then SpillProcessFolders.release(process)
 
@@ -420,7 +420,7 @@ private[scarlet] object SpillStore:
         // Said already, or the thread was interrupted.
         throw failed
       case failed: IOException =>
-        throw new SpillFailure(s"cannot write spill files in $directory: $failed", failed)
+        throw new SpillFailure(SpillFailure.message(directory, failed), failed)
 
   /** Opens `temporary` `CREATE_NEW` for writing; `rw-------` at creation on POSIX. */
   private[columnar] def openPrivateTemporary(temporary: Path): FileChannel =
@@ -599,10 +599,41 @@ private[scarlet] object SpillStore:
         case _: java.nio.file.NoSuchFileException => Vector.empty[Path]
         case _: java.nio.file.NotDirectoryException => Vector.empty[Path]
 
-/** The disk refused to take a spill file. Trying again at once does not help. */
+/** Advice shared by spill failures so the public message names the folder and the fix. */
+private[scarlet] object SpillFailure:
+  def message(directory: Path, failed: Throwable): String =
+    s"cannot use spill folder $directory: $failed. Check that the spill folder is writable " +
+      "and has free space, or choose another folder with SpillOptions.directory / " +
+      "EngineOptions.spill, or disable spilling with EngineOptions(spill = None) or " +
+      "-Dscarlet.spill=false."
+
+/**
+ * The disk refused to take a spill file. It is still an `IOException` for a host that already
+ * catches one, but also a public [[ScarletResourceException]] and is never retried.
+ */
 private[scarlet] final class SpillFailure(message: String, cause: IOException)
     extends IOException(message, cause)
-    with NonRetryable
+    with ScarletResourceException
+
+/**
+ * A spill file that cannot be opened or read because its folder or the file disappeared or is not
+ * readable. Kept an `IllegalArgumentException` for the existing spill reader contract, and a
+ * [[ScarletResourceException]] so a public caller can catch the resource failure by name.
+ */
+private[scarlet] final class SpillFileFailure(message: String, cause: Throwable)
+    extends IllegalArgumentException(message, cause)
+    with ScarletResourceException
+
+private[scarlet] object SpillFileFailure:
+  def unreadable(location: Path, cause: Throwable): SpillFileFailure =
+    val why =
+      if Files.isRegularFile(location) then s"cannot read spill file $location: $cause"
+      else s"spill file is missing: $location"
+    new SpillFileFailure(
+      s"$why. The spill folder may have been removed or is not readable; check that the spill " +
+        "folder exists and is writable, or turn spilling off with EngineOptions(spill = None).",
+      cause,
+    )
 
 /** One published spill file. [[read]] and [[batches]] check checksums before they return rows. */
 private[scarlet] final class SpillFile private[columnar] (
@@ -622,12 +653,36 @@ private[scarlet] final class SpillFile private[columnar] (
    * iterator is exhausted, when a checksum fails, and when `AutoCloseable.close` runs.
    */
   def batches(): Iterator[ColumnBatch] & AutoCloseable =
-    SpillCodec.batches(location, Some(tags))
+    val inner =
+      try SpillCodec.batches(location, Some(tags))
+      catch
+        case missing: IllegalArgumentException if !Files.isRegularFile(location) =>
+          throw SpillFileFailure.unreadable(location, missing)
+        case failed: IOException =>
+          throw SpillFileFailure.unreadable(location, failed)
+    new Iterator[ColumnBatch] with AutoCloseable:
+      def hasNext: Boolean =
+        try inner.hasNext
+        catch case failed: IOException => throw SpillFileFailure.unreadable(location, failed)
+      def next(): ColumnBatch =
+        try inner.next()
+        catch case failed: IOException => throw SpillFileFailure.unreadable(location, failed)
+      def close(): Unit = inner.close()
 
-  def delete(): Unit = release(location)
+  def delete(): Unit =
+    try release(location)
+    catch
+      case failed: IOException =>
+        throw SpillFileFailure(
+          s"cannot delete spill file $location: $failed. Check that the spill folder is writable, " +
+            "or turn spilling off with EngineOptions(spill = None).",
+          failed,
+        )
 
   /** Bytes on disk. */
-  def size: Long = Files.size(location)
+  def size: Long =
+    try Files.size(location)
+    catch case failed: IOException => throw SpillFileFailure.unreadable(location, failed)
 
 /** Accepts one batch of a spill file that is still being written. */
 private[columnar] trait SpillBatchWriter:
