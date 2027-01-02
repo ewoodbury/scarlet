@@ -23,35 +23,81 @@ private[execution] object JoinRuntimePushdown:
       tree: Tree,
       key: Int,
   ): Option[(Seq[Partition[?]], ColumnField)] =
-    tree match
+    probeScans(tree, key) match
+      case Vector(one) => Some(one)
+      case _ => None
+
+  /**
+   * Every streamed scan that column `key` of the tree comes from through filters, projections,
+   * computes, joins, and UNION ALL. A UNION ALL has one output column for each arm, so a key names
+   * the matching column in every arm; all arms must share the width. Other barriers return no
+   * scan, and the join filters the probe batches after the scan instead.
+   */
+  type ScanTarget = (Seq[Partition[?]], ColumnField)
+  private val NoScans: Vector[ScanTarget] = Vector.empty[ScanTarget]
+
+  def probeScans(
+      tree: Tree,
+      key: Int,
+  ): Vector[ScanTarget] =
+    val scans = tree match
       case Tree.Scan(scan) =>
         scan.partitions match
           case stream: StreamedPartitions =>
-            stream.schema.lift(key).map(field => (stream, field))
-          case _ => None
+            stream.schema
+              .lift(key)
+              .map(field => Vector[ScanTarget]((stream, field)))
+              .getOrElse(NoScans)
+          case _ => NoScans
       case Tree.Chain(input, pieces) =>
-        width(input)
-          .flatMap(size => walkPieces(pieces.toArray, 0, Array.tabulate(size)(identity), key))
-          .flatMap(probeScanInfo(input, _))
+        width(input).toVector.flatMap { size =>
+          walkPieces(pieces.toArray, 0, Array.tabulate(size)(identity), key).toVector.flatMap {
+            mapped => probeScans(input, mapped)
+          }
+        }
       case join: Tree.Join =>
-        for
-          (left, right) <- join.sides.names
-          output <- join.keep.fold(Option(key))(kept => kept.toVector.sorted.lift(key))
-          found <-
-            if output < left.size then probeScanInfo(join.left, output)
-            else if join.outer then None
-            else
-              val at = output - left.size
-              val input = if at >= join.rightKey then at + 1 else at
-              if input < right.size then probeScanInfo(join.right, input) else None
-        yield found
-      case _ => None
+        join.sides.names match
+          case None => NoScans
+          case Some((left, right)) =>
+            join.keep.fold(Option(key))(kept => kept.toVector.sorted.lift(key)) match
+              case None => NoScans
+              case Some(output) =>
+                if output < left.size then probeScans(join.left, output)
+                else if join.outer then NoScans
+                else
+                  val at = output - left.size
+                  val input = if at >= join.rightKey then at + 1 else at
+                  if input < right.size then probeScans(join.right, input) else NoScans
+      case Tree.Union(left, right) =>
+        (width(left), width(right)) match
+          case (Some(l), Some(r)) if l == r && key >= 0 && key < l =>
+            probeScans(left, key) ++ probeScans(right, key)
+          case _ => NoScans
+      case _ => NoScans
+    scans
 
   private def width(tree: Tree): Option[Int] = tree match
     case Tree.Scan(scan) =>
       scan.partitions match
         case stream: StreamedPartitions => Some(stream.schema.length)
         case _ => None
+    case Tree.Union(left, right) =>
+      (width(left), width(right)) match
+        case (Some(l), Some(r)) if l == r => Some(l)
+        case _ => None
+    case Tree.Chain(input, pieces) =>
+      width(input).map(size =>
+        pieces.foldLeft(size)((count, piece) =>
+          piece match
+            case Piece.Narrow(steps) =>
+              steps.foldLeft(count) {
+                case (_, Step.Project(spec)) => spec.size
+                case (at, Step.Compute(_, _)) => at + 1
+                case (at, Step.Filter(_, _)) => at
+              }
+            case _ => count,
+        ),
+      )
     case join: Tree.Join =>
       join.keep
         .map(_.size)
