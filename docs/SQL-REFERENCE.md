@@ -572,6 +572,30 @@ the statement body, and a derived table's alias is its name (`SqlWith.scala:18-3
 `SqlDerived.scala:25-34`). A pivot or `UNPIVOT` on a table or derived name names the node
 (`SqlConvert.scala:689-690`, `SqlDerived.scala:24`).
 
+An engine (`ScarletEngine.create()` or `javaapi.sql.Engine.create()`) also owns an internal
+in-memory catalog (`SqlCatalog.scala`, `EngineCatalog.scala`). Its statements run through the
+existing `engine.sql(statement, tables)` overloads with an empty caller map for catalog-only work:
+
+- `CREATE [OR REPLACE] [TEMP|TEMPORARY] TABLE [IF NOT EXISTS] t (col type [NULL|NOT NULL] [DEFAULT constant], ...)`
+- `CREATE [OR REPLACE] [TEMP|TEMPORARY] TABLE [IF NOT EXISTS] t [(col, ...)] AS SELECT ...`
+- `INSERT INTO t [(col, ...)] VALUES (...), (...)` and `INSERT INTO t [(col, ...)] SELECT ...`;
+  omitted columns take their default or `NULL`, `NOT NULL` is checked on every row, and casts use
+  the SQL cast rules
+- `DROP TABLE [IF EXISTS] t`
+
+Columns support the existing stored kinds; constraints other than `NULL`, `NOT NULL` and a constant
+`DEFAULT` (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`, generated columns and `COLLATE`), sized
+types, `LIKE`, indexes, `INSERT OR REPLACE`/conflict clauses and multiple-table drops are refused by
+name. A `TEMP` table lives in its own namespace and shadows a same-named main table. Writes return
+one BIGINT `Count` row for `INSERT` and CTAS, and an empty rows result for `CREATE TABLE` and
+`DROP TABLE`. Writes execute eagerly and atomically under one engine lock; a failed statement
+leaves the previous catalog snapshot untouched. Queries and prepared statements bind the catalog
+snapshot of their run, and prepared caches include the catalog version. Caller-supplied `tables`
+remain read-only; referencing a name present both there and in the catalog is a named ambiguity
+error, while an unused collision does not fail. Closing the engine clears the catalog and refuses
+later table statements. Stateless `Sql.run` and `Sql.prepare` remain stateless and refuse these
+statements, naming the engine requirement. `engine.explain` does not execute a write.
+
 ## explain
 
 `Sql.explain` returns the stable, readable description of what the statement will run — the plan

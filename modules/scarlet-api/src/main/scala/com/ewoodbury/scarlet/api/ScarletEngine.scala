@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.api
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
-import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
+import com.ewoodbury.scarlet.api.internal.{EngineCatalog, ScarletEngineAccess}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, EngineOptionsAccess, ScarletFailure}
 
@@ -35,6 +35,10 @@ final class ScarletEngine private (
   private val poolsClosed = new AtomicBoolean(false)
   private val inflight = new AtomicInteger(0)
   private val gate = new Object
+  private val catalogState = new EngineCatalog
+
+  /** The engine's in-memory table catalog, shared with the SQL module. */
+  private[scarlet] def sqlCatalog: EngineCatalog = catalogState
 
   /** True once [[close]] has run; actions after that fail. */
   def isClosed: Boolean = closed.get()
@@ -109,11 +113,13 @@ final class ScarletEngine private (
    * construction keeps running. Idempotent: a second call does nothing.
    */
   override def close(): Unit =
-    val shutdown = gate.synchronized {
-      if !closed.compareAndSet(false, true) then false
-      else inflight.get() == 0
+    val (first, shutdown) = gate.synchronized {
+      if !closed.compareAndSet(false, true) then (false, false)
+      else (true, inflight.get() == 0)
     }
-    if shutdown then shutdownOwned()
+    if first then
+      catalogState.close()
+      if shutdown then shutdownOwned()
 
   private def enter(): Boolean = gate.synchronized {
     if closed.get() then false

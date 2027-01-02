@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicReference
 import net.sf.jsqlparser.statement.Statement
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.internal.RetainedQueryOptions
+import com.ewoodbury.scarlet.api.internal.{EngineCatalog, RetainedQueryOptions}
 import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, ScarletFailure}
@@ -67,7 +67,7 @@ final class PreparedQuery private (
     scoped {
       SqlParams.bind(slots, params) {
         options match
-          case None => recall(tables, params)
+          case None => if writing then converted(tables, params) else recall(tables, params)
           case Some(opts) =>
             val result = QueryOptions.using(opts)(converted(tables, params))
             result match
@@ -79,15 +79,28 @@ final class PreparedQuery private (
     }
 
   private def converted(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): QueryResult =
-    plans.rows(tables, params.toVector, fixed) {
+    val activeCatalog = catalog
+    val convert = () =>
       functions match
-        case Some(active) => SqlBind(SqlConvert.runParsedWithFunctions(parsed, tables, active))
+        case Some(active) =>
+          SqlBind(SqlConvert.runParsedWithFunctions(parsed, tables, active, activeCatalog))
         case None => SqlBind(SqlConvert.runParsed(parsed, tables))
-    }
+    if activeCatalog.nonEmpty || writing then convert()
+    else
+      plans.rows(tables, params.toVector, fixed) {
+        convert()
+      }
+
+  /** The session catalog of this statement's engine, when it has one. */
+  private def catalog: Option[EngineCatalog] = engine.map(_.sqlCatalog)
+
+  /** A write statement executes every time and is never cached or planned. */
+  private val writing: Boolean = SqlCatalog.isWrite(parsed)
 
   /** Whether the statement means the same at any time. */
   private lazy val fixed: Boolean =
-    !functions.exists(active => !active.allDeterministic) &&
+    !writing &&
+      !functions.exists(active => !active.allDeterministic) &&
       !SqlShared.volatile(parsed.synchronized(SqlMentions.of(parsed).rendering))
 
   /**
@@ -97,9 +110,11 @@ final class PreparedQuery private (
   private final class CacheKey(
       private val tables: Vector[(String, Dataset[Row])],
       private val params: Vector[SqlParam],
+      private val catalogVersion: Option[Long],
   ):
     def matches(other: CacheKey): Boolean =
-      SqlPlans.sameParams(params, other.params) && tables.length == other.tables.length &&
+      catalogVersion == other.catalogVersion && SqlPlans.sameParams(params, other.params) &&
+        tables.length == other.tables.length &&
         tables.zip(other.tables).forall { case ((name, rows), (otherName, otherRows)) =>
           name == otherName && (rows eq otherRows)
         }
@@ -108,13 +123,14 @@ final class PreparedQuery private (
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
   ): Option[(CacheKey, EngineConfig)] =
-    if functions.exists(active => !active.allDeterministic) then None
+    if writing || functions.exists(active => !active.allDeterministic) then None
     else
       val normalized = tables.toVector
         .map((name, rows) => (name.toLowerCase(Locale.ROOT), rows))
         .sortBy(_._1)
+      val version = catalog.map(_.currentVersion)
       Option.when(normalized.forall((_, rows) => materialized(rows.plan)))(
-        (new CacheKey(normalized, params.toVector), EngineConfig.get),
+        (new CacheKey(normalized, params.toVector, version), EngineConfig.get),
       )
 
   /** True when the table plan has no lazy table scan, so a cached scalar result stays valid. */
@@ -157,10 +173,12 @@ final class PreparedQuery private (
   private def described(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =
     scoped {
       SqlParams.bind(slots, params) {
-        val rows = functions match
-          case Some(active) => SqlConvert.explainParsedWithFunctions(parsed, tables, active)
-          case None => SqlConvert.explainParsed(parsed, tables)
-        rows.explain()
+        SqlCatalog.withCatalog(catalog, tables) {
+          val rows = functions match
+            case Some(active) => SqlConvert.explainParsedWithFunctions(parsed, tables, active)
+            case None => SqlConvert.explainParsed(parsed, tables)
+          rows.explain()
+        }
       }
     }
 
