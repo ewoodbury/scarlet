@@ -59,7 +59,7 @@ private[scarlet] object GroupList:
         val active = measure match
           case Measure.Pick(_, _, Some(when)) => truthy(cellAt(row, when))
           case _ => true
-        if active then note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
+        if active then note(acc, index, measure, cellAt(row, ordinalOf(measure)), row, fields)
       }
     }
     groups.iterator.map { (key, acc) =>
@@ -156,6 +156,7 @@ private[scarlet] object GroupList:
       index: Int,
       measure: Measure,
       cell: Cell,
+      row: Vector[Cell],
       fields: Vector[ColumnField],
   ): Unit =
     measure match
@@ -166,6 +167,15 @@ private[scarlet] object GroupList:
       case Measure.Present(_) => addPresent(acc, index, cell, fields, measure)
       case Measure.StdDev(_, _) | Measure.Variance(_, _) => addSpread(acc, index, cell)
       case Measure.Pick(_, how, _) => addPick(acc, index, how, cell)
+      case Measure.StringAgg(_, separator, orders) =>
+        if separator.isDefined then
+          cell match
+            case Cell.Null => ()
+            case Cell.Utf8(value) =>
+              val keys = orders.map((ordinal, _, _) => cellAt(row, ordinal))
+              acc.addString(index, value, keys, acc.count)
+            case other =>
+              throw new IllegalArgumentException(s"string_agg of $other is not supported")
 
   private def addPick(acc: Acc, index: Int, how: PickKind, cell: Cell): Unit =
     how match
@@ -272,6 +282,8 @@ private[scarlet] object GroupList:
       case Measure.StdDev(_, sample) => acc.spread(index, sample, root = true)
       case Measure.Variance(_, sample) => acc.spread(index, sample, root = false)
       case Measure.Pick(_, _, _) => acc.picked(index)
+      case Measure.StringAgg(_, separator, orders) =>
+        acc.stringAgg(index, separator, orders)
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -282,6 +294,7 @@ private[scarlet] object GroupList:
     case Measure.StdDev(ordinal, _) => ordinal
     case Measure.Variance(ordinal, _) => ordinal
     case Measure.Pick(ordinal, _, _) => ordinal
+    case Measure.StringAgg(ordinal, _, _) => ordinal
 
   private def fieldKind(fields: Vector[ColumnField], measure: Measure): ColumnKind =
     val ordinal = ordinalOf(measure)
@@ -301,6 +314,51 @@ private[scarlet] object GroupList:
     case Cell.Bool(true) => true
     case _ => false
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
+  private def compareItems(
+      left: TextItem,
+      right: TextItem,
+      orders: Vector[(Int, Boolean, Boolean)],
+  ): Int =
+    val pairs = orders.iterator.zip(left.keys.iterator).zip(right.keys.iterator)
+    var found = 0
+    while found == 0 && pairs.hasNext do
+      val (((_, descending, nullsFirst), leftKey), rightKey) = pairs.next()
+      found = compareOrderCells(leftKey, rightKey, descending, nullsFirst)
+    if found != 0 then found else java.lang.Long.compare(left.order, right.order)
+
+  private def compareOrderCells(
+      left: Cell,
+      right: Cell,
+      descending: Boolean,
+      nullsFirst: Boolean,
+  ): Int = (left, right) match
+    case (Cell.Null, Cell.Null) => 0
+    case (Cell.Null, _) => if nullsFirst then -1 else 1
+    case (_, Cell.Null) => if nullsFirst then 1 else -1
+    case _ =>
+      val compared = compareCells(left, right)
+      if descending then -compared else compared
+
+  private def compareCells(left: Cell, right: Cell): Int = (left, right) match
+    case (Cell.Int32(a), Cell.Int32(b)) => java.lang.Integer.compare(a, b)
+    case (Cell.Int64(a), Cell.Int64(b)) => java.lang.Long.compare(a, b)
+    case (Cell.Float64(a), Cell.Float64(b)) => FloatOrder.compare(a, b)
+    case (Cell.Float32(a), Cell.Float32(b)) => FloatOrder.compare(a.toDouble, b.toDouble)
+    case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)
+    case (Cell.Bool(a), Cell.Bool(b)) => java.lang.Boolean.compare(a, b)
+    case (Cell.Date(a), Cell.Date(b)) => java.lang.Integer.compare(a, b)
+    case (Cell.Timestamp(a), Cell.Timestamp(b)) => java.lang.Long.compare(a, b)
+    case (Cell.Time(a), Cell.Time(b)) => java.lang.Long.compare(a, b)
+    case (
+          Cell.Decimal(_, _, _) | Cell.WideDecimal(_, _, _),
+          Cell.Decimal(_, _, _) | Cell.WideDecimal(_, _, _),
+        ) =>
+      Decimal38.compareCells(left, right)
+    case _ => throw new IllegalArgumentException(s"order key $left is not comparable to $right")
+
+  private final case class TextItem(keys: Vector[Cell], value: String, order: Long)
+
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.Var",
@@ -309,6 +367,7 @@ private[scarlet] object GroupList:
   )
   private final class Acc(width: Int):
     var count: Long = 0L
+    private val stringItems = new Array[mutable.ArrayBuffer[TextItem]](width)
     private val seen = Array.fill(width)(false)
     private val longSum = Array.fill(width)(0L)
     private val doubleSum = Array.fill(width)(0.0)
@@ -350,6 +409,26 @@ private[scarlet] object GroupList:
             pickedCell(index) = cell
 
     def picked(index: Int): Cell = pickedCell(index)
+
+    def addString(index: Int, value: String, keys: Vector[Cell], order: Long): Unit =
+      var items = stringItems(index)
+      if items == null then
+        items = mutable.ArrayBuffer.empty[TextItem]
+        stringItems(index) = items
+      items += TextItem(keys, value, order)
+
+    def stringAgg(
+        index: Int,
+        separator: Option[String],
+        orders: Vector[(Int, Boolean, Boolean)],
+    ): Cell =
+      val items = stringItems(index)
+      if separator.isEmpty || items == null || items.isEmpty then Cell.Null
+      else
+        val ordered =
+          if orders.isEmpty then items
+          else items.sortWith((left, right) => compareItems(left, right, orders) < 0)
+        Cell.Utf8(ordered.iterator.map(_.value).mkString(separator.get))
 
     def spreadState(index: Int): SpreadState =
       SpreadState(spreadCounts(index), spreadMeans(index), spreadM2s(index))

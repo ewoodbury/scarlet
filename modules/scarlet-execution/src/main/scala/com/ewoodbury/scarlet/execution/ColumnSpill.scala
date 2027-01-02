@@ -30,6 +30,8 @@ private[execution] object ColumnSpill:
       val merges =
         measures.forall(measure => LocalGroup.mergeable(fields, measure) || spread(measure))
       RowGroupSpill.keyed(batches, fields, keys, merges, query)(fold(_, measures))
+    else if measures.exists(isStringAgg) then
+      query.memory.withReservation(estimate)(fold(batches, measures))
     else if measures.exists(_.isInstanceOf[Measure.Distinct]) then
       if measures.exists(spread) then
         RowGroupSpill.spreadDistinctCounts(batches, fields, measures, query)(fold)
@@ -58,6 +60,10 @@ private[execution] object ColumnSpill:
           case _ => false
       },
     )
+
+  private def isStringAgg(measure: Measure): Boolean = measure match
+    case Measure.StringAgg(_, _, _) => true
+    case _ => false
 
   def classicMeasures(
       fields: Vector[ColumnField],

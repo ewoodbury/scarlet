@@ -68,10 +68,12 @@ private[sql] object SqlGroupScope:
       "any_value",
       "first",
       "last",
+      "string_agg",
+      "listagg",
     )
 
   /** Those that no select can hold yet are collected too, so that the refusal names them. */
-  private val collected = aggregates ++ Vector("grouping", "string_agg", "listagg")
+  private val collected = aggregates ++ Vector("grouping")
 
   private[sql] def aggregate(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case function: Function => named(function, aggregates)
@@ -131,10 +133,12 @@ private[sql] object SqlGroupScope:
           analytic.getExpression.isInstanceOf[AllColumns]
         val value = if star then new LongValue(1L) else analytic.getExpression
         val choice = new CaseExpression(new WhenClause(analytic.getFilterExpression, value))
+        val args = choice :: Option(analytic.getOffset).toList
         val plain = new Function
         plain.setName(analytic.getName)
         plain.setDistinct(analytic.isDistinct)
-        plain.setParameters(new ExpressionList[Expression](choice))
+        plain.setParameters(new ExpressionList[Expression](args.asJava))
+        if analytic.getFuncOrderBy != null then plain.setOrderByElements(analytic.getFuncOrderBy)
         plain
     case other => other
 

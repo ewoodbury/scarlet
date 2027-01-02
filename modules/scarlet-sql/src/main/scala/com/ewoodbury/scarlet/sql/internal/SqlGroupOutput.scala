@@ -156,6 +156,10 @@ private[sql] object SqlGroupOutput:
         val (ordinal, left) = take(rest, stem)
         val column = fields.lift(ordinal).map(_.name).getOrElse(stem)
         (SqlGroup.Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
+      case SqlConvert.Aggregate.StringAgg(_, _, _) =>
+        val (ordinal, left) = take(rest, "string_agg")
+        val column = fields.lift(ordinal).map(_.name).getOrElse("string_agg")
+        (SqlGroup.Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
       case SqlConvert.Aggregate.Avg(_) =>
         val source = bound.source.getOrElse(SqlGroup.refused())
         val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")

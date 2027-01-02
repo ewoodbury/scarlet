@@ -10,7 +10,8 @@ package com.ewoodbury.scarlet.core.internal
  * aggregates of a numeric column, with the sample denominator (`n - 1`) or the population one
  * (`n`). Pick keeps a value of the source column: AnyValue the first non-null, First the first
  * row's value, Last the last row's value; a present `when` column keeps only rows whose value is
- * true.
+ * true. StringAgg joins the non-null Utf8 values with a separator (None when SQL NULL) in the
+ * optional order keys' order, each key ascending or descending and nulls first or last.
  */
 private[scarlet] enum Measure:
   case Sum(column: Int)
@@ -21,6 +22,11 @@ private[scarlet] enum Measure:
   case StdDev(column: Int, sample: Boolean)
   case Variance(column: Int, sample: Boolean)
   case Pick(column: Int, how: PickKind, when: Option[Int])
+  case StringAgg(
+      column: Int,
+      separator: Option[String],
+      orders: Vector[(Int, Boolean, Boolean)],
+  )
 
   /** The source column. */
   def source: Int = this match
@@ -32,10 +38,12 @@ private[scarlet] enum Measure:
     case StdDev(c, _) => c
     case Variance(c, _) => c
     case Pick(c, _, _) => c
+    case StringAgg(c, _, _) => c
 
-  /** Every input column the measure reads: its source and any filter column. */
+  /** Every input column the measure reads: its source, any filter column, and any order keys. */
   def columns: List[Int] = this match
     case Pick(c, _, when) => c :: when.toList
+    case StringAgg(c, _, orders) => c :: orders.map(_._1).toList
     case Sum(c) => c :: Nil
     case Min(c) => c :: Nil
     case Max(c) => c :: Nil
@@ -54,6 +62,8 @@ private[scarlet] enum Measure:
     case StdDev(c, sample) => StdDev(at(c), sample)
     case Variance(c, sample) => Variance(at(c), sample)
     case Pick(c, how, when) => Pick(at(c), how, when.map(at))
+    case StringAgg(c, separator, orders) =>
+      StringAgg(at(c), separator, orders.map((o, d, n) => (at(o), d, n)))
 
 private[scarlet] enum PickKind:
   case AnyValue, First, Last

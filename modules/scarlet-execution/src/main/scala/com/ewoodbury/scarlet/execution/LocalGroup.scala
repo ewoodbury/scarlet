@@ -349,7 +349,7 @@ private[execution] object LocalGroup:
       case Measure.Sum(_) => plain && !kind.contains(ColumnKind.Utf8)
       case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => plain || temporal
       case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-          Measure.Pick(_, _, _) =>
+          Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
         false
 
   /** A partial row is the keys, the row count, then one column per measure. */
@@ -361,7 +361,7 @@ private[execution] object LocalGroup:
         case Measure.Min(_) => Measure.Min(at)
         case Measure.Max(_) => Measure.Max(at)
         case Measure.Sum(_) | Measure.Present(_) | Measure.Distinct(_) | Measure.StdDev(_, _) |
-            Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
+            Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
           Measure.Sum(at)
     }
     Merge(Vector.range(0, keys), counted +: merged)

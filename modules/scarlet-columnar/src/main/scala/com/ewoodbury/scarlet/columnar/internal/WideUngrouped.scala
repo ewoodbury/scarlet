@@ -72,7 +72,7 @@ private[scarlet] object WideUngrouped:
               case Measure.Min(_) | Measure.Max(_) => true
               case Measure.Present(_) => true
               case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-                  Measure.Pick(_, _, _) =>
+                  Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
                 false
           case _ => false
       }
@@ -123,6 +123,8 @@ private[scarlet] object WideUngrouped:
       case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
           Measure.Pick(_, _, _) =>
         throw new IllegalArgumentException("distinct, spread, or pick in body")
+        case Measure.StringAgg(_, _, _) =>
+        throw new IllegalArgumentException("distinct, spread, or string_agg in body")
     }
 
   /** The accumulators [[aggregate]] fills, for a list with no distinct count. */

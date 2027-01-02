@@ -47,7 +47,7 @@ private[execution] object TableScanFooter:
   private def footerMeasure(measure: Measure): Boolean = measure match
     case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => true
     case Measure.Sum(_) | Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-        Measure.Pick(_, _, _) =>
+        Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
       false
 
   private def aggregateRow(measures: Vector[Measure], scan: Plan.TableScan): Option[Plan[Row]] =
@@ -94,7 +94,7 @@ private[execution] object TableScanFooter:
           case Measure.Min(ordinal) => Footer.minimum(source, ordinal).map(found :+ _)
           case Measure.Max(ordinal) => Footer.maximum(source, ordinal).map(found :+ _)
           case Measure.Sum(_) | Measure.Distinct(_) | Measure.StdDev(_, _) |
-              Measure.Variance(_, _) | Measure.Pick(_, _, _) =>
+              Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
             None
       }
     }

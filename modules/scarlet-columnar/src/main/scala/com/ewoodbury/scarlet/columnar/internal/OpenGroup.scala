@@ -54,7 +54,7 @@ private[scarlet] object OpenGroup:
   ): Option[OpenGroup] =
     val counted = measures.forall {
       case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
-          Measure.Pick(_, _, _) =>
+          Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) =>
         false
       case _ => true
     }
