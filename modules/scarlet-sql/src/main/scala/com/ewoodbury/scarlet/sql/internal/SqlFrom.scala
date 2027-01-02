@@ -1186,4 +1186,3 @@ private[sql] object SqlFrom:
               !inputs.contains(ordinal) &&
               fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
             }
-
