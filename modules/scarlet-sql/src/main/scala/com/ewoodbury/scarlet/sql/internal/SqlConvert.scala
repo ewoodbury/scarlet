@@ -965,7 +965,7 @@ private[sql] object SqlConvert:
       SqlFrom
         .owned(frame, column)
         .getOrElse(
-          throw ScarletFailure.user(s"column $name is not in the table"),
+          throw ScarletFailure.user(SqlNear.missingColumn(name, schema(frame).map(_.name))),
         )
     else
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
@@ -974,7 +974,7 @@ private[sql] object SqlConvert:
         SqlFrom
           .keptHit(frame, column, name)
           .getOrElse(
-            throw ScarletFailure.user(s"column $name is not in the table"),
+            throw ScarletFailure.user(SqlNear.missingColumn(name, schema(frame).map(_.name))),
           )
 
   private[sql] def kindAt(frame: Frame, ordinal: Int): ColumnKind =
@@ -1052,7 +1052,9 @@ private[sql] object SqlConvert:
       .collectFirst {
         case (table, rows) if table.equalsIgnoreCase(name) => rows
       }
-      .getOrElse(throw ScarletFailure.user(s"table $name is not registered"))
+      .getOrElse(
+        throw ScarletFailure.user(SqlNear.missingTable(name, tables.keys.toVector)),
+      )
 
   /** A scalar call. `DISTINCT` and `UNIQUE` are refused with the function's own message. */
   private[sql] def scalarFunction(function: Function): Unit =
