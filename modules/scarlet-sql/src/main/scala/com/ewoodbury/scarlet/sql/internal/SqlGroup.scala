@@ -304,108 +304,34 @@ private[sql] object SqlGroup:
   private def checkKinds(bounds: List[Bound], frame: SqlConvert.Frame): Unit =
     bounds.foreach { bound =>
       bound.kind match
-        case SqlConvert.Aggregate.Of("sum", _) => sumKind(frame, bound.source)
-        case SqlConvert.Aggregate.Avg(_) => sumKind(frame, bound.source)
+        case SqlConvert.Aggregate.Of("sum", _) => SqlGroupKind.sumKind(frame, bound.source)
+        case SqlConvert.Aggregate.Avg(_) => SqlGroupKind.sumKind(frame, bound.source)
         case SqlConvert.Aggregate.Spread(_, sample, root) =>
-          spreadKind(frame, bound.source, SqlConvert.spreadLabel(sample, root))
-        case SqlConvert.Aggregate.Of("min", _) => extremeKind(frame, bound.source, "min")
-        case SqlConvert.Aggregate.Of("max", _) => extremeKind(frame, bound.source, "max")
-        case SqlConvert.Aggregate.Distinct(_) => distinctKind(frame, bound.source)
-        case SqlConvert.Aggregate.Present(_) => presentKind(frame, bound.source)
+          SqlGroupKind.spreadKind(frame, bound.source, SqlConvert.spreadLabel(sample, root))
+        case SqlConvert.Aggregate.Of("min", _) =>
+          SqlGroupKind.extremeKind(frame, bound.source, "min")
+        case SqlConvert.Aggregate.Of("max", _) =>
+          SqlGroupKind.extremeKind(frame, bound.source, "max")
+        case SqlConvert.Aggregate.Distinct(_) => SqlGroupKind.distinctKind(frame, bound.source)
+        case SqlConvert.Aggregate.Present(_) => SqlGroupKind.presentKind(frame, bound.source)
         case SqlConvert.Aggregate.Pick(name, _, _) =>
-          pickKind(frame, bound.source, name)
+          SqlGroupKind.pickKind(frame, bound.source, name)
           bound.filter.foreach { ordinal =>
             SqlConvert.kindAt(frame, ordinal) match
               case ColumnKind.Bool => ()
               case other =>
+                val lower = name.toLowerCase(java.util.Locale.ROOT)
                 throw ScarletFailure.unsupported(
-                  s"${name.toLowerCase(java.util.Locale.ROOT)} filter of ${other.label} is not supported",
+                  s"$lower filter of ${other.label} is not supported",
                 )
           }
         case SqlConvert.Aggregate.StringAgg(_, _, _) =>
-          stringAggKind(frame, bound.source)
-          bound.orders.foreach((ordinal, _, _) => orderKind(frame, ordinal))
+          SqlGroupKind.stringAggKind(frame, bound.source)
+          bound.orders.foreach((ordinal, _, _) => SqlGroupKind.orderKind(frame, ordinal))
         case SqlConvert.Aggregate.Quantile(name, _, _, _, _) =>
-          quantileKind(frame, bound.source, name)
+          SqlGroupKind.quantileKind(frame, bound.source, name)
         case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) => ()
     }
-
-  private def pickKind(frame: SqlConvert.Frame, source: Option[Int], name: String): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Time =>
-        ()
-      case other => throw ScarletFailure.unsupported(s"$name of ${other.label} is not supported")
-
-  private def stringAggKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Utf8 => ()
-      case other =>
-        throw ScarletFailure.unsupported(s"string_agg of ${other.label} is not supported")
-
-  private def orderKind(frame: SqlConvert.Frame, ordinal: Int): Unit =
-    SqlConvert.kindAt(frame, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Bool | ColumnKind.Date |
-          ColumnKind.Timestamp | ColumnKind.Time =>
-        ()
-      case other =>
-        throw ScarletFailure.unsupported(s"string_agg order of ${other.label} is not supported")
-
-  private def quantileKind(frame: SqlConvert.Frame, source: Option[Int], name: String): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
-        ()
-      case ColumnKind.Decimal(precision, _) if precision <= 18 => ()
-      case other =>
-        throw ScarletFailure.unsupported(s"$name of ${other.label} is not supported")
-
-  private def sumKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Decimal(_, _) =>
-        ()
-      case ColumnKind.Utf8 =>
-        throw ScarletFailure.unsupported("sum of a string is not supported")
-      case other => throw ScarletFailure.unsupported(s"sum of ${other.label} is not supported")
-
-  private def spreadKind(
-      frame: SqlConvert.Frame,
-      source: Option[Int],
-      which: String,
-  ): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Decimal(_, _) =>
-        ()
-      case other => throw ScarletFailure.unsupported(s"$which of ${other.label} is not supported")
-
-  private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Time =>
-        ()
-      case other => throw ScarletFailure.unsupported(s"$which of ${other.label} is not supported")
-
-  private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
-        ()
-      case other =>
-        throw ScarletFailure.unsupported(s"distinct of ${other.label} is not supported")
-
-  private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
-    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
-        ()
-      case other => throw ScarletFailure.unsupported(s"count of ${other.label} is not supported")
 
   private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
 
@@ -524,10 +450,10 @@ private[sql] object SqlGroup:
       SqlConvert.arguments(function) match
         case List(only) => Some(SqlConvert.Aggregate.Avg(only))
         case _ => None
-    else if SqlConvert.pickName(name).isDefined then
+    else if SqlPick.name(name).isDefined then
       SqlConvert.arguments(function) match
         case List(only) =>
-          Some(SqlConvert.Aggregate.Pick(SqlConvert.pickName(name).getOrElse(name), only, None))
+          Some(SqlConvert.Aggregate.Pick(SqlPick.name(name).getOrElse(name), only, None))
         case _ => None
     else if SqlConvert.spreadOf(name).isDefined then
       SqlConvert.arguments(function) match
@@ -555,7 +481,7 @@ private[sql] object SqlGroup:
         name.toLowerCase(java.util.Locale.ROOT),
       )
     then
-      val spec = SqlConvert.stringAggSpec(function)
+      val spec = SqlStringAgg.spec(function)
       Some(SqlConvert.Aggregate.StringAgg(spec.value, spec.separator, spec.orders))
     else None
 
@@ -584,7 +510,7 @@ private[sql] object SqlGroup:
         case SqlConvert.Aggregate.Distinct(_) =>
           acc :+ Measure.Distinct(bound.source.getOrElse(refused()))
         case SqlConvert.Aggregate.Pick(name, _, _) =>
-          val how = SqlConvert.pickKind(name).getOrElse(refused())
+          val how = SqlPick.kind(name).getOrElse(refused())
           acc :+ Measure.Pick(bound.source.getOrElse(refused()), how, bound.filter)
         case SqlConvert.Aggregate.Present(_) =>
           acc :+ Measure.Present(bound.source.getOrElse(refused()))
@@ -632,7 +558,8 @@ private[sql] object SqlGroup:
     measures.exists {
       case Measure.Sum(column) => column == ordinal
       case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) |
+          Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
         false
     }
 
@@ -640,13 +567,15 @@ private[sql] object SqlGroup:
     measures.exists {
       case Measure.Present(column) => column == ordinal
       case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) |
+          Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
         false
     }
 
   private def distinctOrdinal(bounds: List[Bound]): Option[Int] =
-    bounds.collectFirst { case Bound(SqlConvert.Aggregate.Distinct(_), _, Some(ordinal), _, _, _) =>
-      ordinal
+    bounds.collectFirst {
+      case Bound(SqlConvert.Aggregate.Distinct(_), _, Some(ordinal), _, _, _) =>
+        ordinal
     }
 
   private def countColumn(fields: Vector[ColumnField], keyCount: Int): Unit =
@@ -687,14 +616,15 @@ private[sql] object SqlGroup:
     case Measure.Present(_) => "present"
     case Measure.StdDev(_, sample) => if sample then "stddev_samp" else "stddev_pop"
     case Measure.Variance(_, sample) => if sample then "var_samp" else "var_pop"
-    case Measure.Pick(_, how, _) => SqlConvert.pickLabel(how)
+    case Measure.Pick(_, how, _) => SqlPick.label(how)
     case Measure.StringAgg(_, _, _) => "string_agg"
     case Measure.Quantile(_, _, _, _, label) => label
 
   private def isSum(measure: Measure): Boolean = measure match
     case Measure.Sum(_) => true
     case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) |
-        Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) | Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
+        Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) |
+        Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
       false
 
   private def placed(aligned: List[(Measure, Int)], keyCount: Int): AggAt =
@@ -983,8 +913,8 @@ private[sql] object SqlGroup:
       mapped(function, pre, at.sum).orElse(matchedArg(function, at))
     else if name.equalsIgnoreCase("min") then mapped(function, pre, at.min)
     else if name.equalsIgnoreCase("max") then mapped(function, pre, at.max)
-    else if SqlConvert.pickName(name).isDefined then
-      val how = SqlConvert.pickKind(name).getOrElse(refused())
+    else if SqlPick.name(name).isDefined then
+      val how = SqlPick.kind(name).getOrElse(refused())
       SqlConvert.arguments(function) match
         case List(arg) =>
           SqlConvert.plainColumn(arg, pre).flatMap(source => at.pick.get((source, how)))
@@ -996,7 +926,7 @@ private[sql] object SqlGroup:
           SqlConvert.plainColumn(arg, pre).flatMap(source => at.spread.get((source, sample, root)))
         case _ => None
     else if Set("string_agg", "listagg").contains(name.toLowerCase(java.util.Locale.ROOT)) then
-      val spec = SqlConvert.stringAggSpec(function)
+      val spec = SqlStringAgg.spec(function)
       for
         source <- SqlConvert.plainColumn(spec.value, pre)
         orders <- orderOrdinals(spec.orders, pre)
@@ -1042,7 +972,7 @@ private[sql] object SqlGroup:
     name != null && (name.equalsIgnoreCase("count") || name.equalsIgnoreCase("sum") ||
       name.equalsIgnoreCase("min") || name.equalsIgnoreCase("max") ||
       name.equalsIgnoreCase("avg") || SqlConvert.spreadOf(name).isDefined ||
-      SqlConvert.pickName(name).isDefined || name.equalsIgnoreCase("string_agg") ||
+      SqlPick.name(name).isDefined || name.equalsIgnoreCase("string_agg") ||
       name.equalsIgnoreCase("listagg") || SqlQuantile.nameOf(function).isDefined)
 
   /** A qualified column is the key it names, not another key or alias with the same name. */
@@ -1112,14 +1042,16 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Of(found, _) => found == name
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
         SqlConvert.Aggregate.Distinct(_) | SqlConvert.Aggregate.Avg(_) |
-        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
+        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) |
+        SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
       false
 
   private def isAvg(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Avg(_) => true
     case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
         SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Distinct(_) |
-        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
+        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) |
+        SqlConvert.Aggregate.StringAgg(_, _, _) | SqlConvert.Aggregate.Quantile(_, _, _, _, _) =>
       false
 
   private def isSpread(bound: Bound): Boolean = bound.kind match

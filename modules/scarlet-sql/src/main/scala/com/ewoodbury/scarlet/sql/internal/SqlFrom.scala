@@ -994,7 +994,7 @@ private[sql] object SqlFrom:
     }
 
   /** The non-empty qualifier written on `column`, when it has one. */
-  private def qualifier(column: Column): Option[String] =
+  private[sql] def qualifier(column: Column): Option[String] =
     Option(column.getTable).flatMap(table => Option(SqlNames.table(table))).filter(_.nonEmpty)
 
   private def fieldOrdinal(fields: Vector[ColumnField], name: String): Option[Int] =
@@ -1142,66 +1142,10 @@ private[sql] object SqlFrom:
     if name == null then None
     else if frame.groups.isDefined then
       frame.groups.flatMap(groups => owned(groups.input, column).flatMap(groups.key))
-    else if frame.scopes.nonEmpty then scoped(frame, column, name)
+    else if frame.scopes.nonEmpty then SqlFromNames.scoped(frame, column, name)
     else
       val qualifier = Option(column.getTable).flatMap(t => Option(SqlNames.table(t)))
       if qualifier.exists(q => !frame.names.exists(known => known.equalsIgnoreCase(q))) then None
       else
         val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
-        if found >= 0 then Some(found) else keptHit(frame, column, name)
-
-  /**
-   * A join or an alias makes each input's columns distinct. An unqualified tie names the join. A
-   * column this binder computed belongs to no input.
-   */
-  private def scoped(
-      frame: SqlConvert.Frame,
-      column: Column,
-      name: String,
-  ): Option[Int] =
-    val fields = SqlConvert.schema(frame)
-    def at(ordinals: Vector[Int]): Option[Int] =
-      ordinals.find { ordinal =>
-        fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
-      }
-    qualifier(column) match
-      case Some(qualifier) =>
-        frame.scopes.find((side, _) => side.equalsIgnoreCase(qualifier)) match
-          case Some((_, ordinals)) => at(ordinals).orElse(keptHit(frame, column, name))
-          case None => None
-      case None =>
-        val hits =
-          (frame.scopes.flatMap((_, ordinals) => at(ordinals)) ++ keptNames(frame, name)).distinct
-        hits match
-          case Vector(one) => Some(one)
-          case more if more.size > 1 =>
-            throw ScarletFailure.user(s"column $name is on both sides of the join")
-          case _ =>
-            val inputs = frame.scopes.flatMap(_._2).toSet
-            fields.indices.find { ordinal =>
-              !inputs.contains(ordinal) &&
-              fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
-            }
-
-  /** The surviving left key for an inner join's dropped right key. */
-  private[sql] def keptHit(
-      frame: SqlConvert.Frame,
-      column: Column,
-      name: String,
-  ): Option[Int] =
-    val wanted = qualifier(column)
-    val hits = frame.keptKeys.flatMap { (side, columnName, ordinal) =>
-      val named = columnName.equalsIgnoreCase(name)
-      val sided = wanted.forall(label => side.equalsIgnoreCase(label))
-      if named && sided then Some(ordinal) else None
-    }
-    hits match
-      case Vector(ordinal) => Some(ordinal)
-      case many if many.size > 1 =>
-        throw ScarletFailure.user(s"column $name is on both sides of the join")
-      case _ => None
-
-  private def keptNames(frame: SqlConvert.Frame, name: String): Vector[Int] =
-    frame.keptKeys.flatMap { (_, columnName, ordinal) =>
-      if columnName.equalsIgnoreCase(name) then Some(ordinal) else None
-    }
+        if found >= 0 then Some(found) else SqlFromNames.keptHit(frame, column, name)

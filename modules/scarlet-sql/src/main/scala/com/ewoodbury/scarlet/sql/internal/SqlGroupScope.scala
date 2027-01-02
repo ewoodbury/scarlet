@@ -125,7 +125,7 @@ private[sql] object SqlGroupScope:
     case analytic: AnalyticExpression =>
       val name = String.valueOf(analytic.getName)
       val lower = name.toLowerCase(java.util.Locale.ROOT)
-      if SqlConvert.pickName(name).isDefined then
+      if SqlPick.name(name).isDefined then
         if analytic.isDistinct then
           throw ScarletFailure.unsupported(s"$lower(distinct) is not supported")
         if analytic.getOrderByElements != null && !analytic.getOrderByElements.isEmpty then

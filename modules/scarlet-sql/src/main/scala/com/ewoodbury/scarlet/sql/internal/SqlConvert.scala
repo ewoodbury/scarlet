@@ -578,13 +578,13 @@ private[sql] object SqlConvert:
   private def plainAggregate(function: Function): Aggregate =
     val name = function.getName
     if name == null then unsupported(function)
-    else if pickName(name).isDefined then
+    else if SqlPick.name(name).isDefined then
       if function.getOrderByElements != null && !function.getOrderByElements.isEmpty then
         throw ScarletFailure.unsupported(
           s"${name.toLowerCase(Locale.ROOT)}(order by) is not supported",
         )
       arguments(function) match
-        case List(only) => Aggregate.Pick(pickName(name).getOrElse(name), only, None)
+        case List(only) => Aggregate.Pick(SqlPick.name(name).getOrElse(name), only, None)
         case _ => unsupported(function)
     else if name.equalsIgnoreCase("__scarlet_filtered_first") then
       arguments(function) match
@@ -617,57 +617,9 @@ private[sql] object SqlConvert:
         case List(only) => Aggregate.Of(name.toLowerCase(Locale.ROOT), only)
         case _ => unsupported(function)
     else if Set("string_agg", "listagg").contains(name.toLowerCase(Locale.ROOT)) then
-      val spec = stringAggSpec(function)
+      val spec = SqlStringAgg.spec(function)
       Aggregate.StringAgg(spec.value, spec.separator, spec.orders)
     else unsupported(function)
-
-  private[sql] def pickName(name: String): Option[String] =
-    val lower = name.toLowerCase(Locale.ROOT)
-    lower match
-      case "any_value" | "first" | "last" => Some(lower)
-      case _ => None
-
-  private[sql] def pickKind(name: String): Option[PickKind] =
-    name.toLowerCase(Locale.ROOT) match
-      case "any_value" => Some(PickKind.AnyValue)
-      case "first" => Some(PickKind.First)
-      case "last" => Some(PickKind.Last)
-      case _ => None
-
-  private[sql] def pickLabel(kind: PickKind): String = kind match
-    case PickKind.AnyValue => "any_value"
-    case PickKind.First => "first"
-    case PickKind.Last => "last"
-
-  private[sql] final case class StringAggSpec(
-      value: Expression,
-      separator: Option[String],
-      orders: Vector[(Expression, Boolean, Boolean)],
-  )
-
-  private[sql] def stringAggSpec(function: Function): StringAggSpec =
-    val lower = Option(function.getName).getOrElse("string_agg").toLowerCase(Locale.ROOT)
-    val (value, separator) = arguments(function) match
-      case List(only) => (only, Some(","))
-      case List(only, sep) => (only, stringAggSeparator(sep, lower))
-      case _ => unsupported(function)
-    val orders = Option(function.getOrderByElements).toVector
-      .flatMap(_.asScala)
-      .map { element =>
-        val expr = Option(element.getExpression).getOrElse(unsupported(function))
-        val descending = !element.isAsc
-        val nullsFirst =
-          element.getNullOrdering ==
-            net.sf.jsqlparser.statement.select.OrderByElement.NullOrdering.NULLS_FIRST
-        (expr, descending, nullsFirst)
-      }
-    StringAggSpec(value, separator, orders)
-
-  private def stringAggSeparator(expr: Expression, lower: String): Option[String] =
-    SqlConvert.unwrap(expr) match
-      case value: StringValue => Some(value.getValue.replace("''", "'"))
-      case _: NullValue => None
-      case _ => throw ScarletFailure.unsupported(s"$lower separator is not supported")
 
   private[sql] enum Aggregate:
     case Count
@@ -1068,7 +1020,7 @@ private[sql] object SqlConvert:
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
       if found >= 0 then found
       else
-        SqlFrom
+        SqlFromNames
           .keptHit(frame, column, name)
           .getOrElse(
             throw ScarletFailure.user(s"column $name is not in the table"),
