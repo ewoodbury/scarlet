@@ -104,14 +104,14 @@ private[sql] object SqlFormula:
     case _ => false
 
   private def sameColumn(left: Column, right: Column): Boolean =
-    val leftName = left.getColumnName
-    val rightName = right.getColumnName
+    val leftName = SqlNames.column(left)
+    val rightName = SqlNames.column(right)
     leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
     sameQualifier(left.getTable, right.getTable)
 
   private def sameQualifier(left: Table, right: Table): Boolean =
-    val leftName = Option(left).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
-    val rightName = Option(right).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
+    val leftName = Option(left).flatMap(t => Option(SqlNames.table(t))).filter(_.nonEmpty)
+    val rightName = Option(right).flatMap(t => Option(SqlNames.table(t))).filter(_.nonEmpty)
     (leftName, rightName) match
       case (None, None) => true
       case (Some(l), Some(r)) => l.equalsIgnoreCase(r)

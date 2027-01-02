@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Assignment 792: `COALESCE` binds a string-literal argument as text beside a string column, and
- * `IFNULL(a, b)` lowers as `COALESCE(a, b)`, matching DuckDB. A string literal beside a
- * non-string argument stays refused. Table `w`: k 1..4; `i` is 10, null, 30, null; `s` is
- * "a", "b", null, null.
+ * `IFNULL(a, b)` lowers as `COALESCE(a, b)`, matching DuckDB. A string literal beside a non-string
+ * argument stays refused. Table `w`: k 1..4; `i` is 10, null, 30, null; `s` is "a", "b", null,
+ * null.
  */
 class TestSqlCoalesceStringIfnull792 extends AnyFlatSpec with Matchers:
 
@@ -77,13 +77,17 @@ class TestSqlCoalesceStringIfnull792 extends AnyFlatSpec with Matchers:
   }
 
   "coalesce" should "still refuse a string literal beside a non-string argument" in {
-    intercept[ScarletUnsupportedFailure] {
+    val thrown = intercept[ScarletUnsupportedFailure] {
       collect("select k, coalesce(i, 'none') from w order by k")
     }
+    thrown.getMessage should include("that function is not supported: \"coalesce(i, 'none')\"")
+    thrown.getMessage should include("(line 1, column")
   }
 
   "ifnull" should "refuse wrong arity" in {
-    intercept[ScarletUnsupportedFailure] {
+    val thrown = intercept[ScarletUnsupportedFailure] {
       collect("select k, ifnull(i, 0, 1) from w order by k")
     }
+    thrown.getMessage should include("that function is not supported: \"ifnull(i, 0, 1)\"")
+    thrown.getMessage should include("(line 1, column")
   }

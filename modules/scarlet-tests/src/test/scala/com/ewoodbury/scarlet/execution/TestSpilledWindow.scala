@@ -143,9 +143,13 @@ class TestSpilledWindow extends AnyFlatSpec with SpillCheck with SqlQueryCheck:
     val good =
       "select id, sum(v) over (order by id rows between unbounded preceding and current row) as s from t"
     run(good).zip(inMemory(good, input)).filter((a, b) => a != b).take(1) shouldBe empty
+    // The window gets the two columns it reads and no others, which fit.
+    val narrow =
+      "select id, sum(v) over (order by id rows between 3 preceding and current row) as s from t"
+    run(narrow) shouldBe inMemory(narrow, input)
     val refused = intercept[MemoryLimitExceededException] {
       run(
-        "select id, sum(v) over (order by id rows between 3 preceding and current row) as s from t",
+        "select id, k, hot, v, w, d, day, x, b, sum(v) over (order by id rows between 3 preceding and current row) as s from t",
       )
     }
     refused.getMessage should include("A window partition of")

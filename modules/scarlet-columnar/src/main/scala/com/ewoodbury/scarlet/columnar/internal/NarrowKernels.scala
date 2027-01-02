@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules, FloatOrder}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules, FloatOrder, ScarletFailure}
 
 /**
  * Chunk working state, output accumulators, and chunked kernels split out of [[NarrowPipeline]] to
@@ -228,14 +228,11 @@ private[columnar] object NarrowKernels:
       case (_, I) => bits.toInt.toLong
       case _ => bits
 
-  private[columnar] def refuseZero(): Nothing = throw new IllegalArgumentException(
-    "divide by zero",
-  )
+  private[columnar] def refuseZero(): Nothing = throw ScarletFailure.user("divide by zero")
 
-  private def refuseOverflow(): Nothing = throw new IllegalArgumentException("integer overflow")
+  private def refuseOverflow(): Nothing = throw ScarletFailure.user("integer overflow")
 
-  private def refuseCastOverflow(): Nothing =
-    throw new IllegalArgumentException("CAST to INT overflows")
+  private def refuseCastOverflow(): Nothing = throw ScarletFailure.user("CAST to INT overflows")
 
   /** `Math.*Exact` reports overflow with an `ArithmeticException`; remap it to one message. */
   private inline def checkedIntAdd(x: Int, y: Int): Int =
@@ -407,6 +404,13 @@ private[columnar] object NarrowKernels:
   private[columnar] def remainder(a: Int, d: Int, divisor: Int): Kernel =
     val (m, k) = magic(divisor)
     ints(a, a, d, (x, _) => x - quotient(x, divisor, m, k) * divisor)
+
+  /** `x % y` for a per-row divisor. `MinValue % -1` is 0, so only a zero divisor refuses. */
+  private[columnar] def remainderBy(a: Int, b: Int, d: Int): Kernel =
+    ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x % y)
+
+  private[columnar] def remainderByLong(a: Int, b: Int, d: Int): Kernel =
+    longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x % y)
 
   private def magic(divisor: Int): (Long, Int) =
     val magnitude = math.abs(divisor.toLong)
