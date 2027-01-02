@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, SpillBudget}
 
 /**
  * One TPC-H query for the memory comparison.
@@ -66,6 +66,23 @@ object MemoryQuery:
     if directory.isEmpty then fail("set SCARLET_SPILL_DIR")
     val budget = if spill then poolBytes() else saved.spillBudgetBytes
     val cap = if spill then envLong("SCARLET_SPILL_CAP") else saved.spillMaxBytes
+    // SF100 names the per-store cap. The shared cap stays SCARLET_SPILL_CAP.
+    // Other measurements keep today's single cap.
+    val storeText = if spill then envText("SCARLET_SPILL_STORE_BYTES", "") else ""
+    val perStore =
+      if storeText.nonEmpty then java.lang.Long.parseLong(storeText) else cap
+    val maxFiles =
+      if storeText.nonEmpty then envInt("SCARLET_SPILL_FILES", saved.spillMaxFiles)
+      else saved.spillMaxFiles
+    val fanIn =
+      if storeText.nonEmpty then envInt("SCARLET_SPILL_FAN_IN", saved.spillFanIn)
+      else saved.spillFanIn
+    val shared =
+      if storeText.nonEmpty then Some(new SpillBudget(cap)) else saved.spillBudget
+    if storeText.nonEmpty then
+      println(
+        "LIMITS files=" + maxFiles + " store=" + perStore + " shared=" + cap + " fan_in=" + fanIn,
+      )
     EngineConfig.set(
       saved.copy(
         threadPoolSize = threads,
@@ -73,7 +90,10 @@ object MemoryQuery:
         spillEnabled = spill,
         spillDirectory = directory,
         spillBudgetBytes = budget,
-        spillMaxBytes = cap,
+        spillMaxBytes = perStore,
+        spillMaxFiles = maxFiles,
+        spillFanIn = fanIn,
+        spillBudget = shared,
       ),
     )
 
