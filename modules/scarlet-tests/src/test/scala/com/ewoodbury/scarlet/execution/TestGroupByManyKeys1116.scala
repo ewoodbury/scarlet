@@ -13,10 +13,10 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
  * input. Every agreeing query runs through [[SqlQueryCheck.duckPaths]]: optimize on and off, the
  * row path, and the DuckDB oracle.
  *
- * Floating-point and boolean group keys are pinned as refusals, named after the key kind; a date
- * key is exercised through count-only groups, as the DuckDB oracle reports `DATE` output as an
- * integer day count. DuckDB expected rows for the refused shapes are recorded in the assignment's
- * `## Results`.
+ * Floating-point group keys are pinned as refusals, named after the key kind. A boolean beside a
+ * float is refused because of the float. A date key is exercised through count-only groups, as the
+ * DuckDB oracle reports `DATE` output as an integer day count. DuckDB expected rows for the
+ * refused shapes are recorded in the assignment's `## Results`.
  */
 final class TestGroupByManyKeys1116 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -184,13 +184,11 @@ final class TestGroupByManyKeys1116 extends AnyFlatSpec with SqlBatch with SqlQu
     )
   }
 
-  "a boolean group key" should "be refused by name" in {
-    // DuckDB returns (false, 2.0, 3, 30, 80), (false, 9.0, 1, 110, 110),
-    // (true, 0.5, 2, 90, 100), (true, 1.5, 3, 10, 40), (true, 9.0, 1, 120, 120),
-    // (true, NULL, 1, 60, 60), (NULL, NULL, 1, 70, 70).
+  "a boolean group key beside a float" should "be refused by name" in {
+    // g5 is a bool and is legal. g3 is a float, so the group stays refused.
     refused(
       "select g5, g3, count(*) as c, min(v) as mn, max(v) as mx from t group by g5, g3 order by g5, g3",
-      "group key Bool is not supported",
+      "group key Float64 is not supported",
       tables,
     )
   }
