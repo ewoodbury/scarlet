@@ -9,9 +9,8 @@ import com.ewoodbury.scarlet.core.internal.{DateRule, WideInput}
 
 /**
  * DATE and TIMESTAMP columns compared with string literals, typed literals, and casts (assignment
- * 1384). Filter forms agree with DuckDB through [[SqlQueryCheck.duckPaths]]; a bare `CAST`
- * projection is refused ("that SQL syntax is not supported") while DuckDB answers `Int32(19723)` /
- * `Timestamp(1704110400000000)`. The `d`/`ts` projection uses [[SqlQueryCheck.samePaths]] because
+ * 1384). Filter forms and a bare `CAST` projection agree with DuckDB through
+ * [[SqlQueryCheck.duckPaths]]. The `d`/`ts` projection uses [[SqlQueryCheck.samePaths]] because
  * `DuckConformance` reads DATE results back as Int32.
  */
 final class TestDifferentialTemporalLiterals1384
@@ -70,10 +69,9 @@ final class TestDifferentialTemporalLiterals1384
     columnar shouldBe expected
   }
 
-  "bare CAST projections" should "be refused" in {
-    refused(
+  "bare CAST projections" should "agree with DuckDB" in {
+    val _ = duckPaths(
       "select CAST('2024-01-01' AS DATE), CAST('2024-01-01 12:00:00' AS TIMESTAMP)",
-      "not supported",
       tables,
     )
   }
