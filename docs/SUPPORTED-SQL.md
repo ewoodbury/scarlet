@@ -215,6 +215,24 @@ select id, date '2024-03-01' - date '2024-01-15' as days from t
 select case when v >= 40 then 'big' else 'small' end from t
 ```
 
+## In-memory tables
+
+An engine owns a session catalog of in-memory tables. `engine.sql(statement, Map.empty)` creates,
+fills, queries, replaces and drops them; `Sql.run` stays stateless and refuses table statements by
+name. Temporary tables shadow a same-named main table until dropped.
+
+```text
+create table t (a integer not null, b varchar default 'd')
+insert into t values (1, 'x'), (2, 'y')
+insert into t (a) values (3)
+create table u as select a as x from t
+create or replace table u as select x + 1 as x from u
+drop table u
+```
+
+Column constraints other than `NULL`, `NOT NULL` and a constant `DEFAULT` (including `PRIMARY KEY`),
+sized types such as `VARCHAR(10)`, and table options are refused by name.
+
 ## Refused
 
 These shapes are refused with a named error rather than silently answered:
