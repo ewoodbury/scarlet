@@ -112,10 +112,10 @@ final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
     val _ = duckPaths("select date '2024-03-01' - date '2024-02-29'", input)
   }
 
-  it should "fold a literal day interval to the next date" in {
+  it should "fold a literal day interval to the next midnight timestamp" in {
     val sql = "select date '2024-02-29' + interval 1 day"
     val (columnar, _) = samePaths(sql, input)
-    columnar shouldBe List(Vector(Cell.Date(19783)))
-    // DuckDB keeps the same midnight as a timestamp. The fold stays a date.
+    // DuckDB returns a timestamp at the same midnight, so the fold does too.
+    columnar shouldBe List(Vector(Cell.Timestamp(1709251200000000L)))
     DuckConformance.query(sql, input) shouldBe List(Vector(Cell.Timestamp(1709251200000000L)))
   }

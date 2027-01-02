@@ -329,15 +329,21 @@ private[sql] object SqlDate:
         case _ => None
 
   private def step(day: Int, count: Int, kind: String, subtract: Boolean): Found =
+    // DuckDB returns a timestamp for a date plus any interval, at midnight.
     kind.toLowerCase(Locale.ENGLISH) match
-      case "day" | "days" if subtract => Found.Day(DateRule.minusDays(day, count))
-      case "day" | "days" => Found.Day(DateRule.minusDays(day, -count))
-      case "month" | "months" => shiftMonths(day, if subtract then -count else count)
+      case "day" | "days" =>
+        Found.Stamp(day.toLong * MicrosPerDay + signed(count, MicrosPerDay, subtract))
+      case "month" | "months" => stampOfDay(shiftMonths(day, if subtract then -count else count))
       case "year" | "years" =>
-        shiftMonths(day, if subtract then -count * 12 else count * 12)
+        stampOfDay(shiftMonths(day, if subtract then -count * 12 else count * 12))
       case "hour" | "hours" | "minute" | "minutes" | "second" | "seconds" =>
         Found.Stamp(day.toLong * MicrosPerDay + signed(count, unitMicros(kind), subtract))
       case _ => Found.Bad("that interval is not supported", unsupported = true)
+
+  private def stampOfDay(found: Found): Found =
+    found match
+      case Found.Day(next) => Found.Stamp(next.toLong * MicrosPerDay)
+      case other => other
 
   private def signed(count: Int, unitMicros: Long, subtract: Boolean): Long =
     if subtract then -count.toLong * unitMicros else count.toLong * unitMicros
