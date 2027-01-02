@@ -581,7 +581,23 @@ existing `engine.sql(statement, tables)` overloads with an empty caller map for 
 - `INSERT INTO t [(col, ...)] VALUES (...), (...)` and `INSERT INTO t [(col, ...)] SELECT ...`;
   omitted columns take their default or `NULL`, `NOT NULL` is checked on every row, and casts use
   the SQL cast rules
-- `DROP TABLE [IF EXISTS] t`
+- `DROP TABLE [IF EXISTS] t [CASCADE|RESTRICT]`
+- `CREATE [OR REPLACE] [TEMP|TEMPORARY] VIEW [IF NOT EXISTS] v [(col, ...)] AS SELECT ...`;
+  `DROP VIEW [IF EXISTS] v [CASCADE|RESTRICT]`
+
+Views share the table namespace in each of `main` and `temp`, store only their select text and
+optional column list, and bind it again in their own scope on each read against the current
+catalog snapshot. They see later table changes, a `SELECT *` view follows the base table's current
+columns, and a missing base table fails when the view is read. A table alias column list
+(`t x(y)`) renames a prefix of the relation's columns and too many names is refused. A view's
+column list does the same for its output; repeated output names get `_1`, `_2` suffixes. `CREATE
+VIEW IF NOT EXISTS` leaves any existing same-named relation untouched. Replacing a table with a
+view (or the reverse), dropping a table as a view (or the reverse), and `INSERT`, `UPDATE` or
+`DELETE` against a view are errors; `CASCADE` and `RESTRICT` are accepted and ignored as in
+DuckDB 2.0.1. Materialized, recursive, secure and option (`WITH (...)`) views are refused by name.
+Direct and indirect cycles are accepted at creation where DuckDB accepts them and fail with an
+`infinite recursion` error when read. View creation bumps the catalog version, so prepared-query
+caches are invalidated when a view or a table it reads changes.
 
 Columns support the existing stored kinds; constraints other than `NULL`, `NOT NULL` and a constant
 `DEFAULT` (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`, generated columns and `COLLATE`), sized

@@ -215,11 +215,12 @@ select id, date '2024-03-01' - date '2024-01-15' as days from t
 select case when v >= 40 then 'big' else 'small' end from t
 ```
 
-## In-memory tables
+## In-memory tables and views
 
-An engine owns a session catalog of in-memory tables. `engine.sql(statement, Map.empty)` creates,
-fills, queries, replaces and drops them; `Sql.run` stays stateless and refuses table statements by
-name. Temporary tables shadow a same-named main table until dropped.
+An engine owns a session catalog of in-memory tables and views. `engine.sql(statement, Map.empty)`
+creates, fills, queries, replaces and drops them; `Sql.run` stays stateless and refuses table and
+view statements by name. Temporary tables and views shadow a same-named main relation until
+dropped.
 
 ```text
 create table t (a integer not null, b varchar default 'd')
@@ -227,8 +228,24 @@ insert into t values (1, 'x'), (2, 'y')
 insert into t (a) values (3)
 create table u as select a as x from t
 create or replace table u as select x + 1 as x from u
+create view v (x) as select a from t where a > 1
+create or replace view v as select a + 1 as x from t
+select x from v order by x
+drop view v
 drop table u
 ```
+
+A view stores its query definition, not rows. Reading it binds the definition again in its own
+scope over the current catalog, so it sees later inserts and a `SELECT *` view sees the base
+table's current columns. A view over a dropped table fails until the table returns; replacing a
+table with a view (or the reverse) is an error, and `DROP VIEW` names a table as the wrong kind
+(and `DROP TABLE` a view). Direct and indirect view cycles fail with a recursion error when read.
+`CREATE VIEW IF NOT EXISTS` is accepted and leaves an existing relation untouched.
+`CREATE [OR REPLACE] [TEMP|TEMPORARY] VIEW [IF NOT EXISTS] v [(col, ...)] AS SELECT ...` and
+`DROP VIEW [IF EXISTS] v [CASCADE|RESTRICT]` are supported. An alias column list may rename a
+prefix or all columns, and repeated output names become `_1`, `_2` suffixes. Materialized,
+recursive, secure and options views (`WITH (...)`) are refused by name, as are `INSERT`, `UPDATE`
+and `DELETE` against a view.
 
 Column constraints other than `NULL`, `NOT NULL` and a constant `DEFAULT` (including `PRIMARY KEY`),
 sized types such as `VARCHAR(10)`, and table options are refused by name.

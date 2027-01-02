@@ -405,6 +405,12 @@ private[sql] object SqlConvert:
       val used = done.map(_._2).toSet
       val free =
         if !used.contains(name) || explicit.contains(ordinal) then name
+        else if SqlViews.inView then
+          Iterator
+            .from(1)
+            .map(n => s"${name}_$n")
+            .filterNot(c => used(c) || names(c))
+            .next()
         else Iterator.from(2).map(n => s"$name$n").filterNot(c => used(c) || names(c)).next()
       done :+ (ordinal, free)
     }
@@ -1047,7 +1053,12 @@ private[sql] object SqlConvert:
   private[sql] def schema(frame: Frame): Vector[ColumnField] = fieldsOf(frame.rows)
 
   /** The qualifier written in the query, and the registered table it reads. */
-  private[sql] final case class Relation(name: String, stored: String, aliased: Boolean)
+  private[sql] final case class Relation(
+      name: String,
+      stored: String,
+      aliased: Boolean,
+      columns: Option[Vector[String]] = None,
+  )
 
   private[sql] def relation(from: FromItem): Relation = from match
     case table: Table =>
@@ -1056,15 +1067,23 @@ private[sql] object SqlConvert:
       val stored = SqlNames.table(table)
       if stored == null || stored.isEmpty then unsupported(table)
       val alias = Option(table.getAlias)
-      alias.foreach { a =>
+      val columns = alias.flatMap { a =>
         val listed = Option(a.getAliasColumns)
-        if listed.exists(!_.isEmpty) then unsupported(a)
+          .map(_.asScala.toVector)
+          .getOrElse(Vector.empty[Alias.AliasColumn])
+        if listed.isEmpty then None
+        else
+          val names = listed.map(column => SqlNames.bare(column.name))
+          names.foreach { name =>
+            if name == null || name.isEmpty then unsupported(a)
+          }
+          Some(names)
       }
       alias
         .flatMap(a => Option(SqlNames.alias(a)))
         .filter(l => l.nonEmpty && !l.equalsIgnoreCase(stored)) match
-        case Some(label) => Relation(label, stored, true)
-        case None => Relation(stored, stored, false)
+        case Some(label) => Relation(label, stored, true, columns)
+        case None => Relation(stored, stored, false, columns)
     case other => unsupported(other)
 
   /** One registered table. An alias becomes the only qualifier for that input. */
@@ -1073,7 +1092,7 @@ private[sql] object SqlConvert:
       from: FromItem,
   ): Frame =
     val found = relation(from)
-    val rows = resolve(tables, found.stored)
+    val rows = SqlAliasColumns.resolved(tables, found)
     val ordinals = fieldsOf(rows).indices.toVector
     val scopes =
       if found.aliased then Vector((found.name, ordinals)) else Vector.empty[(String, Vector[Int])]
