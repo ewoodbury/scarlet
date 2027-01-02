@@ -74,11 +74,13 @@ private[execution] object JoinFilters:
   ): Seq[Partition[ColumnSlice]] => Seq[Partition[ColumnSlice]] =
     val slices = right.iterator.flatMap(_.data.iterator).toVector
     val buildFields = slices.headOption.map(_.fields)
-    val scanned = JoinRuntimePushdown.probeScanInfo(join.left, join.leftKey)
+    val scanned = JoinRuntimePushdown.probeScans(join.left, join.leftKey)
     // Rows of a group whose key cannot match are not needed either.
-    val grouped = JoinRuntimePushdown.groupScanInfo(join.left, join.leftKey)
+    val grouped = JoinRuntimePushdown.groupScanInfo(join.left, join.leftKey).toVector
+    val probeScans = scanned ++ grouped
     val probeRows =
-      scanned.orElse(grouped).flatMap((parts, _) => TableScanRun.streamedRows(parts))
+      val rows = probeScans.flatMap((parts, _) => TableScanRun.streamedRows(parts))
+      if probeScans.nonEmpty && rows.size == probeScans.size then Some(rows.sum) else None
     val built = buildFields.flatMap(fields =>
       fields.lift(key).flatMap { field =>
         RuntimeFilter.build(
@@ -90,11 +92,9 @@ private[execution] object JoinFilters:
         )
       },
     )
-    val probeScan = scanned.orElse(
-      grouped.filter((_, field) => built.exists(_.kind == field.kind)),
-    )
-    probeScan.foreach { (parts, field) =>
-      built.foreach { found =>
+    val matching = probeScans.filter((_, field) => built.exists(_.kind == field.kind))
+    matching.foreach { (parts, field) =>
+      built.filter(_.kind == field.kind).foreach { found =>
         val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
       }
     }
@@ -107,7 +107,7 @@ private[execution] object JoinFilters:
       do
         val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
     val probeKind =
-      probeScan
+      matching.headOption
         .map(_._2.kind)
         .orElse(buildFields.flatMap(_.lift(key)).map(_.kind))
     (built, probeKind) match
