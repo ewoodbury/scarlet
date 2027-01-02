@@ -227,7 +227,9 @@ private[sql] object SqlShared:
    * the collected rows into typed primitive arrays so no per-column `Vector` of boxed `Cell`s is
    * built during the rebuild.
    */
-  private def columnsOf(rows: Dataset[Row]): Vector[WideInput] =
+  private def columnsOf(written: Dataset[Row]): Vector[WideInput] =
+    // The statement is simplified when all of it is converted, and these rows are read before.
+    val rows = SqlBind.prepare(written)
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
       .getOrElse {

@@ -99,9 +99,16 @@ final class TestSharedColumns extends AnyFlatSpec with SqlBatch with SqlQueryChe
     // `*` over a join leaves out the second key, where DuckDB keeps it.
     assert(notes(scans(sql)).nonEmpty)
     val kept = reads("""with big as (select * from l where l_qty > 10)
+      |select * from big union all select * from big
+      |order by l_key, l_part, l_qty, l_note""".stripMargin)
+    assert(notes(kept).nonEmpty)
+  }
+
+  "A WITH table read twice" should "leave out the columns that no use reads" in {
+    val kept = reads("""with big as (select * from l where l_qty > 10)
       |select a.l_key, count(*) as c from big a, big b where a.l_key = b.l_key
       |group by a.l_key order by a.l_key""".stripMargin)
-    assert(notes(kept).nonEmpty)
+    assert(notes(kept).isEmpty)
   }
 
   "A name in another case" should "still be read" in {

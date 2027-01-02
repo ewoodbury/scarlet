@@ -108,9 +108,9 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by EventTime, SearchPhrase limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.timedPhrases()),
     )
-    /* timedPhrases is already sorted by EventTime, SearchPhrase; the query sort fuses into that
-     * one. */
-    shape shouldBe "WideProject(WideLimit(WideSort(WideFilter1(WideFilter1(Scan)))))"
+    /* timedPhrases is already sorted by EventTime, SearchPhrase, and without empty phrases; the
+     * query's sort and filter fuse into those. */
+    shape shouldBe "WideProject(WideLimit(WideSort(WideFilter1(Scan))))"
     sameOrder(rows, rowPath)
     val hand = ClickBenchSlice.timedPhrases().collect().toList.take(10).map(row => textAt(row, 1))
     rows.map(row => textAt(row, 0)) shouldBe hand

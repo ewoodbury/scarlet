@@ -68,7 +68,10 @@ private[scarlet] object PhysicalRun:
     case Rel.Aggregate(input, keys, measures, None) =>
       val (child, rest) = PhysicalPlanner.physical(input, sources)
       val below =
-        child.flatMap(op => GroupBelowJoin(op, keys, measures, PhysicalPlanner.belowJoin))
+        child.flatMap { op =>
+          GroupBelowJoin(op, keys, measures, PhysicalPlanner.belowJoin)
+            .orElse(GroupBelowLookup(op, keys, measures, PhysicalPlanner.belowJoin))
+        }
       (below.orElse(child.flatMap(op => PhysicalPlanner.group(op, keys, measures))), rest)
     case Rel.Sort(_, _, Some(_)) => (None, sources)
     case Rel.Sort(input, keys, None) =>

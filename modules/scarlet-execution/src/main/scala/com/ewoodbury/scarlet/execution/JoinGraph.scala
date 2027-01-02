@@ -126,9 +126,12 @@ private[execution] object JoinGraph:
     val inner = ((1 << flat.inputs) - 1) & ~hungMask(flat)
     flat.hung.size < written.hung.size || flat.hung.exists(one => (inner & ~one.under) != 0)
 
-  private def hungMask(flat: Flat): Int = flat.hung.foldLeft(0)((mask, one) => mask | (1 << one.at))
+  private def hungMask(flat: Flat): Int =
+    flat.hung.foldLeft(0)((mask, one) => mask | (1 << one.at))
 
-  /** Makes each left join an inner one that an equality or a comparison above it needs to match. */
+  /**
+   * Makes each left join an inner one that an equality or a comparison above it needs to match.
+   */
   @tailrec
   private def settled(flat: Flat): Flat =
     flat.hung.find(one => needed(flat, one.at)) match
@@ -364,7 +367,7 @@ private[execution] object JoinGraph:
     Expr.columns(expr).foldLeft(0)((mask, id) => mask | (1 << leafOf(id)))
 
   /** True for an expression that gives an answer for every row, so it may run early. */
-  private def total(expr: Expr): Boolean = expr match
+  private[execution] def total(expr: Expr): Boolean = expr match
     case Expr.Col(_) => true
     case Expr.Call(op, args) =>
       args.forall(total) && (op match

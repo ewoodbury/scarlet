@@ -35,6 +35,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Optimize.appended(input, Vector(Expr.of(expr) -> name)).getOrElse(fail("unknown fields"))
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
   private val eqNull = ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0))
+  private val atLeastTwo = ColumnCompare(CompareOp.Ge, ColumnLiteral.Int64(2L))
 
   "a filter of a project" should "filter the source column" in {
     val project = proj(scan, Vector(0 -> "n", 1 -> "m"))
@@ -183,7 +184,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case other => fail(s"expected a pruned left-join group, got $other")
   }
 
-  "a filter of a join" should "filter the left source column" in {
+  "a filter of a join" should "filter both sides on their key" in {
     val join = Rel.Join(
       scan,
       right,
@@ -195,7 +196,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val filtered = Rel.Filter(join, column = 0, eqNull)
     Optimize.simplify(filtered) shouldBe Rel.Join(
       Rel.Filter(scan, column = 0, eqNull),
-      right,
+      Rel.Filter(right, column = 0, eqNull),
       JoinKey(0),
       JoinKey(0),
       broadcast = None,
@@ -236,7 +237,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Optimize.simplify(filtered) shouldBe filtered
   }
 
-  "a filter of a left join" should "filter the left source column" in {
+  "a filter of a left join" should "filter both sides on their key" in {
     val join = Rel.Join(
       scan,
       right,
@@ -248,12 +249,33 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val filtered = Rel.Filter(join, column = 0, eqNull)
     Optimize.simplify(filtered) shouldBe Rel.Join(
       Rel.Filter(scan, column = 0, eqNull),
-      right,
+      Rel.Filter(right, column = 0, eqNull),
       JoinKey(0),
       JoinKey(0),
       broadcast = None,
       outer = true,
     )
+  }
+
+  "a filter of another column of a left join" should "filter only the left side" in {
+    val joined =
+      (left: Rel) => Rel.Join(left, right, JoinKey(0), JoinKey(0), broadcast = None, outer = true)
+    val filtered = Rel.Filter(joined(scan), column = 1, greater)
+    Optimize.simplify(filtered) shouldBe joined(Rel.Filter(scan, column = 1, greater))
+  }
+
+  "a filter above another filter" should "go below it when it can go further" in {
+    val grouped = Rel.Aggregate(scan, Vector(0), Vector.empty[Measure])
+    val counted = Rel.Filter(grouped, column = 1, atLeastTwo)
+    Optimize.simplify(Rel.Filter(counted, column = 0, greater)) shouldBe Rel.Filter(
+      Rel.Aggregate(Rel.Filter(scan, column = 0, greater), Vector(0), Vector.empty[Measure]),
+      column = 1,
+      atLeastTwo,
+    )
+    val below = Rel.Filter(scan, column = 1, greater)
+    Optimize.simplify(Rel.Filter(below, column = 0, eqNull)) shouldBe
+      Rel.Filter(below, column = 0, eqNull)
+    Optimize.simplify(Rel.Filter(below, column = 1, greater)) shouldBe below
   }
 
   "a filter of a group" should "filter the source key" in {

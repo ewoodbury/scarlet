@@ -64,6 +64,12 @@ private[execution] object RowEstimate:
     case PhysicalOp.WideGroupList(child, keys, _) => grouped(op, child, keys)
     case PhysicalOp.WideSort(child, _) => of(child)
     case PhysicalOp.WideDistinct(child) => of(child)
+    case PhysicalOp.Union(left, right) =>
+      for
+        l <- of(left)
+        r <- of(right)
+        if l.width == r.width
+      yield union(l, r)
     case PhysicalOp.WideLimit(child, count, _) =>
       of(child).map(found => found.copy(rows = math.min(found.rows, count.toDouble)))
     case _ => None
@@ -155,7 +161,21 @@ private[execution] object RowEstimate:
           rows = input.rows * share,
           column = at => if at == column then after else input.column(at),
         )
-      case None => input.copy(rows = input.rows * share(compare, found))
+      case None =>
+        val kept = input.copy(rows = input.rows * share(compare, found))
+        listedRange(compare).fold(kept) { (low, high) =>
+          val after = found.copy(range = Some((low, high)))
+          kept.copy(column = at => if at == column then after else input.column(at))
+        }
+
+  /** The least and the greatest value of an `IN` list. */
+  private def listedRange(compare: ColumnCompare): Option[(Double, Double)] =
+    val values = compare match
+      case ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32s(listed)) => listed.map(_.toDouble)
+      case ColumnCompare(CompareOp.Eq, ColumnLiteral.Int64s(listed)) => listed.map(_.toDouble)
+      case ColumnCompare(CompareOp.Eq, ColumnLiteral.Dates(listed)) => listed.map(_.toDouble)
+      case _ => Vector.empty[Double]
+    values.minOption.zip(values.maxOption)
 
   private def narrow(
       span: (Double, Double),
@@ -264,8 +284,21 @@ private[execution] object RowEstimate:
         right.column(if from >= rightKey then from + 1 else from)
     fresh(rows, math.max(left.base, right.base), left.width + right.width - 1, column)
 
+  private def union(left: RowEstimate, right: RowEstimate): RowEstimate =
+    def column(at: Int): ColumnEstimate =
+      val (l, r) = (left.column(at), right.column(at))
+      val span = for
+        (a, b) <- l.range
+        (c, d) <- r.range
+      yield (math.min(a, c), math.max(b, d))
+      val distinct = span.fold(l.distinct + r.distinct)((low, high) =>
+        math.min(l.distinct + r.distinct, high - low + 1.0),
+      )
+      ColumnEstimate(distinct, span, Expr.Col(at), aggregate = false)
+    fresh(left.rows + right.rows, left.base + right.base, left.width, column)
+
   /** The distinct values a filtered range still allows. */
-  private def left(column: ColumnEstimate): Double =
+  def left(column: ColumnEstimate): Double =
     column.range.fold(column.distinct)((low, high) => math.min(column.distinct, high - low + 1.0))
 
   private def group(input: RowEstimate, keys: Vector[Int], width: Int): RowEstimate =

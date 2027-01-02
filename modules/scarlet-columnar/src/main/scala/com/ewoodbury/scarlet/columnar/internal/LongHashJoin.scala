@@ -36,7 +36,8 @@ private[scarlet] object LongHashJoin:
    * Build and probe row indices of an inner join on int64 keys. The build side is hashed and the
    * probe side is scanned once; output pairs `(build row, probe row)` are in probe order, and the
    * build chain is newest-first within a probe row. A null key never matches. This is the indexed
-   * join used by [[WideJoin]]; it writes no key column and no value validity bitmap.
+   * join used by [[WideJoin]]; it writes no key column and no value validity bitmap. The third
+   * result is how many pairs there are. The arrays may be longer.
    */
   private[columnar] def innerIndices(
       buildKeys: Int64Column,
