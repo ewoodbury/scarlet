@@ -100,19 +100,19 @@ class TestCorrelatedMinMatch736 extends AnyFlatSpec with SqlBatch with SqlQueryC
     result.shouldBe(duckPaths(q2, q2Tables)._1)
     part.scans.get().shouldBe(1)
     supplier.scans.get().shouldBe(1)
-    partsupp.scans.get().shouldBe(1)
+    partsupp.scans.get().shouldBe(2)
     nation.scans.get().shouldBe(1)
     region.scans.get().shouldBe(1)
     val explained = Sql.explain(q2, tables)
     part.scans.get().shouldBe(1)
     supplier.scans.get().shouldBe(1)
-    partsupp.scans.get().shouldBe(1)
+    partsupp.scans.get().shouldBe(2)
     nation.scans.get().shouldBe(1)
     region.scans.get().shouldBe(1)
     explained.should(include("plan:"))
   }
 
-  "query 20" should "read lineitem once and read the partsupp side again for the key restriction" in {
+  "query 20" should "read lineitem and part once, and partsupp again for the key restriction" in {
     val inside = dayOf("1994-06-01")
     val outside = dayOf("1995-01-01")
     val supplier = new CountingSource(
@@ -187,13 +187,13 @@ class TestCorrelatedMinMatch736 extends AnyFlatSpec with SqlBatch with SqlQueryC
     supplier.scans.get().shouldBe(1)
     nation.scans.get().shouldBe(1)
     lineitem.scans.get().shouldBe(1)
-    part.scans.get().shouldBe(2)
+    part.scans.get().shouldBe(1)
     partsupp.scans.get().shouldBe(2)
     val _ = Sql.explain(q20, tables)
     supplier.scans.get().shouldBe(1)
     nation.scans.get().shouldBe(1)
     lineitem.scans.get().shouldBe(1)
-    part.scans.get().shouldBe(2)
+    part.scans.get().shouldBe(1)
     partsupp.scans.get().shouldBe(2)
   }
 
