@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.util.regex.Pattern
 
 import scala.collection.mutable
+import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.conformance.SqllogicModel.*
 import com.ewoodbury.scarlet.core.{Cell, Row}
@@ -184,7 +185,7 @@ object SqllogicCompare:
     try
       val matched = Pattern.compile(pattern, Pattern.DOTALL).matcher(actual).matches()
       matched == wantMatch
-    catch case _: Throwable => false
+    catch case NonFatal(_) => false
 
   private def numericValue(cell: Cell): Option[BigDecimal] = cell match
     case Cell.Int32(value) => Some(BigDecimal.valueOf(value.toLong))

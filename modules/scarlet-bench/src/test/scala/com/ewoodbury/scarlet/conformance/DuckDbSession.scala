@@ -114,7 +114,7 @@ final class DuckDbSession(val connection: Connection):
               .getString(2)
               .toLowerCase(Locale.ROOT))
         finally views.close()
-      catch case _: Throwable => ()
+      catch case NonFatal(_) => ()
       found.toSet
     finally statement.close()
 

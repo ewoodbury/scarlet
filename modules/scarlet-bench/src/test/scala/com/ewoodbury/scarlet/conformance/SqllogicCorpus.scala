@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 
 import scala.jdk.CollectionConverters.*
+import scala.util.control.NonFatal
 
 /** Pinned DuckDB sqllogictest corpus fetch into a cache folder outside git. */
 @SuppressWarnings(Array("org.wartremover.warts.All"))
@@ -98,9 +99,9 @@ object SqllogicCorpus:
               throw new IllegalStateException(s"corpus cache $target was not usable")
         target
       catch
-        case error: Throwable =>
+        case NonFatal(error) =>
           try deleteTree(temp)
-          catch case _: Throwable => ()
+          catch case NonFatal(_) => ()
           throw error
 
   def run(command: Seq[String]): Unit =

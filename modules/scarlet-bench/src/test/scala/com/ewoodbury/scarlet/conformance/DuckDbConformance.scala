@@ -269,9 +269,9 @@ object DuckDbConformance:
           emit("file", "harness-error", errorText(error))
       finally
         try connection.close()
-        catch case _: Throwable => ()
+        catch case NonFatal(_) => ()
         try deleteTree(scratchDir)
-        catch case _: Throwable => ()
+        catch case NonFatal(_) => ()
 
     private def emit(kind: String, status: String, detail: String): Unit =
       recordNo += 1
