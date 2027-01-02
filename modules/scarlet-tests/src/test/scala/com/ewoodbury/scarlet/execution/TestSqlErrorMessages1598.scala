@@ -11,7 +11,10 @@ import com.ewoodbury.scarlet.sql.Sql
 /**
  * Assignment 1598, part 1: a refusal names the piece of SQL at fault and its line and column, not
  * only its kind. Each case below was refused on `main` with a bare phrase such as "that function
- * is not supported"; the message now carries the node's rendering.
+ * is not supported"; the message now carries the node's rendering. The cases pin SQL that is out
+ * of scope for v0.1 (transactions, triggers, views, writes, QUALIFY, IS DISTINCT FROM, ANY/ALL,
+ * list literals), so feature work on date_trunc, intervals, expression group keys and the like
+ * does not break this contract again (assignment 1700).
  */
 final class TestSqlErrorMessages1598 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -57,22 +60,22 @@ final class TestSqlErrorMessages1598 extends AnyFlatSpec with SqlBatch with SqlQ
       "select ascii(s, 1) from t" -> "ascii(s, 1)",
       "select left(s) from t" -> "left(s)",
       "select no_such_fn(k) from t" -> "no_such_fn(k)",
-      "select date_trunc('hour', d) from t" -> "'hour'",
-      "select date_trunc('day', d) from t" -> "'day'",
-      "select date_trunc('week', ts) from t" -> "'week'",
-      "select date_trunc('month', ts) from t" -> "'month'",
-      "select date_trunc('year', d) from t" -> "'year'",
-      "select date_trunc('second', ts) from t" -> "'second'",
-      "select d + interval 7 day from t" -> "INTERVAL 7 day",
-      "select ts + interval 1 hour from t" -> "INTERVAL 1 hour",
-      "select sum(d + interval 7 day) from t" -> "INTERVAL 7 day",
-      "select ts - interval 3 month from t" -> "INTERVAL 3 month",
-      "select ts + interval 2 year from t" -> "INTERVAL 2 year",
-      "select interval 7 day from t" -> "INTERVAL 7 day",
-      "select k % 5, count(*) from t group by k % 5" -> "k % 5",
-      "select k % 3, count(*) from t group by k % 3" -> "k % 3",
-      "select s || '!', count(*) from t group by s || '!'" -> "s || '!'",
-      "select trim(s), count(*) from t group by trim(s)" -> "Trim( s )",
+      "commit" -> "COMMIT",
+      "rollback" -> "ROLLBACK",
+      "create trigger trg after insert on t begin select 1 end" -> "CREATE trigger trg after insert on t begin select 1 end",
+      "create view v as select k from t" -> "CREATE VIEW v AS SELECT k FROM t",
+      "insert into t values (1, 'a')" -> "INSERT INTO t VALUES (1, 'a')",
+      "update t set k = 1" -> "UPDATE t SET k = 1",
+      "grant select on t to bob" -> "GRANT SELECT ON t TO bob",
+      "select k from t qualify row_number() over () = 1" -> "row_number() OVER () = 1",
+      "select k from t order by all" -> "ALL",
+      "select k from t where k is distinct from 1" -> "k IS DISTINCT FROM 1",
+      "select k from t where s is not distinct from 'a'" -> "s IS NOT DISTINCT FROM 'a'",
+      "analyze t" -> "ANALYZE t",
+      "select k from t where s = any (select s from t)" -> "ANY(SELECT s FROM t)",
+      "select k from t where k = all (select k from t)" -> "ALL(SELECT k FROM t)",
+      "select [1, 2, 3] from t" -> "[1, 2, 3]",
+      "explain select k from t" -> "explain SELECT k FROM t",
       "select k from t where s like 'a%' escape '\\'" -> "s LIKE 'a%' ESCAPE '\\'",
       "select k from t where b is true" -> "b IS TRUE",
       "select foo() over () from t" -> "foo() OVER ()",
@@ -80,10 +83,10 @@ final class TestSqlErrorMessages1598 extends AnyFlatSpec with SqlBatch with SqlQ
       "select k from t pivot (sum(k) for s in ('a'))" -> "PIVOT (sum(k) FOR s IN ('a'))",
       "select avg(distinct k) from t" -> "avg(DISTINCT k)",
       "select ifnull(k, 1, 2, 3) from t" -> "ifnull(k, 1, 2, 3)",
-      "select date_trunc('hour', ts) from t" -> "'hour'",
-      "select date_trunc('day', ts) from t" -> "'day'",
-      "select d + interval 1 day from t" -> "INTERVAL 1 day",
-      "select sum(ts + interval 1 day) from t" -> "INTERVAL 1 day",
+      "select k from t where k is distinct from 2" -> "k IS DISTINCT FROM 2",
+      "select k from t where f is distinct from 1.5" -> "f IS DISTINCT FROM 1.5",
+      "select k from t where b = any (select b from t)" -> "ANY(SELECT b FROM t)",
+      "select k from t where s = all (select s from t)" -> "ALL(SELECT s FROM t)",
       "select count(distinct *) from t where k > 1" -> "count(DISTINCT *)",
     )
     cases.size shouldBe 40
