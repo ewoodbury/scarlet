@@ -81,12 +81,10 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "duplicates" should "stay refused by name: a bare aggregate over a parenthesized UNION ALL" in {
-    // DuckDB returns 9 (the table's 8 rows plus the one `v = 20` row). SqlDerived refuses the
-    // parenthesized derived table for a bare aggregate; grouped forms over the same union work.
-    refused(
+  "duplicates" should "count the repeated row" in {
+    // DuckDB returns 9 (the table's 8 rows plus the one `v = 20` row).
+    duckValue(
       "select count(*) from (select v from t union all select v from t where v = 20)",
-      "a parenthesized query is not supported",
       tables,
     )
   }
@@ -137,13 +135,11 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "four branches" should "stay refused by name: a bare aggregate over a parenthesized UNION ALL" in {
-    // DuckDB returns 8 (the four filtered branches tile the table). As for the duplicates case,
-    // SqlDerived refuses the bare-aggregate derived table.
-    refused(
+  "four branches" should "count every filtered row" in {
+    // DuckDB returns 8 (the four filtered branches tile the table).
+    duckValue(
       "select count(*) from (select v from t where v < 10 union all select v from t where v >= 10 and v < 20 " +
         "union all select v from t where v >= 20 and v < 50 union all select v from t where v >= 50)",
-      "a parenthesized query is not supported",
       tables,
     )
   }
@@ -168,12 +164,10 @@ final class TestUnionAllAggregates1080 extends AnyFlatSpec with SqlBatch with Sq
     )
   }
 
-  "an empty input branch" should "stay refused by name: a bare aggregate over a parenthesized UNION ALL" in {
-    // DuckDB returns 1 (only the `v > 90` branch contributes). As for the duplicates case,
-    // SqlDerived refuses the bare-aggregate derived table.
-    refused(
+  "an empty input branch" should "count only the rows that exist" in {
+    // DuckDB returns 1 (only the `v > 90` branch contributes).
+    duckValue(
       "select count(*) from (select v from e union all select v from t where v > 90)",
-      "a parenthesized query is not supported",
       tables,
     )
   }

@@ -145,10 +145,9 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     val _ = same(sql, ids(1, 2))
   }
 
-  "a derived set operation without an alias" should "name the node" in {
-    refused(
-      "select id from (select id from dups except select id from others) where id > 1",
-      "a parenthesized query",
+  "a derived set operation without an alias" should "agree with DuckDB" in {
+    val _ = duckPaths(
+      "select id from (select id from dups except select id from others) where id > 1 order by id",
       tables,
     )
   }

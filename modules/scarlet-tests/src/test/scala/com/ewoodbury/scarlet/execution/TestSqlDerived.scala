@@ -9,8 +9,13 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.sql.Sql
 
-/** A parenthesized FROM item is its own select. The alias is the table name. */
-class TestSqlDerived extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
+/** A parenthesized FROM item is its own select. A missing alias still binds. */
+class TestSqlDerived
+    extends AnyFlatSpec
+    with Matchers
+    with SqlBatch
+    with SqlFixtureCells
+    with SqlQueryCheck:
 
   "a derived table" should "filter before the outer query" in {
     run(
@@ -33,11 +38,11 @@ class TestSqlDerived extends AnyFlatSpec with Matchers with SqlBatch with SqlFix
     )
   }
 
-  "a missing alias" should "name the node" in {
-    val failed = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select c_custkey from (select c_custkey from customer)", tables)
-    }
-    failed.getMessage should include("a parenthesized query")
+  "a missing alias" should "agree with DuckDB" in {
+    val _ = duckPaths(
+      "select c_custkey from (select c_custkey from customer) order by c_custkey",
+      tables,
+    )
   }
 
   "a different width" should "name the width" in {

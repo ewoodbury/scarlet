@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
  * it. `SqlClauses.plainSelect` accepts `isUsingFinal` only when every join is a comma join and the
  * last relation is a bare table or parenthesed select with no alias; `FINAL` after an alias, an
  * explicit join, or a WHERE clause keeps refusing by name. A FINAL on a comma list passes the
- * FINAL check but the comma join itself still refuses as `JOIN is not supported`; a parenthesed
- * FROM without an alias still refuses as `a parenthesized query is not supported`.
+ * FINAL check but the comma join itself still refuses as `JOIN is not supported`. FINAL on a
+ * parenthesed FROM without an alias is a no-op, and the inner select runs.
  */
 final class TestSqlFinal1211 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -136,10 +136,6 @@ final class TestSqlFinal1211 extends AnyFlatSpec with SqlQueryCheck:
   }
 
   it should "pass the FINAL check on shapes that refuse for other reasons" in {
-    refusedAtCollect(
-      "select id from (select id from t order by id) final order by id",
-      "a parenthesized query is not supported",
-      input,
-    )
+    duckPaths("select id from (select id from t order by id) final order by id", input)
     duckPaths("select id from t, r final order by 1", input)
   }

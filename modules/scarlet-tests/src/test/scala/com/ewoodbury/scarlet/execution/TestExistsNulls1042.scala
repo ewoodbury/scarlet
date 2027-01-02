@@ -162,12 +162,11 @@ final class TestExistsNulls1042 extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  "exists in a derived table" should "be refused by name" in {
+  "exists in a derived table" should "agree with DuckDB" in {
     // DuckDB returns 1, 2, 4, 5, 7, 8 with has = true.
-    refused(
+    duckPaths(
       "select id, has from (select s.id as id, exists (select 1 from t where t.k = s.id) as has from s) " +
         "where has order by id",
-      "a parenthesized query is not supported",
       tables,
     )
   }

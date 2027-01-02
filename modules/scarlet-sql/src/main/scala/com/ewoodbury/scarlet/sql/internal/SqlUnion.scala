@@ -67,7 +67,9 @@ private[sql] object SqlUnion:
               combine(left, right, op, set)
             }
       case _ => SqlConvert.unsupported(set)
-    QueryResult.Rows(limit(set, order(set, combined.rows)))
+    QueryResult.Rows(
+      arrange(combined.rows, set.getOrderByElements, set.getLimit, set.getFetch, set.getOffset),
+    )
 
   /** The rows of a side, and which of its columns are a bare `NULL`, which takes any kind. */
   private final case class Arm(rows: Dataset[Row], untyped: Set[Int])
@@ -132,15 +134,29 @@ private[sql] object SqlUnion:
   ): Dataset[Row] =
     select match
       case plain: PlainSelect => plainRows(plain, tables, explainOnly)
-      case body: ParenthesedSelect =>
-        // `getPlainSelect` casts the inner select and throws when it is a set operation, so
-        // dispatch on `getSelect` instead.
-        body.getSelect match
-          case plain: PlainSelect => plainRows(plain, tables, explainOnly)
-          case set: SetOperationList => setRows(set, tables, node, explainOnly)
-          case other => SqlConvert.unsupported(other)
+      case body: ParenthesedSelect => parenArm(body, tables, node, explainOnly)
       case set: SetOperationList => setRows(set, tables, node, explainOnly)
       case other => SqlConvert.unsupported(other)
+
+  /**
+   * One parenthesized arm. Nested parentheses unwrap. `ORDER BY` and `LIMIT` on the parentheses
+   * apply to that arm, after the inner select's own order and limit.
+   */
+  private def parenArm(
+      body: ParenthesedSelect,
+      tables: Map[String, Dataset[Row]],
+      node: SetOperationList,
+      explainOnly: Boolean,
+  ): Dataset[Row] =
+    val inner = body.getSelect
+    if inner == null then SqlConvert.unsupported(body)
+    SqlParens.carryWith(body, inner)
+    val rows = inner match
+      case plain: PlainSelect => plainRows(plain, tables, explainOnly)
+      case set: SetOperationList => setRows(set, tables, node, explainOnly)
+      case nested: ParenthesedSelect => parenArm(nested, tables, node, explainOnly)
+      case other => SqlConvert.unsupported(other)
+    arrange(rows, body.getOrderByElements, body.getLimit, body.getFetch, body.getOffset)
 
   private def plainRows(
       plain: PlainSelect,
@@ -338,11 +354,20 @@ private[sql] object SqlUnion:
       val (withOne, one) = rescaled.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
       withOne.bind(ColumnExpr.Mul(rescaledOrdinal, one))
 
-  private def order(
-      set: SetOperationList,
+  /** `ORDER BY`, then `LIMIT` / `OFFSET` / `FETCH`, for a set operation or a parenthesized arm. */
+  private[sql] def arrange(
       rows: Dataset[Row],
+      elements: java.util.List[OrderByElement],
+      limit: Limit,
+      fetch: Fetch,
+      offset: Offset,
   ): Dataset[Row] =
-    val elements = set.getOrderByElements
+    SqlFinish.applyLimit(ordered(rows, elements), limit, fetch, offset)
+
+  private def ordered(
+      rows: Dataset[Row],
+      elements: java.util.List[OrderByElement],
+  ): Dataset[Row] =
     if elements == null || elements.isEmpty then rows
     else
       val output = SqlConvert.fieldsOf(rows)
@@ -381,9 +406,3 @@ private[sql] object SqlUnion:
       case Some(kind) if SqlConvert.sortableKind(kind) =>
         (next, (ordinal, !element.isAsc, SqlOrder.nullsFirst(element)))
       case _ => SqlConvert.unsupported(element)
-
-  private def limit(
-      set: SetOperationList,
-      rows: Dataset[Row],
-  ): Dataset[Row] =
-    SqlFinish.applyLimit(rows, set.getLimit, set.getFetch, set.getOffset)

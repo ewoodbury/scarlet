@@ -10,8 +10,7 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 /**
  * Assignment 1188: `ROW_NUMBER`, `RANK`, and `DENSE_RANK` over ties, NULL ordering keys, and
  * several partition keys, including three queries over a 200,000-row table, filtered in an outer
- * query. All agree with DuckDB. A parenthesized derived table without an alias is refused by name,
- * as pinned.
+ * query. All agree with DuckDB, including a parenthesized derived table without an alias.
  */
 final class TestRankingLargePartitions1188 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -117,9 +116,9 @@ final class TestRankingLargePartitions1188 extends AnyFlatSpec with SqlQueryChec
       List.empty,
       input,
     )
-    refused(
-      "select g, v, r from (select g, v, rank() over (partition by g order by v) as r from t) where r = 1",
-      "a parenthesized query is not supported",
+    duckPaths(
+      "select g, v, r from (select g, v, rank() over (partition by g order by v) as r from t) " +
+        "where r = 1 order by g, v",
       input,
     )
   }
