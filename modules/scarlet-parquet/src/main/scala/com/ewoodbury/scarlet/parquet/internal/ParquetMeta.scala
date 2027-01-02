@@ -92,6 +92,8 @@ private[parquet] object ParquetMeta:
       definitionLevelByteLength: Int = 0,
       repetitionLevelByteLength: Int = 0,
       isCompressed: Boolean = true,
+      /** The page header's CRC over the decompressed page, when the writer recorded one. */
+      crc: Option[Int] = None,
   )
 
   private val Magic = Array[Byte]('P', 'A', 'R', '1')
@@ -142,18 +144,43 @@ private[parquet] object ParquetMeta:
   def parse(bytes: Array[Byte]): FileMeta =
     val reader = ThriftReader(bytes)
     var numRows = 0L
+    var sawSchema = false
+    var sawNumRows = false
+    var sawGroups = false
     var columns = Vector.empty[TopColumn]
     var groups = Vector.empty[RowGroupMeta]
     var orders = Vector.empty[Boolean]
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => reader.skip(Thrift.I32) // version
-        case 2 => columns = columnsOf(nested(reader)(parseSchemaElements))
-        case 3 => numRows = reader.zigZagLong()
-        case 4 => groups = nested(reader)(parseRowGroups)
+        case 2 =>
+          sawSchema = true
+          columns = columnsOf(nested(reader)(parseSchemaElements))
+        case 3 =>
+          sawNumRows = true
+          numRows = reader.zigZagLong()
+        case 4 =>
+          sawGroups = true
+          groups = nested(reader)(parseRowGroups)
         case 7 => orders = nested(reader)(parseColumnOrders)
         case _ => reader.skip(header & 0x0f)
     }
+    // A damaged footer can stop early and look like an empty file; a real footer is one
+    // struct that consumes its bytes and says what it holds.
+    if reader.position != bytes.length then
+      throw ScarletFailure.user("the Parquet footer does not parse to the end of its bytes")
+    if !sawSchema || columns.isEmpty then
+      throw ScarletFailure.user("the Parquet footer has no schema")
+    if !sawNumRows then throw ScarletFailure.user("the Parquet footer has no row count")
+    // A zero-row file may omit the row_groups field entirely; a file with rows must not.
+    if !sawGroups && numRows > 0 then
+      throw ScarletFailure.user("the Parquet footer has no row groups")
+    if numRows < 0 || groups.exists(_.numRows < 0) then
+      throw ScarletFailure.user("the Parquet footer has a negative row count")
+    if groups.map(_.numRows).sum != numRows then
+      throw ScarletFailure.user(
+        s"the Parquet footer says $numRows rows but its row groups hold ${groups.map(_.numRows).sum}",
+      )
     val leaves = columns.map(_.leaf)
     val known = alignOrders(orders, columns.map(_.chunks).sum)
     val asStored = columns.forall { column =>
@@ -610,11 +637,16 @@ private[parquet] object ParquetMeta:
     var definitionLevelByteLength = 0
     var repetitionLevelByteLength = 0
     var isCompressed = true
+    var crc = Option.empty[Int]
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => pageType = reader.zigZagInt()
         case 2 => uncompressedSize = reader.zigZagInt()
         case 3 => compressedSize = reader.zigZagInt()
+        case 4 =>
+          // The page CRC: an i32 over the decompressed page bytes, checked by the reader.
+          if (header & 0x0f) == Thrift.I32 then crc = Some(reader.zigZagInt())
+          else reader.skip(header & 0x0f)
         case 5 =>
           val (values, enc) = nested(reader)(parseDataPageHeaderFields)
           numValues = values
@@ -647,6 +679,7 @@ private[parquet] object ParquetMeta:
       definitionLevelByteLength,
       repetitionLevelByteLength,
       isCompressed,
+      crc,
     )
 
   /** One `DataPageHeaderV2` struct: the v2 counts, level lengths, and compression flag. */
