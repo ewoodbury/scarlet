@@ -87,6 +87,16 @@ private[parquet] object ParquetChunkFold:
           val groups = scan.reader((_, _) => ParquetPages.note())
           val held = new Reservation(MemoryScope.current)
           try
+            val maxRows = scan.meta.rowGroups.iterator.map(_.numRows).foldLeft(0L)(math.max)
+            val capacity = math.min(
+              ParquetChunkDecode.ChunkSize,
+              math.max(
+                64,
+                (((math
+                  .min(maxRows, ParquetChunkDecode.ChunkSize.toLong) + 63L) / 64L) * 64L).toInt,
+              ),
+            )
+            val buffers = new GroupPass.Buffers
             val state = newState()
             val gather = new ChunkGather((columns, span) => consume(state, columns, span))
             val consumer = new DecodedChunkConsumer:
@@ -145,7 +155,7 @@ private[parquet] object ParquetChunkFold:
                     held.set(0L)
                   }
               else if ParquetGroupDecode.kept(reader, inFile, schema, predicate) then
-                ParquetChunkDecode.decodeChunks(
+                val _ = ParquetChunkDecode.decodeChunks(
                   reader,
                   inFile,
                   schema,
@@ -155,6 +165,8 @@ private[parquet] object ParquetChunkFold:
                   bloomLeaf,
                   consumer,
                   compares,
+                  buffers,
+                  capacity,
                 )
               if !stopping.get() then gather.flush()
               group = claim()
