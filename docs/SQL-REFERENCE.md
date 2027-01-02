@@ -470,6 +470,12 @@ of DuckDB, and `TestSqlNestedAccess` compares them.
 | `len(l)`, `length(l)`, `array_length(l)` | how many elements a list has, as a `BIGINT` |
 | `cardinality(x)` | how many elements a list or entries a map has |
 | `list_contains(l, v)`, `list_has`, `array_contains`, `array_has` | whether an element equals `v`. Usable as a condition |
+| `list_concat(a, b, ...)`, `a || b` | the arguments concatenated, element types unified. `list_concat` skips a null argument; `||` of two lists gives null when either is null |
+| `list_append(l, v)`, `array_append`, `array_push_back` | `l` with `v` at the end; `list_prepend(v, l)`, `array_prepend` at the front. A null list counts as empty, so the result is the single value |
+| `flatten(l)` | a list of lists with one level removed. A null inner list is dropped |
+| `list_resize(l, n)`, `list_resize(l, n, v)` | `l` cut or padded with null, or with `v`, to `n` elements. A null length gives an empty list |
+| `list_reverse(l)`, `array_reverse(l)` | `l` with its elements in reverse order |
+| `repeat(l, n)` | `l` repeated `n` times. `repeat` of text keeps its text meaning |
 
 These work in the select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows and
 subqueries. A list value also works as an arm of `CASE` and `COALESCE`; a list with an explicit

@@ -162,7 +162,11 @@ read by a 1-based index with `l[1]`; the last element is `l[-1]`, and an index
 outside the list gives null. A map value is read with `m['k']`, or null when
 the map has no such key. `len` and `array_length` count the elements of a
 list, `cardinality` counts the elements of a list or the entries of a map, and
-`list_contains` tests whether a list holds a value. These reads work in the
+`list_contains` tests whether a list holds a value. New lists are built with
+`list_concat` (null arguments skipped) or `||` (a null list gives null), `list_append`
+and `list_prepend` (a null list counts as empty), `flatten` of a list of lists,
+`list_resize` to a length, padding with null or a value (a null length gives an
+empty list), `list_reverse`, and `repeat` of a list. These reads work in the
 select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows, and
 subqueries.
 
