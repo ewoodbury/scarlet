@@ -199,7 +199,12 @@ jobs:
   # test suite and the published umbrella artifact must work on the minimum supported JDK.
   # Parallel to the JDK 25 jobs; every cache key here carries jdk17, so these caches never
   # collide with the jdk25 caches of the jobs above.
+  # The full JDK 17 suite runs on pushes to main, on merge trains (head branch `train/*`), on
+  # merge-queue groups, and on worker PRs carrying the `run-jdk17` label. Regular worker PRs skip
+  # the parts and the `gates-jdk17` aggregator fast-passes with a log line; every commit still
+  # gets a full JDK 17 run on its train PR before reaching main (1701).
   gates-jdk17-part:
+    if: ${{ github.event_name == 'push' || github.event_name == 'merge_group' || startsWith(github.head_ref, 'train/') || contains(github.event.pull_request.labels.*.name, 'run-jdk17') }}
     runs-on: ubuntu-latest
     # A hung suite must fail here, not run until a superseding push cancels the run.
     timeout-minutes: 30
@@ -348,14 +353,20 @@ jobs:
           sbt -batch run
 
   # The required check. It fails when a part failed or did not run, and when the parts do not add up
-  # to all suites.
+  # to all suites. On regular worker PRs (parts intentionally skipped, see gates-jdk17-part) it
+  # fast-passes instead, keeping the check name so branch protection is unchanged (1701).
   gates-jdk17:
     needs: [gates-jdk17-part]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: JDK 17 full suite runs on merge trains and main
+        if: ${{ !(github.event_name == 'push' || github.event_name == 'merge_group' || startsWith(github.head_ref, 'train/') || contains(github.event.pull_request.labels.*.name, 'run-jdk17')) }}
+        run: echo "JDK 17 full suite runs on merge trains and main"
+
       - name: All parts passed
+        if: ${{ github.event_name == 'push' || github.event_name == 'merge_group' || startsWith(github.head_ref, 'train/') || contains(github.event.pull_request.labels.*.name, 'run-jdk17') }}
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
@@ -365,12 +376,14 @@ jobs:
           done
 
       - name: Download the lists of suites
+        if: ${{ github.event_name == 'push' || github.event_name == 'merge_group' || startsWith(github.head_ref, 'train/') || contains(github.event.pull_request.labels.*.name, 'run-jdk17') }}
         uses: actions/download-artifact@v6
         with:
           pattern: suites-jdk17-*
           path: lists
 
       - name: Every suite ran once
+        if: ${{ github.event_name == 'push' || github.event_name == 'merge_group' || startsWith(github.head_ref, 'train/') || contains(github.event.pull_request.labels.*.name, 'run-jdk17') }}
         run: |
           cat lists/*/part-*.txt | sort > ran.txt
           for all in lists/*/all.txt; do sort "$all" | diff - ran.txt; done
