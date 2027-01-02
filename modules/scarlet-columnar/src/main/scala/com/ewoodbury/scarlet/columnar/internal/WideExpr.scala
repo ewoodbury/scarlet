@@ -717,7 +717,7 @@ private[scarlet] object WideExpr:
   private[scarlet] def textAt(column: Column, row: Int): String = column match
     case texts: DictUtf8Column => texts.texts(texts.codes(row))
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+      throw ScarletFailure.user(s"cannot cast ${other.logicalType} to an integer")
 
   private[scarlet] def intOf(text: String): Int =
     try whole(text).intValueExact()
@@ -759,10 +759,10 @@ private[scarlet] object WideExpr:
     if start == 0 && end == text.length then text else text.substring(start, end)
 
   private def notNumber(text: String): Nothing =
-    throw new IllegalArgumentException(s"$text is not a number")
+    throw ScarletFailure.user(s"$text is not a number")
 
   private def outOfRange(text: String, kind: String): Nothing =
-    throw new IllegalArgumentException(s"$text does not fit in an $kind")
+    throw ScarletFailure.user(s"$text does not fit in an $kind")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def floats(column: Column, length: Int): Array[Float] = column match

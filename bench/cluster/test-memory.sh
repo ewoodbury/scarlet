@@ -201,6 +201,16 @@ if enqueue "$SHA" build 2Gi "" --settings default --id bad-build >/dev/null 2>&1
   fail "build accepted 2Gi"
 fi
 enqueue "$SHA" scarlet 2Gi Q6,Q3 --xmx-pct 60 --pool-pct 70 --run 2 --id mem-ok >/dev/null
+if enqueue "$SHA" scarlet 2Gi Q6 --suite tpch --hits 1m --xmx-pct 60 --pool-pct 50 --id bad-hits >/dev/null 2>&1; then
+  fail "tpch accepted --hits"
+fi
+enqueue "$SHA" spark 2Gi Q00,Q29 --suite click --hits 10m --xmx-pct 60 --spark-partitions 64 --id click-ok >/dev/null
+grep -q '^suite=click$' "$TMP/queue/click-ok" || fail "click item missing suite"
+grep -q '^hits=10m$' "$TMP/queue/click-ok" || fail "click item missing hits"
+click_rendered=$(sh "$HERE/memory-render.sh" "$TMP/queue/click-ok")
+printf '%s\n' "$click_rendered" | grep -q 'BENCH_SUITE' || fail "click render missing BENCH_SUITE"
+printf '%s\n' "$click_rendered" | grep -q 'value: "click"' || fail "click render suite: $(printf '%s\n' "$click_rendered" | grep -A1 BENCH_SUITE)"
+printf '%s\n' "$click_rendered" | grep -q 'value: "10m"' || fail "click render hits"
 grep -q '^mode=memory$' "$TMP/queue/mem-ok" || fail "memory item missing mode"
 grep -q '^xmx_pct=60$' "$TMP/queue/mem-ok" || fail "xmx not recorded"
 grep -q '^pool_pct=70$' "$TMP/queue/mem-ok" || fail "pool not recorded"
@@ -232,6 +242,8 @@ HARNESS=$HERE QUEUE=$TMP/q2 RESULTS=$TMP/r2 LOCK=$TMP/not-used \
   sh "$HERE/queue.sh" --check-item "$TMP/queue/normal" >/dev/null || fail "normal item rejected"
 HARNESS=$HERE QUEUE=$TMP/q2 RESULTS=$TMP/r2 LOCK=$TMP/not-used \
   sh "$HERE/queue.sh" --check-item "$TMP/queue/mem-ok" >/dev/null || fail "memory item rejected"
+HARNESS=$HERE QUEUE=$TMP/q2 RESULTS=$TMP/r2 LOCK=$TMP/not-used \
+  sh "$HERE/queue.sh" --check-item "$TMP/queue/click-ok" >/dev/null || fail "click memory item rejected"
 echo 'weird=1' >> "$TMP/queue/mem-ok"
 if HARNESS=$HERE sh "$HERE/queue.sh" --check-item "$TMP/queue/mem-ok" >/dev/null 2>&1; then
   fail "unknown key was accepted"
@@ -250,6 +262,9 @@ prepare() {
   for table in customer lineitem nation orders part partsupp region supplier; do
     : > "$T/root/data/tpch-sf-10.0/$table.parquet"
   done
+  mkdir -p "$T/root/data/click"
+  : > "$T/root/data/click/hits1m.parquet"
+  : > "$T/root/data/click/hits10m.parquet"
   echo 2147483648 > "$T/cg/memory.max"
   echo 100 > "$T/cg/memory.peak"
   echo "anon 40" > "$T/cg/memory.stat"
@@ -357,6 +372,39 @@ if grep -q -- '--driver-memory' "$T/spark.argv"; then fail "default spark set dr
 grep -q '^SPARK_AQE=$' "$T/spark.env" || fail "default spark set AQE: $(grep SPARK_AQE "$T/spark.env")"
 grep -q 'UseG1GC' "$T/spark.argv" || fail "default spark G1"
 grep -q '^SPARK_SPILL=' "$T/spark.env" || fail "default spark spill dir"
+
+run_case click-duck BENCH_ENGINE=duckdb BENCH_MEMORY=2Gi BENCH_SETTINGS=default \
+  BENCH_SUITE=click BENCH_HITS=10m PROFILE_QUERY=Q00
+[ "$rc" = 0 ] || fail "click-duck exited $rc: $(cat "$T/log")"
+grep -q "CREATE VIEW hits AS SELECT \* FROM read_parquet('$T/root/data/click/hits10m.parquet')" "$OUT/Q00.duck.sql" \
+  || fail "click duck did not read hits10m: $(cat "$OUT/Q00.duck.sql")"
+if grep -q 'CREATE VIEW lineitem' "$OUT/Q00.duck.sql"; then fail "click duck created a TPC-H view"; fi
+awk -F '\t' '$4 == "Q00" && $5 == "ok" { found = 1 } END { exit !found }' "$OUT/Q00.done" \
+  || fail "click duck done line: $(cat "$OUT/Q00.done")"
+
+run_case click-duck-warm BENCH_ENGINE=duckdb BENCH_MEMORY=2Gi BENCH_SETTINGS=default \
+  BENCH_SUITE=click BENCH_HITS=1m BENCH_WARM=1 PROFILE_QUERY=Q00
+[ "$rc" = 0 ] || fail "click-duck-warm exited $rc: $(cat "$T/log")"
+grep -q '^median_last3=0.030$' "$OUT/Q00.warm" \
+  || fail "click warm time is not the elapsed time: $(cat "$OUT/Q00.warm")"
+
+run_case click-spark-tuned BENCH_ENGINE=spark BENCH_MEMORY=2Gi BENCH_SETTINGS=tuned \
+  BENCH_SUITE=click BENCH_HITS=10m BENCH_XMX_PCT=60 BENCH_SPARK_PARTITIONS=64 PROFILE_QUERY=Q00
+[ "$rc" = 0 ] || fail "click-spark-tuned exited $rc: $(cat "$T/log")"
+grep -q '^SPARK_SUITE=click$' "$T/spark.env" || fail "click spark suite: $(grep SPARK_SUITE "$T/spark.env")"
+grep -q '^SPARK_HITS=hits10m.parquet$' "$T/spark.env" || fail "click spark hits file"
+grep -q '^SPARK_PARTITIONS=64$' "$T/spark.env" || fail "click spark partitions"
+grep -q '^SPARK_AQE=true$' "$T/spark.env" || fail "click spark AQE"
+
+run_case click-scarlet-tuned BENCH_ENGINE=scarlet BENCH_MEMORY=2Gi BENCH_SETTINGS=tuned \
+  BENCH_SUITE=click BENCH_HITS=1m BENCH_XMX_PCT=60 BENCH_POOL_PCT=50 PROFILE_QUERY=Q00
+[ "$rc" = 0 ] || fail "click-scarlet-tuned exited $rc: $(cat "$T/log")"
+grep -q '^MEMORY_TABLES=hits$' "$T/java.env" || fail "click scarlet tables: $(grep MEMORY_TABLES "$T/java.env")"
+grep -q 'click-schema.tsv' "$T/java.env" || fail "click scarlet schema"
+[ -L "$T/root/work/click-view/hits.parquet" ] || fail "click scarlet hits view is not a link"
+grep -q '^PROFILE_DIR=.*click-view$' "$T/java.env" || fail "click scarlet profile dir"
+awk -F '\t' '$4 == "Q00" && $5 == "ok" { found = 1 } END { exit !found }' "$OUT/Q00.done" \
+  || fail "click scarlet done line: $(cat "$OUT/Q00.done")"
 
 prepare started
 mkdir -p "$T/root/results/started"

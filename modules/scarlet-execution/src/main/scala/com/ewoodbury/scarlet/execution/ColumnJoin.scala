@@ -142,6 +142,7 @@ private[execution] object ColumnJoin:
       broadcast: Boolean,
       outer: Boolean,
       query: QueryContext,
+      deliver: Option[ColumnBatch => Unit] = None,
   ): (Vector[ColumnField], Seq[ColumnBatch]) =
     // The build side is the right input. Reserve its retained estimate for the call, so a
     /* `memoryLimitBytes` limit fails with MemoryLimitExceededException instead of unbounded
@@ -151,7 +152,9 @@ private[execution] object ColumnJoin:
         rightBatches,
       )
     query.memory.withReservation(estimate) {
-      val buckets = bucketsOf(leftBatches, rightBatches, query)
+      val buckets = deliver match
+        case Some(take) => delivering(leftFields, rightFields, rightKey, take)
+        case None => bucketsOf(leftBatches, rightBatches, query)
       if broadcast then
         if outer then
           WideJoin.broadcastLeftBatches(
@@ -238,35 +241,10 @@ private[execution] object ColumnJoin:
       rightFields: Vector[ColumnField],
       rightKey: Int,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val fullFields = WideJoin.outputFields(leftFields, rightFields, rightKey)
-    // Produced ordinal -> full output ordinal; -1 marks a pruned ordinal.
-    val producedAt = new Array[Int](fullFields.size)
-    java.util.Arrays.fill(producedAt, -1)
-    plan.keptLeft.zipWithIndex.foreach { case (input, produced) => producedAt(input) = produced }
-    val rightProduced =
-      plan.keptRight
-        .filterNot(_ == rightKey)
-        .map(input => leftFields.size + input - (if input > rightKey then 1 else 0))
-    rightProduced.zipWithIndex.foreach { case (output, at) =>
-      producedAt(output) = plan.keptLeft.size + at
-    }
     // Only the consumer's `keep` ordinals, ascending: `prunePlan` also carries the join keys,
     // which the remapped pieces above the join do not read.
-
-    val kept =
-      keep.getOrElse(Set.empty).toVector.filter(ordinal => producedAt(ordinal) >= 0).sorted
-    require(kept.size == keep.getOrElse(Set.empty).size, "a kept ordinal was not produced")
-    val producedFields =
-      plan.keptLeft.flatMap(leftFields.lift) ++
-        plan.keptRight.filterNot(_ == rightKey).flatMap(rightFields.lift)
-    out.map { batch =>
-      pickColumns(
-        batch,
-        producedFields,
-        kept.map(ordinal => producedAt(ordinal)),
-        ordinal => s"produced column $ordinal missing",
-      )
-    }
+    val picked = compactPicked(plan, keep, leftFields, rightFields, rightKey)
+    out.map(batch => ColumnSlices.slice(picked.fields, picked.project(batch)))
 
   /**
    * Drops output columns outside `keep` when input pruning was a no-op. `prunePlan` keeps each
@@ -278,6 +256,128 @@ private[execution] object ColumnJoin:
       fields: Vector[ColumnField],
       keep: Option[Set[Int]],
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val picked = keptPicked(fields, keep)
+    out.map(batch => ColumnSlices.slice(picked.fields, picked.project(batch)))
+
+  /**
+   * The columns [[run]] emits. Empty when a side has no schema, which is the same failure `run`
+   * reports.
+   */
+  def outputFields(
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
+      leftKey: Int,
+      rightKey: Int,
+      keep: Option[Set[Int]],
+      others: Vector[(Int, Int)],
+  ): Vector[ColumnField] =
+    val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
+    val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
+    picked(keep, leftFields, rightFields, leftKey, rightKey, others, left, right) match
+      case Laid.Pruned(_, _, cols) => cols.fields
+      case Laid.Full(_, _, _, _, cols) => cols.fields
+
+  /**
+   * Joins like [[run]] and gives each non-empty output batch to `consume`. The batch is not kept,
+   * so a count can fold it and let it go. Buckets run one at a time: the join kernel retains
+   * whatever the bucket function returns, and a parallel sink would hold one batch per worker.
+   */
+  def each(
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
+      leftKey: Int,
+      rightKey: Int,
+      broadcast: Boolean,
+      outer: Boolean,
+      query: QueryContext,
+      keep: Option[Set[Int]] = None,
+      others: Vector[(Int, Int)] = Vector.empty,
+  )(consume: ColumnBatch => Unit): Unit =
+    val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
+    val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
+    val choice = picked(keep, leftFields, rightFields, leftKey, rightKey, others, left, right)
+    val _ = choice match
+      case laid: Laid.Pruned =>
+        joinBatches(
+          laid.plan.leftBatches,
+          laid.plan.rightBatches,
+          laid.plan.leftFields,
+          laid.plan.rightFields,
+          laid.plan.leftKey,
+          laid.plan.rightKey,
+          laid.others,
+          broadcast,
+          outer,
+          query,
+          Some(batch => consume(laid.picked.project(batch))),
+        )
+      case laid: Laid.Full =>
+        joinBatches(
+          laid.leftBatches,
+          laid.rightBatches,
+          laid.leftFields,
+          laid.rightFields,
+          leftKey,
+          rightKey,
+          others,
+          broadcast,
+          outer,
+          query,
+          Some(batch => consume(laid.picked.project(batch))),
+        )
+
+  /** What [[run]] and [[each]] join, and the columns the consumer reads. */
+  private def picked(
+      keep: Option[Set[Int]],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+      others: Vector[(Int, Int)],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
+  ): Laid =
+    val leftBatches = ColumnSlices.batches(left)
+    val rightBatches = ColumnSlices.batches(right)
+    prunePlan(
+      keep,
+      leftFields,
+      rightFields,
+      leftKey,
+      rightKey,
+      others,
+      leftBatches,
+      rightBatches,
+    ) match
+      case Some(plan) =>
+        Laid.Pruned(
+          plan,
+          others.map((l, r) => (plan.keptLeft.indexOf(l), plan.keptRight.indexOf(r))),
+          compactPicked(plan, keep, leftFields, rightFields, rightKey),
+        )
+      case None =>
+        Laid.Full(
+          leftBatches,
+          rightBatches,
+          leftFields,
+          rightFields,
+          keptPicked(WideJoin.outputFields(leftFields, rightFields, rightKey), keep),
+        )
+
+  private enum Laid:
+    case Pruned(plan: PrunePlan, others: Vector[(Int, Int)], picked: Picked)
+    case Full(
+        leftBatches: Seq[ColumnBatch],
+        rightBatches: Seq[ColumnBatch],
+        leftFields: Vector[ColumnField],
+        rightFields: Vector[ColumnField],
+        picked: Picked,
+    )
+
+  /** Columns a consumer reads, and how one join batch becomes that batch. */
+  private final case class Picked(fields: Vector[ColumnField], project: ColumnBatch => ColumnBatch)
+
+  private def keptPicked(fields: Vector[ColumnField], keep: Option[Set[Int]]): Picked =
     keep match
       case Some(wanted) if wanted.nonEmpty =>
         val kept = wanted.toVector.sorted
@@ -285,30 +385,75 @@ private[execution] object ColumnJoin:
           kept.forall(ordinal => ordinal >= 0 && ordinal < fields.size),
           "a kept ordinal was not produced",
         )
-        if kept.size == fields.size then out.map(batch => ColumnSlices.slice(fields, batch))
+        if kept.size == fields.size then Picked(fields, batch => batch)
         else
-          out.map(batch =>
-            pickColumns(batch, fields, kept, ordinal => s"join output column $ordinal missing"),
+          Picked(
+            kept.flatMap(fields.lift),
+            batch => takeColumns(batch, kept, ordinal => s"join output column $ordinal missing"),
           )
-      case _ => out.map(batch => ColumnSlices.slice(fields, batch))
+      case _ => Picked(fields, batch => batch)
 
-  /** Slice `batch` to the given column ordinals, keeping `fields` in step. */
-  private def pickColumns(
+  /** Same column choice as [[compact]], without the batches. */
+  private def compactPicked(
+      plan: PrunePlan,
+      keep: Option[Set[Int]],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      rightKey: Int,
+  ): Picked =
+    val fullFields = WideJoin.outputFields(leftFields, rightFields, rightKey)
+    val producedAt = new Array[Int](fullFields.size)
+    java.util.Arrays.fill(producedAt, -1)
+    plan.keptLeft.zipWithIndex.foreach { case (input, produced) => producedAt(input) = produced }
+    val rightProduced =
+      plan.keptRight
+        .filterNot(_ == rightKey)
+        .map(input => leftFields.size + input - (if input > rightKey then 1 else 0))
+    rightProduced.zipWithIndex.foreach { case (output, at) =>
+      producedAt(output) = plan.keptLeft.size + at
+    }
+    val kept =
+      keep.getOrElse(Set.empty).toVector.filter(ordinal => producedAt(ordinal) >= 0).sorted
+    require(kept.size == keep.getOrElse(Set.empty).size, "a kept ordinal was not produced")
+    val ordinals = kept.map(ordinal => producedAt(ordinal))
+    val producedFields =
+      plan.keptLeft.flatMap(leftFields.lift) ++
+        plan.keptRight.filterNot(_ == rightKey).flatMap(rightFields.lift)
+    Picked(
+      ordinals.flatMap(producedFields.lift),
+      batch => takeColumns(batch, ordinals, ordinal => s"produced column $ordinal missing"),
+    )
+
+  /** The columns `ordinals` of `batch`, in that order. */
+  private def takeColumns(
       batch: ColumnBatch,
-      fields: Vector[ColumnField],
       ordinals: Vector[Int],
       missing: Int => String,
-  ): Partition[WideColumnExchange.ColumnSlice] =
+  ): ColumnBatch =
     val (types, columns) = ordinals.map { ordinal =>
-      batch.columns
-        .lift(ordinal)
-        .map(column => (column.logicalType, column))
-        .getOrElse(throw new IllegalStateException(missing(ordinal)))
+      batch.columns.lift(ordinal) match
+        case Some(column) => (column.logicalType, column)
+        case None => throw new IllegalStateException(missing(ordinal))
     }.unzip
-    ColumnSlices.slice(
-      ordinals.flatMap(fields.lift),
-      new ColumnBatch(types, columns, batch.length),
-    )
+    new ColumnBatch(types, columns, batch.length)
+
+  /**
+   * One bucket at a time. [[WideJoin]] keeps the batch this returns, so the real rows go to `take`
+   * and the vector keeps a shared empty batch.
+   */
+  private def delivering(
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      rightKey: Int,
+      take: ColumnBatch => Unit,
+  ): WideJoin.BucketEval =
+    val blank = ColumnSlices.empty(WideJoin.outputFields(leftFields, rightFields, rightKey))
+    (ids, fn) =>
+      ids.map { id =>
+        val batch = fn(id)
+        if batch.length > 0 then take(batch)
+        blank
+      }
 
   /** A join of so few rows, and so few possible matches, ends before other threads could help. */
   private val FewRows = 4096L

@@ -82,6 +82,8 @@ read_item() {
   item_spill=""
   item_warm=""
   item_build=""
+  item_suite=""
+  item_hits=""
   while IFS='=' read -r key value; do
     case $key in
       id) item_id=$value ;;
@@ -103,6 +105,8 @@ read_item() {
       spill_cap) item_spill=$value ;;
       warm) item_warm=$value ;;
       build) item_build=$value ;;
+      suite) item_suite=$value ;;
+      hits) item_hits=$value ;;
       starting|job) ;;
       ""|\#*) ;;
       *) echo "bad queue key $key in $file" >&2; return 1 ;;
@@ -133,6 +137,13 @@ memory_item_ok() {
   case $item_warm in 0|1) ;; *) echo "bad warm flag" >&2; return 1 ;; esac
   case $item_build in 0|1) ;; *) echo "bad build flag" >&2; return 1 ;; esac
   [ "$item_part" = tpch-sf10 ] || { echo "memory part must be tpch-sf10" >&2; return 1; }
+  case $item_suite in ""|tpch|click) ;; *) echo "bad suite in memory item" >&2; return 1 ;; esac
+  case $item_hits in ""|1m|10m) ;; *) echo "bad hits in memory item" >&2; return 1 ;; esac
+  if [ "$item_suite" = click ] && [ "$item_hits" = 10m ]; then
+    : # click at 10m
+  elif [ "$item_suite" = tpch ] && [ -n "$item_hits" ] && [ "$item_hits" != 1m ]; then
+    echo "tpch takes hits 1m only" >&2; return 1
+  fi
   if [ "$item_engine" = build ]; then
     [ "$item_build" = 1 ] && [ "$item_memory" = 24Gi ] && [ -z "$item_query" ] && [ "$item_settings" = default ] || {
       echo "bad build item" >&2

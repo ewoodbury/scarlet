@@ -120,8 +120,8 @@ private[sql] object SqlGroupingSets:
     val columns = keys.map(SqlConvert.unwrap).collect { case column: Column => column }
     val twins = columns.combinations(2).exists {
       case List(a, b) =>
-        val tables = List(a, b).flatMap(column => Option(column.getTable)).map(_.getName)
-        val apart = !a.getColumnName.equalsIgnoreCase(b.getColumnName) ||
+        val tables = List(a, b).flatMap(column => Option(column.getTable)).map(SqlNames.table)
+        val apart = !SqlNames.column(a).equalsIgnoreCase(SqlNames.column(b)) ||
           (tables match
             case List(x: String, y: String) => !x.equalsIgnoreCase(y)
             case _ => false)
@@ -292,8 +292,8 @@ private[sql] object SqlGroupingSets:
       case _ =>
         (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
           case (a: net.sf.jsqlparser.schema.Column, b: net.sf.jsqlparser.schema.Column) =>
-            Option(a.getColumnName).exists(
-              _.equalsIgnoreCase(Option(b.getColumnName).getOrElse("")),
+            Option(SqlNames.column(a)).exists(
+              _.equalsIgnoreCase(Option(SqlNames.column(b)).getOrElse("")),
             )
           case (a: LongValue, b: LongValue) => a.getValue == b.getValue
           case _ => left eq right

@@ -199,15 +199,15 @@ final class TestCountDistinctExpressions1095 extends AnyFlatSpec with SqlBatch w
   "a sum distinct" should "stay refused by name: a distinct sum of a column" in {
     // DuckDB returns 237 (10 + 20 + 5 + 15 + 100 + 7 + 50 + 30). SqlConvert takes no
     // `sum(distinct)`; pinned in 1030 as well.
-    refused("select sum(distinct v) from t", "sum(distinct) is not supported", tables)
+    refused("select sum(distinct v) from t", "sum(DISTINCT v)", tables)
   }
 
   "a sum distinct over an expression" should "stay refused by name" in {
     // DuckDB returns 20 (1 + 2 + 0 + 1 + 10 + 0 + 5 + 3). SqlConvert takes no `sum(distinct)`.
-    refused("select sum(distinct v / 10) from t", "sum(distinct) is not supported", tables)
+    refused("select sum(distinct v / 10) from t", "sum(DISTINCT v / 10)", tables)
   }
 
   "an average distinct" should "stay refused by name" in {
     // DuckDB returns 29.625. SqlConvert takes no `avg(distinct)`; pinned in 1030 as well.
-    refused("select avg(distinct v) from t", "avg(distinct) is not supported", tables)
+    refused("select avg(distinct v) from t", "avg(DISTINCT v)", tables)
   }

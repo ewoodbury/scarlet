@@ -75,6 +75,10 @@ spec:
               value: "__SPILL_CAP__"
             - name: BENCH_WARM
               value: "__WARM__"
+            - name: BENCH_SUITE
+              value: "__SUITE__"
+            - name: BENCH_HITS
+              value: "__HITS__"
             - name: BENCH_BUILD
               value: "__BUILD__"
             - name: BENCH_DEADLINE_S

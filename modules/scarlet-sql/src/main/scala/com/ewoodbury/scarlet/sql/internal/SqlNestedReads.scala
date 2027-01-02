@@ -67,6 +67,9 @@ private[sql] object SqlNestedReads:
       )
       columns = columns :+ column
 
+    override def visit[S](trim: TrimFunction, context: S): Unit =
+      enter(SqlString.inputs(trim).toVector)
+
     override def visit[S](analytic: AnalyticExpression, context: S): Unit =
       enter(
         Vector(
