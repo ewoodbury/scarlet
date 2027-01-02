@@ -32,6 +32,6 @@ private[parquet] object LeadRows:
         if buffer.name == spec.column then found = buffer
       found match
         case null => None
-        case ints: IntValueBuffer => Some(ints.leadIds())
+        case ints: IntValueBuffer => Some(ints.leadIds(TextLeadGate.bind(spec)))
         case values: ValueBuffer if TextLeadGate.full => Some(values.presentIds())
         case _ => None

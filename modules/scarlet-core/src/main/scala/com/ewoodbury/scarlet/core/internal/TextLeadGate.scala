@@ -31,8 +31,38 @@ private[scarlet] object TextLeadGate:
   /** The spec bound on this thread, or null when the gate is off. */
   def current: Spec = scoped.get()
 
+  /** The spec bound on this thread, or none when the gate is off. */
+  def active: Option[Spec] =
+    val found = scoped.get()
+    if found eq null then None else Some(found)
+
+  /**
+   * This thread's heap for `spec`. A row loop holds the result and does not look the thread up, or
+   * compare the column name, again.
+   */
+  def bind(spec: Spec): Bound = Bound.open(spec.descending, heap(spec))
+
   /** A signed value as a word whose unsigned order is the signed order. */
   def ordered(value: Long): Long = value ^ java.lang.Long.MIN_VALUE
+
+  /** Heap calls for one column. Built once per batch, then used for every row. */
+  final class Bound private (descending: Boolean, heap: Heap):
+    def full: Boolean = heap.full
+
+    /** Records `ascending`. A tie is kept and the heap does not change. */
+    def observe(ascending: Long): Unit =
+      val rejected = heap.rejects(word(ascending))
+      if rejected then ()
+
+    /** Whether `ascending` is strictly worse than `limit` values already recorded. */
+    def worse(ascending: Long): Boolean = heap.worseThan(word(ascending))
+
+    private def word(ascending: Long): Long =
+      if descending then ~ascending else ascending
+
+  object Bound:
+    private[TextLeadGate] def open(descending: Boolean, heap: Heap): Bound =
+      new Bound(descending, heap)
 
   /**
    * Binds `spec` on this thread for `body` and restores the previous binding. A nested bind of the
@@ -66,22 +96,6 @@ private[scarlet] object TextLeadGate:
     val spec = scoped.get()
     if (spec eq null) || spec.column != column then false
     else heap(spec).rejects(word(spec, ascending))
-
-  /** Records `ascending` on this thread's heap. A fixed-width column does this, then [[worse]]. */
-  def observe(column: String, ascending: Long): Unit =
-    val seen = rejects(column, ascending)
-    if seen then ()
-
-  /**
-   * Whether `ascending` is strictly worse than `limit` values already recorded. Does not change
-   * the heap, so a row accepted before the bar moved can be dropped once every value is recorded.
-   */
-  def worse(column: String, ascending: Long): Boolean =
-    val spec = scoped.get()
-    if (spec eq null) || spec.column != column then false
-    else
-      val found = heaps.get()
-      (found ne null) && found.worseThan(word(spec, ascending))
 
   private def word(spec: Spec, ascending: Long): Long =
     if spec.descending then ~ascending else ascending

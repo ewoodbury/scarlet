@@ -204,7 +204,7 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
    * Every present value is recorded first. A row kept before a better lead arrived is then
    * dropped. A tie stays.
    */
-  private[parquet] final def leadIds(): (Array[Int], Int) =
+  private[parquet] final def leadIds(bound: TextLeadGate.Bound): (Array[Int], Int) =
     val count = rows
     val values = valuesRef(0)
     val ids = new Array[Int](count)
@@ -212,18 +212,17 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     val flags = presentRef(0)
     var row = 0
     while row < count do
-      if !absent || flags(row) then
-        TextLeadGate.observe(name, TextLeadGate.ordered(values(row).toLong))
+      if !absent || flags(row) then bound.observe(TextLeadGate.ordered(values(row).toLong))
       row += 1
+    val open = !bound.full
     var found = 0
     row = 0
     while row < count do
-      val present = !absent || flags(row)
-      if !present then
-        if !TextLeadGate.full then
+      if !absent || flags(row) then
+        if !bound.worse(TextLeadGate.ordered(values(row).toLong)) then
           ids(found) = row
           found += 1
-      else if !TextLeadGate.worse(name, TextLeadGate.ordered(values(row).toLong)) then
+      else if open then
         ids(found) = row
         found += 1
       row += 1

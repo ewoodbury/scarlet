@@ -315,9 +315,100 @@ private[parquet] object ParquetGroupDecode:
       predicate: Option[TablePredicate],
   ): Option[Vector[WideInput]] =
     val schemaArray = schema.toArray
-    val buffers = indices.map(index => bufferFor(reader, group, schemaArray, index))
-    decode(reader, group, indices, buffers, predicate)
-    LeadRows.emit(buffers)
+    val lead = fixedLead(schemaArray, indices, predicate)
+    if lead < 0 then
+      val buffers = indices.map(index => bufferFor(reader, group, schemaArray, index))
+      decode(reader, group, indices, buffers, predicate)
+      LeadRows.emit(buffers)
+    else fixedLeadBatch(reader, group, schema, schemaArray, indices, lead)
+
+  /**
+   * Schema index of an int or date top-n lead, or -1 when the batch should be decoded whole. A
+   * text lead is filtered while each value is added, so that column stays on the whole-batch path.
+   */
+  private def fixedLead(
+      schema: Array[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+  ): Int =
+    if predicate.isDefined then -1
+    else
+      TextLeadGate.active match
+        case Some(spec) => leafOf(schema, indices.toArray, spec.column, 0)
+        case None => -1
+
+  @tailrec
+  private def leafOf(
+      schema: Array[ColumnField],
+      leaves: Array[Int],
+      column: String,
+      at: Int,
+  ): Int =
+    if at >= leaves.length then -1
+    else
+      val field = schema(leaves(at))
+      field.kind match
+        case ColumnKind.Date | ColumnKind.Int32 if field.name == column => leaves(at)
+        case _ => leafOf(schema, leaves, column, at + 1)
+
+  /**
+   * Decodes the lead, keeps rows that can still win, and reads every other column only for those
+   * rows when the survivors are a sparse subset. Ties stay. A batch whose every row survives is
+   * decoded whole.
+   */
+  private def fixedLeadBatch(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      schemaArray: Array[ColumnField],
+      indices: Vector[Int],
+      lead: Int,
+  ): Option[Vector[WideInput]] =
+    val leadBuffer = bufferFor(reader, group, schemaArray, lead)
+    decode(reader, group, Vector(lead), Vector(leadBuffer), None)
+    val rows = leadBuffer.rows
+    if rows == 0 then None
+    else
+      TextLeadGate.active match
+        case Some(spec) =>
+          leadBuffer match
+            case ints: IntValueBuffer =>
+              val (ids, count) = ints.leadIds(TextLeadGate.bind(spec))
+              if count == 0 then None
+              else if count == rows then
+                Some(wholeGroup(reader, group, schemaArray, indices, lead, leadBuffer))
+              else
+                Some(
+                  selected(
+                    reader,
+                    group,
+                    schema,
+                    indices,
+                    Map(lead -> leadBuffer),
+                    None,
+                    ids,
+                    count,
+                  ),
+                )
+            case _ => Some(wholeGroup(reader, group, schemaArray, indices, lead, leadBuffer))
+        case None => Some(wholeGroup(reader, group, schemaArray, indices, lead, leadBuffer))
+
+  /** The lead column is already decoded. Every other requested column is decoded in full. */
+  private def wholeGroup(
+      reader: ParquetFileReader,
+      group: Int,
+      schemaArray: Array[ColumnField],
+      indices: Vector[Int],
+      lead: Int,
+      leadBuffer: ColumnBuffer,
+  ): Vector[WideInput] =
+    val restLeaves = indices.filterNot(_ == lead)
+    val restBuffers = restLeaves.map(index => bufferFor(reader, group, schemaArray, index))
+    if restLeaves.nonEmpty then decode(reader, group, restLeaves, restBuffers, None)
+    val byLeaf = restLeaves.zip(restBuffers).toMap
+    indices.map { index =>
+      if index == lead then leadBuffer.input else byLeaf(index).input
+    }
 
   /**
    * Predicate columns are decoded first and the pushed predicate keeps only rows it does not
