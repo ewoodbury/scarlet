@@ -448,7 +448,10 @@ lazy val `scarlet-arrow` = (project in file("modules/scarlet-arrow"))
         jpmsModuleInfo("com.ewoodbury.scarlet.arrow"),
       )
       .value,
-    libraryDependencies += scalatest % Test,
+    libraryDependencies ++= Seq(
+      scalatest % Test,
+      "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
+    ),
     Test / fork := true,
     Test / javaOptions ++= Seq("-Xmx2g"),
   )
