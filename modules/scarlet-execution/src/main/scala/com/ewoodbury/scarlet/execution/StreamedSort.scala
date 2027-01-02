@@ -37,7 +37,11 @@ private[execution] object StreamedSort:
     }
     found.zip(source(Tree.Chain(input, pieces.take(at)), query)).map {
       case ((keys, limit), (stream, before)) =>
-        val sorted = read(stream, before, keys, limit, query) { parts =>
+        // An offset still has to see the rows it skips, and a tiny budget must spill them.
+        val dropLead = pieces.lift(at + 1) match
+          case Some(Piece.Limit(_, skip)) => skip == 0
+          case _ => true
+        val sorted = read(stream, before, keys, limit, query, dropLead) { parts =>
           query.memory.holding(ExecutorBounded.batchesOf(parts)) {
             if limit == Int.MaxValue then ColumnSort.run(parts, keys, query)
             else ColumnSort.top(parts, keys, limit, query)
@@ -78,6 +82,7 @@ private[execution] object StreamedSort:
       keys: Vector[SortKey],
       limit: Int,
       query: QueryContext,
+      dropLead: Boolean = true,
   )(inMemory: Slices => A)(spilled: Sorted => A): A =
     def body: A =
       try
@@ -106,9 +111,11 @@ private[execution] object StreamedSort:
             inMemory(Seq(Partition(Seq(ExecutorBounded.emptyOf(stream.schema, pieces)))))
           case Left(slices) => inMemory(slices.map(slice => Partition(Seq(slice))))
       finally stream.close()
-    // Dropping leads here makes a limited sort look like it fits, so a query that must spill
-    // writes nothing. The in-memory path still drops them.
-    body
+    if dropLead then
+      leadSpec(stream.schema, pieces, keys, limit) match
+        case Some(spec) => TextLeadGate.using(spec)(body)
+        case None => body
+    else body
 
   /**
    * Runs `body` while a top-n may drop values of its first key as a streamed scan is decoded.
@@ -121,12 +128,15 @@ private[execution] object StreamedSort:
       case stream: StreamedPartitions =>
         val at = pieces.indexWhere(piece => !alone(piece))
         val top = pieces.lift(at) match
-          case Some(Piece.Top(keys, count)) if count > 0 => Some((keys, count))
+          case Some(Piece.Top(keys, count)) if count > 0 =>
+            pieces.lift(at + 1) match
+              case Some(Piece.Limit(_, skip)) if skip > 0 => None
+              case _ => Some((keys, count))
           case Some(Piece.Sort(keys)) =>
             pieces.lift(at + 1) match
               case Some(Piece.Limit(count, skip))
-                  if count >= 0 && skip >= 0 && count.toLong + skip < Int.MaxValue =>
-                Some((keys, count + skip))
+                  if skip == 0 && count >= 0 && count < Int.MaxValue =>
+                Some((keys, count))
               case _ => None
           case _ => None
         top match
