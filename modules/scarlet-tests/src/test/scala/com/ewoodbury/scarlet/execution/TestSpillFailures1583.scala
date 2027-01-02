@@ -413,11 +413,14 @@ final class TestSpillFailures1583 extends AnyFlatSpec with Matchers with BeforeA
         val token = CancellationToken()
         val plan = dataset(engine, sql, bigTables)
         val started = new AtomicBoolean(false)
+        val sawSpill = new AtomicBoolean(false)
         val watching = new CountDownLatch(1)
         val watcher = new Thread(() =>
           watching.countDown()
-          while !started.get() && artifactsUnder(dir).isEmpty do Thread.onSpinWait()
-          if artifactsUnder(dir).nonEmpty then token.cancel(),
+          // Read the folder once per turn: two reads can miss a spill between them as it ends.
+          while !started.get() && !sawSpill.get() do
+            sawSpill.set(artifactsUnder(dir).nonEmpty)
+          if sawSpill.get() then token.cancel(),
         )
         watcher.start()
         watching.await(5L, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
@@ -463,13 +466,16 @@ final class TestSpillFailures1583 extends AnyFlatSpec with Matchers with BeforeA
         val plan = dataset(engine, sql, slowSmall)
         val done = new AtomicBoolean(false)
         val closed = new AtomicBoolean(false)
+        val sawSpill = new AtomicBoolean(false)
         val watching = new CountDownLatch(1)
         val rows = new AtomicReference[Option[List[Vector[Cell]]]](None)
         val error = new AtomicReference[Option[Throwable]](None)
         val watcher = new Thread(() =>
           watching.countDown()
-          while !done.get() && artifactsUnder(dir).isEmpty do Thread.onSpinWait()
-          if artifactsUnder(dir).nonEmpty then
+          // Read the folder once per turn: two reads can miss a spill between them as it ends.
+          while !done.get() && !sawSpill.get() do
+            sawSpill.set(artifactsUnder(dir).nonEmpty)
+          if sawSpill.get() then
             closed.set(true)
             engine.close(),
         )
