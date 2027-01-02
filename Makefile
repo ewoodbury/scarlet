@@ -108,6 +108,17 @@ stress-nightly: stress-data ## Run the nightly stress job at 1 GB and 2 GB heaps
 	$(MAKE) stress-c4 C4_HEAP=1g C4_TPCH_DIR=$(STRESS_DATA_DIR)/tpch-sf-1.0 C4_HITS_PATH=$(STRESS_DATA_DIR)/click/hits$(STRESS_HITS_ROWS).parquet
 	$(MAKE) stress-c4 C4_HEAP=2g C4_TPCH_DIR=$(STRESS_DATA_DIR)/tpch-sf-1.0 C4_HITS_PATH=$(STRESS_DATA_DIR)/click/hits$(STRESS_HITS_ROWS).parquet
 
+# Spill failure and fault harness (assignment 1583, H16): real disk errors, process kills,
+# cancel/timeout moments and 32 concurrent queries under one shared cap. Slow, nightly only.
+SPILL_FAULTS_BUILD_HEAP ?= 2g
+SPILL_FAULTS_LOAD_SECONDS ?= 40
+
+.PHONY: spill-faults
+spill-faults: ## Run the spill-fault harness (nightly/manual, not a PR gate)
+	@mkdir -p target
+	@sbt -J-Xmx$(SPILL_FAULTS_BUILD_HEAP) -batch "export scarlet-tests/Test/fullClasspath" 2>/dev/null | tail -1 > target/spill-faults.classpath
+	@SPILL_FAULTS_CLASSPATH="$$(cat target/spill-faults.classpath)" SPILL_FAULTS_LOAD_SECONDS=$(SPILL_FAULTS_LOAD_SECONDS) sbt -J-Xmx$(SPILL_FAULTS_BUILD_HEAP) -batch "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.SpillFaults" > target/spill-faults.log 2>&1; status=$$?; cat target/spill-faults.log; exit $$status
+
 .PHONY: help
 help: ## Display this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
