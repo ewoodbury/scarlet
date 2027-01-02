@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.schema.Column
 
-import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 
 /**
