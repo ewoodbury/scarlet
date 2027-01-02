@@ -42,14 +42,31 @@ private[scarlet] object WideCast:
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
       case ColumnKind.Utf8 =>
-        val values = new Array[String](length)
-        var row = 0
-        while (row < length) {
-          if (live.isValid(row)) then values(row) = castText(column, row)
-          row += 1
-        }
-        // Null slots are absent, as in BatchCodec.
-        DictUtf8Column.fromIterable(values)
+        column match
+          case nested: NestedColumn =>
+            nested.kind match
+              case _: ColumnKind.List => WideListCast.toText(nested, length)
+              case other =>
+                throw ScarletFailure.unsupported(s"cannot cast ${other.label} to varchar")
+          case _ =>
+            val values = new Array[String](length)
+            var row = 0
+            while (row < length) {
+              if (live.isValid(row)) then values(row) = castText(column, row)
+              row += 1
+            }
+            // Null slots are absent, as in BatchCodec.
+            DictUtf8Column.fromIterable(values)
+      case target: ColumnKind.List =>
+        column match
+          case texts: DictUtf8Column =>
+            WideListCast.fromText(texts, target, tryCast = false, length)
+          case nested: NestedColumn =>
+            WideListCast.mapList(nested, target, tryCast = false, length)
+          case other =>
+            throw ScarletFailure.unsupported(
+              s"cannot cast ${other.logicalType} to ${target.label}",
+            )
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
       case ColumnKind.Time => timeTarget(column, length)
@@ -194,7 +211,7 @@ private[scarlet] object WideCast:
   private val MinSafeDays = -106751990L
   private val MaxSafeDays = 106751990L
 
-  private def castText(column: Column, row: Int): String = column match
+  private[scarlet] def castText(column: Column, row: Int): String = column match
     case values: Int32Column => values.values(row).toString
     case values: Int64Column => values.values(row).toString
     case values: DecimalColumn => WideDecimal.decimalText(values.scale, values.values(row))
@@ -257,6 +274,7 @@ private[scarlet] object WideCast:
     case values: Int64Column => values.values(row).toFloat
     case values: Float32Column => values.values(row)
     case values: Float64Column => values.values(row).toFloat
+    case values: DecimalColumn => DecimalRules.toDouble(values.values(row), values.scale).toFloat
     case texts: DictUtf8Column => floatOf(texts.texts(texts.codes(row)))
     case _ => throw ScarletFailure.unsupported(s"cannot cast ${column.logicalType} to float")
 
@@ -265,6 +283,7 @@ private[scarlet] object WideCast:
     case values: Int64Column => values.values(row).toDouble
     case values: Float32Column => values.values(row).toDouble
     case values: Float64Column => values.values(row)
+    case values: DecimalColumn => DecimalRules.toDouble(values.values(row), values.scale)
     case texts: DictUtf8Column => doubleOf(texts.texts(texts.codes(row)))
     case _ => throw ScarletFailure.unsupported(s"cannot cast ${column.logicalType} to double")
 

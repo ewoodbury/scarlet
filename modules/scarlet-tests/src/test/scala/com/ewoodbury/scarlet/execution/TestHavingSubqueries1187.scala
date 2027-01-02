@@ -11,10 +11,10 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1187: scalar subqueries, `IN` and `EXISTS` subqueries inside `HAVING`, correlated and
  * uncorrelated, with NULL aggregates and empty inputs, through [[SqlQueryCheck.agreePaths]]
  * against the DuckDB oracle. Uncorrelated scalar subqueries agree, including a NULL aggregate on
- * the right-hand side; correlated scalar subqueries and a select alias in `HAVING` are refused by
- * name, while `IN` and `EXISTS` in `HAVING` agree with DuckDB when the inner query has one outer
- * equi-key, and an uncorrelated `EXISTS` is a constant. Scalar subqueries in `WHERE` and select
- * lists are covered by 1034; grouped scalar subqueries by 1041.
+ * the right-hand side; correlated scalar subqueries are refused by name. A select alias in
+ * `HAVING` agrees, and so do `IN` and `EXISTS` when the inner query has one outer equi-key. An
+ * uncorrelated `EXISTS` is a constant. Scalar subqueries in `WHERE` and select lists are covered
+ * by 1034; grouped scalar subqueries by 1041.
  */
 final class TestHavingSubqueries1187 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -145,12 +145,9 @@ final class TestHavingSubqueries1187 extends AnyFlatSpec with SqlBatch with SqlQ
     )
   }
 
-
-
-  "a select alias in HAVING" should "be refused by name" in {
-    refusedAtCollect(
+  "a select alias in HAVING" should "agree with DuckDB" in {
+    duckPaths(
       "select g, sum(n) as tot from t group by g having tot > (select sum(ok) from other) order by g",
-      "that SQL syntax is not supported",
       tables,
     )
   }

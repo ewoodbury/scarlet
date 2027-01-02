@@ -138,11 +138,6 @@ final class TestParquetDuckdbWideProjection1072
   private def duckSql(sql: String, file: Path): String =
     sql.replaceAll("(?i) from t", s" FROM read_parquet('${file.toString}')")
 
-  private def refused(sql: String, node: String): Unit =
-    val file = fixture()
-    val thrown = the[IllegalArgumentException] thrownBy scarletRows(sql, file)
-    thrown.getMessage should include(node)
-
   "the first column only" should "project the first column of 200" in {
     agree("select c0 from t order by c0")
   }
@@ -198,10 +193,6 @@ final class TestParquetDuckdbWideProjection1072
     agree("select c0 from t where not c4 order by c0")
   }
 
-  "grouping by a BOOLEAN column" should "be refused by name" in {
-    // DuckDB groups false, true and NULL.
-    refused(
-      "select c4, count(*) from t group by c4 order by c4",
-      "group key Bool is not supported",
-    )
+  "grouping by a BOOLEAN column" should "agree with DuckDB" in {
+    agree("select c4, count(*) from t group by c4 order by c4")
   }

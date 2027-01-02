@@ -1,0 +1,1 @@
+select l_returnflag, l_shipmode, sum(l_quantity) s from lineitem group by rollup(l_returnflag, l_shipmode) order by 1 nulls last, 2 nulls last

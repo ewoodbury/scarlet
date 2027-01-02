@@ -209,6 +209,9 @@ private[columnar] final class DecimalCarry:
   /** What one more group adds. */
   def groupBytes: Long = if used then 16L else 0L
 
+  /** The bytes of the two arrays at the current capacity. */
+  def tableBytes: Long = (highs.length.toLong + lows.length.toLong) * 8L
+
   private def ensure(slots: Int): Unit =
     if lows.length < slots then
       highs = java.util.Arrays.copyOf(highs, slots)
@@ -284,6 +287,9 @@ private[columnar] final class DecimalExtremes(startLows: Array[Long]):
   private var lows = startLows.clone()
 
   def groupBytes: Long = 16L
+
+  /** The bytes of the two arrays at the current capacity. */
+  def tableBytes: Long = (highs.length.toLong + lows.length.toLong) * 8L
 
   def put(slot: Int, high: Long, low: Long): Unit =
     highs(slot) = high

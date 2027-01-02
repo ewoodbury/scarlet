@@ -10,11 +10,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 1104: boolean columns in groups, aggregates and ordering. A plain projection agrees
- * with DuckDB, and so do ORDER BY sorts on a boolean (false before true, NULLs last by default).
- * Every other boolean-specific use — GROUP BY, MIN/MAX, BOOL_AND/BOOL_OR, and distinct-from
- * comparisons — is still refused in lead-owned `SqlGroup` / `SqlOrder` / `SqlPred`; DuckDB's
- * expected rows are recorded in the assignment Results. Comparisons with `true` / `false` and bare
- * boolean predicates now agree with DuckDB (assignment 1431).
+ * with DuckDB, and so do ORDER BY sorts on a boolean (false before true, NULLs last by default)
+ * and GROUP BY on a boolean, including a null group and an empty table. MIN/MAX, BOOL_AND/BOOL_OR,
+ * and distinct-from comparisons stay refused. Comparisons with `true` / `false` and bare boolean
+ * predicates agree with DuckDB (assignment 1431).
  */
 final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -31,7 +30,16 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     1,
   )
 
-  private val input: Map[String, Dataset[Row]] = Map("t" -> t)
+  private val empty: Dataset[Row] = DatasetPlans.ofColumns(
+    Vector(
+      WideInput.ints("id", Array.empty[Int]),
+      WideInput.nullableBools("flag", Array.empty[Boolean], Array.empty[Boolean]),
+      WideInput.ints("v", Array.empty[Int]),
+    ),
+    1,
+  )
+
+  private val input: Map[String, Dataset[Row]] = Map("t" -> t, "e" -> empty)
 
   "a plain projection" should "agree with DuckDB" in {
     agreePaths(
@@ -48,17 +56,16 @@ final class TestBooleanColumns1104 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse grouping by a boolean" in {
-    refused(
-      "select flag, count(*) from t group by flag order by flag",
-      "group key Bool is not supported",
-      input,
-    )
-    refused(
-      "select sum(v) from t group by flag order by flag",
-      "group key Bool is not supported",
-      input,
-    )
+  it should "group by a boolean" in {
+    duckPaths("select flag, count(*) from t group by flag order by flag", input)
+  }
+
+  it should "sum by a boolean group" in {
+    duckPaths("select sum(v) from t group by flag order by flag", input)
+  }
+
+  it should "group an empty boolean table" in {
+    duckPaths("select flag, count(*) from e group by flag", input)
   }
 
   it should "order by a boolean, false before true, NULLs last" in {

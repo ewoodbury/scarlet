@@ -193,6 +193,9 @@ private[sql] object SqlShared:
    * [[materialize]] plus an estimate of the retained result's size, for the cache's memory bound:
    * rows times `8 * fields + 16`, the same per-row price `TableScanRun` uses for a retained batch.
    */
+  /** Every column of `rows`, without dropping the ones the statement does not mention. */
+  private[sql] def materializedColumns(rows: Dataset[Row]): Vector[WideInput] = columnsOf(rows)
+
   private def materializeCounted(rows: Dataset[Row]): (Dataset[Row], Long) =
     val fields = SqlConvert.fieldsOf(rows)
     if fields.map(_.name).distinct.size != fields.size then

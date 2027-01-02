@@ -84,26 +84,11 @@ private[scarlet] object PhysicalPlanner:
     val (op, rest) = physical(rel, sources)
     if rest.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
     op match
-      case Some(lowered) => counted(lowered, query).getOrElse(Executor.rowCount(lowered, query))
+      case Some(lowered) => Executor.rowCount(lowered, query)
       case None =>
         val (parts, leftover) = PhysicalRun.fallback(rel, sources, query)
         if leftover.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
         parts.iterator.foldLeft(0L)((total, part) => total + part.data.iterator.size.toLong)
-
-  /**
-   * A count that can be answered without the fast paths. A spilled join is counted one batch at a
-   * time, so the pairs are not kept. The fast paths stay first: they already count without
-   * building the wide output.
-   */
-  private def counted(op: PhysicalOp, query: QueryContext): Option[Long] =
-    Executor.compiled(op).flatMap { tree =>
-      val annotated = JoinLiveness.annotate(tree)
-      RunColumns
-        .foldIntJoin(annotated, None, query)
-        .orElse(RunColumns.countIntDistinct(annotated, query))
-        .orElse(RunColumns.countNarrow(annotated, query))
-        .orElse(SpilledJoin.countRows(tree, query))
-    }
 
   /**
    * Physical tree for `rel`, without running it. [[None]] means a node the stage does not accept;

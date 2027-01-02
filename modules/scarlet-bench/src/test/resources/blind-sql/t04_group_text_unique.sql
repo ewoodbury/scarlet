@@ -1,0 +1,1 @@
+select o_comment, count(*) c from orders group by o_comment order by c desc, o_comment limit 10

@@ -71,6 +71,10 @@ private[scarlet] object WideExpr:
         mathUnary(at(batch, input), length, value => Math.exp(value))
       case ColumnExpr.Lit(value) =>
         literal(value, length)
+      case ColumnExpr.ListLit(kind, values) =>
+        WideList.literal(kind, values, length)
+      case ColumnExpr.ListBuild(kind, elements) =>
+        WideList.build(kind, elements.map(element => at(batch, element)), length)
       case ColumnExpr.Compare(op, left, right) =>
         compare(batch, op, left, right, length)
       case ColumnExpr.Cast(input, to) =>
