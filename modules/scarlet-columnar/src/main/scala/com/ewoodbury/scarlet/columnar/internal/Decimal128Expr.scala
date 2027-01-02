@@ -322,7 +322,7 @@ private[columnar] object Decimal128Expr:
         out(row) =
           if column.isWide then
             Decimal38.toDouble(column.highs(row), column.lows(row), column.scale)
-          else DecimalRules.toDouble(column.lows(row), column.scale)
+          else DecimalFast.toDouble(column.lows(row), column.scale)
       row += 1
     Float64Column.of(out, Validity.pack(length, column.validity.isValid), length)
 

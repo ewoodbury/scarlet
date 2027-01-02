@@ -1,9 +1,7 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.{ByteArrayInputStream, File}
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.sql.DriverManager
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -26,27 +24,18 @@ final class TestCsvReaderQuotedFields1170 extends AnyFlatSpec with Matchers:
     CsvReader.readWithBuffer(in, schema, 1, delim, true, None, 65536).collect().toList.map(_.cells)
 
   private def duck(bytes: Array[Byte], delim: Char): List[Vector[Cell]] =
-    val file = File.createTempFile("csv1170", ".csv")
-    try
-      Files.write(file.toPath, bytes)
-      val connection = DriverManager.getConnection("jdbc:duckdb:")
-      try
-        val rs = connection
-          .createStatement()
-          .executeQuery(
-            s"select * from read_csv('${file.getAbsolutePath}', header = true, " +
-              s"all_varchar = true, sample_size = -1, delim = '$delim') order by 1, 2",
-          )
-        def loop(): List[Vector[Cell]] =
-          if rs.next() then
-            Vector(
-              if rs.getObject(1) == null then Cell.Null else Cell.Utf8(rs.getString(1)),
-              if rs.getObject(2) == null then Cell.Null else Cell.Utf8(rs.getString(2)),
-            ) :: loop()
-          else List.empty
-        loop().reverse
-      finally connection.close()
-    finally file.delete()
+    IoTestSupport.duckCsv(
+      "csv1170",
+      bytes,
+      path =>
+        s"select * from read_csv('${path.getAbsolutePath}', header = true, " +
+          s"all_varchar = true, sample_size = -1, delim = '$delim') order by 1, 2",
+      rs =>
+        Vector(
+          if rs.getObject(1) == null then Cell.Null else Cell.Utf8(rs.getString(1)),
+          if rs.getObject(2) == null then Cell.Null else Cell.Utf8(rs.getString(2)),
+        ),
+    )
 
   private def agree(bytes: Array[Byte], delim: Char): Unit =
     scarlet(bytes, delim).sortBy(_.toString) shouldBe duck(bytes, delim).sortBy(_.toString)

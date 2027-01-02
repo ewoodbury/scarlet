@@ -7,6 +7,8 @@
 # queries: Q1,Q6 or empty for a build
 #
 # Flags, each optional except where the settings require them:
+#   --suite tpch|click           default is tpch
+#   --hits 1m|10m                click only, default 1m
 #   --settings tuned|default     default is tuned
 #   --xmx-pct 60|75              scarlet and spark, tuned only
 #   --pool-pct 50|70             scarlet, tuned only
@@ -25,6 +27,8 @@ MEMORY=${3:?memory}
 QUERIES=${4-}
 shift $(( $# < 4 ? $# : 4 ))
 
+SUITE=tpch
+HITS=""
 SETTINGS=tuned
 XMX=""
 POOL=""
@@ -40,6 +44,8 @@ SPILL=64Gi
 
 while [ $# -gt 0 ]; do
   case $1 in
+    --suite) SUITE=${2:?}; shift 2 ;;
+    --hits) HITS=${2:?}; shift 2 ;;
     --settings) SETTINGS=${2:?}; shift 2 ;;
     --xmx-pct) XMX=${2:?}; shift 2 ;;
     --pool-pct) POOL=${2:?}; shift 2 ;;
@@ -76,6 +82,20 @@ case $SETTINGS in
   tuned|default) ;;
   *) die "settings must be tuned or default" ;;
 esac
+case $SUITE in
+  tpch|click) ;;
+  *) die "suite must be tpch or click" ;;
+esac
+if [ "$SUITE" = tpch ]; then
+  [ -z "$HITS" ] || die "tpch takes no --hits"
+  HITS=1m
+else
+  case $HITS in
+    ""|1m|10m) ;;
+    *) die "hits must be 1m or 10m" ;;
+  esac
+  HITS=${HITS:-1m}
+fi
 case $RUN in
   1|2|3) ;;
   *) die "run must be 1, 2, or 3" ;;
@@ -152,6 +172,8 @@ queued_at=$queued_at
 base=$SHA
 head=$SHA
 part=tpch-sf10
+suite=$SUITE
+hits=$HITS
 query=$QUERIES
 mode=memory
 engine=$ENGINE

@@ -177,12 +177,8 @@ class TestStringGroupBy962 extends AnyFlatSpec with SqlBatch with SqlFixtureChec
     )
   }
 
-  "ORDER BY upper(name)" should "be refused: a function is not an ORDER BY key" in {
-    refused(
-      "select name from words order by upper(name), id",
-      "ORDER BY is not supported",
-      tables,
-    )
+  "ORDER BY upper(name)" should "agree with DuckDB" in {
+    val _ = duckPaths("select name from words order by upper(name), id", tables)
   }
 
   "replace with an empty search" should "leave every value unchanged" in {

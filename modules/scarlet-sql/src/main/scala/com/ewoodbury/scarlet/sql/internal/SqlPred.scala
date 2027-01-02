@@ -39,7 +39,9 @@ private[sql] object SqlPred:
         val (built, ordinal) = boolExpr(or, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case not: NotExpression => negate(not.getExpression, frame)
-      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = false)
+      case exists: ExistsExpression => SqlExists.existsFrame(exists, frame, negated = false)
+      case value: BooleanValue =>
+        if value.getValue then frame else SqlParams.nothing(frame)
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE condition")
       case other => compare(other, frame)
@@ -69,7 +71,7 @@ private[sql] object SqlPred:
         val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
         likeFrame(flipped, like, frame)
       case between: Between => SqlBetween.predicate(between, frame, outerNot = true)
-      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
+      case exists: ExistsExpression => SqlExists.existsFrame(exists, frame, negated = true)
       case other =>
         comparison(other) match
           case Some((op, left, right)) =>
@@ -97,7 +99,9 @@ private[sql] object SqlPred:
           SqlConvert.columnOrdinal(frame, column),
           ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
         )
-      case _: NullValue => dropUnknown(frame)
+      case _: NullValue => SqlParams.nothing(frame)
+      case value: BooleanValue =>
+        if value.getValue then frame else SqlParams.nothing(frame)
       case column: Column =>
         val (built, ordinal) = boolExpr(column, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
@@ -274,6 +278,8 @@ private[sql] object SqlPred:
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
       case column: Column if boolColumn(column, frame) =>
         (frame, SqlConvert.columnOrdinal(frame, column))
+      case value: BooleanValue =>
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value.getValue)))
       case _: NullValue => SqlParams.unknownBool(frame)
       case column: Column =>
         val ordinal = SqlConvert.columnOrdinal(frame, column)
