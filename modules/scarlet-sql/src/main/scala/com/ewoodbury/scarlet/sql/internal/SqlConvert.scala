@@ -148,6 +148,7 @@ private[sql] object SqlConvert:
             parsed match
               case plain: PlainSelect => convert(plain, tables, explainOnly)
               case set: SetOperationList => SqlUnion(set, tables, explainOnly)
+              case wrapped: ParenthesedSelect => SqlParens.opened(wrapped, tables, explainOnly)
               case other => unsupported(other)
           }
         }

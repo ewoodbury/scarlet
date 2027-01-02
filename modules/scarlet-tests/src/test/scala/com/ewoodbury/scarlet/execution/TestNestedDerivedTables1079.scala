@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * Assignment 1079: three-level nested derived tables and CTEs with aggregates at each level,
  * filters on aggregates from inner levels, and nested results joined back to a base table, against
  * the DuckDB oracle through [[SqlQueryCheck.agreePaths]]. Keys include NULLs and duplicates, and
- * empty inputs are included. An ungrouped global aggregate in a derived table and a derived table
- * without an alias are refused by name; those pins record DuckDB's expected rows.
+ * empty inputs are included. An ungrouped global aggregate in a derived table, and a derived table
+ * without an alias, agree with DuckDB.
  */
 final class TestNestedDerivedTables1079 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -328,10 +328,6 @@ final class TestNestedDerivedTables1079 extends AnyFlatSpec with SqlBatch with S
     duckPaths("select tot from (select sum(v) as tot from t) q order by tot", tables)
   }
 
-  "a derived table without an alias" should "be refused by name" in {
-    refused(
-      "select k, v from (select k, v from t)",
-      "a parenthesized query is not supported",
-      tables,
-    )
+  "a derived table without an alias" should "agree with DuckDB" in {
+    duckPaths("select k, v from (select k, v from t) order by k asc nulls last, v", tables)
   }

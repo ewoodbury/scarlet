@@ -244,14 +244,13 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       "delete from items" -> "DELETE is not supported",
       "select cast(id as varchar(3)) from items" -> "CAST is not supported: \"cast(id AS varchar (3))\"",
       "select sum(distinct id) from items" -> "that function is not supported: \"sum(DISTINCT id)\"",
-      "select id from (select id from items)" -> "a parenthesized query",
+      "select id from ((select id from items)) sub" -> "that SQL syntax is not supported",
     )
     samples.foreach { (sql, expected) =>
       val thrown = the[ScarletUnsupportedFailure] thrownBy {
         val _ = Sql.run(sql, tables)
       }
-      if expected == "a parenthesized query" then thrown.getMessage should include(expected)
-      else thrown.getMessage should startWith(expected)
+      thrown.getMessage should startWith(expected)
       refuseLeaks(thrown.getMessage)
     }
   }

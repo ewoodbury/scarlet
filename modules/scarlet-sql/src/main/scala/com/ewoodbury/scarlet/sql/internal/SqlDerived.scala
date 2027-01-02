@@ -13,9 +13,10 @@ import com.ewoodbury.scarlet.core.internal.ScarletFailure
 /**
  * A parenthesized select in FROM.
  *
- * The alias is the table name. A column list renames the output. This path does not see the outer
- * row. A correlated LATERAL subquery is joined in [[SqlLateral]]. A set operation body binds
- * through [[SqlUnion]]. A missing alias, a pivot, and a LATERAL values list name the node.
+ * The alias is the table name. A missing alias still binds, under a private name. A column list
+ * renames the output. This path does not see the outer row. A correlated LATERAL subquery is
+ * joined in [[SqlLateral]]. A set operation body binds through [[SqlUnion]]. Nested parentheses
+ * unwrap. A pivot and a LATERAL values list name the node.
  */
 private[sql] object SqlDerived:
 
@@ -25,21 +26,29 @@ private[sql] object SqlDerived:
   ): (String, Dataset[Row]) =
     if select.getPivot != null || select.getUnPivot != null then SqlConvert.unsupported(select)
     val alias = select.getAlias
-    if alias == null then SqlConvert.unsupported(select)
-    val name = SqlNames.alias(alias)
-    if name == null || name.isEmpty then SqlConvert.unsupported(select)
     select.getSelect match
+      case nested: ParenthesedSelect =>
+        // The parsed statement is cached, so a later run sets the same alias again.
+        if alias != null then nested.setAlias(alias)
+        open(nested, tables)
       case plain: PlainSelect =>
         val rows = SqlShared.rowsOnly(plain, tables, select) {
           SqlConvert.convert(plain, tables, SqlConvert.explaining.value, asRows = true)
         }
-        (name, rename(rows, alias))
+        (relationName(select, alias), if alias == null then rows else rename(rows, alias))
       case set: SetOperationList =>
         val rows = SqlShared.rowsOnly(set, tables, select) {
           SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
         }
-        (name, rename(rows, alias))
+        (relationName(select, alias), if alias == null then rows else rename(rows, alias))
       case _ => SqlConvert.unsupported(select)
+
+  /** A missing alias is a private name. An empty alias still names the node. */
+  private def relationName(select: ParenthesedSelect, alias: Alias): String =
+    if alias == null then s"~${System.identityHashCode(select)}"
+    else
+      val name = SqlNames.alias(alias)
+      if name == null || name.isEmpty then SqlConvert.unsupported(select) else name
 
   /**
    * A column list longer than the inner width is refused. A shorter list renames only the leading
