@@ -18,26 +18,37 @@ private[sql] object SqlValues:
   def valuesOf(values: Values, alias: Alias): (String, Dataset[Row]) =
     val name =
       Option(alias).flatMap(a => Option(SqlNames.alias(a))).filter(_.nonEmpty).getOrElse("values")
+    (name, renameValues(ofColumns(inputsOf(values, "col")), alias))
+
+  /** A literal VALUES list with DuckDB's unnamed column names: `column0`, `column1`, and so on. */
+  def valuesUnnamed(values: Values): Dataset[Row] =
+    ofColumns(inputsOf(values, "column"), 1)
+
+  private def inputsOf(values: Values, prefix: String): Vector[WideInput] =
     val rawRows =
       Option(values.getExpressions).map(_.asScala.toVector).getOrElse(Vector.empty[Expression])
     if rawRows.isEmpty then SqlConvert.unsupported(values)
-    val cellsRows = rawRows.map {
-      case list: ExpressionList[?] => list.asScala.toVector.map(valueCell)
-      case other => SqlConvert.unsupported(other)
-    }
+    // A single row arrives as its bare expressions; multiple rows arrive as one list per row.
+    val rowsExpressions: Vector[Vector[Expression]] = rawRows.lift(0) match
+      case Some(_: ExpressionList[?]) =>
+        rawRows.map {
+          case list: ExpressionList[?] => list.asScala.toVector
+          case other => SqlConvert.unsupported(other)
+        }
+      case _ => Vector(rawRows)
+    val cellsRows = rowsExpressions.map(row => row.map(valueCell))
     val width = cellsRows.headOption.map(_.size).getOrElse(0)
     if width == 0 || cellsRows.exists(_.size != width) then
       throw ScarletFailure.user("values rows must all have the same width")
     val columns = (0 until width).map { index =>
       kindOf(cellsRows.flatMap(row => row.lift(index).flatten))
     }.toVector
-    val inputs = columns.zipWithIndex.map { (kind, index) =>
+    columns.zipWithIndex.map { (kind, index) =>
       val cells = cellsRows.map { row =>
         row.lift(index).flatten.map(widenCell(_, kind)).getOrElse(Cell.Null)
       }
-      WideInput.ofCells(ColumnField(s"col$index", kind), cells)
+      WideInput.ofCells(ColumnField(s"$prefix$index", kind), cells)
     }
-    (name, renameValues(ofColumns(inputs), alias))
 
   /** A literal cell. Anything computed stays refused. */
   private def valueCell(expr: Expression): Option[ColumnLiteral] = expr match
