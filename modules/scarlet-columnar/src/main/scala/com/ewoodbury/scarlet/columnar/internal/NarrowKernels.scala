@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules, FloatOrder}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules, FloatOrder, ScarletFailure}
 
 /**
  * Chunk working state, output accumulators, and chunked kernels split out of [[NarrowPipeline]] to
@@ -228,14 +228,11 @@ private[columnar] object NarrowKernels:
       case (_, I) => bits.toInt.toLong
       case _ => bits
 
-  private[columnar] def refuseZero(): Nothing = throw new IllegalArgumentException(
-    "divide by zero",
-  )
+  private[columnar] def refuseZero(): Nothing = throw ScarletFailure.user("divide by zero")
 
-  private def refuseOverflow(): Nothing = throw new IllegalArgumentException("integer overflow")
+  private def refuseOverflow(): Nothing = throw ScarletFailure.user("integer overflow")
 
-  private def refuseCastOverflow(): Nothing =
-    throw new IllegalArgumentException("CAST to INT overflows")
+  private def refuseCastOverflow(): Nothing = throw ScarletFailure.user("CAST to INT overflows")
 
   /** `Math.*Exact` reports overflow with an `ArithmeticException`; remap it to one message. */
   private inline def checkedIntAdd(x: Int, y: Int): Int =
@@ -515,7 +512,7 @@ private[columnar] object NarrowKernels:
           each1(
             s,
             a,
-            r => s.doubles(d)(r) = DecimalRules.toDouble(s.longs(a)(s.off(a) + r), scale),
+            r => s.doubles(d)(r) = DecimalFast.toDouble(s.longs(a)(s.off(a) + r), scale),
           )
 
   /**

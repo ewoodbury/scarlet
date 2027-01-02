@@ -180,13 +180,13 @@ private[scarlet] object WideCast:
       BoolText
         .parse(texts.texts(texts.codes(row)))
         .getOrElse(
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"${texts.texts(texts.codes(row))} is not a BOOLEAN, expected true, false, t, f, 1, 0, " +
               "yes, no, y, or n",
           ),
         )
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to boolean")
+      throw ScarletFailure.user(s"cannot cast ${other.logicalType} to boolean")
 
   private val MicrosPerDay = 86_400_000_000L
 
@@ -237,7 +237,7 @@ private[scarlet] object WideCast:
     case _: Int64Column =>
       WideDecimal.castFrom(column, DecimalRules.MaxPrecision, 0, length)
     case other =>
-      throw new IllegalArgumentException(s"expected a decimal, found ${other.logicalType}")
+      throw ScarletFailure.user(s"expected a decimal, found ${other.logicalType}")
 
   private[scarlet] def exactDecimal(left: Column, right: Column): Boolean =
     decimalFamily(left) && decimalFamily(right) && (isDecimalColumn(left) || isDecimalColumn(
@@ -316,13 +316,13 @@ private[scarlet] object WideCast:
       try Math.toIntExact(values.values(row))
       catch
         case _: ArithmeticException =>
-          throw new IllegalArgumentException(s"${values.values(row)} does not fit in an INT32")
+          throw ScarletFailure.user(s"${values.values(row)} does not fit in an INT32")
     case values: Float32Column => CastRounding.toInt(values.values(row).toDouble)
     case values: Float64Column => CastRounding.toInt(values.values(row))
     case values: DecimalColumn => DecimalRules.roundToInt(values.values(row), values.scale)
     case texts: DictUtf8Column => intOf(texts.texts(texts.codes(row)))
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+      throw ScarletFailure.user(s"cannot cast ${other.logicalType} to an integer")
 
   /**
    * A long from any numeric or text source, rounding a float half to even and a decimal half away.
@@ -335,4 +335,4 @@ private[scarlet] object WideCast:
     case values: DecimalColumn => DecimalRules.roundToLong(values.values(row), values.scale)
     case texts: DictUtf8Column => longOf(texts.texts(texts.codes(row)))
     case other =>
-      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+      throw ScarletFailure.user(s"cannot cast ${other.logicalType} to an integer")
