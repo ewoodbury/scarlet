@@ -26,8 +26,8 @@ class TestMemoryPoolStart1641 extends AnyFlatSpec with Matchers with Eventually:
   "a new query" should "wait while its least share does not fit, even with some room left" in {
     val pool = new MemoryPool(100 * MB, 60000L)
     val first = started(pool)
-    // 100 MB / 32 is the least share. Leaving 3 MB free is less than that, though above 1 MB.
-    first.reserve(96 * MB)
+    // 100 MB / 32 is the least share (3.125 MB); the pool's 1 MB step leaves 2 MB, too little.
+    first.reserve(97 * MB)
     val waiting = new Thread(() => started(pool).reset())
     waiting.start()
     eventually(waiting.getState shouldBe Thread.State.TIMED_WAITING)
