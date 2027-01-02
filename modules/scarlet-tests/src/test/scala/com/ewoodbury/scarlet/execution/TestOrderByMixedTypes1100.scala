@@ -287,12 +287,10 @@ final class TestOrderByMixedTypes1100 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "an abs key" should "stay refused by name: a function in the order key" in {
-    // DuckDB returns ids 4, 2, 6, 3, 7, 1, 10, 8, 5, 9. SqlFinish.sortKey takes no function
-    // key.
-    refused(
+  "an abs key" should "agree with DuckDB" in {
+    // DuckDB returns ids 4, 2, 6, 3, 7, 1, 10, 8, 5, 9.
+    val _ = duckPaths(
       "select id, i from m order by abs(i) asc nulls last, id asc",
-      "ORDER BY is not supported",
       tables,
     )
   }

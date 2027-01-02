@@ -348,6 +348,6 @@ final class TestCaseTrimFunctions1124 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "upper" should "refuse in ORDER BY" in {
-    refused("select id, s from t order by upper(s), id", "ORDER BY is not supported", tables)
+  "upper" should "agree in ORDER BY" in {
+    val _ = duckPaths("select id, s from t order by upper(s), id", tables)
   }
