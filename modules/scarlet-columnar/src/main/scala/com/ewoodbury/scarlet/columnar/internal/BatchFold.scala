@@ -28,6 +28,7 @@ private[scarlet] object BatchFold:
       cols: Vector[Option[ColumnLiteral]],
   ): Option[ColumnLiteral] = expr match
     case ColumnExpr.Lit(value) => scalar(value)
+    case _: ColumnExpr.ListLit | _: ColumnExpr.ListBuild => None
     case ColumnExpr.And(left, right) =>
       short(left, right, cols, and = true).orElse(whenKnown(expr, cols))
     case ColumnExpr.Or(left, right) =>

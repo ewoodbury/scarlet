@@ -73,6 +73,15 @@ private[columnar] final class Measures(
     9L + (if keepPresent then 8L else 0L) + (if sumWanted then 8L else 0L) + 16L +
       carry.groupBytes + wideMin.fold(0L)(_.groupBytes) + wideMax.fold(0L)(_.groupBytes)
 
+  /** The bytes of every array at the current capacity, including the decimal carry. */
+  def tableBytes: Long =
+    counts.length * 8L + seen.length.toLong + presents.length * 8L + longSums.length * 8L +
+      doubleSums.length * 8L + intMin.length * 4L + intMax.length * 4L + longMin.length * 8L +
+      longMax.length * 8L + doubleMin.length * 8L + doubleMax.length * 8L +
+      floatMin.length * 4L + floatMax.length * 4L + textMin.length * 4L +
+      textMax.length * 4L + carry.tableBytes + wideMin.fold(0L)(_.tableBytes) +
+      wideMax.fold(0L)(_.tableBytes)
+
   /** Drops the count of present values, which no output column reads. */
   def skipPresent(): Unit =
     keepPresent = false

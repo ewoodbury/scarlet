@@ -1,0 +1,1 @@
+select CounterID k, count(distinct UserID) u from hits group by CounterID order by u desc, k limit 10

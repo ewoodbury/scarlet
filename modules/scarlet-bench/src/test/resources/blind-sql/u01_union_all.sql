@@ -1,0 +1,1 @@
+select k, count(*) c from (select l_suppkey k from lineitem union all select ps_suppkey k from partsupp) t group by k order by c desc, k limit 10

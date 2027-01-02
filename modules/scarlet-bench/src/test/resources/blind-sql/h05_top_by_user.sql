@@ -1,0 +1,1 @@
+select UserID u, count(*) c, max(EventTime) e from hits group by UserID order by c desc, u limit 10

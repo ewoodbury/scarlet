@@ -459,26 +459,32 @@ private[sql] object SqlCast:
           to == ColumnKind.Int32 || to == ColumnKind.Int64 || to == ColumnKind.Bool
         case _ => false)
 
-  private def kindOf(typ: ColDataType): Option[ColumnKind] =
+  private[sql] def kindOf(typ: ColDataType): Option[ColumnKind] =
     if typ == null || typ.getDataType == null then None
     else
-      val name = typ.getDataType.trim.toLowerCase(Locale.ROOT)
-      val sized = typ.getArgumentsStringList != null && !typ.getArgumentsStringList.isEmpty
-      name match
-        case "varchar" | "text" | "string" | "character varying" if !sized => Some(ColumnKind.Utf8)
-        case "int" | "integer" | "int4" | "int32" | "signed" => Some(ColumnKind.Int32)
-        case "bigint" | "int8" | "int64" | "long" => Some(ColumnKind.Int64)
-        case "real" | "float4" | "float" => Some(ColumnKind.Float32)
-        case "double" | "float8" | "double precision" => Some(ColumnKind.Float64)
-        case "date" => Some(ColumnKind.Date)
-        case "boolean" | "bool" => Some(ColumnKind.Bool)
-        case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
-        case "time" | "time without time zone" => Some(ColumnKind.Time)
-        case "binary" | "bytea" if !sized => Some(ColumnKind.Binary)
-        case "uuid" if !sized => Some(ColumnKind.Uuid)
-        case DecimalName(_, precision, scale) if precision != null =>
-          decimalKind(precision, Option(scale).getOrElse("0"))
-        case _ => None
+      val dims = Option(typ.getArrayData).map(_.size).getOrElse(0)
+      baseKindOf(typ).map(kind =>
+        (0 until dims).foldLeft(kind)((inner, _) => ColumnKind.List(inner)),
+      )
+
+  private def baseKindOf(typ: ColDataType): Option[ColumnKind] =
+    val name = typ.getDataType.trim.toLowerCase(Locale.ROOT)
+    val sized = typ.getArgumentsStringList != null && !typ.getArgumentsStringList.isEmpty
+    name match
+      case "varchar" | "text" | "string" | "character varying" if !sized => Some(ColumnKind.Utf8)
+      case "int" | "integer" | "int4" | "int32" | "signed" => Some(ColumnKind.Int32)
+      case "bigint" | "int8" | "int64" | "long" => Some(ColumnKind.Int64)
+      case "real" | "float4" | "float" => Some(ColumnKind.Float32)
+      case "double" | "float8" | "double precision" => Some(ColumnKind.Float64)
+      case "date" => Some(ColumnKind.Date)
+      case "boolean" | "bool" => Some(ColumnKind.Bool)
+      case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
+      case "time" | "time without time zone" => Some(ColumnKind.Time)
+      case "binary" | "bytea" if !sized => Some(ColumnKind.Binary)
+      case "uuid" if !sized => Some(ColumnKind.Uuid)
+      case DecimalName(_, precision, scale) if precision != null =>
+        decimalKind(precision, Option(scale).getOrElse("0"))
+      case _ => None
 
   private def decimalKind(precisionText: String, scaleText: String): Option[ColumnKind] =
     try
@@ -525,4 +531,16 @@ private[sql] object SqlCast:
     case (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time, ColumnKind.Utf8) => true
     case (ColumnKind.Binary, ColumnKind.Binary) => true
     case (ColumnKind.Uuid, ColumnKind.Uuid) => true
+    case (ColumnKind.Utf8, to: ColumnKind.List) if textListTarget(to) => true
+    case (_: ColumnKind.List, ColumnKind.Utf8) => true
+    case (from: ColumnKind.List, to: ColumnKind.List) =>
+      from == to || allowed(from.element, to.element)
+    case _ => false
+
+  private def textListTarget(kind: ColumnKind.List): Boolean = kind.element match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+        ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Decimal(_, _) =>
+      true
+    case nested: ColumnKind.List => textListTarget(nested)
     case _ => false

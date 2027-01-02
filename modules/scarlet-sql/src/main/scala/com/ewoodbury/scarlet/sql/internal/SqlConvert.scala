@@ -18,6 +18,7 @@ import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.EngineCatalog
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.javaapi.sql.SqlFunctions
@@ -114,8 +115,19 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): QueryResult =
+    runWithFunctions(statement, tables, functions, None)
+
+  /** Like [[runWithFunctions]], with the engine's session table catalog. */
+  private[sql] def runWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      catalog: Option[EngineCatalog],
+  ): QueryResult =
     source.withValue(Some(statement)) {
-      dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, Some(functions))
+      SqlCatalog.withCatalog(catalog, tables) {
+        dispatch(SqlSubstring.parse(statement), tables, explainOnly = false, Some(functions))
+      }
     }
 
   /** Converts a statement that was already parsed. Does not call the parser. */
@@ -131,7 +143,29 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): QueryResult =
-    dispatch(parsed, tables, explainOnly = false, Some(functions))
+    runParsedWithFunctions(parsed, tables, functions, None)
+
+  /** Like [[runParsedWithFunctions]], with the engine's session table catalog. */
+  private[sql] def runParsedWithFunctions(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      catalog: Option[EngineCatalog],
+  ): QueryResult =
+    SqlCatalog.withCatalog(catalog, tables) {
+      dispatch(parsed, tables, explainOnly = false, Some(functions))
+    }
+
+  /** The rows of a select used as the source of CTAS or INSERT. */
+  private[sql] def selectQuery(
+      select: Select,
+      tables: Map[String, Dataset[Row]],
+  ): QueryResult =
+    select match
+      case plain: PlainSelect => convert(plain, tables, explainOnly = false)
+      case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
+      case parenthesed: ParenthesedSelect => selectQuery(parenthesed.getSelect, tables)
+      case other => unsupported(other)
 
   private def dispatch(
       parsed: net.sf.jsqlparser.statement.Statement,
@@ -139,16 +173,20 @@ private[sql] object SqlConvert:
       explainOnly: Boolean,
       functions: Option[SqlFunctions],
   ): QueryResult =
+    val active = SqlCatalog.effectiveTables(tables)
     parsed.synchronized {
       explaining.withValue(explainOnly) {
         userFunctions.withValue(functions) {
           SqlShared.cache.withValue(
             Option.when(!explainOnly)(new SqlShared.Cache(SqlMentions.of(parsed))),
           ) {
-            parsed match
-              case plain: PlainSelect => convert(plain, tables, explainOnly)
-              case set: SetOperationList => SqlUnion(set, tables, explainOnly)
-              case other => unsupported(other)
+            SqlCatalog.handle(parsed, active, explainOnly) match
+              case Some(done) => done
+              case None =>
+                parsed match
+                  case plain: PlainSelect => convert(plain, active, explainOnly)
+                  case set: SetOperationList => SqlUnion(set, active, explainOnly)
+                  case other => unsupported(other)
           }
         }
       }
@@ -171,8 +209,19 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       functions: SqlFunctions,
   ): Dataset[Row] =
+    explainableWithFunctions(statement, tables, functions, None)
+
+  /** Like [[explainableWithFunctions]], with the engine's session table catalog. */
+  private[sql] def explainableWithFunctions(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      functions: SqlFunctions,
+      catalog: Option[EngineCatalog],
+  ): Dataset[Row] =
     source.withValue(Some(statement)) {
-      explainParsedWithFunctions(SqlSubstring.parse(statement), tables, functions)
+      SqlCatalog.withCatalog(catalog, tables) {
+        explainParsedWithFunctions(SqlSubstring.parse(statement), tables, functions)
+      }
     }
 
   /** The rows `explain` describes for a statement that was already parsed. */
@@ -673,7 +722,7 @@ private[sql] object SqlConvert:
     kindAt(frame, ordinal) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
           ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
+          ColumnKind.Uuid | ColumnKind.Bool =>
         (frame, ordinal)
       case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 
@@ -957,7 +1006,7 @@ private[sql] object SqlConvert:
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
       if found >= 0 then found
       else
-        SqlFrom
+        SqlFromNames
           .keptHit(frame, column, name)
           .getOrElse(
             throw ScarletFailure.user(SqlNear.missingColumn(name, schema(frame).map(_.name))),
@@ -1034,10 +1083,8 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       name: String,
   ): Dataset[Row] =
-    tables
-      .collectFirst {
-        case (table, rows) if table.equalsIgnoreCase(name) => rows
-      }
+    SqlCatalog
+      .lookup(tables, name)
       .getOrElse(
         throw ScarletFailure.user(SqlNear.missingTable(name, tables.keys.toVector)),
       )

@@ -172,12 +172,26 @@ or without `LATERAL`; a row whose list is null or empty is dropped. In the
 select list it opens the rows that `WHERE` left, and with `GROUP BY` it has to
 be a key.
 
-A whole struct, list, or map is not a value on its own: comparing, grouping
-by, sorting, `DISTINCT`, and joining on a whole one are refused, as is a list
-slice such as `l[1:2]`. `unnest` of a map, `WITH ORDINALITY`, `unnest` as the
-first table of `FROM`, and `unnest` inside another expression or beside a
-window function are refused. See the "Structs, lists, and maps" section of
-[SQL-REFERENCE.md](SQL-REFERENCE.md) for the full list.
+A list value can also be built in SQL, cast from text, cast to text, and cast
+between element types. Elements share one type: `NULL` takes its sibling's
+type, numeric types promote, and nested lists unify recursively. A list result
+prints as DuckDB prints it, with quoted strings when needed and `NULL` for a
+missing element.
+
+```sql
+select id, [id, id + 1] as pair from t order by id limit 2
+select id, list_value(id, null, id + 1) as with_null from t order by id limit 2
+select '[1, 2, 3]'::INT[] as parsed, [1, 2, 3]::VARCHAR as printed from t limit 2
+select ['a,b', 'x"y']::VARCHAR as quoted, [[1, 2], [3]]::VARCHAR as nested from t limit 2
+```
+
+A whole struct, list, or map cannot be compared, grouped by, sorted, put under
+`DISTINCT`, or used as a join key; a list slice such as `l[1:2]` is refused, as
+are fixed-size array types such as `INT[2]`. `unnest` of a map,
+`WITH ORDINALITY`, `unnest` as the first table of `FROM`, and `unnest` inside
+another expression or beside a window function are refused. See the "Structs,
+lists, and maps" section of [SQL-REFERENCE.md](SQL-REFERENCE.md) for the full
+list.
 
 ## Literals and casts
 
@@ -201,6 +215,24 @@ select id, date '2024-03-01' - date '2024-01-15' as days from t
 select case when v >= 40 then 'big' else 'small' end from t
 ```
 
+## In-memory tables
+
+An engine owns a session catalog of in-memory tables. `engine.sql(statement, Map.empty)` creates,
+fills, queries, replaces and drops them; `Sql.run` stays stateless and refuses table statements by
+name. Temporary tables shadow a same-named main table until dropped.
+
+```text
+create table t (a integer not null, b varchar default 'd')
+insert into t values (1, 'x'), (2, 'y')
+insert into t (a) values (3)
+create table u as select a as x from t
+create or replace table u as select x + 1 as x from u
+drop table u
+```
+
+Column constraints other than `NULL`, `NOT NULL` and a constant `DEFAULT` (including `PRIMARY KEY`),
+sized types such as `VARCHAR(10)`, and table options are refused by name.
+
 ## Refused
 
 These shapes are refused with a named error rather than silently answered:
@@ -211,4 +243,13 @@ select t.id from t left join u on t.id = u.id and t.v < u.v
 
 A condition in the `ON` of an outer join that names both sides, other than equal columns, is
 refused: `JOIN is not supported`. An inner join takes it.
+
+List elements of different families, a fixed-size array cast, and a whole-list compare are
+refused by name:
+
+```sql
+select [1, 'a'] from t limit 1
+select [1, 2]::INT[2] from t limit 1
+select [1, 2] = [1, 2] from t limit 1
+```
 

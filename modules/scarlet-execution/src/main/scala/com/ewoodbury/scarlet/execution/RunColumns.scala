@@ -333,36 +333,38 @@ private[execution] object RunColumns:
       out <- WideAggregate.output(narrowed, key, measure)
     yield
       val _ = foldedGroups.incrementAndGet()
-      query.memory.withReservation(estimate) {
-        val intKey = keyField.kind == ColumnKind.Int32
-        val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
-          val table = new WideGroup.Keys(intKey, measureField.kind)
-          if !NarrowPipeline.fold(
-              slice.fields,
-              slice.batch,
-              steps,
-              key,
-              measure,
-              from,
-              until,
-              table,
-            )
-          then throw new IllegalStateException("a fused group's narrow pass did not fold")
-          table
-        }.flatten
-        val batch = tables
-          .reduceOption(_.merge(_))
-          .getOrElse(new WideGroup.Keys(intKey, measureField.kind))
-          .emit()
-        val width = math.max(query.conf.defaultPartitions, 1)
-        val par = math.max(query.conf.threadPoolSize, 1)
-        val split =
-          if batch.length == 0 then Vector.empty[ColumnBatch]
-          else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par, carryNullKeys = true)
-        (0 until width).map { index =>
-          val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
-          Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
-        }
+      val intKey = keyField.kind == ColumnKind.Int32
+      val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
+        val table = new WideGroup.Keys(intKey, measureField.kind)
+        if !NarrowPipeline.fold(
+            slice.fields,
+            slice.batch,
+            steps,
+            key,
+            measure,
+            from,
+            until,
+            table,
+          )
+        then throw new IllegalStateException("a fused group's narrow pass did not fold")
+        table
+      }.flatten
+      val merged = tables.headOption.getOrElse(new WideGroup.Keys(intKey, measureField.kind))
+      tables.drop(1).foreach { table =>
+        val _ = merged.merge(table)
+        table.close()
+      }
+      val batch =
+        try merged.emit()
+        finally merged.close()
+      val width = math.max(query.conf.defaultPartitions, 1)
+      val par = math.max(query.conf.threadPoolSize, 1)
+      val split =
+        if batch.length == 0 then Vector.empty[ColumnBatch]
+        else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par, carryNullKeys = true)
+      (0 until width).map { index =>
+        val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
+        Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
       }
 
   /**
@@ -737,10 +739,13 @@ private[execution] object RunColumns:
       PairFold.foldPairs(batch, ops.toList, key, measure, from, until, table)
       table
     }
-    tables
-      .reduceOption((left, right) => left.merge(right))
-      .getOrElse(open())
-      .emit()
+    val merged = tables.headOption.getOrElse(open())
+    tables.drop(1).foreach { table =>
+      val _ = merged.merge(table)
+      table.close()
+    }
+    try merged.emit()
+    finally merged.close()
 
   private val IntPairSchema = Vector(LogicalType.Int32, LogicalType.Int32)
 
@@ -827,10 +832,11 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     tree match
-      case Tree.Join(left, right, leftKey, rightKey, _, false, _, _) =>
-        joinFold(left, right, leftKey, rightKey, Vector.empty, ordinal, query)
-      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _, _), pieces) =>
-        joinSteps(pieces).flatMap(joinFold(left, right, leftKey, rightKey, _, ordinal, query))
+      // The steps above a join that keeps only some of its columns count in those.
+      case join: Tree.Join if plain(join) =>
+        joinFold(join, Vector.empty, ordinal, query)
+      case Tree.Chain(join: Tree.Join, pieces) if plain(join) =>
+        joinSteps(pieces).flatMap(joinFold(join, _, ordinal, query))
       case Tree.Chain(input, pieces) if ordinal.isEmpty && keepsRows(pieces) =>
         foldIntJoin(input, None, query)
       case _ => None
@@ -916,15 +922,17 @@ private[execution] object RunColumns:
       }
     }
 
+  /** An inner join on one key that gives every column. */
+  private def plain(join: Tree.Join): Boolean =
+    !join.outer && join.keep.isEmpty && join.sides.others.isEmpty
+
   private def joinFold(
-      left: Tree,
-      right: Tree,
-      leftKey: Int,
-      rightKey: Int,
+      join: Tree.Join,
       steps: Vector[Step],
       ordinal: Option[Int],
       query: QueryContext,
   ): Option[Long] =
+    val Tree.Join(left, right, leftKey, rightKey, _, _, _, _) = join
     for
       (leftIn, leftBelow, leftFields) <- sideSchema(left, ordinal.isEmpty, query)
       (rightIn, rightBelow, rightFields) <- sideSchema(right, ordinal.isEmpty, query)

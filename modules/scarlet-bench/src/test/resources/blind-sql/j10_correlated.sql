@@ -1,0 +1,1 @@
+select count(*) c from orders o where o_totalprice > (select avg(l_extendedprice) * 5 from lineitem where l_orderkey = o.o_orderkey)

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.core.internal
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 
 /**
  * One new column computed from columns already in the row.
@@ -191,6 +191,12 @@ private[scarlet] enum ColumnExpr:
    */
   case UserCall(function: UserFunction, args: Vector[Int], mask: Option[Int])
 
+  /** A constant list value. Every row of the result has the same elements. */
+  case ListLit(kind: ColumnKind.List, values: Vector[Cell])
+
+  /** A fixed-arity list built from one expression ordinal per element, row by row. */
+  case ListBuild(kind: ColumnKind.List, elements: Vector[Int])
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -273,6 +279,8 @@ private[scarlet] object ColumnExpr:
     case HasElement(i, value) => HasElement(at(i), at(value))
     case Mean(sum, count) => Mean(at(sum), at(count))
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
+    case lit: ListLit => lit
+    case ListBuild(kind, elements) => ListBuild(kind, elements.map(at))
 
   /** A decimal sum can be divided once. An integer sum already divides as a double. */
   private def meanSum(kind: ColumnKind): Boolean = kind match
@@ -490,6 +498,8 @@ private[scarlet] object ColumnExpr:
         field(fields, ordinal).exists(column => column.kind == ColumnKind.Bool),
       )
       Option.when(argumentsFit && maskFits)(function.resultKind)
+    case ColumnExpr.ListLit(kind, _) => Some(kind)
+    case ColumnExpr.ListBuild(kind, _) => Some(kind)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
@@ -663,8 +673,26 @@ private[scarlet] object ColumnExpr:
       Some(to)
     case (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time, ColumnKind.Utf8) => Some(to)
     case (ColumnKind.Binary, ColumnKind.Binary) | (ColumnKind.Uuid, ColumnKind.Uuid) => Some(to)
+    case (ColumnKind.Utf8, to: ColumnKind.List) if listTextTarget(to) => Some(to)
+    case (from: ColumnKind.List, ColumnKind.Utf8) if listElement(from.element) => Some(to)
+    case (from: ColumnKind.List, to: ColumnKind.List) if listElement(from.element) =>
+      if from == to then Some(to) else castKind(from.element, to.element).map(_ => to)
     case _ if numericKind(from) && numericKind(to) => Some(to)
     case _ => None
+
+  /** A list element whose text form can be rendered. */
+  private def listElement(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Unsupported(_) => false
+    case _ => true
+
+  /** An element type that a list cast can read from its text form. */
+  private def listTextTarget(kind: ColumnKind.List): Boolean = kind.element match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+        ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Decimal(_, _) =>
+      true
+    case nested: ColumnKind.List => listTextTarget(nested)
+    case _ => false
 
   private def isDecimal(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Decimal(_, _) => true

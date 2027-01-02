@@ -151,6 +151,10 @@ trait SqlQueryCheck extends Matchers:
     case (Cell.Float32(a), Cell.Float32(b))
         if specialFloat(a.toDouble) || specialFloat(b.toDouble) =>
       java.lang.Double.compare(a.toDouble, b.toDouble) == 0
+    case (Cell.List(a), Cell.List(b)) =>
+      a.sizeCompare(b) == 0 && a.zip(b).forall((x, y) => sameCell(x, y))
+    case (Cell.Struct(a), Cell.Struct(b)) =>
+      a.cells.sizeCompare(b.cells) == 0 && a.cells.zip(b.cells).forall((x, y) => sameCell(x, y))
     case _ =>
       (numeric(left), numeric(right)) match
         case (Some(a), Some(b)) => a.compareTo(b) == 0

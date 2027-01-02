@@ -1,0 +1,1 @@
+select l_returnflag, l_linestatus, l_shipmode, l_shipinstruct, count(*) c, avg(l_discount) d from lineitem group by 1,2,3,4 order by 1,2,3,4

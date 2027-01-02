@@ -1,0 +1,1 @@
+select l_returnflag, count(distinct l_partkey) a, count(distinct l_suppkey) b, count(distinct l_shipdate) c from lineitem group by l_returnflag order by 1

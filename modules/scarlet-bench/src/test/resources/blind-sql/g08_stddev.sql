@@ -1,0 +1,1 @@
+select l_shipmode, stddev(l_quantity) s, var_pop(l_discount) v from lineitem group by l_shipmode order by 1

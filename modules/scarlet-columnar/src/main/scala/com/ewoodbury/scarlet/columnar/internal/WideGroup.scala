@@ -158,8 +158,10 @@ private[scarlet] object WideGroup:
       case Vector(at) if !many =>
         val table = keysFor(kinds, fieldKind(fields, at), present)
         table.keepRequestedSums(picks, countOnly)
-        table.absorb(batches, at, columns)
-        table.emit(picks)
+        try
+          table.absorb(batches, at, columns)
+          table.emit(picks)
+        finally table.close()
       case Vector(at, other) if !many =>
         WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
       case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks, spread)
@@ -183,14 +185,16 @@ private[scarlet] object WideGroup:
     val kinds = columns.map(fieldKind(fields, _))
     val minOnly = picks.size == 1 && picks.headOption.exists((_, at) => at == 2)
     val table = keysFor(kinds, fieldKind(fields, keyOrdinal), present, minOnly)
-    table.absorbWithDistinct(
-      batches,
-      keyOrdinal,
-      columns,
-      distinctOrdinal,
-      fieldKind(fields, distinctOrdinal),
-    )
-    table.emit(picks)
+    try
+      table.absorbWithDistinct(
+        batches,
+        keyOrdinal,
+        columns,
+        distinctOrdinal,
+        fieldKind(fields, distinctOrdinal),
+      )
+      table.emit(picks)
+    finally table.close()
 
   private def sidesFor(
       kinds: Vector[ColumnKind],

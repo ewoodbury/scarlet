@@ -25,6 +25,9 @@ private[execution] object JoinLiveness:
 
   def annotate(tree: Tree): Tree = visit(tree, None)
 
+  /** [[annotate]] for a tree whose rows are only counted, so none of its columns is read. */
+  def counted(tree: Tree): Tree = visit(tree, Some(Set.empty))
+
   private def visit(tree: Tree, required: Option[Set[Int]]): Tree = tree match
     case Tree.Scan(_) => tree
     case Tree.Chain(input, pieces) =>

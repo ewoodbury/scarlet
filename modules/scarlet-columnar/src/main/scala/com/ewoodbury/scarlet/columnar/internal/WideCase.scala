@@ -38,6 +38,7 @@ private[scarlet] object WideCase:
         decimals(batch, choice, thenArm, elseArm, precision, scale, length)
       case ColumnKind.Binary => binaries(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Uuid => uuids(batch, choice, thenArm, elseArm, length)
+      case list: ColumnKind.List => lists(batch, choice, thenArm, elseArm, list, length)
       case other =>
         throw ScarletFailure.unsupported(s"$other is not supported")
 
@@ -311,6 +312,45 @@ private[scarlet] object WideCase:
         case _ => ()
       row += 1
     UuidColumn.of(msbs, lssbs, Validity.packed(present), length)
+
+  /**
+   * A list arm is chosen row by row. A null chosen list, a missing arm, or an unmatched row is a
+   * null list. The two arms and one null row are concatenated; gathering them by the chosen row
+   * copies the selected list values without reading the other arm's rows.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def lists(
+      batch: ColumnBatch,
+      choice: Array[Byte],
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+      kind: ColumnKind.List,
+      length: Int,
+  ): NestedColumn =
+    def listArm(arm: Option[Int]): Option[NestedColumn] = arm.map { ordinal =>
+      at(batch, ordinal) match
+        case nested: NestedColumn => nested
+        case other =>
+          throw ScarletFailure.unsupported(s"expected a list, found ${other.logicalType}")
+    }
+    val thenColumn = listArm(thenArm)
+    val elseColumn = listArm(elseArm)
+    val noRows = NestedColumn.absent(kind, Validity.packed(new Array[Boolean](0)), 0)
+    val noRow = NestedColumn.absent(kind, Validity.packed(new Array[Boolean](1)), 1)
+    val thenPart = thenColumn.getOrElse(noRows)
+    val elsePart = elseColumn.getOrElse(noRows)
+    val total = thenPart.length + elsePart.length + 1
+    val combined = NestedColumn.concat(kind, Vector(thenPart, elsePart, noRow), total)
+    val missing = thenPart.length + elsePart.length
+    val index = new Array[Int](length)
+    var row = 0
+    while row < length do
+      index(row) =
+        if choice(row) == Then && thenColumn.exists(_.isValid(row)) then row
+        else if choice(row) == Else && elseColumn.exists(_.isValid(row)) then thenPart.length + row
+        else missing
+      row += 1
+    NestedColumn.gather(combined, index, length, length)
 
   private def picked[C](choice: Byte, thenColumn: Option[C], elseColumn: Option[C]): Option[C] =
     choice match

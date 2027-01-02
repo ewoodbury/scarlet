@@ -15,11 +15,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * row path, and the DuckDB oracle). Duplicate group keys, an empty input and a NULL beside zero
  * values are included.
  *
- * Two shapes are refused by name instead of answered, and are pinned with `refused` rather than
- * dropped: a function inside an aggregate in HAVING (the binder admits only plain aggregate
- * arguments there) and HAVING on a select alias. Their DuckDB answers are recorded in the
- * assignment's Results for the lead; the files that would admit them (`SqlGroup`, `SqlFinish`) are
- * reserved until `fix/lead-launch-answers` is merged.
+ * A function inside an aggregate in HAVING stays refused by name: the binder admits only plain
+ * aggregate arguments there. HAVING on a select alias agrees with DuckDB, including an empty
+ * input.
  */
 final class TestNullFunctionsInAggregates1031 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -229,11 +227,13 @@ final class TestNullFunctionsInAggregates1031 extends AnyFlatSpec with SqlBatch 
     )
   }
 
-  "having over a select alias" should "be refused by name" in {
-    // DuckDB returns (eu, 55), (us, 90): both groups pass > 50.
-    refused(
+  "having over a select alias" should "agree with DuckDB" in {
+    duckPaths(
       "select region, sum(amt) as t from s group by region having t > 50 order by region",
-      "that SQL syntax is not supported",
+      tables,
+    )
+    duckPaths(
+      "select region, sum(amt) as t from empty group by region having t > 50 order by region",
       tables,
     )
   }

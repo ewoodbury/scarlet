@@ -17,12 +17,13 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
 /**
- * `GROUP BY GROUPING SETS (...)`, `ROLLUP(...)`, and `CUBE(...)` lower to one grouped query per
- * grouping set, combined with `UNION ALL`, so each set reads the table, or runs the join, again
- * and nothing is held between them. A key a set leaves out is NULL in that set's rows. Duplicate
- * sets keep their duplicates, as in DuckDB. Plain `GROUP BY` never reaches here. A top-level
- * `GROUPING(...)` select item is rewritten per set to a bound constant key holding that set's 0/1
- * (or bit-mask) value, so `SqlGroup` sees a plain key.
+ * `GROUP BY GROUPING SETS (...)`, `ROLLUP(...)`, and `CUBE(...)`. When every measure is a count,
+ * sum, min, max, or average, [[RollupPass]] aggregates the input once at the finest key list and
+ * merges those groups for the coarser sets. Anything else lowers to one grouped query per set,
+ * combined with `UNION ALL`, so each set reads the table, or runs the join, again. A key a set
+ * leaves out is NULL in that set's rows. Duplicate sets keep their duplicates, as in DuckDB. Plain
+ * `GROUP BY` never reaches here. A top-level `GROUPING(...)` select item is rewritten per set to a
+ * bound constant key holding that set's 0/1 (or bit-mask) value, so `SqlGroup` sees a plain key.
  */
 private[sql] object SqlGroupingSets:
 
@@ -87,6 +88,21 @@ private[sql] object SqlGroupingSets:
           case expression => List(List(indexOf(expression)))
         }
         cross(factors)
+    RollupPass.attempt(plain, scoped, keyed, ordinals, resolved, sets).getOrElse {
+      combine(plain, scoped, keyed, ordinals, resolved, sets)
+    }
+
+  /**
+   * One grouped query per set, unioned in set order. The fallback when [[RollupPass]] declines.
+   */
+  private def combine(
+      plain: PlainSelect,
+      scoped: SqlConvert.Frame,
+      keyed: SqlConvert.Frame,
+      ordinals: List[Int],
+      resolved: List[Expression],
+      sets: List[List[Int]],
+  ): SqlConvert.Prepared =
     val groupings = groupingCalls(plain, resolved, ordinals, scoped)
     val prepareds = sets.map { set =>
       val omitted = resolved.indices.toSet.diff(set.toSet)

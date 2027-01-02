@@ -146,10 +146,13 @@ private[execution] object CountByGroup:
       table.absorb(chunk, 0, measures)
       table
     }
-    tables
-      .reduceOption((acc, table) => acc.merge(table))
-      .getOrElse(make())
-      .emit()
+    val merged = tables.headOption.getOrElse(make())
+    tables.drop(1).foreach { table =>
+      val _ = merged.merge(table)
+      table.close()
+    }
+    try merged.emit()
+    finally merged.close()
 
   /**
    * The keys or values pick over this group: one column of the published pairs. Ordinal 0 is the
