@@ -13,7 +13,8 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 
 /**
- * One TPC-H query in Spark local mode.
+ * One query in Spark local mode: TPC-H, or ClickBench when SPARK_SUITE is
+ * click (then the single hits file named by SPARK_HITS is the only view).
  *
  * The driver reads every result row and writes the same CSV as MemoryQuery.
  * Views are not cached. Settings that the assignment leaves at Spark's default
@@ -44,8 +45,13 @@ public final class SparkQuery {
     optional(builder, "spark.ui.enabled", "SPARK_UI");
     SparkSession spark = builder.getOrCreate();
     try {
-      for (String table : TABLES) {
-        spark.read().parquet(dir.resolve(table + ".parquet").toString()).createOrReplaceTempView(table);
+      if ("click".equals(getenvOr("SPARK_SUITE", "tpch"))) {
+        spark.read().parquet(dir.resolve(getenvOr("SPARK_HITS", "hits1m.parquet")).toString())
+            .createOrReplaceTempView("hits");
+      } else {
+        for (String table : TABLES) {
+          spark.read().parquet(dir.resolve(table + ".parquet").toString()).createOrReplaceTempView(table);
+        }
       }
       int repeats = Integer.parseInt(getenvOr("SPARK_WARM_RUNS", "1"));
       int count = 0;
