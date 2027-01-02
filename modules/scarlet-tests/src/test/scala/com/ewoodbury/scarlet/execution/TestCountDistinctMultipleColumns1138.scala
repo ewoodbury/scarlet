@@ -11,15 +11,14 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `COUNT(DISTINCT (a, b))`, several distinct counts in one query, grouped and ungrouped, with
  * `NULL`s in one of the columns, duplicates and an empty input.
  *
- * Several single-column distinct counts in one ungrouped select agree (first test). Every
- * multi-column form is refused by name in lead-owned `SqlConvert` (`that function is not
- * supported` in `distinctAggregate`), and two distinct counts in one grouped select is refused
- * in lead-owned `SqlGroup` (`a group has one distinct count`); each shape is pinned with
- * [[SqlQueryCheck.refused]] and DuckDB's answers recorded in the test name. DuckDB counts
- * `NULL`-containing tuples as distinct values, so `count(distinct (a, b))` over the fixture is
- * 8, not the 5 non-null pairs. The comma form `count(distinct a, b)` is rejected by DuckDB too
- * (binder error: no `count(INTEGER, INTEGER)`); only the parenthesized row form is a DuckDB
- * shape.
+ * Several single-column distinct counts in one ungrouped select agree, and several distinct
+ * counts per group agree since assignment 1597. Every multi-column form is still refused by name
+ * in lead-owned `SqlConvert` (`that function is not supported` in `distinctAggregate`); each
+ * shape is pinned with [[SqlQueryCheck.refused]] and DuckDB's answers recorded in the test name.
+ * DuckDB counts `NULL`-containing tuples as distinct values, so `count(distinct (a, b))` over
+ * the fixture is 8, not the 5 non-null pairs. The comma form `count(distinct a, b)` is rejected
+ * by DuckDB too (binder error: no `count(INTEGER, INTEGER)`); only the parenthesized row form is
+ * a DuckDB shape.
  *
  * Fixture (11 rows): g=x: (1,10,p,100), (1,10,p,100), (1,20,q,200), (2,20,null,200),
  * (4,40,s,400); g=y: (1,10,p,null), (3,30,r,300), (null,30,r,300), (2,null,null,null);
@@ -61,10 +60,14 @@ final class TestCountDistinctMultipleColumns1138 extends AnyFlatSpec with SqlBat
     )
   }
 
-  "two distinct counts per group" should "stay refused: DuckDB returns (x,3,3),(y,3,2),(z,1,1)" in {
-    refused(
+  "two distinct counts per group" should "agree with DuckDB" in {
+    agreePaths(
       "select g, count(distinct a), count(distinct c) from t group by g order by g",
-      "a group has one distinct count",
+      List(
+        Vector(Cell.Utf8("x"), Cell.Int64(3L), Cell.Int64(3L)),
+        Vector(Cell.Utf8("y"), Cell.Int64(3L), Cell.Int64(2L)),
+        Vector(Cell.Utf8("z"), Cell.Int64(1L), Cell.Int64(1L)),
+      ),
       input,
     )
   }
