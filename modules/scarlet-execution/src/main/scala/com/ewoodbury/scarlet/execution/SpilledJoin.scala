@@ -445,12 +445,12 @@ private[execution] final class SpilledJoin private (query: QueryContext) extends
     val (steps, rest) = StreamedJoin.split(pieces)
     val narrow = pieces.size - rest.size
     val narrowedFlow = narrowed(flow, steps)
-    val having = Executor.leadingFilters(rest.drop(1))
-    rest.headOption.flatMap(SpilledGroup.of(narrowedFlow.fields, _, having, query)) match
+    rest.headOption.flatMap(SpilledGroup.of(narrowedFlow.fields, _, rest.drop(1), query)) match
       case Some(group) =>
         val _ = owning(group)
         into(narrowedFlow, group)
-        (narrow + 1, group.result())
+        val (used, parts) = group.result()
+        (narrow + used, parts)
       case None => (narrow, collected(narrowedFlow))
 
   /** The number of rows `tree` gives. Each batch is counted and then dropped. */

@@ -779,32 +779,32 @@ private[execution] object Executor:
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: after,
               ) =>
-            (if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
+            (if keys.isEmpty then
+               RunColumns.foldAffineSums(scan, steps, measures, query).map(parts => (0, parts))
              else None)
               .orElse(
-                FusedScanGroup
-                  .foldGroupList(scan, steps, keys, measures, leadingFilters(after), query),
+                FusedScanGroup.foldGroupList(scan, steps, keys, measures, after, query),
               )
-              .map((2, _))
+              .map { case (extra, parts) => (2 + extra, parts) }
           case (
                 Tree.Scan(scan),
                 Piece.GroupList(keys, measures) +: after,
               ) =>
             FusedScanGroup
-              .foldGroupList(scan, Vector.empty, keys, measures, leadingFilters(after), query)
-              .map((1, _))
+              .foldGroupList(scan, Vector.empty, keys, measures, after, query)
+              .map { case (extra, parts) => (1 + extra, parts) }
           case (
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Group(k, m, k2, None, textMin) +: after,
               ) =>
             FusedScanGroup
-              .foldClassicGroup(scan, steps, k, m, k2, textMin, leadingFilters(after), query)
+              .foldClassicGroup(scan, steps, k, m, k2, textMin, after, query)
               .orElse(
                 if k2.isEmpty && textMin.isEmpty then
-                  RunColumns.foldGroup(scan, steps, k, m, query)
+                  RunColumns.foldGroup(scan, steps, k, m, query).map(parts => (0, parts))
                 else None,
               )
-              .map((2, _))
+              .map { case (extra, parts) => (2 + extra, parts) }
           case (
                 Tree.Scan(scan),
                 Piece.Group(k, m, k2, None, textMin) +: after,
@@ -817,10 +817,10 @@ private[execution] object Executor:
                 m,
                 k2,
                 textMin,
-                leadingFilters(after),
+                after,
                 query,
               )
-              .map((1, _))
+              .map { case (extra, parts) => (1 + extra, parts) }
           case (
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Sort(

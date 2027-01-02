@@ -8,7 +8,7 @@ import scala.jdk.CollectionConverters.*
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{Measure, Partition}
-import com.ewoodbury.scarlet.execution.Executor.{Piece, Step}
+import com.ewoodbury.scarlet.execution.Executor.Piece
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
 /**
@@ -22,7 +22,7 @@ private[execution] final class SpilledGroup private (
     fields: Vector[ColumnField],
     keys: Vector[Int],
     measures: Vector[Measure],
-    having: Vector[Step],
+    after: Vector[Piece],
     fold: SpilledGroup.Fold,
     query: QueryContext,
 ) extends RowSink,
@@ -30,11 +30,12 @@ private[execution] final class SpilledGroup private (
 
   private val merge = LocalGroup.mergeOf(keys.size, measures)
   private val outFields = fold(Seq(ColumnSlices.empty(fields)), fields)._1
+  private val follow = GroupSpill.plan(outFields, after, keys.size)
   private val found = new ConcurrentLinkedQueue[ColumnBatch]
   private val spill = new GroupSpill(
     keys.size,
     merged,
-    groups => if having.isEmpty then groups else NarrowPipeline.run(outFields, groups, having)._2,
+    groups => GroupSpill.runPlan(follow, groups),
     query,
   )
 
@@ -99,8 +100,12 @@ private[execution] final class SpilledGroup private (
 
     def close(): Unit = reserved.close()
 
-  /** The groups of all rows, in the usual number of partitions. */
-  def result(): Seq[Partition[ColumnSlice]] =
+  /**
+   * The groups of all rows, in the usual number of partitions, and how many pieces this ran: the
+   * group itself, plus any following piece the spill used on each part. The spill path is the only
+   * one that runs the following pieces; the other path leaves them to the caller.
+   */
+  def result(): (Int, Seq[Partition[ColumnSlice]]) =
     val partials = found.asScala.toVector.filter(_.length > 0)
     found.clear()
     if keys.isEmpty then
@@ -108,15 +113,24 @@ private[execution] final class SpilledGroup private (
         if partials.isEmpty then fold(Seq(ColumnSlices.empty(fields)), fields)._2
         else if partials.sizeIs == 1 then partials.headOption.get
         else merged(partials)
-      ColumnSlices.one(outFields, one)
+      (1, ColumnSlices.one(outFields, one))
     // The split and the tables that finish it take about as much again as the partial groups.
     else if spill.used ||
       query.memory.enabled && !query.memory.fitsSpillable(3L * HeldBytes.of(partials.iterator))
     then
       spill.add(partials)
-      ColumnGroup.spread(spill.finish(), outFields, query)
-    else if partials.isEmpty then FusedScanGroup.emptyKeyed(fields, query, fold)
-    else ColumnGroup.finishPartials(partials, outFields, keys, measures, query)
+      val (spillFields, batches) = spill.finish()
+      val keptFields =
+        if spillFields.nonEmpty then spillFields
+        else if follow.steps.nonEmpty then GroupSpill.planFields(follow)
+        else outFields
+      follow.next.flatMap(_ => GroupSpill.mergeNext(follow, batches)) match
+        case Some((mergedFields, merged)) =>
+          (1 + follow.extra, Seq(Partition(Seq(ColumnSlice(mergedFields, merged)))))
+        case None =>
+          (1 + follow.extra, ColumnGroup.spread(batches, keptFields, query))
+    else if partials.isEmpty then (1, FusedScanGroup.emptyKeyed(fields, query, fold))
+    else (1, ColumnGroup.finishPartials(partials, outFields, keys, measures, query))
 
   def close(): Unit = spill.close()
 
@@ -145,7 +159,7 @@ private[execution] object SpilledGroup:
   def of(
       fields: Vector[ColumnField],
       piece: Piece,
-      having: Vector[Step],
+      after: Vector[Piece],
       query: QueryContext,
   ): Option[SpilledGroup] =
     val parts: Option[(Vector[Int], Vector[Measure], Fold)] = piece match
@@ -173,7 +187,7 @@ private[execution] object SpilledGroup:
       case _ => None
     parts.collect {
       case (keys, measures, fold) if mergeable(fields, keys, measures) =>
-        new SpilledGroup(fields, keys, measures, having, fold, query)
+        new SpilledGroup(fields, keys, measures, after, fold, query)
     }
 
   /**

@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnBatches, SpillParts, WideBags}
+import com.ewoodbury.scarlet.core.ColumnField
 
 /**
  * Distinct, INTERSECT and EXCEPT of rows that do not fit in memory. A row is a group whose keys
@@ -53,7 +54,12 @@ private[execution] object BagSpill:
       wanted: ColumnBatch => ColumnBatch,
       query: QueryContext,
   )(result: Vector[ColumnBatch] => Vector[ColumnBatch]): Vector[ColumnBatch] =
-    val spill = new GroupSpill(width, WideBags.merge(_, width), wanted, query)
+    val spill = new GroupSpill(
+      width,
+      WideBags.merge(_, width),
+      groups => (Vector.empty[ColumnField], wanted(groups)),
+      query,
+    )
     val workers = math.max(query.conf.threadPoolSize, 1)
     try
       sides.foreach { side =>
@@ -66,7 +72,7 @@ private[execution] object BagSpill:
           }
         }
       }
-      val bags = spill.finish()
+      val bags = spill.finish()._2
       query.memory.holding(bags.iterator)(result(bags))
     finally spill.close()
 
