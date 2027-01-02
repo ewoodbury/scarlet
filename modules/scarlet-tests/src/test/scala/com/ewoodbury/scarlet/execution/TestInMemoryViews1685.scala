@@ -181,6 +181,12 @@ class TestInMemoryViews1685 extends AnyFlatSpec with Matchers with BeforeAndAfte
         engine.sql("create view bad as select *", Map.empty)
       }
       star.getMessage.toLowerCase(java.util.Locale.ROOT) should include("from")
+      val _ = engine.sql("create table nums (v integer)", Map.empty)
+      val _ = engine.sql("insert into nums values (1), (2), (3)", Map.empty)
+      val _ = engine.sql("create view agg as select count(*) as n, sum(v) as s from nums", Map.empty)
+      cells(engine.sql("select n, s from agg", Map.empty)) shouldBe Vector("3|6")
+      val _ = engine.sql("create view one as select count(*) from nums", Map.empty)
+      cells(engine.sql("select * from one", Map.empty)) shouldBe Vector("3")
     finally engine.close()
   }
 
