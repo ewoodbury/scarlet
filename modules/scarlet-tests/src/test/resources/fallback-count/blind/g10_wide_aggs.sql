@@ -1,0 +1,1 @@
+select sum(l_quantity) a, min(l_quantity) b, max(l_quantity) c, avg(l_quantity) d, sum(l_discount) e, min(l_discount) f, max(l_discount) g, avg(l_discount) h, sum(l_tax) i, min(l_tax) j, max(l_tax) k, count(l_tax) l from lineitem

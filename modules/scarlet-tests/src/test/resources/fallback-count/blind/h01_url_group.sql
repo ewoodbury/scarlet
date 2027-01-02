@@ -1,0 +1,1 @@
+select URL u, count(*) c from hits group by URL order by c desc, u limit 10

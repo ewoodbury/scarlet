@@ -1,0 +1,1 @@
+select count(*) c from orders o join lineitem l on o.o_orderkey = l.l_orderkey and l.l_shipdate > o.o_orderdate + interval '90' day

@@ -1,0 +1,7 @@
+# Row-path queries (assignment 1619).
+# Nothing may be added without the lead. A fix removes its line in the same PR.
+# The suite fails when a query outside this list runs on rows, and when a
+# listed query now runs on columns, so this list only gets shorter.
+# Census findings (1618) on current main, reproduced at small scale:
+blind:a20_avg_date
+click:Q06

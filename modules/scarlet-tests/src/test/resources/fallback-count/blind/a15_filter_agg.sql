@@ -1,0 +1,1 @@
+select count(*) filter (where n_regionkey = 1) c from nation

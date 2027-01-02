@@ -1,0 +1,1 @@
+select min(o_orderdate) a, max(o_orderdate) b from orders

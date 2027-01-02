@@ -1,0 +1,1 @@
+select count(distinct replace(p_name, 'green', 'blue')) c from part

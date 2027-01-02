@@ -1,0 +1,1 @@
+select quantile_cont(o_totalprice, 0.9) q from orders

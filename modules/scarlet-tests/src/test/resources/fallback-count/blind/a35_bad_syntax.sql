@@ -1,0 +1,1 @@
+selct n_name from nation

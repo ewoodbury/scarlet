@@ -1,0 +1,1 @@
+select count(*) c from nation where true

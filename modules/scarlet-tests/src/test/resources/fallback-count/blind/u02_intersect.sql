@@ -1,0 +1,1 @@
+select count(*) c from (select l_partkey from lineitem where l_quantity = 1 intersect select ps_partkey from partsupp where ps_availqty > 9000) t

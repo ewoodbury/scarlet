@@ -1,0 +1,1 @@
+select l_shipmode || '-' || l_returnflag k, sum(l_quantity) s from lineitem group by l_shipmode || '-' || l_returnflag order by k
