@@ -14,13 +14,11 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * `cast/string_to_list_cast.test` record 82.
  *
  * A timestamp cast to date keeps the row whose local day is 2021-02-04. The sweep's empty result
- * is a JDBC timestamp copied as epoch millis into a microsecond column. `'[8,7,6]'::INT[]` stays a
- * named refusal: there is no list kind. Record 82's `SELECT *` is an empty table after `COPY` from
- * `{TEST_DIR}` fails.
+ * is a JDBC timestamp copied as epoch millis into a microsecond column. `'[8,7,6]'::INT[]` is a
+ * list now (assignment 1672), so it parses against DuckDB. Record 82's `SELECT *` is an empty
+ * table after `COPY` from `{TEST_DIR}` fails.
  */
 final class TestEmptyCastsW1624d extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private val none: Map[String, Dataset[Row]] = Map.empty
 
   private val micros: Long =
     LocalDateTime.of(2021, 2, 4, 19, 30, 0).toEpochSecond(ZoneOffset.UTC) * 1000000L
@@ -35,6 +33,6 @@ final class TestEmptyCastsW1624d extends AnyFlatSpec with SqlBatch with SqlQuery
     val _ = duckPaths("select * from test where (t::date) = '2021-02-04'", test)
   }
 
-  "cast/string_to_list_cast.test" should "refuse a string cast to a list by name" in {
-    refused("select '[8,7,6]'::INT[]", "array type", none)
+  "cast/string_to_list_cast.test" should "parse a string cast to a list" in {
+    val _ = duckPaths("select '[8,7,6]'::INT[] from test", test)
   }
