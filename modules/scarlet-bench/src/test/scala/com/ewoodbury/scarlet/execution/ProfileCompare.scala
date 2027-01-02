@@ -1,20 +1,20 @@
 package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
-import java.util.Locale
 import java.time.{LocalDate, LocalDateTime, ZoneOffset}
+import java.util.Locale
 
 import scala.util.Try
 
 /**
  * Pure result-comparison rules for [[DuckDbProfile]].
  *
- * Cell equality is exact after normalization, except floating-point and decimal cells, which
- * also agree within a relative tolerance of `1e-9`. Integer literals, strings, booleans,
- * dates, timestamps, binary/UUID markers, and `null` keep exact equality, and NaN/Infinity
- * only agree with themselves. `tieLimit` validates an `ORDER BY ... LIMIT N` result whose
- * cutoff order key is tied: rows before the cutoff must agree as multisets, and every row at
- * the cutoff must appear in an authoritative tie-inclusive reference.
+ * Cell equality is exact after normalization, except floating-point and decimal cells, which also
+ * agree within a relative tolerance of `1e-9`. Integer literals, strings, booleans, dates,
+ * timestamps, binary/UUID markers, and `null` keep exact equality, and NaN/Infinity only agree
+ * with themselves. `tieLimit` validates an `ORDER BY ... LIMIT N` result whose cutoff order key is
+ * tied: rows before the cutoff must agree as multisets, and every row at the cutoff must appear in
+ * an authoritative tie-inclusive reference.
  */
 private[execution] object ProfileCompare:
 
@@ -69,7 +69,8 @@ private[execution] object ProfileCompare:
     if trimmed.equalsIgnoreCase("nan") || trimmed.equalsIgnoreCase("inf") ||
       trimmed.equalsIgnoreCase("infinity") || trimmed.equalsIgnoreCase("+inf") ||
       trimmed.equalsIgnoreCase("-inf") || trimmed.equalsIgnoreCase("+infinity") ||
-      trimmed.equalsIgnoreCase("-infinity") then None
+      trimmed.equalsIgnoreCase("-infinity")
+    then None
     else if canBeDate(trimmed) && Try(LocalDate.parse(trimmed)).isSuccess then None
     else if canBeNumber(trimmed) then Try(BigDecimal(trimmed)).toOption
     else None
@@ -78,13 +79,19 @@ private[execution] object ProfileCompare:
     left.length == right.length && left.zip(right).forall((a, b) => cellsAgree(a, b))
 
   /** Ordered agreement, or unordered multiset agreement when `ordered` is false. */
-  def rowsAgree(left: Vector[Vector[String]], right: Vector[Vector[String]], ordered: Boolean): Boolean =
+  def rowsAgree(
+      left: Vector[Vector[String]],
+      right: Vector[Vector[String]],
+      ordered: Boolean,
+  ): Boolean =
     if left.length != right.length then false
     else if ordered then left.zip(right).forall((a, b) => rowAgree(a, b))
     else
       val used = Array.fill(right.length)(false)
       left.forall { row =>
-        val at = right.indices.find(index => !used(index) && right.lift(index).exists(ref => rowAgree(row, ref)))
+        val at = right.indices.find(index =>
+          !used(index) && right.lift(index).exists(ref => rowAgree(row, ref)),
+        )
         at match
           case Some(found) =>
             used(found) = true
@@ -165,7 +172,9 @@ private[execution] object ProfileCompare:
 
   /** The top-level LIMIT and OFFSET counts, if a LIMIT exists. */
   def limitOffset(sql: String): Option[(Int, Int)] =
-    clause(sql, "limit").map(limit => (limit.value, clause(sql, "offset").map(_.value).getOrElse(0)))
+    clause(sql, "limit").map(limit =>
+      (limit.value, clause(sql, "offset").map(_.value).getOrElse(0)),
+    )
 
   /** The LIMIT count of a top-level LIMIT clause, if present. */
   def limitOf(sql: String): Option[Int] = limitOffset(sql).map(_._1)
@@ -177,7 +186,9 @@ private[execution] object ProfileCompare:
   def stripLimitOffset(sql: String): String =
     val text = stripSemicolon(sql)
     val cuts = Vector(clause(text, "limit"), clause(text, "offset")).flatten.sortBy(-_.start)
-    collapse(cuts.foldLeft(text)((acc, cut) => acc.substring(0, cut.start) + " " + acc.substring(cut.end)))
+    collapse(
+      cuts.foldLeft(text)((acc, cut) => acc.substring(0, cut.start) + " " + acc.substring(cut.end)),
+    )
 
   /** One ORDER BY item: its expression, direction, and explicit NULLS FIRST/LAST. */
   final case class OrderItem(expr: String, descending: Boolean, nullsFirst: Option[Boolean])
@@ -186,12 +197,13 @@ private[execution] object ProfileCompare:
   private def orderBody(sql: String): Option[String] =
     val text = stripSemicolon(sql)
     val lower = text.toLowerCase(Locale.ROOT)
-    topLevelWords(text, "order").findLast(at => lower.substring(at + 5).trim.startsWith("by")).map {
-      at =>
+    topLevelWords(text, "order")
+      .findLast(at => lower.substring(at + 5).trim.startsWith("by"))
+      .map { at =>
         val bodyStart = lower.indexOf("by", at + 5) + 2
         val stops = Vector(clause(text, "limit"), clause(text, "offset")).flatten.map(_.start)
         text.substring(bodyStart, stops.minOption.getOrElse(text.length)).trim
-    }
+      }
 
   private def parseOrderItem(raw: String): OrderItem =
     val collapsed = collapse(raw)
@@ -210,7 +222,9 @@ private[execution] object ProfileCompare:
 
   /** Every top-level ORDER BY item, in order; empty when the statement has no ORDER BY. */
   def orderItems(sql: String): Vector[OrderItem] =
-    orderBody(sql).map(body => splitTopLevel(body).map(parseOrderItem)).getOrElse(Vector.empty[OrderItem])
+    orderBody(sql)
+      .map(body => splitTopLevel(body).map(parseOrderItem))
+      .getOrElse(Vector.empty[OrderItem])
 
   /** True when the statement has a top-level ORDER BY. */
   def hasOrderBy(sql: String): Boolean = orderBody(sql).isDefined
@@ -249,11 +263,13 @@ private[execution] object ProfileCompare:
       expr.toIntOption.flatMap(n => items.lift(n - 1)).map(bodyOf)
     else
       val lower = expr.toLowerCase(Locale.ROOT)
-      items.collectFirst { case it if aliasOf(it).contains(lower) => bodyOf(it) }.orElse(Some(expr))
+      items
+        .collectFirst { case it if aliasOf(it).contains(lower) => bodyOf(it) }
+        .orElse(Some(expr))
 
   /**
-   * Output column index of an ORDER BY item when it is projected. starNames names the columns of
-   * a SELECT *.
+   * Output column index of an ORDER BY item when it is projected. starNames names the columns of a
+   * SELECT *.
    */
   def orderKeyIndex(
       item: OrderItem,
@@ -282,8 +298,8 @@ private[execution] object ProfileCompare:
     found.filter(i => i >= 0 && i < width)
 
   /**
-   * Output indexes of every ORDER BY key when all are projected. None when there is no ORDER BY
-   * or any key is not projected, so an ordered query with an unparsed key is never a tie.
+   * Output indexes of every ORDER BY key when all are projected. None when there is no ORDER BY or
+   * any key is not projected, so an ordered query with an unparsed key is never a tie.
    */
   def orderKeyIndexes(sql: String, starNames: Vector[String], width: Int): Option[Vector[Int]] =
     val items = orderItems(sql)
@@ -345,16 +361,18 @@ private[execution] object ProfileCompare:
     def set(owner: Vector[Int], p: Int, row: Int): Vector[Int] =
       owner.zipWithIndex.map((value, i) => if i == p then row else value)
     def assign(row: Int, owner: Vector[Int], seen: Set[Int]): Option[Vector[Int]] =
-      pool.indices.foldLeft((seen, Option.empty[Vector[Int]])) { (state, p) =>
-        val (visited, found) = state
-        if found.isDefined || visited.contains(p) then state
-        else if !rows.lift(row).exists(r => pool.lift(p).exists(rowAgree(r, _))) then state
-        else
-          val current = owner.lift(p).getOrElse(-1)
-          val placed = set(owner, p, row)
-          val next = if current == -1 then Some(placed) else assign(current, placed, visited + p)
-          (visited + p, next)
-      }._2
+      pool.indices
+        .foldLeft((seen, Option.empty[Vector[Int]])) { (state, p) =>
+          val (visited, found) = state
+          if found.isDefined || visited.contains(p) then state
+          else if !rows.lift(row).exists(r => pool.lift(p).exists(rowAgree(r, _))) then state
+          else
+            val current = owner.lift(p).getOrElse(-1)
+            val placed = set(owner, p, row)
+            val next = if current == -1 then Some(placed) else assign(current, placed, visited + p)
+            (visited + p, next)
+        }
+        ._2
     def loop(row: Int, owner: Vector[Int]): Boolean =
       if row >= rows.length then true
       else assign(row, owner, Set.empty).exists(next => loop(row + 1, next))
@@ -426,8 +444,8 @@ private[execution] object ProfileCompare:
    * reference from tieReferenceSql. Reference rows are width projected columns followed by one
    * column per sort key (and a trailing rank). Rows are grouped by full sort-key tuple. Groups
    * wholly inside the window must match exactly; a group straddling the window start or end
-   * contributes exactly its overlap count, chosen from that group; each result must be ordered
-   * by group; matching is injective, so duplicates cannot reuse one reference row.
+   * contributes exactly its overlap count, chosen from that group; each result must be ordered by
+   * group; matching is injective, so duplicates cannot reuse one reference row.
    */
   @SuppressWarnings(
     Array(
@@ -504,8 +522,8 @@ private[execution] object ProfileCompare:
       matchesInjective(left, reference) && matchesInjective(right, reference)
 
   /**
-   * Tie check for ordered results whose rows are the same multiset in a different order: the
-   * full sort-key tuple must agree position by position. None (no ORDER BY, or a key that is not
+   * Tie check for ordered results whose rows are the same multiset in a different order: the full
+   * sort-key tuple must agree position by position. None (no ORDER BY, or a key that is not
    * projected) is never a tie.
    */
   def keysAgree(
@@ -526,8 +544,8 @@ private[execution] object ProfileCompare:
         }
 
   /**
-   * Resolves the ClickBench hits source. An empty PROFILE_HITS_PATH uses the generated file; a
-   * set value must exist, or the profile fails loudly instead of silently generating.
+   * Resolves the ClickBench hits source. An empty PROFILE_HITS_PATH uses the generated file; a set
+   * value must exist, or the profile fails loudly instead of silently generating.
    */
   def resolveHitsPath(
       envValue: Option[String],
@@ -539,4 +557,5 @@ private[execution] object ProfileCompare:
       case Some(raw) =>
         val path = Path.of(raw.trim)
         if exists(path) then Right[String, Path](path)
-        else Left[String, Path](s"PROFILE_HITS_PATH is set to '$raw' but no file exists at that path")
+        else
+          Left[String, Path](s"PROFILE_HITS_PATH is set to '$raw' but no file exists at that path")
