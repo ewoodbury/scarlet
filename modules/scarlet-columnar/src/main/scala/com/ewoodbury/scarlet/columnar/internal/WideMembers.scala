@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnLiteral, CompareOp}
+import com.ewoodbury.scarlet.core.internal.ColumnLiteral
 
 /**
  * Equality against a list of literals, and one literal against a Float32, date, timestamp, time,
@@ -34,39 +34,84 @@ private[scarlet] object WideMembers:
   private[scarlet] def holds(list: Array[Long], value: Long, at: Int): Boolean =
     at < list.length && (list(at) == value || holds(list, value, at + 1))
 
+  /**
+   * A membership test for `values`, built once per filter: a linear scan for a short list, a
+   * sorted array with a binary search for a long one. `holds` stays for the short case, where the
+   * scan beats the sort.
+   */
+  private def longMembers(values: Array[Long]): ColumnKernel.Int64Predicate =
+    if (values.length <= 8) then
+      new ColumnKernel.Int64Predicate:
+        def apply(value: Long): Boolean = holds(values, value, 0)
+    else
+      val sorted = values.clone().sorted
+      new ColumnKernel.Int64Predicate:
+        def apply(value: Long): Boolean = java.util.Arrays.binarySearch(sorted, value) >= 0
+
+  /**
+   * A membership test for Float64 values, with `==` semantics: a NaN never matches, and `-0.0`
+   * matches `0.0`. A NaN is not a possible hit, so the sorted array only needs the zero
+   * canonicalization.
+   */
+  private def float64Members(values: Array[Double]): ColumnKernel.Float64Predicate =
+    if (values.length <= 8) then
+      new ColumnKernel.Float64Predicate:
+        def apply(value: Double): Boolean = values.contains(value)
+    else
+      val sorted = values.map(value => if (value == 0.0) then 0.0 else value).sorted
+      new ColumnKernel.Float64Predicate:
+        def apply(value: Double): Boolean =
+          !value.isNaN &&
+            java.util.Arrays.binarySearch(sorted, if (value == 0.0) then 0.0 else value) >= 0
+
+  /**
+   * A membership test for Float32 values, with `FloatOrder.same` semantics: any NaN matches any
+   * NaN, and `-0.0` matches `0.0`. Canonicalizing the bits makes both fall out of a binary search;
+   * `floatToIntBits` canonicalizes NaNs already.
+   */
+  private def float32Members(values: Array[Float]): Float => Boolean =
+    val bits = values.map(value => canonicalFloatBits(value)).sorted
+    value => java.util.Arrays.binarySearch(bits, canonicalFloatBits(value)) >= 0
+
+  private def canonicalFloatBits(value: Float): Long =
+    val bits = java.lang.Float.floatToIntBits(value).toLong
+    if (bits == Int.MinValue.toLong) then 0L else bits
+
   def filter(batch: ColumnBatch, ordinal: Int, literal: ColumnLiteral): ColumnBatch =
     literal match
       case ColumnLiteral.Int32s(values) =>
-        val list = values.map(_.toLong).toArray
-        ColumnKernel.filterInt32(batch, ordinal, value => holds(list, value.toLong, 0))
+        val members = longMembers(values.map(_.toLong).toArray)
+        ColumnKernel.filterInt32(batch, ordinal, value => members(value.toLong))
       case ColumnLiteral.Int64s(values) =>
-        val list = values.toArray
-        ColumnKernel.filterInt64(batch, ordinal, value => holds(list, value, 0))
+        val members = longMembers(values.toArray)
+        ColumnKernel.filterInt64(batch, ordinal, members)
       case ColumnLiteral.Float64s(values) =>
-        ColumnKernel.filterFloat64(batch, ordinal, value => values.contains(value))
-      case ColumnLiteral.Float32s(_) =>
-        val compare = ColumnCompare(CompareOp.Eq, literal)
-        filterFloat(batch, ordinal, value => compare.keep(Cell.Float32(value)))
+        ColumnKernel.filterFloat64(batch, ordinal, float64Members(values.toArray))
+      case ColumnLiteral.Float32s(values) =>
+        filterFloat(batch, ordinal, float32Members(values.toArray))
       case ColumnLiteral.Bools(values) =>
-        ColumnKernel.filterBool(batch, ordinal, value => values.contains(value))
+        val hasTrue = values.contains(true)
+        val hasFalse = values.contains(false)
+        ColumnKernel.filterBool(batch, ordinal, value => if (value) then hasTrue else hasFalse)
       case ColumnLiteral.Utf8s(values) =>
         ColumnKernel.filterUtf8ByValues(batch, ordinal, values)
       case ColumnLiteral.Decimals(precision, scale, values) =>
         WideDecimal.oneOf(batch, ordinal, precision, scale, values)
       case ColumnLiteral.Dates(values) =>
-        val list = values.map(_.toLong).toArray
-        filterDate(batch, ordinal, value => holds(list, value.toLong, 0))
+        val members = longMembers(values.map(_.toLong).toArray)
+        filterDate(batch, ordinal, value => members(value.toLong))
       case ColumnLiteral.Timestamps(values) =>
-        val list = values.toArray
-        filterTimestamp(batch, ordinal, value => holds(list, value, 0))
+        val members = longMembers(values.toArray)
+        filterTimestamp(batch, ordinal, value => members(value))
       case ColumnLiteral.Times(values) =>
-        val list = values.toArray
-        filterTime(batch, ordinal, value => holds(list, value, 0))
+        val members = longMembers(values.toArray)
+        filterTime(batch, ordinal, value => members(value))
       case ColumnLiteral.Binaries(values) =>
-        filterBinary(batch, ordinal, value => values.contains(value))
+        val members = values.toSet
+        filterBinary(batch, ordinal, value => members.contains(value))
       case ColumnLiteral.Uuids(msbs, lssbs) =>
-        val pairs = msbs.zip(lssbs)
-        filterUuid(batch, ordinal, (msb, lsb) => pairs.contains((msb, lsb)))
+        val members = msbs.zip(lssbs).toSet
+        filterUuid(batch, ordinal, (msb, lsb) => members.contains((msb, lsb)))
       case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
           ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
           ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |

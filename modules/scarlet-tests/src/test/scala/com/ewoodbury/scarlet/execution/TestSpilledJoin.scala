@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, WideColumns, WideInput}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql, SqlParam}
 
 /** A join whose sides do not fit the spill budget gives the same rows through files. */
 class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
@@ -294,6 +294,70 @@ class TestSpilledJoin extends AnyFlatSpec with Matchers with BeforeAndAfterAll:
     dataset("select l_id, r_name from l join r on l_k = r_k").take(10).size shouldBe 10
     dataset("select l_id, r_name from l join r on l_k = r_k limit 10").collect().size shouldBe 10
     SpillStore.listForTest(spills) shouldBe empty
+  }
+
+  "a residual count" should "not keep every pair when spilling is on" in {
+    // j01: the second condition is not a join key, and one day matches many rows. count(*)
+    // sums the filtered pairs. Holding every pair fails a limit that still fits one piece.
+    val sql = "select count(*) as n from l join r on l_day = r_day where l_long < r_long"
+    def counted(conf: EngineConfig, limit: Option[Long]): Long =
+      EngineConfig.set(conf)
+      val options = QueryOptions(memoryLimitBytes = limit)
+      Sql.run(sql, tables, Seq.empty[SqlParam], options) match
+        case QueryResult.Value(Some(n), _) => n
+        case other => fail(s"not a count: $other")
+    val wanted = counted(base, None)
+    counted(spilling(256L << 20), None) shouldBe wanted
+    // The fixture has null keys and null longs. DuckDB is the oracle for the filtered count.
+    DuckConformance.query(sql, tables) shouldBe List(Vector(Cell.Int64(wanted)))
+    def refused(limit: Long): Boolean =
+      try
+        counted(base, Some(limit)) shouldBe wanted
+        false
+      catch case _: MemoryLimitExceededException => true
+    def spilled(limit: Long): Boolean =
+      try counted(spilling(256L << 20), Some(limit)) == wanted
+      catch
+        case _: MemoryLimitExceededException => false
+    // One piece is smaller than every pair. Walk down until a limit refuses the held pairs
+    // and still fits that piece. The clue names every step when none does.
+    val limits = Vector(192L, 128L, 96L, 64L, 48L, 32L, 24L, 16L, 8L).map(_ << 20)
+    val (found, seen) = limits.foldLeft((false, List.empty[String])) {
+      case ((true, notes), _) => (true, notes)
+      case ((_, notes), limit) =>
+        val no = refused(limit)
+        val yes = if no then spilled(limit) else false
+        (no && yes, s"${limit >> 20}MiB refused=$no spilled=$yes" :: notes)
+    }
+    withClue(seen.reverse.mkString("; ") + ": ") {
+      found shouldBe true
+    }
+  }
+
+  "an empty residual count" should "agree with DuckDB when spilling is on" in {
+    val emptyDir = Files.createTempDirectory("scarlet-join-empty")
+    try
+      def written(name: String, key: String, value: String) =
+        val columns = Vector(
+          WideInput.longs(key, new Array[Long](0)),
+          WideInput.longs(value, new Array[Long](0)),
+        )
+        val path = emptyDir.resolve(s"$name.parquet")
+        ParquetWriter.write(DatasetPlans.ofColumns(columns, 1), path, rowGroupRows = 16)
+        Dataset.fromSource(ParquetReader.source(path, WideColumns(columns).fields))
+      val input = Map("l" -> written("l", "l_k", "l_long"), "r" -> written("r", "r_k", "r_long"))
+      val sql = "select count(*) as n from l join r on l_k = r_k where l_long < r_long"
+      EngineConfig.set(spilling(1L << 20))
+      val got = Sql.run(sql, input, Seq.empty[SqlParam], QueryOptions()) match
+        case QueryResult.Value(Some(n), _) => n
+        case other => fail(s"not a count: $other")
+      got shouldBe 0L
+      DuckConformance.query(sql, input) shouldBe List(Vector(Cell.Int64(0L)))
+    finally
+      val listed = Files.list(emptyDir)
+      try listed.forEach(path => { val _ = Files.deleteIfExists(path) })
+      finally listed.close()
+      val _ = Files.deleteIfExists(emptyDir)
   }
 
   "a memory limit" should "refuse a join without spilling, and not with it" in {

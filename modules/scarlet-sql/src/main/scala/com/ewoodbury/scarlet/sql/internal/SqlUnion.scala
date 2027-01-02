@@ -180,7 +180,10 @@ private[sql] object SqlUnion:
   private def valueName(plain: PlainSelect): String =
     SqlConvert.itemsOf(plain) match
       case List(item) =>
-        Option(item.getAlias).flatMap(a => Option(a.getName)).filter(_.nonEmpty).getOrElse("count")
+        Option(item.getAlias)
+          .flatMap(a => Option(SqlNames.alias(a)))
+          .filter(_.nonEmpty)
+          .getOrElse("count")
       case _ => "count"
 
   /**
@@ -363,7 +366,7 @@ private[sql] object SqlUnion:
     val fields = SqlConvert.fieldsOf(rows)
     val (next, ordinal) = SqlConvert.unwrap(expr) match
       case column: Column =>
-        val name = column.getColumnName
+        val name = SqlNames.column(column)
         if name == null then SqlConvert.unsupported(element)
         else
           SqlOrder.namedOrdinal(fields, name).map(found => (rows, found)).getOrElse {
