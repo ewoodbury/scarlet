@@ -41,6 +41,10 @@ A `target` run needs a query list.
 profile fails when the file does not hold exactly 10,000,000 rows; it never
 falls back to the 1M file. The run reports the file's real row count.
 
+`tpcds` is all 99 TPC-DS queries at SF1, off by default and not in `all`, over
+the tables in `$PROFILE_DIR/tpcds-sf-1.0/`. Select it with
+`bench-submit <base> <head> tpcds [query] [mode]`.
+
 `click-100m` is full-size ClickBench at 100 million rows alone, off by
 default, using the `hits100m.parquet` file on the read-only data mount.
 Select it with `PROFILE_PART=click-100m` or

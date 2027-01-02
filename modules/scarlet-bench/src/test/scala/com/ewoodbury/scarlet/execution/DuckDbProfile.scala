@@ -117,6 +117,7 @@ object DuckDbProfile:
         BlindPart.runSuite(settings, "tpch")(tpch(connection, settings))
         BlindPart.runSuite(settings, "click")(click(connection, settings))
         BlindPart.runSuite(settings, "blind")(BlindPart.blind(connection, settings))
+        BlindPart.runSuite(settings, "tpcds")(TpcdsPart.run(connection, settings))
         if sys.env.get("PROFILE_FRESH_CHILD").exists(_.trim == "1") then
           println(
             s"SCARLET_PEAK_KB=${PeakRss.peakKb().fold("")(_.toString)}\nSCARLET_HEAP_KB=${PeakRss.heapPeakKb()}",
@@ -186,7 +187,7 @@ object DuckDbProfile:
       "officialHitsBytes=14779976446 (not downloaded; 16 GiB RAM)"
 
   private[execution] def wanted(settings: Settings, name: String): Boolean =
-    settings.part == "all" || settings.part == name ||
+    (settings.part == "all" && name != "blind" && name != "tpcds") || settings.part == name ||
       (name == "tpch" && settings.part == "tpch-sf10") ||
       (name == "click" && (settings.part == "click-10m" || settings.part == "click-100m"))
 

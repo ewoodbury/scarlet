@@ -19,23 +19,19 @@ private[parquet] final class GroupPass private (
     schema: Array[ColumnField],
     leaves: Array[Int],
     val chunkRows: Int,
+    val chunks: Array[ReusableChunk],
+    private val selA: Array[Int],
+    private val selB: Array[Int],
+    private val loaded: Array[Boolean],
+    private val pendingSkip: Array[Int],
 ):
   import GroupPass.*
   import ParquetChunkDecode.{ChunkSize, EveryRow}
 
   reader.working(leaves.length)
 
-  /** Rows the buffers hold: a chunk, or a whole row group that is smaller, in words of 64 rows. */
-  private val room = math.min((math.min(chunkRows, ChunkSize) + 63) & ~63, ChunkSize)
-
   val cursors: Array[ParquetColumnCursor] =
     leaves.map(leaf => new ParquetColumnCursor(reader, group, leaf, schema(leaf)))
-  val chunks: Array[ReusableChunk] =
-    leaves.map(leaf => new ReusableChunk(schema(leaf), reader.leafOf(leaf), room))
-  val loaded = new Array[Boolean](leaves.length)
-  private val pendingSkip = new Array[Int](leaves.length)
-  private val selA = new Array[Int](room)
-  private val selB = new Array[Int](room)
 
   /** The rows of the chunk, and those still selected: `sel(0 until count)`. */
   var rows = 0
@@ -92,6 +88,8 @@ private[parquet] final class GroupPass private (
   private var acts = Array.empty[Act]
 
   def run(): Unit =
+    java.util.Arrays.fill(loaded, false)
+    java.util.Arrays.fill(pendingSkip, 0)
     var from = 0
     while from < chunkRows do
       CancellationToken.checkCurrent()
@@ -111,6 +109,14 @@ private[parquet] final class GroupPass private (
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] object GroupPass:
   import ParquetChunkDecode.*
+
+  /** One worker's buffers reused over its row groups. */
+  final class Buffers:
+    var chunks: Array[ReusableChunk] = Array.empty[ReusableChunk]
+    var selA: Array[Int] = Array.emptyIntArray
+    var selB: Array[Int] = Array.emptyIntArray
+    var loaded: Array[Boolean] = Array.emptyBooleanArray
+    var pendingSkip: Array[Int] = Array.emptyIntArray
 
   /** What a pass does with one chunk. */
   sealed abstract class Act:
@@ -228,6 +234,8 @@ private[parquet] object GroupPass:
       bloomLeaf: Option[Int],
       compares: Vector[ScanColumnCompare],
       take: Take,
+      buffers: Buffers = new Buffers,
+      capacity: Int = -1,
   ): GroupPass =
     val stages = buildStages(predicate.map(conjuncts).getOrElse(Vector.empty), schema).toVector
     val pairs = resolveCompares(compares, schema)
@@ -242,12 +250,37 @@ private[parquet] object GroupPass:
     val chunkRows = leaves.headOption
       .map(leaf => reader.chunkMeta(group, leaf).numValues)
       .getOrElse(reader.numRows(group))
+    val rows = math.min(chunkRows, Int.MaxValue.toLong).toInt
+    val room = math.min((math.min(rows, ChunkSize) + 63) & ~63, ChunkSize)
+    val size = if capacity > 0 then math.max(capacity, room) else room
+    val reusable =
+      buffers.chunks.length == leaves.length && buffers.chunks.zipWithIndex.forall { (chunk, at) =>
+        leaves.lift(at).exists { leaf =>
+          chunk.field == schema(leaf) && chunk.leaf == reader.leafOf(leaf) &&
+          chunk.capacity >= size
+        }
+      }
+    val chunks =
+      if reusable then buffers.chunks
+      else leaves.map(leaf => new ReusableChunk(schema(leaf), reader.leafOf(leaf), size)).toArray
+    buffers.chunks = chunks
+    if buffers.selA.length < room then buffers.selA = new Array[Int](room)
+    if buffers.selB.length < room then buffers.selB = new Array[Int](room)
+    if buffers.loaded.length != leaves.length then
+      buffers.loaded = new Array[Boolean](leaves.length)
+    if buffers.pendingSkip.length != leaves.length then
+      buffers.pendingSkip = new Array[Int](leaves.length)
     val pass = new GroupPass(
       reader,
       group,
       schema,
       leaves.toArray,
-      math.min(chunkRows, Int.MaxValue.toLong).toInt,
+      rows,
+      chunks,
+      buffers.selA,
+      buffers.selB,
+      buffers.loaded,
+      buffers.pendingSkip,
     )
     val filters = stages.map {
       case single: SingleColStage =>
