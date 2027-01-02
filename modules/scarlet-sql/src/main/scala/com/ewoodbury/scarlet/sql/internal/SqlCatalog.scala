@@ -15,6 +15,7 @@ import net.sf.jsqlparser.statement.create.table.{ColumnDefinition, CreateTable}
 import net.sf.jsqlparser.statement.drop.Drop
 import net.sf.jsqlparser.statement.insert.Insert
 import net.sf.jsqlparser.statement.select.{PlainSelect, Select, Values}
+import net.sf.jsqlparser.statement.truncate.Truncate
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
@@ -30,7 +31,7 @@ import com.ewoodbury.scarlet.core.internal.{ScarletFailure, TypedSet, WideInput}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
- * Session tables in an [[EngineCatalog]]: CREATE TABLE, CTAS, INSERT and DROP TABLE.
+ * Session tables in an [[EngineCatalog]]: CREATE TABLE, CTAS, INSERT, DROP TABLE and TRUNCATE.
  *
  * Resolution keeps caller-supplied tables read-only and reports a referenced name that is both in
  * the caller map and in the catalog as an ambiguity. Every write executes eagerly and atomically
@@ -109,7 +110,7 @@ private[sql] object SqlCatalog:
     )
 
   def isWrite(parsed: Statement): Boolean = parsed match
-    case _: CreateTable | _: Insert | _: Drop => true
+    case _: CreateTable | _: Insert | _: Drop | _: Truncate => true
     case _ => false
 
   /** Handles a write statement; None means the statement is an ordinary select. */
@@ -125,6 +126,8 @@ private[sql] object SqlCatalog:
         Some(if explainOnly then explainWrite() else lockedWrite(insert, tables))
       case drop: Drop =>
         Some(if explainOnly then explainWrite() else lockedWrite(drop, tables))
+      case truncate: Truncate =>
+        Some(if explainOnly then explainWrite() else lockedWrite(truncate, tables))
       case _ => None
 
   private def lockedWrite(parsed: Statement, tables: Map[String, Dataset[Row]]): QueryResult =
@@ -136,6 +139,7 @@ private[sql] object SqlCatalog:
           case create: CreateTable => createTable(create, tables)
           case insert: Insert => insertRows(insert, tables)
           case drop: Drop => dropTable(drop)
+          case truncate: Truncate => truncateTable(truncate)
           case other => throw new IllegalArgumentException(s"not a write: $other")
       }
       val (main, temporary) = b.catalog.committed
@@ -651,3 +655,26 @@ private[sql] object SqlCatalog:
         (main, temp, ())
       }
       emptyResult()
+
+  // --- TRUNCATE TABLE ---
+
+  private def truncateTable(truncate: Truncate): QueryResult =
+    val b = active()
+    if truncate.isOnly then throw ScarletFailure.unsupported("TRUNCATE ONLY")
+    if truncate.getCascade then throw ScarletFailure.unsupported("TRUNCATE ... CASCADE")
+    val tables = Option(truncate.getTables).map(_.asScala.toVector).getOrElse(Vector.empty)
+    if tables.size > 1 then throw ScarletFailure.unsupported("TRUNCATE of multiple tables")
+    val table = truncate.getTable
+    if table == null then throw ScarletFailure.user("a table name is required")
+    val (name, _) = splitName(table, allowSchema = true)
+    val target = writeTarget(b, name)
+    val removed = target.rows.count()
+    publishWithColumns(
+      b,
+      target.name,
+      target.columns,
+      emptyRows(target.columns),
+      0L,
+      target.temporary,
+    )
+    countResult(removed)

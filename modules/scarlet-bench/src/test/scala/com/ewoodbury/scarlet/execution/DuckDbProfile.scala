@@ -76,6 +76,7 @@ object DuckDbProfile:
       processPeakKb: String = "",
       queryHeapKb: String = "",
       duckPeakKb: String = "",
+      queryPoolKb: String = "",
   )
 
   /** Scarlet timing: steady median plus process CPU, GC share, allocation, and GC pauses. */
@@ -87,6 +88,7 @@ object DuckDbProfile:
       gcPauses: Long,
       maxGcMs: Double,
       queryHeapKb: Long,
+      queryPoolKb: Long,
   )
 
   def main(args: Array[String]): Unit =
@@ -101,7 +103,8 @@ object DuckDbProfile:
           columnarBatchSize = 8192,
           defaultPartitions = settings.threads,
           columnarExecution = true,
-          spillEnabled = false,
+          // What users get, unless a comparison asks for the paths that never write files.
+          spillEnabled = !sys.env.get("PROFILE_SPILL").exists(_.trim == "0"),
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))
@@ -423,63 +426,9 @@ object DuckDbProfile:
       runQueries(connection, selected(settings, queries), sources, settings, "click"),
     )
 
-  private[execution] def hitsSchema: Vector[ColumnField] =
-    HitsLoad.fields.map { field =>
-      val kind = field.kind match
-        case LoadKind.Int64 => ColumnKind.Int64
-        case LoadKind.Epoch => ColumnKind.Timestamp
-        case LoadKind.Day => ColumnKind.Date
-        case LoadKind.Utf8 => ColumnKind.Utf8
-      ColumnField(field.name, kind)
-    }
+  private[execution] def hitsSchema: Vector[ColumnField] = ProfileHits.schema
 
-  private[execution] def hitsSelect(rows: Int): String =
-    val columns = HitsLoad.fields.map { field =>
-      val expr = field.kind match
-        case LoadKind.Int64 => s"CAST(${longExpr(field.name)} AS BIGINT)"
-        case LoadKind.Epoch => s"CAST($epochExpr AS TIMESTAMP)"
-        case LoadKind.Day => s"CAST($dayExpr AS DATE)"
-        case LoadKind.Utf8 => s"CAST(${textExpr(field.name)} AS VARCHAR)"
-      s"$expr AS ${quote(field.name)}"
-    }
-    s"SELECT ${columns.mkString(", ")} FROM range($rows) AS hits_rows(row_nr)"
-
-  private def dayExpr: String = "DATE '2013-07-01' + CAST(row_nr % 31 AS INTEGER)"
-
-  private def epochExpr: String =
-    "TIMESTAMP '2013-07-14 00:00:00' + CAST(row_nr % 86400 AS INTEGER) * INTERVAL 1 SECOND"
-
-  private def longExpr(name: String): String = name match
-    case "UserID" => "CASE WHEN row_nr % 1000 = 0 THEN 435090932899640449 ELSE row_nr END"
-    case "AdvEngineID" => "row_nr % 8"
-    case "ResolutionWidth" => "800 + (row_nr % 200)"
-    case "CounterID" => "CASE WHEN row_nr % 5 = 0 THEN 62 ELSE row_nr % 100 END"
-    case "SearchEngineID" => "row_nr % 5"
-    case "ClientIP" => "row_nr % 10000"
-    case "WatchID" => "row_nr"
-    case "RefererHash" =>
-      "CASE WHEN row_nr % 50 = 0 THEN 3594120000172545465 ELSE row_nr END"
-    case "URLHash" =>
-      "CASE WHEN row_nr % 40 = 0 THEN 2868770270353813622 ELSE row_nr END"
-    case "TraficSourceID" => "CASE WHEN row_nr % 7 = 0 THEN 6 ELSE -1 END"
-    case "DontCountHits" => "0"
-    case "IsDownload" => "0"
-    case "IsRefresh" => "row_nr % 10"
-    case "IsLink" => "row_nr % 2"
-    case _ => "row_nr % 100"
-
-  private def textExpr(name: String): String = name match
-    case "SearchPhrase" =>
-      "CASE WHEN row_nr % 3 = 0 THEN '' ELSE 'phrase' || (row_nr % 1000) END"
-    case "URL" =>
-      "CASE WHEN row_nr % 4 = 0 THEN 'https://www.google.com/' || (row_nr % 100) " +
-        "ELSE 'https://example.com/' || (row_nr % 100) END"
-    case "Title" =>
-      "CASE WHEN row_nr % 6 = 0 THEN 'Google ' || (row_nr % 50) ELSE 'page ' || (row_nr % 50) END"
-    case "Referer" =>
-      "CASE WHEN row_nr % 5 = 0 THEN '' ELSE 'https://www.example.com/' || (row_nr % 20) END"
-    case "MobilePhoneModel" => "CASE WHEN row_nr % 2 = 0 THEN '' ELSE 'phone' || (row_nr % 5) END"
-    case _ => "'x'"
+  private[execution] def hitsSelect(rows: Int): String = ProfileHits.select(rows)
 
   private[execution] def runQueries(
       connection: Connection,
@@ -547,6 +496,7 @@ object DuckDbProfile:
                     scarletPeak,
                     scarletHeap,
                     PeakRss.duckPeakText(suite, query.sql, settings),
+                    scarlet.queryPoolKb.toString,
                   )
                 } match
                   case scala.util.Success(line) =>
@@ -831,6 +781,8 @@ object DuckDbProfile:
     val allocBefore = AllocGcMetrics.allocatedBytes()
     val tracker = new AllocGcMetrics.GcPauseTracker()
     tracker.start()
+    val poolPeak = new PeakRss.PoolPeak
+    poolPeak.start()
     val samples =
       try
         Vector.fill(rounds) {
@@ -838,7 +790,9 @@ object DuckDbProfile:
           action()
           (System.nanoTime() - start).toDouble / 1e6
         }
-      finally tracker.stop()
+      finally
+        tracker.stop()
+        poolPeak.stop()
     val wallMs = samples.sum
     val cpuAfter =
       ProcessHandle.current().info().totalCpuDuration().orElse(java.time.Duration.ZERO).toNanos
@@ -859,6 +813,7 @@ object DuckDbProfile:
       gcPauses,
       maxGcMs,
       PeakRss.heapPeakKb(),
+      poolPeak.peakKb(),
     )
 
   private def gcTimeMs(): Double =
@@ -942,8 +897,6 @@ object DuckDbProfile:
     (1 to width).toVector.map { index =>
       Option(rs.getString(index)).getOrElse("null")
     }
-
-  private def quote(name: String): String = "\"" + name.replace("\"", "\"\"") + "\""
 
   private[execution] def sqlPath(path: Path): String = path.toString.replace("'", "''")
 

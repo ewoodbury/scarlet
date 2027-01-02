@@ -165,6 +165,7 @@ private[sql] object SqlConvert:
       case plain: PlainSelect => convert(plain, tables, explainOnly = false)
       case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
       case parenthesed: ParenthesedSelect => selectQuery(parenthesed.getSelect, tables)
+      case values: Values => QueryResult.Rows(SqlValues.valuesUnnamed(values))
       case other => unsupported(other)
 
   private def dispatch(
@@ -186,6 +187,8 @@ private[sql] object SqlConvert:
                 parsed match
                   case plain: PlainSelect => convert(plain, active, explainOnly)
                   case set: SetOperationList => SqlUnion(set, active, explainOnly)
+                  case explain: net.sf.jsqlparser.statement.ExplainStatement =>
+                    SqlExplainStatement.rows(explain, active, functions)
                   case other => unsupported(other)
           }
         }
