@@ -193,6 +193,14 @@ private[scarlet] object WideExpr:
         NestedAccess.size(at(batch, input), length)
       case ColumnExpr.HasElement(input, value) =>
         NestedAccess.hasElement(at(batch, input), at(batch, value), length)
+      case ColumnExpr.Slice(input, begin, end, step) =>
+        NestedAccess.slice(
+          at(batch, input),
+          begin.map(at(batch, _)),
+          end.map(at(batch, _)),
+          step.map(at(batch, _)),
+          length,
+        )
       case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) | ColumnExpr.Half(_, _) |
           ColumnExpr.Rem(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")

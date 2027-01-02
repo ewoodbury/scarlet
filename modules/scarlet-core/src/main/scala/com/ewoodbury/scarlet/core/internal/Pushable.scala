@@ -63,7 +63,7 @@ private[core] object Pushable:
         case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
             _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue | _: ColumnExpr.Field |
             _: ColumnExpr.Element | _: ColumnExpr.Lookup | _: ColumnExpr.Size |
-            _: ColumnExpr.HasElement =>
+            _: ColumnExpr.HasElement | _: ColumnExpr.Slice =>
           argFields.size == args.size && ColumnExpr.resultKind(op, argFields).isDefined
         case _: ColumnExpr.UserCall => false
         case _ => false

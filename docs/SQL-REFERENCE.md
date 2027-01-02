@@ -467,6 +467,7 @@ of DuckDB, and `TestSqlNestedAccess` compares them.
 | `CAST(l AS VARCHAR)` | render a list in DuckDB's `[a, b]` form, quoting text elements when empty, `NULL`, padded with space, or holding a delimiter, bracket, brace, parenthesis, quote, backslash, colon, or equals sign |
 | `CAST(l AS T2[])` | cast every element between list element types, including nested lists; `CAST(l AS BIGINT[])`, `CAST(l AS VARCHAR[])` |
 | `l[i]`, `list_extract(l, i)`, `array_extract`, `list_element` | an element of a list. The first is 1 and the last is -1. A place outside the list is null |
+| `l[a:b]`, `l[a:b:s]`, `list_slice(l, a, b)`, `list_slice(l, a, b, s)` | a slice of a list, 1-based and inclusive at both ends. A negative bound counts from the end, bounds past the ends clamp, and a step below 1 walks backward. A null list, or a null bound or step, gives a null list; a step of 0 is refused. `l[:b]` omits the first bound. A trailing open end such as `l[2:]` or `l[::-1]` does not parse in JSqlParser 5.3 |
 | `m[k]` | the value of a key of a map, or null when the map does not have it |
 | `len(l)`, `length(l)`, `array_length(l)` | how many elements a list has, as a `BIGINT` |
 | `cardinality(x)` | how many elements a list or entries a map has |
@@ -477,13 +478,13 @@ subqueries. A list value also works as an arm of `CASE` and `COALESCE`; a list w
 `NULL` arm keeps the other arm's type. A key of `GROUP BY`, `ORDER BY`, `DISTINCT` or a join is one
 plain value, not a whole struct, list or map: whole-list comparison, grouping, ordering, `DISTINCT`
 and joins are still refused by name. A fixed-size array type such as `INT[2]` is refused by name
-(the cast handles `INT[]` only). A slice `l[1:2]` is refused.
+(the cast handles `INT[]` only).
 
 - A table name wins over a struct column of the same name, so `t.a` is column `a` of table `t`.
 - A column named by the parser's own words needs quotes: `s."inner"`.
 - The parser does not read `l[1].x`. Write `l[1]['x']` or `(l[1]).x`.
 - An item without an alias has the name of the field: `s.a` gives `a`. `l[1]` gives `l[1]`.
-- Refused: a slice `l[1:2]`, and a struct read by a number.
+- Refused: a struct read by a number.
 
 `unnest(l)` gives one row for each element of a list (`SqlUnnest.scala`, `TestSqlUnnest`):
 

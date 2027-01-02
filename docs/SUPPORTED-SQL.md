@@ -187,7 +187,8 @@ select ['a,b', 'x"y']::VARCHAR as quoted, [[1, 2], [3]]::VARCHAR as nested from 
 ```
 
 A whole struct, list, or map cannot be compared, grouped by, sorted, put under
-`DISTINCT`, or used as a join key; a list slice such as `l[1:2]` is refused, as
+`DISTINCT`, or used as a join key; list slices `l[a:b:s]` and `list_slice` work, as
+described in SQL-REFERENCE.md, and a trailing open end such as `l[2:]` does not parse, as
 are fixed-size array types such as `INT[2]`. `unnest` of a map,
 `WITH ORDINALITY`, `unnest` as the first table of `FROM`, and `unnest` inside
 another expression or beside a window function are refused. See the "Structs,

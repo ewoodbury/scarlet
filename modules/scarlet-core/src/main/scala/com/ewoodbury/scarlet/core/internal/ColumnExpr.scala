@@ -178,6 +178,12 @@ private[scarlet] enum ColumnExpr:
   case HasElement(input: Int, value: Int)
 
   /**
+   * A slice of a list, 1-based and inclusive at both ends. A missing bound takes the default for
+   * the step's sign, and a null bound, a null step, or a null list gives a null list.
+   */
+  case Slice(input: Int, begin: Option[Int], end: Option[Int], step: Option[Int])
+
+  /**
    * An exact sum divided once by a count. The result is the double closest to that quotient. A
    * decimal sum cast to double and then divided rounds a second time.
    */
@@ -277,6 +283,7 @@ private[scarlet] object ColumnExpr:
     case Lookup(i, key) => Lookup(at(i), at(key))
     case Size(i) => Size(at(i))
     case HasElement(i, value) => HasElement(at(i), at(value))
+    case Slice(i, begin, end, step) => Slice(at(i), begin.map(at), end.map(at), step.map(at))
     case Mean(sum, count) => Mean(at(sum), at(count))
     case UserCall(function, args, mask) => UserCall(function, args.map(at), mask.map(at))
     case lit: ListLit => lit
@@ -480,6 +487,12 @@ private[scarlet] object ColumnExpr:
         wanted <- field(fields, value)
         if comparable(element, wanted.kind)
       yield ColumnKind.Bool
+    case ColumnExpr.Slice(input, begin, end, step) =>
+      val bounds = List(begin, end, step).flatten.map(bound => field(fields, bound))
+      for
+        case ColumnKind.List(element) <- field(fields, input).map(_.kind)
+        if bounds.forall(_.exists(column => integerKind(column.kind)))
+      yield ColumnKind.List(element)
     case ColumnExpr.Mean(sum, count) =>
       for
         left <- field(fields, sum)
