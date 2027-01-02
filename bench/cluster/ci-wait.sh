@@ -25,7 +25,7 @@ done
 
 code=$(tr -d ' \n' < "$src/exit_code")
 mkdir -p "$dest"
-for name in decision.txt timings.txt table.md meta.txt exit_code host-cpu.md; do
+for name in decision.txt timings.txt table.md meta.txt exit_code host-cpu.md head1.log head2.log; do
   if [ -f "$src/$name" ]; then
     cp "$src/$name" "$dest/$name"
   fi

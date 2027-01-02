@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -109,6 +110,68 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     others(steps.dropRight(1) :+ Step.Filter(1, isFalse)) shouldBe empty
   }
 
+  "a window" should "get only the columns that it or a later step reads" in {
+    val calls = Vector(WindowCall(WindowFn.Lag(1, 1, None), "before"))
+    val window = Tree.Window(
+      wideScan,
+      Vector(3),
+      Vector(SortKey(2, descending = false)),
+      calls,
+      WindowFrame.rangeToCurrent,
+    )
+    // id, a, b, extra, before: the steps read a and before.
+    JoinLiveness.annotate(Tree.Chain(window, Vector(project((4, "before"), (1, "a"))))) match
+      case Tree.Chain(Tree.Window(input, partitions, keys, moved, _), pieces) =>
+        input match
+          case Tree.Chain(_, below) => projectSources(below) shouldBe Vector(Vector(1, 2, 3))
+          case _ => fail("expected a project below the window")
+        partitions shouldBe Vector(2)
+        keys.map(_.ordinal) shouldBe Vector(1)
+        moved.map(_.fn) shouldBe Vector(WindowFn.Lag(0, 1, None))
+        projectSources(pieces) shouldBe Vector(Vector(3, 0))
+      case _ => fail("expected a chain over a window")
+  }
+
+  it should "get every column when all are read" in {
+    val window = Tree.Window(
+      wideScan,
+      Vector(0),
+      Vector(SortKey(1, descending = false)),
+      Vector(WindowCall(WindowFn.RowNumber, "r")),
+      WindowFrame.rangeToCurrent,
+    )
+    val all = project((0, "id"), (1, "a"), (2, "b"), (3, "extra"), (4, "r"))
+    JoinLiveness.annotate(Tree.Chain(window, Vector(all))) match
+      case Tree.Chain(Tree.Window(Tree.Scan(_), _, _, _, _), pieces) =>
+        projectSources(pieces) shouldBe Vector(Vector(0, 1, 2, 3, 4))
+      case _ => fail("expected the window to read the scan")
+  }
+
+  it should "give the same rows whichever columns are read" in {
+    Vector(
+      """select n + 0 as m from (select count(*) as n from
+        |(select id, row_number() over (order by a) as r from lefts) t) u""".stripMargin,
+      """select n + 0 as m from (select count(*) as n from
+        |(select count(*) over () as r from lefts) t where r = 3) u""".stripMargin,
+      "select r from (select b, rank() over (partition by extra order by a) as r from lefts) t",
+      "select extra, s from (select *, sum(b) over (order by id) as s from lefts) t order by s",
+      """select b, d from (select b, extra, a - lag(a) over (order by id) as d from lefts) t
+        |where d > 0 order by extra desc""".stripMargin,
+      "select b from (select a, b, extra from lefts order by extra desc) t limit 2",
+      """select id, s + r as x from (select id, sum(a) over (order by b) as s,
+        |row_number() over (partition by extra order by id) as r from lefts) t""".stripMargin,
+    ).foreach(sql => withClue(s"$sql: ")(samePaths(sql, tables)))
+  }
+
+  "a sort" should "get only the columns that it or a later step reads" in {
+    val pieces = Vector(Piece.Sort(Vector(SortKey(3, descending = false))), project((1, "a")))
+    JoinLiveness.annotate(Tree.Chain(wideScan, pieces)) match
+      case Tree.Chain(_, Vector(first, Piece.Sort(keys), last)) =>
+        projectSources(Vector(first, last)) shouldBe Vector(Vector(1, 3), Vector(0))
+        keys.map(_.ordinal) shouldBe Vector(1)
+      case _ => fail("expected a project, a sort and a project")
+  }
+
   private def project(spec: (Int, String)*): Piece =
     Piece.Narrow(Vector(Step.Project(spec.toVector)))
 
@@ -127,6 +190,10 @@ class TestCompactJoinOutput extends AnyFlatSpec with SqlBatch with SqlQueryCheck
       case QueryResult.Value(_, _) => fail("expected rows")
 
   private def scan: Tree = Tree.Scan(PhysicalOp.Scan(PhysicalOp.Kind.Ints, Seq.empty))
+
+  private def wideScan: Tree =
+    val plan = tables.get("lefts").map(_.plan).getOrElse(fail("no table"))
+    PhysicalPlanner.lower(plan).flatMap(Executor.compiled).getOrElse(fail("no tree"))
 
   protected def tables: Map[String, Dataset[Row]] =
     Map(

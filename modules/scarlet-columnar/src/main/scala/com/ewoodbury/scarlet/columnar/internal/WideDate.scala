@@ -13,38 +13,27 @@ import com.ewoodbury.scarlet.core.internal.{DateRule, DateUnits, ScarletFailure}
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideDate:
 
-  def year(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.yearOfDay, DateRule.yearOfEpoch, "year")
+  def year(column: Column, count: Int): Int32Column = part(column, count, 0, "year")
 
-  def month(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.monthOfDay, DateRule.monthOfEpoch, "month")
+  def month(column: Column, count: Int): Int32Column = part(column, count, 1, "month")
 
-  def day(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.dayOfMonth, DateRule.dayOfEpoch, "day")
+  def day(column: Column, count: Int): Int32Column = part(column, count, 2, "day")
 
-  def hour(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.hourOfDay, DateRule.hourOfEpoch, "hour", clock = true)
+  def hour(column: Column, count: Int): Int32Column = part(column, count, 3, "hour", true)
 
-  def second(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.secondOfDay, DateRule.secondOfEpoch, "second", clock = true)
+  def second(column: Column, count: Int): Int32Column = part(column, count, 4, "second", true)
 
-  def dow(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.dowOfDay, DateRule.dowOfEpoch, "dow")
+  def dow(column: Column, count: Int): Int32Column = part(column, count, 5, "dow")
 
-  def doy(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.doyOfDay, DateRule.doyOfEpoch, "doy")
+  def doy(column: Column, count: Int): Int32Column = part(column, count, 6, "doy")
 
-  def quarter(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.quarterOfDay, DateRule.quarterOfEpoch, "quarter")
+  def quarter(column: Column, count: Int): Int32Column = part(column, count, 7, "quarter")
 
-  def week(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.weekOfDay, DateRule.weekOfEpoch, "week")
+  def week(column: Column, count: Int): Int32Column = part(column, count, 8, "week")
 
-  def isodow(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.isodowOfDay, DateRule.isodowOfEpoch, "isodow")
+  def isodow(column: Column, count: Int): Int32Column = part(column, count, 9, "isodow")
 
-  def isoyear(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.isoyearOfDay, DateRule.isoyearOfEpoch, "isoyear")
+  def isoyear(column: Column, count: Int): Int32Column = part(column, count, 10, "isoyear")
 
   /**
    * Part boundaries crossed from `start` to `end`: part 0 is days, 1 is calendar months, 2 is
@@ -308,32 +297,136 @@ private[scarlet] object WideDate:
   private def part(
       column: Column,
       count: Int,
-      ofDay: Int => Int,
-      ofEpoch: Long => Int,
+      op: Int,
       name: String,
       clock: Boolean = false,
   ): Int32Column =
+    val out = new Array[Int](count)
+    val words = Validity.allocate(count)
     column match
       case days: Int32Column =>
-        parts(count, days.isValid, row => ofDay(days.values(row)))
+        fillDays(days.values, days.validity.words, out, words, count, op)
       case epochs: Int64Column =>
-        parts(count, epochs.isValid, row => ofEpoch(epochs.values(row)))
+        fillEpochs(epochs.values, epochs.validity.words, out, words, count, op)
       case dates: DateColumn =>
-        parts(count, dates.isValid, row => ofDay(dates.values(row)))
+        fillDays(dates.values, dates.validity.words, out, words, count, op)
       case stamps: TimestampColumn =>
-        parts(count, stamps.isValid, row => ofEpoch(DateRule.secondsOf(stamps.values(row))))
+        fillStamps(stamps.values, stamps.validity.words, out, words, count, op)
       case clocks: TimeColumn if clock =>
-        parts(count, clocks.isValid, row => ofEpoch(DateRule.secondsOf(clocks.values(row))))
+        fillClocks(clocks.values, clocks.validity.words, out, words, count, op)
       case other =>
         throw ScarletFailure.unsupported(s"$name of ${other.logicalType} is not supported")
+    Int32Column.of(out, Validity.fromWords(words, count), count)
 
-  private def parts(count: Int, valid: Int => Boolean, partAt: Int => Int): Int32Column =
-    val values = new Array[Int](count)
-    val present = new Array[Boolean](count)
+  private def fillDays(
+      source: Array[Int],
+      validity: Array[Long],
+      out: Array[Int],
+      words: Array[Long],
+      count: Int,
+      op: Int,
+  ): Unit =
     var row = 0
+    var word = 0L
+    var wordAt = 0
     while row < count do
-      if valid(row) then
-        present(row) = true
-        values(row) = partAt(row)
+      if Validity.isSet(validity, row) then
+        out(row) = partOfDay(source(row), op)
+        word |= 1L << (row & 63)
+      if (row & 63) == 63 then
+        words(wordAt) = word
+        word = 0L
+        wordAt += 1
       row += 1
-    Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+    if (count & 63) != 0 then words(wordAt) = word
+
+  private def fillEpochs(
+      source: Array[Long],
+      validity: Array[Long],
+      out: Array[Int],
+      words: Array[Long],
+      count: Int,
+      op: Int,
+  ): Unit =
+    var row = 0
+    var word = 0L
+    var wordAt = 0
+    while row < count do
+      if Validity.isSet(validity, row) then
+        out(row) = partOfEpoch(source(row), op)
+        word |= 1L << (row & 63)
+      if (row & 63) == 63 then
+        words(wordAt) = word
+        word = 0L
+        wordAt += 1
+      row += 1
+    if (count & 63) != 0 then words(wordAt) = word
+
+  private def fillStamps(
+      source: Array[Long],
+      validity: Array[Long],
+      out: Array[Int],
+      words: Array[Long],
+      count: Int,
+      op: Int,
+  ): Unit =
+    var row = 0
+    var word = 0L
+    var wordAt = 0
+    while row < count do
+      if Validity.isSet(validity, row) then
+        out(row) = partOfEpoch(DateRule.secondsOf(source(row)), op)
+        word |= 1L << (row & 63)
+      if (row & 63) == 63 then
+        words(wordAt) = word
+        word = 0L
+        wordAt += 1
+      row += 1
+    if (count & 63) != 0 then words(wordAt) = word
+
+  private def fillClocks(
+      source: Array[Long],
+      validity: Array[Long],
+      out: Array[Int],
+      words: Array[Long],
+      count: Int,
+      op: Int,
+  ): Unit =
+    var row = 0
+    var word = 0L
+    var wordAt = 0
+    while row < count do
+      if Validity.isSet(validity, row) then
+        out(row) = partOfEpoch(DateRule.secondsOf(source(row)), op)
+        word |= 1L << (row & 63)
+      if (row & 63) == 63 then
+        words(wordAt) = word
+        word = 0L
+        wordAt += 1
+      row += 1
+    if (count & 63) != 0 then words(wordAt) = word
+
+  private def partOfDay(day: Int, op: Int): Int = op match
+    case 0 => DateRule.yearOfDay(day)
+    case 1 => DateRule.monthOfDay(day)
+    case 2 => DateRule.dayOfMonth(day)
+    case 3 | 4 => 0
+    case 5 => DateRule.dowOfDay(day)
+    case 6 => DateRule.doyOfDay(day)
+    case 7 => DateRule.quarterOfDay(day)
+    case 8 => DateRule.weekOfDay(day)
+    case 9 => DateRule.isodowOfDay(day)
+    case _ => DateRule.isoyearOfDay(day)
+
+  private def partOfEpoch(epoch: Long, op: Int): Int = op match
+    case 0 => DateRule.yearOfEpoch(epoch)
+    case 1 => DateRule.monthOfEpoch(epoch)
+    case 2 => DateRule.dayOfEpoch(epoch)
+    case 3 => DateRule.hourOfEpoch(epoch)
+    case 4 => DateRule.secondOfEpoch(epoch)
+    case 5 => DateRule.dowOfEpoch(epoch)
+    case 6 => DateRule.doyOfEpoch(epoch)
+    case 7 => DateRule.quarterOfEpoch(epoch)
+    case 8 => DateRule.weekOfEpoch(epoch)
+    case 9 => DateRule.isodowOfEpoch(epoch)
+    case _ => DateRule.isoyearOfEpoch(epoch)

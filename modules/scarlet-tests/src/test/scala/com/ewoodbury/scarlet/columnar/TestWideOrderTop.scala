@@ -12,7 +12,9 @@ import com.ewoodbury.scarlet.core.internal.SortKey
  */
 final class TestWideOrderTop extends AnyFlatSpec with Matchers:
 
-  private val n = 150000
+  // 20,000 rows sliced at 7,000: enough to cross batch boundaries without paying for a
+  // full 150k-row sort for each of the 50 matrix cases.
+  private val n = 20000
 
   private def cell(column: Column, row: Int): Option[String] =
     if !column.isValid(row) then None

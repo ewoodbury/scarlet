@@ -31,6 +31,8 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
   test("explain is deterministic across calls") {
     val rows = sales
     rows.explain() shouldBe rows.explain()
+    rows.explain() should include("plan:")
+    rows.explain() should include("path:")
   }
 
   test("Sql.explain describes a SQL query without running it") {

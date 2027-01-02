@@ -412,6 +412,11 @@ private[scarlet] object DateRule:
     (era.toLong * 146097L + dayOfEra.toLong - 719468L).toInt
 
   private def civilFromDays(dayCount: Long): (Int, Int, Int) =
+    val packed = packedCivil(dayCount)
+    ((packed >> 16).toInt, ((packed >> 8) & 0xffL).toInt, (packed & 0xffL).toInt)
+
+  /** Year, month and day packed into one long, avoiding a tuple for single-part extracts. */
+  private def packedCivil(dayCount: Long): Long =
     val shifted = dayCount + 719468L
     val era =
       if shifted >= 0L then shifted / 146097L else (shifted - 146096L) / 146097L
@@ -424,7 +429,7 @@ private[scarlet] object DateRule:
     val day = dayOfYear - (153 * monthPart + 2) / 5 + 1
     val month = if monthPart < 10 then monthPart + 3 else monthPart - 9
     val fullYear = if month <= 2 then year + 1L else year
-    (fullYear.toInt, month, day)
+    (fullYear << 16) | (month.toLong << 8) | day.toLong
 
   private def dowOfCivilDay(dayCount: Long): Int =
     floorMod(dayCount + 4L, 7L).toInt
@@ -464,17 +469,12 @@ private[scarlet] object DateRule:
   /** Day count of an epoch second, flooring toward the day before the epoch. */
   private def epochDay(epoch: Long): Long = floorDiv(epoch, SecondsPerDay)
 
-  private def yearNumber(dayCount: Long): Int =
-    civilFromDays(dayCount) match
-      case (year, _, _) => year
+  private def yearNumber(dayCount: Long): Int = (packedCivil(dayCount) >> 16).toInt
 
   private def monthNumber(dayCount: Long): Int =
-    civilFromDays(dayCount) match
-      case (_, month, _) => month
+    ((packedCivil(dayCount) >> 8) & 0xffL).toInt
 
-  private def dateNumber(dayCount: Long): Int =
-    civilFromDays(dayCount) match
-      case (_, _, dateDay) => dateDay
+  private def dateNumber(dayCount: Long): Int = (packedCivil(dayCount) & 0xffL).toInt
 
   private def floorDiv(value: Long, divisor: Long): Long =
     val quotient = value / divisor

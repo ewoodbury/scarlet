@@ -293,9 +293,11 @@ private[sql] object SqlExpr:
     SqlNested.listLength(placed, ordinal).getOrElse(placed.bind(ColumnExpr.Len(ordinal)))
 
   /**
-   * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward
-   * zero, except for a literal divisor of `1` or `-1`, whose remainder is always 0. A zero divisor
-   * fails in the division. A null input stays null. Any other kind stays refused.
+   * Integer `%` and the function form `MOD(a, b)` truncate toward zero, except for a literal
+   * divisor of `1` or `-1`, whose remainder is always 0 and is written as `a * 0` so a null
+   * dividend stays null. Any other divisor binds a [[ColumnExpr.Rem]], whose kernel returns 0 for
+   * `MinValue % -1` instead of evaluating the division, which refuses. A zero divisor fails. A
+   * null input stays null. Any other kind stays refused.
    */
   private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (leftFrame, left) = side(expr.getLeftExpression, frame)
@@ -318,10 +320,7 @@ private[sql] object SqlExpr:
         case _ => ColumnLiteral.Int32(0)
       val (zeroFrame, zeroReg) = frame.bind(ColumnExpr.Lit(zero))
       zeroFrame.bind(ColumnExpr.Mul(left, zeroReg))
-    else
-      val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
-      val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
-      product.bind(ColumnExpr.Sub(left, prod))
+    else frame.bind(ColumnExpr.Rem(left, right))
 
   /** True when `expr` is a literal `1` or `-1`, signed or not. */
   private def unitDivisor(expr: Expression): Boolean =

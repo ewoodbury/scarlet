@@ -91,11 +91,58 @@ private[scarlet] object WideText:
     case other =>
       throw ScarletFailure.unsupported(s"replace of ${other.logicalType} is not supported")
 
-  def upper(column: Column, count: Int): DictUtf8Column =
-    transform(column, count, "upper", TextRule.upper)
+  def upper(column: Column, count: Int): DictUtf8Column = column match
+    case texts: DictUtf8Column if asciiMapped(texts, count) =>
+      asciiCase(texts, count, upper = true)
+    case _ => transform(column, count, "upper", TextRule.upper)
 
-  def lower(column: Column, count: Int): DictUtf8Column =
-    transform(column, count, "lower", TextRule.lower)
+  def lower(column: Column, count: Int): DictUtf8Column = column match
+    case texts: DictUtf8Column if asciiMapped(texts, count) =>
+      asciiCase(texts, count, upper = false)
+    case _ => transform(column, count, "lower", TextRule.lower)
+
+  private def asciiMapped(texts: DictUtf8Column, count: Int): Boolean =
+    val dictionary = texts.texts
+    dictionary.encoded && dictionary.ascii && dictionary.length > 0 && dictionary.length <= count
+
+  /** Uppercase or lowercase ASCII bytes in the dictionary once, then remap the row codes. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def asciiCase(texts: DictUtf8Column, count: Int, upper: Boolean): DictUtf8Column =
+    val dictionary = texts.texts
+    val length = dictionary.length
+    val made = new TextGather(length)
+    val mapped = new Array[Int](length)
+    var scratch = new Array[Byte](64)
+    var code = 0
+    while code < length do
+      val size = dictionary.size(code)
+      if size > scratch.length then scratch = new Array[Byte](math.max(size, scratch.length * 2))
+      dictionary.copyTo(code, scratch, 0)
+      var at = 0
+      while at < size do
+        val byte = scratch(at) & 0xff
+        if upper then
+          if byte >= 97 && byte <= 122 then scratch(at) = (byte - 32).toByte
+        else if byte >= 65 && byte <= 90 then scratch(at) = (byte + 32).toByte
+        at += 1
+      mapped(code) = made.add(scratch, 0, size)
+      code += 1
+    val (result, hashes) = made.take()
+    val codes = new Array[Int](count)
+    val allPresent = dense(texts, count)
+    val source = texts.codes
+    if allPresent then
+      var row = 0
+      while row < count do
+        codes(row) = mapped(source(row))
+        row += 1
+    else
+      val words = presentWords(texts, count)
+      var row = 0
+      while row < count do
+        if Validity.isSet(words, row) then codes(row) = mapped(source(row))
+        row += 1
+    DictUtf8Column.hashed(result, hashes, codes, presence(texts, count, allPresent), count)
 
   def reverse(column: Column, count: Int): DictUtf8Column =
     transform(column, count, "reverse", TextRule.reverse)

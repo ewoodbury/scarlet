@@ -378,6 +378,15 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
         rowsOfSql(sql) shouldBe rowsOfEager(sql)
       }
     }
+    // Pin two of the sets directly, so a wrong SQL semantic cannot fail identically on
+    // both sides of the comparison above.
+    rowsOfSql("select t.a, u.b from t join u on t.a = u.a") shouldBe
+      Set(
+        Vector(Cell.Int32(2), Cell.Utf8("two")),
+        Vector(Cell.Int32(4), Cell.Utf8("four")),
+      )
+    rowsOfSql("select a from t where exists (select 1 from u where u.a = t.a)") shouldBe
+      Set(Vector(Cell.Int32(2)), Vector(Cell.Int32(4)))
   }
 
   test("empty TableSource scans keep their schema for group by and order by") {

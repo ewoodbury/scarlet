@@ -76,6 +76,9 @@ test-corpus: ## Run the full checked-query corpus against DuckDB (nightly/manual
 # records a hard failure (OOM, wrong answer, hang, unexpected error, pool or temp leak, or a
 # failed health check). Defaults reproduce the C4 run I shape (1 GiB heap, torture, 50
 # concurrent, seed 20269000) at the default 50% pool; set C4_POOL=85% for run I itself.
+# The stress heap applies only to the forked harness JVM; the sbt JVM that compiles keeps
+# C4_BUILD_HEAP, or compiling scarlet-tests runs out of heap before any query runs (NS1).
+C4_BUILD_HEAP ?= 3g
 C4_HEAP ?= 1g
 C4_POOL ?= 50%
 C4_WORKLOAD ?= torture
@@ -88,7 +91,7 @@ C4_HITS_PATH ?= /workspace/checkpoint-bench/data/click/hits1m.parquet
 
 .PHONY: stress-c4
 stress-c4: ## Run the C4 concurrency + memory-pressure stress harness (not a PR gate)
-	sbt -J-Xmx$(C4_HEAP) -Dscarlet.memory.limit=$(C4_POOL) "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.ConcurrencyMemoryStress --workload $(C4_WORKLOAD) --concurrency $(C4_CONCURRENCY) --rounds $(C4_ROUNDS) --seed $(C4_SEED) --round-timeout-sec $(C4_TIMEOUT_SEC) --tpch-dir $(C4_TPCH_DIR) --hits-path $(C4_HITS_PATH)"
+	sbt -J-Xmx$(C4_BUILD_HEAP) -batch "set LocalProject(\"scarlet-bench\") / Test / fork := true" "set LocalProject(\"scarlet-bench\") / Test / javaOptions := Seq(\"-Xmx$(C4_HEAP)\", \"-Dscarlet.memory.limit=$(C4_POOL)\")" "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.ConcurrencyMemoryStress --workload $(C4_WORKLOAD) --concurrency $(C4_CONCURRENCY) --rounds $(C4_ROUNDS) --seed $(C4_SEED) --round-timeout-sec $(C4_TIMEOUT_SEC) --tpch-dir $(C4_TPCH_DIR) --hits-path $(C4_HITS_PATH)"
 
 # Nightly stress job (assignment 1437). Generates the data once, then runs the same
 # harness at 1 GB and 2 GB heaps, one JVM at a time, spill off (the H2 spill PRs are
@@ -98,7 +101,7 @@ STRESS_HITS_ROWS ?= 1000000
 
 .PHONY: stress-data
 stress-data: ## Generate TPC-H SF1 and ClickBench hits Parquet for the nightly stress job
-	sbt -J-Xmx2g -batch "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.StressDataPrep --dir $(STRESS_DATA_DIR) --scale 1.0 --hits-rows $(STRESS_HITS_ROWS)"
+	sbt -J-Xmx$(C4_BUILD_HEAP) -batch "set LocalProject(\"scarlet-bench\") / Test / fork := true" "set LocalProject(\"scarlet-bench\") / Test / javaOptions := Seq(\"-Xmx2g\")" "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.StressDataPrep --dir $(STRESS_DATA_DIR) --scale 1.0 --hits-rows $(STRESS_HITS_ROWS)"
 
 .PHONY: stress-nightly
 stress-nightly: stress-data ## Run the nightly stress job at 1 GB and 2 GB heaps (not a PR gate)

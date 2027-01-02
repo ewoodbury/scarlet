@@ -38,6 +38,27 @@ private[scarlet] object WideGroupList:
         swap.restored(keys, grouped(swap.batches, swap.fields, at, list))
       case None => grouped(batches, fields, keys, measures)
 
+  /** The grouping path [[aggregate]] takes for this input; used by the path-audit test. */
+  private[scarlet] def pathOf(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): String =
+    val out = GroupShape.output(fields, keys, measures).getOrElse {
+      throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
+    }
+    if keys.isEmpty && WideUngrouped.aggregate(batches, fields, measures).isDefined then
+      "ungrouped"
+    else if keys.nonEmpty && WideGroup.listed(batches, fields, keys, measures).isDefined then
+      "grouped"
+    else if averaged(batches, fields, keys, measures, out).isDefined then "averaged"
+    else if WideGroupSpread.run(batches, fields, keys, measures, out).isDefined then "spread"
+    else if counted(batches, fields, keys, measures, out).isDefined then "counted"
+    else if decimalKeyed(batches, fields, keys, measures, out).isDefined then "decimalKeyed"
+    else if multiKey(batches, fields, keys, measures, out).isDefined then "multiKey"
+    else "fold"
+
   private def grouped(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
@@ -54,6 +75,7 @@ private[scarlet] object WideGroupList:
       else None
     ungrouped
       .orElse(averaged(batches, fields, keys, measures, out))
+      .orElse(WideGroupSpread.run(batches, fields, keys, measures, out))
       .orElse(counted(batches, fields, keys, measures, out))
       .orElse(decimalKeyed(batches, fields, keys, measures, out))
       .orElse(multiKey(batches, fields, keys, measures, out))
@@ -167,21 +189,12 @@ private[scarlet] object WideGroupList:
       val keyKind = keys.headOption.flatMap(at => fields.lift(at).map(_.kind))
       val known = kinds.forall(_.isDefined)
       val flat = kinds.flatten
-      val float = flat.exists {
-        case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
-        case ColumnKind.Float64 | ColumnKind.Float32 => true
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-            ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-            ColumnKind.Binary | ColumnKind.Uuid =>
-          false
-      }
       val measuresOk = flat.forall {
         case ColumnKind.Unsupported(_) | _: ColumnKind.Nested => false
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-            ColumnKind.Utf8 =>
+            ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
           true
-        case ColumnKind.Decimal(_, _) | ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp |
-            ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+        case ColumnKind.Decimal(_, _) | ColumnKind.Bool | ColumnKind.Binary | ColumnKind.Uuid =>
           false
       }
       val floatReady = sources.zip(flat).forall { (at, kind) =>
@@ -195,7 +208,13 @@ private[scarlet] object WideGroupList:
             true
       }
       val noTextSum = !measures.exists {
-        case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
+        case Measure.Sum(at) =>
+          fields
+            .lift(at)
+            .exists(field =>
+              field.kind == ColumnKind.Utf8 || field.kind == ColumnKind.Date ||
+                field.kind == ColumnKind.Timestamp || field.kind == ColumnKind.Time,
+            )
         case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) |
             Measure.StdDev(_, _) | Measure.Variance(_, _) =>
           false
@@ -208,7 +227,7 @@ private[scarlet] object WideGroupList:
             ColumnKind.Uuid =>
           false
       }
-      if !known || !float || !measuresOk || !floatReady || !noTextSum || !keyOk then None
+      if !known || !measuresOk || !floatReady || !noTextSum || !keyOk then None
       else Some(run(batches, keys, measures, sources, flat, keyKind, out))
 
   private def run(

@@ -71,8 +71,7 @@ final class TestSqlTableJoinedTwice1229 extends AnyFlatSpec with SqlBatch with S
   }
 
   "a year-over-year CTE self join" should "agree with DuckDB" in {
-    // DuckDB returns (2023, 300, 700), (2024, 700, 500). The arithmetic ON bound
-    // (c1.year = c2.year - 1) is refused in reserved SqlFrom.equiKeys.
+    // DuckDB returns (2023, 300, 700), (2024, 700, 500).
     duckPaths(
       "with c as (select year, sum(v) as total from d group by year) " +
         "select c1.year, c1.total, c2.total from c c1 join c c2 on c1.year = c2.year - 1 order by c1.year",
@@ -81,11 +80,12 @@ final class TestSqlTableJoinedTwice1229 extends AnyFlatSpec with SqlBatch with S
   }
 
   "a self join over more than 131072 rows" should "match DuckDB" in {
+    // 131,073 rows: just past the batch boundary, so the same shape with less than 2/3 the rows.
     val big = DatasetPlans.ofColumns(
       Vector(
-        input("id", ColumnKind.Int32, (1 to 200000).toVector.map(Cell.Int32.apply)),
-        input("k", ColumnKind.Int32, (1 to 200000).toVector.map(i => Cell.Int32((i % 1000) + 1))),
-        input("v", ColumnKind.Int32, (1 to 200000).toVector.map(i => Cell.Int32(i % 97))),
+        input("id", ColumnKind.Int32, (1 to 131073).toVector.map(Cell.Int32.apply)),
+        input("k", ColumnKind.Int32, (1 to 131073).toVector.map(i => Cell.Int32((i % 1000) + 1))),
+        input("v", ColumnKind.Int32, (1 to 131073).toVector.map(i => Cell.Int32(i % 97))),
       ),
       1,
     )
