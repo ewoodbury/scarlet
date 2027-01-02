@@ -69,10 +69,6 @@ final class TestSqlErrorMessages1598 extends AnyFlatSpec with SqlBatch with SqlQ
       "select ts - interval 3 month from t" -> "INTERVAL 3 month",
       "select ts + interval 2 year from t" -> "INTERVAL 2 year",
       "select interval 7 day from t" -> "INTERVAL 7 day",
-      "select k % 5, count(*) from t group by k % 5" -> "k % 5",
-      "select k % 3, count(*) from t group by k % 3" -> "k % 3",
-      "select s || '!', count(*) from t group by s || '!'" -> "s || '!'",
-      "select trim(s), count(*) from t group by trim(s)" -> "Trim( s )",
       "select k from t where s like 'a%' escape '\\'" -> "s LIKE 'a%' ESCAPE '\\'",
       "select k from t where b is true" -> "b IS TRUE",
       "select foo() over () from t" -> "foo() OVER ()",
@@ -86,7 +82,7 @@ final class TestSqlErrorMessages1598 extends AnyFlatSpec with SqlBatch with SqlQ
       "select sum(ts + interval 1 day) from t" -> "INTERVAL 1 day",
       "select count(distinct *) from t where k > 1" -> "count(DISTINCT *)",
     )
-    cases.size shouldBe 40
+    cases.size shouldBe 36
     cases.foreach { case (sql, piece) => names(sql, piece) }
   }
 

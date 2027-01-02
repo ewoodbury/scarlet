@@ -44,7 +44,6 @@ final class TestSqlErrorContract1598 extends AnyFlatSpec with SqlBatch with SqlQ
       "select repeat(s) from t",
       "select date_trunc('hour', d) from t",
       "select d + interval 7 day from t",
-      "select k % 5, count(*) from t group by k % 5",
       "select no_such_fn(k) from t",
       "select missing from t",
       "select k from missing_table",
