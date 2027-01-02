@@ -247,7 +247,7 @@ private[sql] object SqlGroup:
       kind: SqlConvert.Aggregate,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Option[Int], Option[Int], Vector[(Int, Boolean, Boolean)]) = kind match
-    case SqlConvert.Aggregate.Count => (frame, None, None, Vector.empty)
+    case SqlConvert.Aggregate.Count => (frame, None, None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.Present(expr) =>
       val (next, ordinal) = place(expr, frame)
       SqlConvert.kindAt(next, ordinal) match
@@ -256,32 +256,32 @@ private[sql] object SqlGroup:
           val (flagged, absent) = next.bind(ColumnExpr.IsNull(ordinal))
           val (counted, one) = flagged.bind(ColumnExpr.Lit(ColumnLiteral.Int32(1)))
           val (marked, mark) = counted.bind(ColumnExpr.Case(absent, None, Some(one)))
-          (marked, Some(mark), None, Vector.empty)
-        case _ => (next, Some(ordinal), None, Vector.empty)
+          (marked, Some(mark), None, Vector.empty[(Int, Boolean, Boolean)])
+        case _ => (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.Of(_, expr) =>
       val (next, ordinal) = place(expr, frame)
-      (next, Some(ordinal), None, Vector.empty)
+      (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.Avg(expr) =>
       val (next, ordinal) = place(expr, frame)
       SqlConvert.kindAt(next, ordinal) match
         case ColumnKind.Int64 =>
           val (upper, high) = next.bind(ColumnExpr.Half(ordinal, high = true))
           val (lower, _) = upper.bind(ColumnExpr.Half(ordinal, high = false))
-          (lower, Some(high), None, Vector.empty)
-        case _ => (next, Some(ordinal), None, Vector.empty)
+          (lower, Some(high), None, Vector.empty[(Int, Boolean, Boolean)])
+        case _ => (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.Spread(expr, _, _) =>
       val (next, ordinal) = place(expr, frame)
-      (next, Some(ordinal), None, Vector.empty)
+      (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.Distinct(expr) =>
       val (next, ordinal) = place(expr, frame)
-      (next, Some(ordinal), None, Vector.empty)
+      (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.Pick(_, expr, filter) =>
       val (next, ordinal) = place(expr, frame)
       filter match
         case Some(condition) =>
           val (after, when) = place(condition, next)
-          (after, Some(ordinal), Some(when), Vector.empty)
-        case None => (next, Some(ordinal), None, Vector.empty)
+          (after, Some(ordinal), Some(when), Vector.empty[(Int, Boolean, Boolean)])
+        case None => (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
     case SqlConvert.Aggregate.StringAgg(expr, _, orders) =>
       val (withValue, source) = place(expr, frame)
       val (withOrders, boundOrders) =
@@ -293,7 +293,7 @@ private[sql] object SqlGroup:
       (withOrders, Some(source), None, boundOrders)
     case SqlConvert.Aggregate.Quantile(_, expr, _, _, _) =>
       val (next, ordinal) = place(expr, frame)
-      (next, Some(ordinal), None, Vector.empty)
+      (next, Some(ordinal), None, Vector.empty[(Int, Boolean, Boolean)])
 
   /** A column stays put. Arithmetic, length, and the host replace append a compute. */
   private def place(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =

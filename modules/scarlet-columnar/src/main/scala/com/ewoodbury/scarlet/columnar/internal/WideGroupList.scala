@@ -561,9 +561,8 @@ private[scarlet] object WideGroupList:
     if keys.isEmpty || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
       !tags.forall(_.isDefined) ||
       measures.exists {
-        case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) => true
-        case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.StringAgg(_, _, _) => true
-        case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Quantile(_, _, _, _, _) =>
+        case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) |
+            Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
           true
         case _ => false
       }

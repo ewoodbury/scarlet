@@ -85,7 +85,7 @@ private[execution] object DistinctGroup:
 
   private def merges(fields: Vector[ColumnField], measure: Measure): Boolean = measure match
     case Measure.Distinct(_) => true
-    case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) => false
-    case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.StringAgg(_, _, _) => false
-    case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Quantile(_, _, _, _, _) => false
+    case Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Pick(_, _, _) |
+        Measure.StringAgg(_, _, _) | Measure.Quantile(_, _, _, _, _) =>
+      false
     case other => LocalGroup.mergeable(fields, other)
