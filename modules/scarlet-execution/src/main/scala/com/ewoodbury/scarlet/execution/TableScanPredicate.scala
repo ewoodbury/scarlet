@@ -470,14 +470,16 @@ private[execution] object TableScanPredicate:
       compare: ColumnCompare,
   ): Option[TablePredicate] =
     fields.lift(ordinal).flatMap { field =>
-      if !compare.allows(field.kind) then None
-      else
-        val op = convertOp(compare.op)
-        val literal = compare.literal
-        val absence = literal == ColumnLiteral.Bool(false) && compare.op == CompareOp.Ne &&
+      val exact =
+        if compare.allows(field.kind) then Some(compare)
+        else widenInteger(field.kind, compare).filter(_.allows(field.kind))
+      exact.flatMap { allowed =>
+        val op = convertOp(allowed.op)
+        val literal = allowed.literal
+        val absence = literal == ColumnLiteral.Bool(false) && allowed.op == CompareOp.Ne &&
           field.kind != ColumnKind.Bool
         if absence then None
-        else if compare.op == CompareOp.Eq && WideMembers.accepts(literal) then
+        else if allowed.op == CompareOp.Eq && WideMembers.accepts(literal) then
           val values = members(literal).flatMap(convertLiteral(_)).distinct
           // Longer lists cost a scan more than they drop.
           if values.sizeIs > MostMembers then None
@@ -486,7 +488,50 @@ private[execution] object TableScanPredicate:
               .map[TablePredicate](TablePredicate.Compare(field.name, op, _))
               .reduceLeftOption(TablePredicate.Or(_, _))
         else convertLiteral(literal).map(value => TablePredicate.Compare(field.name, op, value))
+      }
     }
+
+  /**
+   * A comparison of a long or decimal column with an integer literal, as the literal in the
+   * column's own kind. The engine compares the two by widening the integer to the column's kind,
+   * so an exact scan needs that literal; one that does not fit a long decimal or int is left to
+   * the filter above the scan instead.
+   */
+  private[execution] def widenInteger(
+      kind: ColumnKind,
+      compare: ColumnCompare,
+  ): Option[ColumnCompare] =
+    compare.op match
+      case CompareOp.Gt | CompareOp.Ge | CompareOp.Lt | CompareOp.Le | CompareOp.Eq |
+          CompareOp.Ne =>
+        compare.literal match
+          case ColumnLiteral.Int32(value) => widenLong(kind, compare.op, value.toLong)
+          case ColumnLiteral.Int64(value) => widenLong(kind, compare.op, value)
+          case _ => None
+      case CompareOp.Like | CompareOp.Unlike => None
+
+  private def widenLong(
+      kind: ColumnKind,
+      op: CompareOp,
+      value: Long,
+  ): Option[ColumnCompare] =
+    kind match
+      case ColumnKind.Int64 => Some(ColumnCompare(op, ColumnLiteral.Int64(value)))
+      case ColumnKind.Int32 if value >= Int.MinValue && value <= Int.MaxValue =>
+        Some(ColumnCompare(op, ColumnLiteral.Int32(value.toInt)))
+      case ColumnKind.Decimal(precision, scale) =>
+        val scaled =
+          try Some(Math.multiplyExact(value, DecimalRules.pow10(scale)))
+          catch case _: ArithmeticException => None
+        scaled.flatMap { unscaled =>
+          val digits = math.max(scale, java.lang.Long.toString(unscaled).stripPrefix("-").length)
+          if DecimalRules.fits(unscaled, precision) then
+            Some(ColumnCompare(op, ColumnLiteral.Decimal(precision, scale, unscaled)))
+          else if digits <= Decimal38.MaxPrecision && DecimalRules.fits(unscaled, digits) then
+            Some(ColumnCompare(op, ColumnLiteral.Decimal(digits, scale, unscaled)))
+          else None
+        }
+      case _ => None
 
   private val MostMembers = 32
 

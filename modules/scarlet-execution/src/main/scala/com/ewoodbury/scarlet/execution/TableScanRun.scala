@@ -152,7 +152,7 @@ private[execution] object TableScanRun:
       val projection = TableScanProjection.projectionFor(scan.source.schema, neededOutput)
       readSource(scan, projection, takeRows.map(_.toLong), None, Vector.empty, input)
     case op: Plan.RelOp[?] =>
-      val split = TableScanExact.split(op.rel, op.sources)
+      val split = TableScanExact.split(op.rel, op.sources, neededOutput)
       val sources = rewriteSources(op.rel, split, op.sources, takeRows, input, neededOutput)
       if samePlans(sources, op.sources) then op
       else rebound(op, split.rel, sources)
