@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.parquet
 
-import java.io.RandomAccessFile
+import java.io.{ByteArrayOutputStream, RandomAccessFile}
 import java.nio.file.{Files, Path}
 import java.sql.DriverManager
 
@@ -16,7 +16,10 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.{
   ParquetCompressionCodecs,
   ParquetFileReader,
+  ParquetFormat,
   ParquetMeta,
+  Thrift,
+  ThriftStruct,
 }
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -83,6 +86,97 @@ final class TestParquetLargePages1638 extends AnyFlatSpec with Matchers with Bef
       countWhere(path, textSchema, s"char_length(s) > $textBody") shouldBe textRows.toLong
     finally deleteTree(dir)
   }
+
+  "a damaged page header" should "refuse a compressed size past the column chunk" in {
+    val path = Files.createTempFile("scarlet-1638-damaged", ".parquet")
+    try
+      Files.write(path, damagedPage())
+      val failure = intercept[IllegalArgumentException] {
+        val _ = ParquetReader.read(path, Vector(ColumnField("id", ColumnKind.Int32))).collect()
+      }
+      failure.getMessage should include("the file ends inside a page")
+    finally
+      val _ = Files.deleteIfExists(path)
+  }
+
+  /**
+   * One integer page whose header claims 8,000,000 compressed bytes. The chunk is only the header
+   * plus four bytes.
+   */
+  private def damagedPage(): Array[Byte] =
+    val payload = new Array[Byte](4)
+    val header = lyingHeader(payload.length, 8000000)
+    val chunk = header.length + payload.length
+    val footer = damagedFooter(chunk)
+    val out = ByteArrayOutputStream()
+    out.write(Array[Byte]('P', 'A', 'R', '1'))
+    out.write(header)
+    out.write(payload)
+    out.write(footer)
+    out.write(littleEndianLength(footer.length))
+    out.write(Array[Byte]('P', 'A', 'R', '1'))
+    out.toByteArray
+
+  private def lyingHeader(uncompressedSize: Int, compressedSize: Int): Array[Byte] =
+    val header = ThriftStruct(ByteArrayOutputStream())
+    header.intField(1, ParquetFormat.DataPage.toLong)
+    header.intField(2, uncompressedSize.toLong)
+    header.intField(3, compressedSize.toLong)
+    header.structField(5) { data =>
+      data.intField(1, 1L)
+      data.intField(2, ParquetFormat.Plain.toLong)
+      data.intField(3, ParquetFormat.Rle.toLong)
+      data.intField(4, ParquetFormat.Rle.toLong)
+    }
+    header.stop()
+    header.bytes
+
+  private def damagedFooter(chunk: Int): Array[Byte] =
+    val meta = ThriftStruct(ByteArrayOutputStream())
+    meta.intField(1, 1L)
+    meta.listHeader(2, 2, Thrift.StructType)
+    meta.listStruct { root =>
+      root.textField(4, "schema")
+      root.intField(5, 1L)
+    }
+    meta.listStruct { element =>
+      element.intField(1, ParquetFormat.TypeInt32.toLong)
+      element.intField(3, ParquetFormat.RepetitionRequired.toLong)
+      element.textField(4, "id")
+    }
+    meta.longField(3, 1L)
+    meta.listHeader(4, 1, Thrift.StructType)
+    meta.listStruct { rowGroup =>
+      rowGroup.listHeader(1, 1, Thrift.StructType)
+      rowGroup.listStruct { columnChunk =>
+        columnChunk.longField(2, 4L)
+        columnChunk.structField(3) { metaData =>
+          metaData.intField(1, ParquetFormat.TypeInt32.toLong)
+          metaData.listHeader(2, 1, Thrift.I32)
+          metaData.intElement(ParquetFormat.Plain.toLong)
+          metaData.listHeader(3, 1, Thrift.Binary)
+          metaData.stringElement("id")
+          metaData.intField(4, 0L)
+          metaData.longField(5, 1L)
+          metaData.longField(6, chunk.toLong)
+          metaData.longField(7, chunk.toLong)
+          metaData.longField(9, 4L)
+        }
+      }
+      rowGroup.longField(2, chunk.toLong)
+      rowGroup.longField(3, 1L)
+    }
+    meta.textField(6, "scarlet-parquet")
+    meta.stop()
+    meta.bytes
+
+  private def littleEndianLength(length: Int): Array[Byte] =
+    Array(
+      (length & 0xff).toByte,
+      ((length >>> 8) & 0xff).toByte,
+      ((length >>> 16) & 0xff).toByte,
+      ((length >>> 24) & 0xff).toByte,
+    )
 
   private val fixedSchema = Vector(ColumnField("n", ColumnKind.Int64))
   private val textSchema = Vector(ColumnField("s", ColumnKind.Utf8))
