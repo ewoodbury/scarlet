@@ -266,6 +266,7 @@ private[sql] object SqlComputedKey:
       SqlNestedFrom.hidden(rightField)
     val turned = join.isRight || join.isFull
     val copied = turned || computed ||
+      (outer || leftKind != rightField.kind || chain.reads.usesStar) &&
       chain.reads.rightKey(rightName, rightField.name, join) ||
       !outer && usesRightKey(prepared.absorbed, place, rightKey)
     val joined = present(
