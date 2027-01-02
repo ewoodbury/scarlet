@@ -33,7 +33,10 @@ private[sql] object SqlWith:
           val name = SqlCte.nameOf(item)
           if seen.exists(already => already.equalsIgnoreCase(name)) then
             throw ScarletFailure.user(s"duplicate CTE name $name")
-          val built = if item.isRecursive then SqlRecursive.rows(item, acc) else rowsOf(item, acc)
+          val built =
+            if item.isRecursive && (SqlRecursive.isSetOperation(item) || refersTo(item, name))
+            then SqlRecursive.rows(item, acc)
+            else rowsOf(item, acc)
           val rows =
             if !explainOnly && !item.isRecursive && references(listed, select, name) >= 2 then
               SqlShared.materialize(built)
@@ -56,6 +59,11 @@ private[sql] object SqlWith:
         .map(body => SqlCte.references(body, name, deep = true))
         .sum
 
+  /** True when a recursive item's body actually references its own name. */
+  private def refersTo(item: WithItem[?], name: String): Boolean =
+    val select = item.getSelect
+    select != null && SqlCte.references(select, name) > 0
+
   private def rowsOf(
       item: WithItem[?],
       tables: Map[String, Dataset[Row]],
@@ -70,12 +78,17 @@ private[sql] object SqlWith:
         SqlCte.cteNames(item, fields).zipWithIndex.map((name, ordinal) => (ordinal, name)),
       )
 
+  @scala.annotation.tailrec
   private def rowsOfSelect(
-      select: ParenthesedSelect,
+      select: Select,
       tables: Map[String, Dataset[Row]],
       node: WithItem[?],
   ): Dataset[Row] =
-    select.getSelect match
+    select match
+      case wrapped: ParenthesedSelect =>
+        val inner = wrapped.getSelect
+        if inner == null then SqlConvert.unsupported(node)
+        else rowsOfSelect(inner, tables, node)
       case set: SetOperationList =>
         SqlShared.rowsOnly(set, tables, node) {
           SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
