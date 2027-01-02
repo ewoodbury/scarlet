@@ -832,10 +832,11 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     tree match
-      case Tree.Join(left, right, leftKey, rightKey, _, false, _, _) =>
-        joinFold(left, right, leftKey, rightKey, Vector.empty, ordinal, query)
-      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _, _), pieces) =>
-        joinSteps(pieces).flatMap(joinFold(left, right, leftKey, rightKey, _, ordinal, query))
+      // The steps above a join that keeps only some of its columns count in those.
+      case join: Tree.Join if plain(join) =>
+        joinFold(join, Vector.empty, ordinal, query)
+      case Tree.Chain(join: Tree.Join, pieces) if plain(join) =>
+        joinSteps(pieces).flatMap(joinFold(join, _, ordinal, query))
       case Tree.Chain(input, pieces) if ordinal.isEmpty && keepsRows(pieces) =>
         foldIntJoin(input, None, query)
       case _ => None
@@ -921,15 +922,17 @@ private[execution] object RunColumns:
       }
     }
 
+  /** An inner join on one key that gives every column. */
+  private def plain(join: Tree.Join): Boolean =
+    !join.outer && join.keep.isEmpty && join.sides.others.isEmpty
+
   private def joinFold(
-      left: Tree,
-      right: Tree,
-      leftKey: Int,
-      rightKey: Int,
+      join: Tree.Join,
       steps: Vector[Step],
       ordinal: Option[Int],
       query: QueryContext,
   ): Option[Long] =
+    val Tree.Join(left, right, leftKey, rightKey, _, _, _, _) = join
     for
       (leftIn, leftBelow, leftFields) <- sideSchema(left, ordinal.isEmpty, query)
       (rightIn, rightBelow, rightFields) <- sideSchema(right, ordinal.isEmpty, query)
