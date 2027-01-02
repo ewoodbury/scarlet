@@ -24,17 +24,23 @@ private[scarlet] object WideTryCast:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def tryCast(column: Column, to: ColumnKind, length: Int): Column =
-    to match
-      case ColumnKind.Binary =>
-        column match
-          case values: BinaryColumn => values
-          case _ =>
-            throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to binary")
-      case ColumnKind.Uuid =>
-        column match
-          case values: UuidColumn => values
-          case _ =>
-            throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to uuid")
+    (to, column) match
+      case (target: ColumnKind.List, texts: DictUtf8Column) =>
+        WideListCast.fromText(texts, target, tryCast = true, length)
+      case (target: ColumnKind.List, nested: NestedColumn) =>
+        WideListCast.mapList(nested, target, tryCast = true, length)
+      case (target: ColumnKind.List, _) => nullsOf(target, length)
+      case (ColumnKind.Utf8, nested: NestedColumn) =>
+        nested.kind match
+          case _: ColumnKind.List => WideListCast.toText(nested, length)
+          case other =>
+            throw new IllegalArgumentException(s"cannot cast ${other.label} to varchar")
+      case (ColumnKind.Binary, values: BinaryColumn) => values
+      case (ColumnKind.Binary, _) =>
+        throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to binary")
+      case (ColumnKind.Uuid, values: UuidColumn) => values
+      case (ColumnKind.Uuid, _) =>
+        throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to uuid")
       case _ => fill(column, to, length)
 
   /** The nine convertible targets, with the column type matched once per batch. */
@@ -82,6 +88,8 @@ private[scarlet] object WideTryCast:
         TimeColumn.of(new Array[Long](length), Validity.packed(absent), length)
       case ColumnKind.Bool =>
         BoolColumn.of(new Array[Byte](length), Validity.packed(absent), length)
+      case list: ColumnKind.List =>
+        NestedColumn.absent(list, Validity.packed(absent), length)
       case _ => throw new IllegalArgumentException(s"cannot cast to $to")
 
   // -- Dictionary operands: parse each entry once, then fill by code. --------------------------
