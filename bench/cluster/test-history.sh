@@ -92,6 +92,10 @@ fi
 if ! grep -q '"ratio":12.000' "$HISTORY_FILE"; then
   fail "Q1 ratio should be 12.000 (120 ms over 10 ms)" "$HISTORY_FILE"
 fi
+if ! grep -q '"bytes_per_row":null' "$HISTORY_FILE"; then
+  cat "$HISTORY_FILE" >&2
+  fail "history should record bytes_per_row null when the sidecar is absent"
+fi
 
 : > "$GH_LOG"
 GITHUB_STEP_SUMMARY="$TMP/summary.md" sh "$HERE/report.sh" "$TMP/slow" >/dev/null
@@ -148,6 +152,22 @@ if ! grep -q 'TPC-H *Q1' "$TMP/report.txt"; then
 fi
 if ! grep -q 'worst 10:' "$TMP/report.txt"; then
   fail "history report should list the worst ten" "$TMP/report.txt"
+fi
+
+# Bytes for each input row, from the allocation gate's sidecar.
+make_folder "$TMP/bytes" 0
+printf 'noise\tTPC-H\tQ1\t100.0\t100.0\t100.0\t100.0\nSUMMARY scored=1 noise=1\n' > "$TMP/bytes/decision.txt"
+cp "$TMP/slow/head1.log" "$TMP/bytes/head1.log"
+cp "$TMP/slow/head1.log" "$TMP/bytes/head2.log"
+printf 'TPC-H\tQ1\t4400\n' > "$TMP/bytes/bytes-per-row.tsv"
+HIST_DATE=2027-01-01T12:00:00Z sh "$HERE/history.sh" record "$TMP/bytes" "$TMP/bytes-history.jsonl" >/dev/null
+if ! grep -q '"bytes_per_row":4400' "$TMP/bytes-history.jsonl"; then
+  cat "$TMP/bytes-history.jsonl" >&2
+  fail "history should record bytes_per_row from the sidecar"
+fi
+if ! grep -q '"scarlet_ms":100.0' "$TMP/bytes-history.jsonl"; then
+  cat "$TMP/bytes-history.jsonl" >&2
+  fail "bytes sidecar should keep the speed fields"
 fi
 
 echo "all history checks passed"

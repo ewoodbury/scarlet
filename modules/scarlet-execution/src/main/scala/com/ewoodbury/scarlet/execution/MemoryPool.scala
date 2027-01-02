@@ -38,15 +38,16 @@ private[scarlet] final class MemoryPool(val capacity: Long, patience: Long):
    */
   def enter(check: () => Unit): Long = synchronized {
     val until = System.nanoTime() + patience * 1000000L
-    while queries > 0 && full && System.nanoTime() < until do
+    while queries > 0 && noRoom && System.nanoTime() < until do
       wait(math.min(MemoryPool.CheckMillis, math.max(patience, 1L)))
       check()
-    if queries > 0 && full then
+    if queries > 0 && noRoom then
       throw MemoryPool.refused(
         capacity,
         used,
         s"Scarlet's memory pool is full: $queries running queries hold $used of $capacity bytes, " +
-          s"and none made room within $patience ms",
+          s"and the next query needs its $leastRoom bytes, and none made room within " +
+          s"$patience ms",
       )
     queries += 1
     val taken = math.max(math.min(least, capacity - used), 0L)
@@ -57,7 +58,14 @@ private[scarlet] final class MemoryPool(val capacity: Long, patience: Long):
   /** Counts a query that runs inside another one. It must not wait, for that one waits for it. */
   def join(): Unit = synchronized { queries += 1 }
 
-  private def full: Boolean = capacity - used < math.min(MemoryPool.Step, capacity / 8L)
+  /**
+   * The pool grants in steps of at most [[MemoryPool.Step]] beyond what a query uses, so another
+   * query can leave one step less than [[least]] free while it still has no room of its own to
+   * spare. Treat that step, up to half of the least share, as the least share fitting.
+   */
+  private def leastRoom: Long = math.max(least - MemoryPool.Step, least / 2L)
+
+  private def noRoom: Boolean = capacity - used < leastRoom
 
   /** A query that [[enter]]ed has ended and holds `bytes`. */
   def leave(bytes: Long): Unit = synchronized {
