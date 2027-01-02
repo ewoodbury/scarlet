@@ -333,36 +333,38 @@ private[execution] object RunColumns:
       out <- WideAggregate.output(narrowed, key, measure)
     yield
       val _ = foldedGroups.incrementAndGet()
-      query.memory.withReservation(estimate) {
-        val intKey = keyField.kind == ColumnKind.Int32
-        val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
-          val table = new WideGroup.Keys(intKey, measureField.kind)
-          if !NarrowPipeline.fold(
-              slice.fields,
-              slice.batch,
-              steps,
-              key,
-              measure,
-              from,
-              until,
-              table,
-            )
-          then throw new IllegalStateException("a fused group's narrow pass did not fold")
-          table
-        }.flatten
-        val batch = tables
-          .reduceOption(_.merge(_))
-          .getOrElse(new WideGroup.Keys(intKey, measureField.kind))
-          .emit()
-        val width = math.max(query.conf.defaultPartitions, 1)
-        val par = math.max(query.conf.threadPoolSize, 1)
-        val split =
-          if batch.length == 0 then Vector.empty[ColumnBatch]
-          else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par, carryNullKeys = true)
-        (0 until width).map { index =>
-          val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
-          Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
-        }
+      val intKey = keyField.kind == ColumnKind.Int32
+      val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
+        val table = new WideGroup.Keys(intKey, measureField.kind)
+        if !NarrowPipeline.fold(
+            slice.fields,
+            slice.batch,
+            steps,
+            key,
+            measure,
+            from,
+            until,
+            table,
+          )
+        then throw new IllegalStateException("a fused group's narrow pass did not fold")
+        table
+      }.flatten
+      val merged = tables.headOption.getOrElse(new WideGroup.Keys(intKey, measureField.kind))
+      tables.drop(1).foreach { table =>
+        val _ = merged.merge(table)
+        table.close()
+      }
+      val batch =
+        try merged.emit()
+        finally merged.close()
+      val width = math.max(query.conf.defaultPartitions, 1)
+      val par = math.max(query.conf.threadPoolSize, 1)
+      val split =
+        if batch.length == 0 then Vector.empty[ColumnBatch]
+        else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par, carryNullKeys = true)
+      (0 until width).map { index =>
+        val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
+        Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
       }
 
   /**
@@ -737,10 +739,13 @@ private[execution] object RunColumns:
       PairFold.foldPairs(batch, ops.toList, key, measure, from, until, table)
       table
     }
-    tables
-      .reduceOption((left, right) => left.merge(right))
-      .getOrElse(open())
-      .emit()
+    val merged = tables.headOption.getOrElse(open())
+    tables.drop(1).foreach { table =>
+      val _ = merged.merge(table)
+      table.close()
+    }
+    try merged.emit()
+    finally merged.close()
 
   private val IntPairSchema = Vector(LogicalType.Int32, LogicalType.Int32)
 
