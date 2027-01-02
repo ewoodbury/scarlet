@@ -71,7 +71,9 @@ private[scarlet] object WideUngrouped:
                   case _ => false
               case Measure.Min(_) | Measure.Max(_) => true
               case Measure.Present(_) => true
-              case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) => false
+              case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+                  Measure.Quantile(_, _, _, _, _) =>
+                false
           case _ => false
       }
     }
@@ -118,8 +120,9 @@ private[scarlet] object WideUngrouped:
       case Measure.Min(at) => (sources.indexOf(at), 2)
       case Measure.Max(at) => (sources.indexOf(at), 3)
       case Measure.Present(at) => (sources.indexOf(at), 4)
-      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) =>
-        throw new IllegalArgumentException("distinct or spread in body")
+      case Measure.Distinct(_) | Measure.StdDev(_, _) | Measure.Variance(_, _) |
+          Measure.Quantile(_, _, _, _, _) =>
+        throw new IllegalArgumentException("distinct, spread, or quantile in body")
     }
 
   /** The accumulators [[aggregate]] fills, for a list with no distinct count. */

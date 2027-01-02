@@ -90,7 +90,7 @@ private[scarlet] object GroupShape:
     measures.dropRight(1).exists {
       case Measure.Distinct(_) => true
       case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) |
-          Measure.StdDev(_, _) | Measure.Variance(_, _) =>
+          Measure.StdDev(_, _) | Measure.Variance(_, _) | Measure.Quantile(_, _, _, _, _) =>
         false
     }
 
@@ -141,6 +141,7 @@ private[scarlet] object GroupShape:
     case Measure.Present(_) => "present"
     case Measure.StdDev(_, sample) => if sample then "stddev_samp" else "stddev_pop"
     case Measure.Variance(_, sample) => if sample then "var_samp" else "var_pop"
+    case Measure.Quantile(_, _, _, _, label) => label
 
   private def measureKind(fields: Vector[ColumnField], measure: Measure): Option[ColumnKind] =
     fieldAt(fields, ordinalOf(measure)).flatMap { field =>
@@ -154,7 +155,20 @@ private[scarlet] object GroupShape:
           if presentKind(field.kind) then Some(ColumnKind.Int64) else None
         case Measure.StdDev(_, _) | Measure.Variance(_, _) =>
           if numericKind(field.kind) then Some(ColumnKind.Float64) else None
+        case Measure.Quantile(_, _, discrete, _, _) =>
+          quantileKind(field.kind, discrete)
     }
+
+  private def quantileKind(kind: ColumnKind, discrete: Boolean): Option[ColumnKind] = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 =>
+      if discrete then Some(kind) else Some(ColumnKind.Float64)
+    case ColumnKind.Date | ColumnKind.Timestamp =>
+      if discrete then Some(kind) else Some(ColumnKind.Timestamp)
+    case ColumnKind.Time =>
+      Some(ColumnKind.Time)
+    case ColumnKind.Decimal(precision, scale) =>
+      if precision <= 18 then Some(ColumnKind.Decimal(precision, scale)) else None
+    case _ => None
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
@@ -164,6 +178,7 @@ private[scarlet] object GroupShape:
     case Measure.Present(ordinal) => ordinal
     case Measure.StdDev(ordinal, _) => ordinal
     case Measure.Variance(ordinal, _) => ordinal
+    case Measure.Quantile(ordinal, _, _, _, _) => ordinal
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     fields.lift(ordinal)
