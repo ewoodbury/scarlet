@@ -12,8 +12,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  * a join, against the DuckDB oracle through [[SqlQueryCheck.agreePaths]]. Orders are fully
  * determined by distinct values, including a NULL value that sorts last; LIMIT 0, LIMIT larger
  * than the input, `OFFSET`, double nesting, and empty inputs are included. An `ORDER BY` inside an
- * `IN` / `NOT IN` subquery and a scalar subquery with `LIMIT` are refused by name; those pins
- * record DuckDB's expected rows.
+ * `IN` / `NOT IN` subquery is refused by name. A scalar subquery with `LIMIT` agrees with DuckDB.
  */
 final class TestLimitInSubqueries1083 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -230,11 +229,7 @@ final class TestLimitInSubqueries1083 extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  "a scalar subquery with LIMIT" should "be refused by name" in {
+  "a scalar subquery with LIMIT" should "agree with DuckDB" in {
     // DuckDB: (10).
-    refused(
-      "select (select v from t order by v limit 1) as x",
-      "that SQL syntax is not supported",
-      tables,
-    )
+    val _ = duckPaths("select (select v from t order by v limit 1) as x", tables)
   }

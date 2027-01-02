@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.{Cell, Row}
 /**
  * Assignment 1096: date plus and minus intervals and integer days. A date literal shifted by an
  * integer column agrees with DuckDB across the 2024 leap day. Date-column arithmetic, date
- * differences, literal-only date arithmetic, and every INTERVAL over a column are refused;
- * DuckDB's expected rows are recorded in the assignment Results.
+ * differences and literal date arithmetic agree with DuckDB. A literal day interval stays a date.
+ * DuckDB returns a timestamp at that midnight. An interval over a column stays refused.
  */
 final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
 
@@ -106,13 +106,16 @@ final class TestDateArithmetic1096 extends AnyFlatSpec with SqlQueryCheck:
     )
   }
 
-  it should "refuse literal-only date arithmetic" in {
-    refused("select date '2024-02-29' + 1", "that SQL syntax is not supported", input)
-    refused("select date '2024-02-29' - 1", "that SQL syntax is not supported", input)
-    refused(
-      "select date '2024-03-01' - date '2024-02-29'",
-      "that SQL syntax is not supported",
-      input,
-    )
-    refused("select date '2024-02-29' + interval 1 day", "that SQL syntax is not supported", input)
+  it should "agree with DuckDB on literal date arithmetic" in {
+    val _ = duckPaths("select date '2024-02-29' + 1", input)
+    val _ = duckPaths("select date '2024-02-29' - 1", input)
+    val _ = duckPaths("select date '2024-03-01' - date '2024-02-29'", input)
+  }
+
+  it should "fold a literal day interval to the next date" in {
+    val sql = "select date '2024-02-29' + interval 1 day"
+    val (columnar, _) = samePaths(sql, input)
+    columnar shouldBe List(Vector(Cell.Date(19783)))
+    // DuckDB keeps the same midnight as a timestamp. The fold stays a date.
+    DuckConformance.query(sql, input) shouldBe List(Vector(Cell.Timestamp(1709251200000000L)))
   }
