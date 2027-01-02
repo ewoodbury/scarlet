@@ -547,10 +547,9 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     if isNot && hasNull(filtered.rows, key) then SqlParams.nothing(frame)
     else
-      val measure = having match
-        case Some(spec) => spec.measure
-        case None => key
-      val grouped = filtered.rows.groupColumns(key, measure)
+      val grouped = having match
+        case Some(spec) => filtered.rows.groupColumns(key, spec.measure)
+        case None => filtered.rows.groupColumns(Vector(key), Vector(Measure.Present(key)))
       val kept = having match
         case Some(spec) => applyHaving(grouped, spec)
         case None => grouped
