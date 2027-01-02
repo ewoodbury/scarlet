@@ -378,9 +378,9 @@ private[scarlet] object WideOrder:
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     WideOrderColumns.columnAt(WideOrderColumns.atBatch(batches, 0), ordinal).logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
-          LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp | LogicalType.Time |
-          LogicalType.Binary | LogicalType.Uuid =>
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Float32 |
+          LogicalType.Utf8Dict | LogicalType.Decimal(_, _) | LogicalType.Date |
+          LogicalType.Timestamp | LogicalType.Time | LogicalType.Binary | LogicalType.Uuid =>
         ()
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
