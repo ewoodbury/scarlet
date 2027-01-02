@@ -241,6 +241,27 @@ private[scarlet] object HashExchange:
     val keys = ColumnHash.int32At(batch, keyOrdinal)
     destIntKey(batch, keys, keys.values, parts, carryNullKeys)
 
+  /**
+   * A bool key is a `0` or `1` byte. A null key follows `carryNullKeys`, the same as an int key.
+   */
+  private def destBool(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      parts: Int,
+      carryNullKeys: Boolean,
+  ): (Array[Int], Array[Int]) =
+    val keys = boolAt(batch, keyOrdinal)
+    val values = keys.values
+    if (parts & (parts - 1)) == 0 then
+      val mask = parts - 1
+      destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
+        (values(row) & 0xff) & mask,
+      )
+    else
+      destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
+        Math.floorMod(values(row) & 0xff, parts),
+      )
+
   private def destInt64(
       batch: ColumnBatch,
       keyOrdinal: Int,
@@ -421,6 +442,18 @@ private[scarlet] object HashExchange:
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAll", numPartitions, parallelism, carryNullKeys) {
       (batch, parts, carry) => destInt32(batch, keyOrdinal, parts, carry)
+    }
+
+  /** [[partitionAll]] for a bool key. Bucket assignment is [[destBool]]. */
+  def partitionAllBool(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    partitionAllWith(batches, "partitionAllBool", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => destBool(batch, keyOrdinal, parts, carry)
     }
 
   /**
@@ -782,6 +815,14 @@ private[scarlet] object HashExchange:
       val columns = scattered.map(column => bucketAt(column, part))
       new ColumnBatch(batch.schema, columns, counts(part))
     }
+
+  private def boolAt(batch: ColumnBatch, ordinal: Int): BoolColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case flags: BoolColumn => flags
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Bool",
+        )
 
   private def dateAt(batch: ColumnBatch, ordinal: Int): DateColumn =
     ColumnKernel.columnAt(batch, ordinal) match

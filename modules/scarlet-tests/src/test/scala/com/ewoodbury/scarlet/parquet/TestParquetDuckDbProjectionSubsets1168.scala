@@ -140,12 +140,6 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
   private def agree(path: Path, sql: String): Unit =
     rowsOf(path, sql) shouldBe duckQuery(path, sql)
 
-  private def refused(path: Path, sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema))))
-    }
-    thrown.getMessage should include(node)
-
   "the file" should "have nine row groups and 17000 rows" in {
     withDuckDb { path =>
       withQuery(s"SELECT num_row_groups FROM parquet_file_metadata('${path.toString}')") { rows =>
@@ -192,13 +186,9 @@ final class TestParquetDuckDbProjectionSubsets1168 extends AnyFlatSpec with Matc
     )
   }
 
-  "a count per flag over an unselected decimal filter" should "stay refused: DuckDB returns (false, 5100), (true, 4930)" in {
+  "a count per flag over an unselected decimal filter" should "match DuckDB" in {
     withDuckDb(path =>
-      refused(
-        path,
-        "select flag, count(*) from t where dec > 10 group by flag order by flag",
-        "group key Bool is not supported",
-      ),
+      agree(path, "select flag, count(*) from t where dec > 10 group by flag order by flag"),
     )
   }
 
