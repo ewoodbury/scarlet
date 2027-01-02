@@ -207,7 +207,7 @@ An engine owns a session catalog of in-memory tables. `engine.sql(statement, Map
 fills, queries, replaces and drops them; `Sql.run` stays stateless and refuses table statements by
 name. Temporary tables shadow a same-named main table until dropped.
 
-```sql
+```text
 create table t (a integer not null, b varchar default 'd')
 insert into t values (1, 'x'), (2, 'y')
 insert into t (a) values (3)
