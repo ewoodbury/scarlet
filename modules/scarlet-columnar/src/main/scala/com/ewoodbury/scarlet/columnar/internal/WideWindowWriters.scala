@@ -179,9 +179,22 @@ private[scarlet] object WideWindowWriters:
     private val lows = new Array[Long](if average then 0 else length)
     private val quotients = new Array[Double](if average then length else 0)
     private val present = new Array[Boolean](length)
+    // A sliding frame over a low-cardinality decimal repeats sums, as average quantity does, so
+    // the last quotient of a sum and count is kept. The quotient depends only on these three.
     private var high = 0L
     private var low = 0L
     private var seen = 0
+    private var lastSeen = -1L
+    private var divisor = java.math.BigDecimal.ONE
+    private val cacheSize = 4096
+    private val useCache = average && length >= 256
+    private val cacheHigh = if useCache then new Array[Long](cacheSize) else Array.emptyLongArray
+    private val cacheLow = if useCache then new Array[Long](cacheSize) else Array.emptyLongArray
+    private val cacheSeen = if useCache then new Array[Int](cacheSize) else Array.emptyIntArray
+    private val cacheValue =
+      if useCache then new Array[Double](cacheSize) else Array.emptyDoubleArray
+    private val cacheUsed =
+      if useCache then new Array[Boolean](cacheSize) else Array.emptyBooleanArray
     def reset(): Unit =
       high = 0L
       low = 0L
@@ -196,12 +209,34 @@ private[scarlet] object WideWindowWriters:
       if seen > 0 then
         present(row) = true
         if average then
-          quotients(row) = new java.math.BigDecimal(Decimal38.big(high, low), source.scale)
-            .divide(java.math.BigDecimal.valueOf(seen.toLong), java.math.MathContext.DECIMAL128)
-            .doubleValue()
+          val slot = if useCache then cacheSlot(high, low, seen) else -1
+          val cached =
+            slot >= 0 && cacheUsed(slot) && cacheHigh(slot) == high &&
+              cacheLow(slot) == low && cacheSeen(slot) == seen
+          if cached then quotients(row) = cacheValue(slot)
+          else
+            val dividend =
+              if high == (low >> 63) then java.math.BigDecimal.valueOf(low, source.scale)
+              else new java.math.BigDecimal(Decimal38.big(high, low), source.scale)
+            if lastSeen != seen then
+              lastSeen = seen.toLong
+              divisor = java.math.BigDecimal.valueOf(lastSeen)
+            val quotient =
+              dividend.divide(divisor, java.math.MathContext.DECIMAL128).doubleValue()
+            quotients(row) = quotient
+            if slot >= 0 then
+              cacheHigh(slot) = high
+              cacheLow(slot) = low
+              cacheSeen(slot) = seen
+              cacheValue(slot) = quotient
+              cacheUsed(slot) = true
         else
           highs(row) = high
           lows(row) = low
+    private def cacheSlot(high: Long, low: Long, seen: Int): Int =
+      var hash = low * 0x9e3779b97f4a7c15L + high * 0xbf58476d1ce4e5b9L + seen.toLong
+      hash ^= hash >>> 29
+      (hash.toInt & (cacheSize - 1))
     override def resume(before: Writer): Unit = before match
       case same: DecimalSumWriter =>
         high = same.high

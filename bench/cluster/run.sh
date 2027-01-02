@@ -593,7 +593,9 @@ check_attempt() {
     cp "$OUT/correct/base1.log" "$one/base1.log"
     cp "$log" "$one/head1.log"
     rc=0
-    score "$one" check 0 "$OUT/.t/no-crash" > "$one/decision.txt" || rc=$?
+    # One pass of each side is enough to judge answers. It is not enough for peak memory, which
+    # moves by 40% between two passes of one commit, so only the run as a whole judges that.
+    score "$one" check 0 "$OUT/.t/no-crash" off > "$one/decision.txt" || rc=$?
     if [ "$rc" -ne 0 ]; then
       BAD_ATTEMPT=1
       echo "attempt $log failed the correctness check" | tee -a "$OUT/meta.txt"
@@ -611,7 +613,8 @@ score() {
     -v known="$HERE/known-mismatch.txt" \
     -v expect="" \
     -v same="$3" \
-    -v crash="$4"
+    -v crash="$4" \
+    -v peaks="${5:-on}"
 }
 
 # run_pass <label> <sha> <tree> <dir> [key]
@@ -845,7 +848,9 @@ score_rc=0
 if [ -n "$STOPPED" ]; then
   score "$OUT/correct" check "$SAME" "$OUT/crash.txt" > "$OUT/decision.txt" || score_rc=$?
 else
-  score "$OUT" "$MODE" "$SAME" "$OUT/crash.txt" > "$OUT/decision.txt" || score_rc=$?
+  # The process peak is all that was allocated until the collector ran, and two passes of one
+  # commit differ by up to 43%. So it is a candidate here, and confirm_calls repeats it.
+  score "$OUT" "$MODE" "$SAME" "$OUT/crash.txt" report > "$OUT/decision.txt" || score_rc=$?
 fi
 if [ "$BAD_ATTEMPT" -eq 1 ]; then
   echo "FAIL a disturbed attempt gave a wrong answer, see *.decision.txt" | tee -a "$OUT/decision.txt"
@@ -861,6 +866,7 @@ kv score_s "$(( $(date +%s) - score_start ))"
 # passes does not need that.
 candidates() {
   awk -F '\t' -v suite="$1" -v clear="$CLEAR_GAP" '
+    $1 == "peak-regression" && $2 == suite { print $1, $3; next }
     ($1 == "faster" || $1 == "slower") && $2 == suite {
       bl = $4 < $5 ? $4 : $5; bh = $4 < $5 ? $5 : $4
       hl = $6 < $7 ? $6 : $7; hh = $6 < $7 ? $7 : $6
@@ -875,14 +881,14 @@ candidates() {
 withdraw() {
   awk -F '\t' -v OFS='\t' -v suite="$1" -v list="$2" '
     BEGIN { while ((getline line < list) > 0) { split(line, a, " "); out[a[2]] = 1 } }
-    $2 == suite && ($3 in out) && ($1 == "faster" || $1 == "slower") { $1 = "unconfirmed" }
+    $2 == suite && ($3 in out) && ($1 == "faster" || $1 == "slower" || $1 == "peak-regression") { $1 = "unconfirmed" }
     $1 ~ /^SUMMARY/ { next }
     { n[$1]++; print }
     END {
-      printf "SUMMARY scored=%d faster=%d slower=%d unconfirmed=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d refused=%d ok=%d\n", \
+      printf "SUMMARY scored=%d faster=%d slower=%d unconfirmed=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d refused=%d ok=%d peakregressions=%d\n", \
         n["faster"] + n["slower"] + n["unconfirmed"] + n["noise"], n["faster"], n["slower"], \
         n["unconfirmed"], n["noise"], n["unstable"], n["missing"], n["known"], n["mismatch"], \
-        n["duplicate"], n["extra"], n["unsupported"], n["refused"], n["ok"]
+        n["duplicate"], n["extra"], n["unsupported"], n["refused"], n["ok"], n["peak-regression"]
     }
   ' "$OUT/decision.txt" > "$OUT/.t/decision"
   mv "$OUT/.t/decision" "$OUT/decision.txt"
@@ -941,6 +947,7 @@ confirm_calls() {
         -v expect="$dest/expect.txt" \
         -v same=0 \
         -v crash="$dest/crash.txt" \
+        -v peaks=report \
         > "$dest/decision.txt" || confirm_rc=$?
       echo "===== confirm $round $suite ====="
       cat "$dest/decision.txt"
@@ -948,7 +955,8 @@ confirm_calls() {
         echo "FAIL a confirmation pass of $suite gave a wrong answer or crashed" | tee -a "$OUT/meta.txt"
         score_rc=3
       fi
-      awk -F '\t' '$1 == "faster" || $1 == "slower" { print $1, $3 }' "$dest/decision.txt" > "$dest/same"
+      awk -F '\t' '$1 == "faster" || $1 == "slower" || $1 == "peak-regression" { print $1, $3 }' \
+        "$dest/decision.txt" > "$dest/same"
       grep -vxFf "$dest/same" "$open" >> "$lost" || true
       grep -xFf "$dest/same" "$open" > "$open.next" || true
       mv "$open.next" "$open"
@@ -960,6 +968,10 @@ confirm_calls() {
 
 if [ "$MODE" != "check" ] && [ "$score_rc" -eq 0 ] && [ -z "$STOPPED" ]; then
   confirm_calls
+  if grep -q '^peak-regression' "$OUT/decision.txt"; then
+    echo "FAIL a query took more memory in every repeat, see peak-regression" | tee -a "$OUT/decision.txt"
+    score_rc=3
+  fi
 fi
 
 echo "throttled=$(awk '$1 == "nr_throttled" { print $2 }' /sys/fs/cgroup/cpu.stat 2>/dev/null || true)" | tee -a "$OUT/meta.txt"
