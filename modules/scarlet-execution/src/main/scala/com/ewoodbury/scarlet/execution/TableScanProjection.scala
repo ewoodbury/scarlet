@@ -112,7 +112,7 @@ private[execution] object TableScanProjection:
               None
             case Some(ordinals) =>
               val direct = ordinals.filter(_ < inputWidth)
-              val callColumns = calls.flatMap(call => windowColumns(call.fn)).toSet
+              val callColumns = calls.flatMap(call => WindowFn.source(call.fn)).toSet
               Some(direct ++ callColumns ++ partitions ++ keys.map(_.ordinal))
           columnsNeededLeaves(input, needed)
     case Rel.Unnest(input, column, keep, _) =>
@@ -157,23 +157,6 @@ private[execution] object TableScanProjection:
 
   private def widthOf(rel: Rel): Option[Int] =
     WideFields.knownRel(rel).map(_.size)
-
-  private def windowColumns(fn: WindowFn): Set[Int] =
-    val column = fn match
-      case WindowFn.Sum(source) => Some(source)
-      case WindowFn.Min(source) => Some(source)
-      case WindowFn.Max(source) => Some(source)
-      case WindowFn.Count(source) => Some(source)
-      case WindowFn.Avg(source) => Some(source)
-      case WindowFn.Lag(source, _, _, _) => Some(source)
-      case WindowFn.Lead(source, _, _, _) => Some(source)
-      case WindowFn.FirstValue(source, _) => Some(source)
-      case WindowFn.LastValue(source, _) => Some(source)
-      case WindowFn.NthValue(source, _, _) => Some(source)
-      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
-          WindowFn.CumeDist | WindowFn.Ntile(_) | WindowFn.CountStar =>
-        None
-    column.toSet
 
   private[execution] def projectionFor(
       schema: Vector[ColumnField],

@@ -117,6 +117,17 @@ private[scarlet] object Optimize:
           pushedGroup(inner, keys, measures, column, compare)
         case Rel.Sort(inner, keys, None) =>
           simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
+        // A partition key is the same in every row of its partition, so a filter on it either
+        // keeps the whole partition or drops it. The window values of the kept partitions stay.
+        case Rel.Window(inner, partitions, keys, calls, frame) if partitions.contains(column) =>
+          simplify(
+            Rel.Window(Rel.Filter(inner, column, compare), partitions, keys, calls, frame),
+          )
+        // The partition-key filter can be under another filter above the same window.
+        case Rel.Filter(inner, otherColumn, otherCompare) if windowPartition(inner, column) =>
+          simplify(
+            Rel.Filter(Rel.Filter(inner, column, compare), otherColumn, otherCompare),
+          )
         // Each element has the other columns of its row, so a test of those can run on the row.
         case Rel.Unnest(inner, list, keep, outer) if keep.isDefinedAt(column) =>
           val source = keep.lift(column).getOrElse(column)
@@ -209,6 +220,12 @@ private[scarlet] object Optimize:
 
   private def readsWithin(expr: Expr, size: Int): Boolean =
     Expr.columns(expr).forall(o => o >= 0 && o < size)
+
+  /** Whether `column` is a partition key of a window under the filters of `rel`. */
+  private def windowPartition(rel: Rel, column: Int): Boolean = rel match
+    case Rel.Window(_, partitions, _, _, _) => partitions.contains(column)
+    case Rel.Filter(inner, _, _) => windowPartition(inner, column)
+    case _ => false
 
   /** `expr` with constant booleans, flipped compares, identity casts, and literals folded. */
   private def folded(expr: Expr, fields: Vector[ColumnField]): Expr = ExprFold(expr, fields)
