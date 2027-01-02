@@ -193,6 +193,14 @@ private[scarlet] object WideExpr:
         NestedAccess.size(at(batch, input), length)
       case ColumnExpr.HasElement(input, value) =>
         NestedAccess.hasElement(at(batch, input), at(batch, value), length)
+      case ColumnExpr.ListPosition(input, value) =>
+        ListSearch.position(at(batch, input), at(batch, value), length)
+      case ColumnExpr.ListHasAny(left, right) =>
+        ListSearch.hasAny(at(batch, left), at(batch, right), length)
+      case ColumnExpr.ListHasAll(left, right) =>
+        ListSearch.hasAll(at(batch, left), at(batch, right), length)
+      case ColumnExpr.ListIntersect(left, right) =>
+        ListSearch.intersect(at(batch, left), at(batch, right), length)
       case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) | ColumnExpr.Half(_, _) |
           ColumnExpr.Rem(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")

@@ -162,7 +162,10 @@ read by a 1-based index with `l[1]`; the last element is `l[-1]`, and an index
 outside the list gives null. A map value is read with `m['k']`, or null when
 the map has no such key. `len` and `array_length` count the elements of a
 list, `cardinality` counts the elements of a list or the entries of a map, and
-`list_contains` tests whether a list holds a value. These reads work in the
+`list_contains` tests whether a list holds a value. `list_position` gives the first place
+of a value, `list_has_any` and `list_has_all` test two lists against each other, and
+`list_intersect` gives the distinct values both lists hold, in first-list order. These reads
+work in the
 select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows, and
 subqueries.
 

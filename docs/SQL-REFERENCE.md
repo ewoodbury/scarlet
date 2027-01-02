@@ -470,6 +470,9 @@ of DuckDB, and `TestSqlNestedAccess` compares them.
 | `len(l)`, `length(l)`, `array_length(l)` | how many elements a list has, as a `BIGINT` |
 | `cardinality(x)` | how many elements a list or entries a map has |
 | `list_contains(l, v)`, `list_has`, `array_contains`, `array_has` | whether an element equals `v`. Usable as a condition |
+| `list_position(l, v)`, `list_indexof(l, v)` | the first place of an element equal to `v`, counting from 1, or null. A null `v` matches the first null element |
+| `list_has_any(a, b)`, `list_has_all(a, b)` | whether some / every element of `b` is an element of `a`. Null elements never match; a null element of `b` is satisfied by `list_has_all`. Usable as a condition |
+| `list_intersect(a, b)` | the distinct elements of `a` that are also in `b`, in first-list order. A null `b` gives an empty list |
 
 These work in the select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows and
 subqueries. A list value also works as an arm of `CASE` and `COALESCE`; a list with an explicit
