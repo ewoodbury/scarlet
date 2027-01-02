@@ -113,6 +113,10 @@ jobs:
         run: |
           sbt -J-Xmx4g -batch test
 
+      - name: Sqllogictest runner smoke
+        run: |
+          sbt -J-Xmx4g -batch "scarlet-bench/Test/testOnly com.ewoodbury.scarlet.conformance.TestDuckDbConformanceSmoke"
+
       - name: Bounded-heap spill check
         run: make test-spill
 
