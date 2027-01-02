@@ -51,7 +51,7 @@ private[sql] object SqlExpr:
       case Some(ordinal) => (frame, ordinal)
       case None => computed(expr, frame)
 
-  private def computed(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+  private[sql] def computed(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
       case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
