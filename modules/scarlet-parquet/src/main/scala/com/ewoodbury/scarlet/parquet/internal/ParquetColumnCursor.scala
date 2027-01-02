@@ -46,6 +46,7 @@ private[parquet] final class ParquetColumnCursor(
   private var pageRow: Int = 0
   private var pageTotal: Int = 0
   private var pageAllPresent: Boolean = true
+  private var pageDefLength: Int = 0
   private val defCursor: RleCursor = new RleCursor
   private val dictCursor: RleCursor = new RleCursor
   private var plainPos: Int = 0
@@ -191,6 +192,7 @@ private[parquet] final class ParquetColumnCursor(
           length
         else 0
       if leaf.optional then need(first + 4L + defLength)
+      pageDefLength = defLength
       val ones = leaf.optional && defLength >= 2 && Rle.allOnes(raw, first + 4, pageTotal)
       pageAllPresent = !leaf.optional || ones
       if !pageAllPresent then defCursor.reset(raw, first + 4, 1)
@@ -225,7 +227,11 @@ private[parquet] final class ParquetColumnCursor(
   private def countPageNonNull(raw: Array[Byte]): Int =
     if pageAllPresent then pageTotal
     else
-      val levels = Rle.decodeInts(raw, pageFrom + 4, pageTotal, 1)
+      val (levels, end) = Rle.decodeIntsEnd(raw, pageFrom + 4, pageTotal, 1)
+      if end != pageFrom + 4 + pageDefLength then
+        throw new IllegalArgumentException(
+          s"$where: the definition-level section decodes to $end bytes, its length says ${pageFrom + 4 + pageDefLength}",
+        )
       var nonNull = 0
       var i = 0
       while i < pageTotal do

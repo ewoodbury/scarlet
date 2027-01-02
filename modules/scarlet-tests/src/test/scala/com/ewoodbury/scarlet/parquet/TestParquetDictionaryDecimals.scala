@@ -286,6 +286,12 @@ class TestParquetDictionaryDecimals extends AnyFlatSpec with Matchers with Befor
       element.textField(4, "amt")
     }
     meta.longField(3, 1L)
+    // One row group holding the row, so the footer passes the row-count checks and the
+    // refusal comes from the leaf itself, not from the footer shape.
+    meta.listHeader(4, 1, Thrift.StructType)
+    meta.listStruct { group =>
+      group.longField(3, 1L)
+    }
     meta.textField(6, "scarlet-dictionary-test")
     meta.stop()
     meta.bytes

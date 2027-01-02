@@ -529,14 +529,35 @@ private[parquet] final class ParquetFileReader(
     if codec == ParquetFormat.Uncompressed then
       ParquetCompressionCodecs.requireWhole(size, header.uncompressedSize, where)
       readBytes(pageStart, out, at, size, where)
+      checkPageCrc(header, out, at, size, where)
     else
       if packed.length < size then
         val length = math.max(size, packed.length * 2)
         spares.count(length, packed.length)
         packed = new Array[Byte](length)
       readBytes(pageStart, packed, 0, size, where)
+      checkPageCrc(header, packed, 0, size, where)
       ParquetCompressionCodecs
         .decompress(codec, packed, size, out, at, header.uncompressedSize, where)
+
+  /**
+   * The page CRC covers the bytes stored in the file, before decompression and without the header.
+   */
+  private def checkPageCrc(
+      header: ParquetMeta.PageHeaderInfo,
+      bytes: Array[Byte],
+      at: Int,
+      size: Int,
+      where: String,
+  ): Unit =
+    header.crc.foreach { expected =>
+      val actual = new java.util.zip.CRC32()
+      actual.update(bytes, at, size)
+      if actual.getValue.toInt != expected then
+        throw ScarletFailure.user(
+          s"$where: the page CRC does not match the page stored in the file; the file is damaged",
+        )
+    }
 
   private[parquet] def readBytes(
       from: Long,
@@ -798,7 +819,11 @@ private[parquet] final class ParquetFileReader(
       val length = Cursor(page, 0).littleEndian(4).toInt
       valueStart = 4 + length
     if leaf.optional && !Rle.allOnes(page, 4, total) then
-      val levels = Rle.decodeInts(page, 4, total, 1)
+      val (levels, end) = Rle.decodeIntsEnd(page, 4, total, 1)
+      if end != valueStart then
+        throw new IllegalArgumentException(
+          s"$where: the definition-level section decodes to $end bytes, its length says $valueStart",
+        )
       var row = 0
       var slot = 0
       var at = 0
