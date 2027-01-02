@@ -1,0 +1,23 @@
+name: Scala Steward
+
+on:
+  schedule:
+    # Weekly, Mondays 05:00 America/Los_Angeles. GitHub runs schedules in UTC
+    # only; 13:00 UTC is 05:00 PST / 06:00 PDT.
+    - cron: "0 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  scala-steward:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # No secrets or setup needed: the action uses GITHUB_TOKEN to open
+      # update pull requests. It does not auto-merge.
+      - uses: scala-steward/scala-steward-action@v1
+        with:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
