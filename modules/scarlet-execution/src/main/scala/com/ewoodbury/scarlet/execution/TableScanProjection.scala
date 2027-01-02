@@ -79,7 +79,7 @@ private[execution] object TableScanProjection:
     case Rel.FilterOpaque(_, _, _) =>
       allLeaves(rel)
     case Rel.Aggregate(input, keys, measures, None) =>
-      val used = (keys ++ measures.map(_.source)).toSet
+      val used = (keys ++ measures.flatMap(_.columns)).toSet
       columnsNeededLeaves(input, Some(used))
     case Rel.Aggregate(_, _, _, Some(_)) =>
       allLeaves(rel)

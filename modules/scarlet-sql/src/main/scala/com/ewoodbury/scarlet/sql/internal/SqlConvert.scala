@@ -284,6 +284,7 @@ private[sql] object SqlConvert:
       case Some(found) =>
         found match
           case Aggregate.Avg(_) | Aggregate.Spread(_, _, _) => global(plain, frame)
+          case Aggregate.Pick(_, _, _) => global(plain, frame)
           case Aggregate.Of(name, expr)
               if (name == "sum" || name == "min" || name == "max") && fractional(expr, frame) =>
             global(plain, frame)
@@ -397,6 +398,8 @@ private[sql] object SqlConvert:
         throw ScarletFailure.user("avg needs a group")
       case Aggregate.Spread(_, _, _) =>
         throw ScarletFailure.user("spread needs a group")
+      case Aggregate.Pick(_, _, _) =>
+        throw ScarletFailure.user("pick needs a group")
       case Aggregate.Count =>
         QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
@@ -558,6 +561,22 @@ private[sql] object SqlConvert:
   private def plainAggregate(function: Function): Aggregate =
     val name = function.getName
     if name == null then unsupported(function)
+    else if pickName(name).isDefined then
+      if function.getOrderByElements != null && !function.getOrderByElements.isEmpty then
+        throw ScarletFailure.unsupported(
+          s"${name.toLowerCase(Locale.ROOT)}(order by) is not supported",
+        )
+      arguments(function) match
+        case List(only) => Aggregate.Pick(pickName(name).getOrElse(name), only, None)
+        case _ => unsupported(function)
+    else if name.equalsIgnoreCase("__scarlet_filtered_first") then
+      arguments(function) match
+        case List(only, condition) => Aggregate.Pick("first", only, Some(condition))
+        case _ => unsupported(function)
+    else if name.equalsIgnoreCase("__scarlet_filtered_last") then
+      arguments(function) match
+        case List(only, condition) => Aggregate.Pick("last", only, Some(condition))
+        case _ => unsupported(function)
     else if name.equalsIgnoreCase("count") && countStar(function) then Aggregate.Count
     else if name.equalsIgnoreCase("count") then
       arguments(function) match
@@ -581,6 +600,24 @@ private[sql] object SqlConvert:
       throw ScarletFailure.unsupported(s"${name.toLowerCase(Locale.ROOT)} is not supported")
     else unsupported(function)
 
+  private[sql] def pickName(name: String): Option[String] =
+    val lower = name.toLowerCase(Locale.ROOT)
+    lower match
+      case "any_value" | "first" | "last" => Some(lower)
+      case _ => None
+
+  private[sql] def pickKind(name: String): Option[PickKind] =
+    name.toLowerCase(Locale.ROOT) match
+      case "any_value" => Some(PickKind.AnyValue)
+      case "first" => Some(PickKind.First)
+      case "last" => Some(PickKind.Last)
+      case _ => None
+
+  private[sql] def pickLabel(kind: PickKind): String = kind match
+    case PickKind.AnyValue => "any_value"
+    case PickKind.First => "first"
+    case PickKind.Last => "last"
+
   private[sql] enum Aggregate:
     case Count
     case Present(expr: Expression)
@@ -588,6 +625,7 @@ private[sql] object SqlConvert:
     case Distinct(expr: Expression)
     case Avg(expr: Expression)
     case Spread(expr: Expression, sample: Boolean, root: Boolean)
+    case Pick(name: String, expr: Expression, filter: Option[Expression])
 
   private[sql] def countStar(function: Function): Boolean =
     val args = arguments(function)

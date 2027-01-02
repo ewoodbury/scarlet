@@ -146,6 +146,11 @@ private[sql] object SqlGroupOutput:
         val (ordinal, left) = take(rest, "distinct")
         val column = fields.lift(ordinal).map(_.name).getOrElse("distinct")
         (SqlGroup.Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
+      case SqlConvert.Aggregate.Pick(name, _, _) =>
+        val stem = SqlConvert.pickKind(name).map(SqlConvert.pickLabel).getOrElse(name)
+        val (ordinal, left) = take(rest, stem)
+        val column = fields.lift(ordinal).map(_.name).getOrElse(stem)
+        (SqlGroup.Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
       case SqlConvert.Aggregate.Spread(_, sample, root) =>
         val stem = SqlConvert.spreadLabel(sample, root)
         val (ordinal, left) = take(rest, stem)
