@@ -65,8 +65,6 @@ private[sql] object SqlGroup:
     }
     val havingAsk = havingAsked(plain.getHaving)
     if asked.isEmpty && havingAsk.isEmpty then refused()
-    if keyOrdinals.nonEmpty && (asked ::: havingAsk).count(isDistinctAsked) > 1 then
-      throw ScarletFailure.user("a group has one distinct count")
     val (selectFrame, bounds) = bindAll(asked, frame)
     val countOnlySelect = countOnly(bounds)
     val (boundFrame, havingBounds) = bindAll(havingAsk, selectFrame)
@@ -658,6 +656,7 @@ private[sql] object SqlGroup:
           case Measure.Min(column) => at.copy(min = put(at.min, column, ordinal))
           case Measure.Max(column) => at.copy(max = put(at.max, column, ordinal))
           case Measure.Present(column) => at.copy(present = put(at.present, column, ordinal))
+          case Measure.Distinct(column) => at.copy(distinct = put(at.distinct, column, ordinal))
           case Measure.StdDev(column, sample) =>
             at.copy(spread = putSpread(at.spread, (column, sample, true), ordinal))
           case Measure.Variance(column, sample) =>
@@ -666,7 +665,6 @@ private[sql] object SqlGroup:
             at.copy(pick = putPick(at.pick, (column, how), ordinal))
           case Measure.StringAgg(column, separator, orders) =>
             at.copy(stringAgg = putStringAgg(at.stringAgg, (column, separator, orders), ordinal))
-          case Measure.Distinct(_) => at
     }
 
   private def putStringAgg(
@@ -896,7 +894,13 @@ private[sql] object SqlGroup:
       at: AggAt,
   ): Option[Int] =
     val name = function.getName
-    if name == null || function.isDistinct || function.isUnique then None
+    if name == null || function.isUnique then None
+    else if function.isDistinct then
+      if name.equalsIgnoreCase("count") then
+        SqlConvert.arguments(function) match
+          case List(arg) => SqlConvert.plainColumn(arg, pre).flatMap(at.distinct.get)
+          case _ => None
+      else None
     else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then Some(at.countAt)
     else if name.equalsIgnoreCase("count") then mapped(function, pre, at.present)
     else if name.equalsIgnoreCase("sum") then
@@ -1009,7 +1013,8 @@ private[sql] object SqlGroup:
       at.present.values.exists(ordinal => ordinal == found) ||
       at.pick.values.exists(ordinal => ordinal == found) ||
       at.spread.values.exists(ordinal => ordinal == found) ||
-      at.stringAgg.values.exists(ordinal => ordinal == found)
+      at.stringAgg.values.exists(ordinal => ordinal == found) ||
+      at.distinct.values.exists(ordinal => ordinal == found)
     then Some(found)
     else None
 
@@ -1049,13 +1054,6 @@ private[sql] object SqlGroup:
         SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) =>
       false
 
-  private def isDistinctAsked(asked: Asked): Boolean = asked.kind match
-    case SqlConvert.Aggregate.Distinct(_) => true
-    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
-        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) |
-        SqlConvert.Aggregate.Spread(_, _, _) | SqlConvert.Aggregate.Pick(_, _, _) | SqlConvert.Aggregate.StringAgg(_, _, _) =>
-      false
-
   private[sql] def refused(): Nothing =
     throw ScarletFailure.user(
       "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
@@ -1082,6 +1080,7 @@ private[sql] object SqlGroup:
       min: Map[Int, Int],
       max: Map[Int, Int],
       present: Map[Int, Int],
+      distinct: Map[Int, Int] = Map.empty,
       sumArgs: List[(Expression, Int)] = Nil,
       keys: List[(String, Int)] = Nil,
       places: Map[Int, Int] = Map.empty,
