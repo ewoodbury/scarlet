@@ -328,8 +328,10 @@ private[parquet] object ParquetGroupDecode:
     else fixedLeadBatch(reader, group, schema, schemaArray, indices, lead)
 
   /**
-   * Schema index of an int or date top-n lead, or -1 when the batch should be decoded whole. A
-   * text lead is filtered while each value is added, so that column stays on the whole-batch path.
+   * Schema index of an int, date, or text top-n lead, or -1 when the batch should be decoded
+   * whole. A pushed predicate decodes every column, so the gate cannot hide a row it still needs.
+   * Plain text drops a worse lead as each value is added. Other columns are read afterwards only
+   * for rows that stayed.
    */
   private def fixedLead(
       schema: Array[ColumnField],
@@ -353,7 +355,8 @@ private[parquet] object ParquetGroupDecode:
     else
       val field = schema(leaves(at))
       field.kind match
-        case ColumnKind.Date | ColumnKind.Int32 if field.name == column => leaves(at)
+        case ColumnKind.Date | ColumnKind.Int32 | ColumnKind.Utf8 if field.name == column =>
+          leaves(at)
         case _ => leafOf(schema, leaves, column, at + 1)
 
   /**
@@ -395,8 +398,34 @@ private[parquet] object ParquetGroupDecode:
                     count,
                   ),
                 )
+            case text: Utf8Buffer =>
+              textLead(reader, group, schema, schemaArray, indices, lead, text, rows)
             case _ => Some(wholeGroup(reader, group, schemaArray, indices, lead, leadBuffer))
         case None => Some(wholeGroup(reader, group, schemaArray, indices, lead, leadBuffer))
+
+  /**
+   * Plain text already dropped a lead worse than the limit, one value at a time. Other columns are
+   * read only for rows still present. A dictionary page is not gated, and rows kept before the
+   * heap filled stay, so a batch whose every row is present is decoded whole. This does not record
+   * the lead again.
+   */
+  private def textLead(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      schemaArray: Array[ColumnField],
+      indices: Vector[Int],
+      lead: Int,
+      text: Utf8Buffer,
+      rows: Int,
+  ): Option[Vector[WideInput]] =
+    if !TextLeadGate.full then Some(wholeGroup(reader, group, schemaArray, indices, lead, text))
+    else
+      val (ids, count) = text.presentIds()
+      // An empty id array with count == rows means every row is present. Do not select it.
+      if count == 0 then None
+      else if count == rows then Some(wholeGroup(reader, group, schemaArray, indices, lead, text))
+      else Some(selected(reader, group, schema, indices, Map(lead -> text), None, ids, count))
 
   /** The lead column is already decoded. Every other requested column is decoded in full. */
   private def wholeGroup(

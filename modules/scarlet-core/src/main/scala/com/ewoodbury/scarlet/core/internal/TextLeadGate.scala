@@ -54,6 +54,12 @@ private[scarlet] object TextLeadGate:
       val rejected = heap.rejects(word(ascending))
       if rejected then ()
 
+    /**
+     * Whether `ascending` cannot be in the top. A tie is kept. A better lead replaces the worst.
+     * The caller records a rejected value as absent.
+     */
+    def rejects(ascending: Long): Boolean = heap.rejects(word(ascending))
+
     /** Whether `ascending` is strictly worse than `limit` values already recorded. */
     def worse(ascending: Long): Boolean = heap.worseThan(word(ascending))
 

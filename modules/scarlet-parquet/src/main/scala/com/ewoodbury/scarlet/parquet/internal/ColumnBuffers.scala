@@ -786,6 +786,9 @@ private[parquet] final class Utf8Buffer(
   // The dictionary that `mapped` is for: the code in `gather` of each entry plus one, or zero.
   private var source: Texts = null
   private var mapped = Array.emptyIntArray
+  // This column's lead, or null when it is not gated. Resolved on the first plain value.
+  private var leadGate: TextLeadGate.Bound = null
+  private var leadKnown = false
 
   protected def capacity: Int = codes.length
   protected def growValues(next: Int): Unit = codes = java.util.Arrays.copyOf(codes, next)
@@ -800,12 +803,26 @@ private[parquet] final class Utf8Buffer(
   def add(bytes: Array[Byte], from: Int, until: Int): Unit =
     // A damaged page can claim any length.
     val _ = java.util.Objects.checkFromToIndex(from, until, bytes.length)
-    if TextLeadGate.rejects(name, TextBytes.lead(bytes, from, until)) then addAbsent()
+    val bound = leadBound
+    if (bound ne null) && bound.rejects(TextBytes.lead(bytes, from, until)) then addAbsent()
     else put(gathering().add(bytes, from, until))
 
   def add(value: String): Unit =
-    if TextLeadGate.rejects(name, TextBytes.lead(value)) then addAbsent()
+    val bound = leadBound
+    if (bound ne null) && bound.rejects(TextBytes.lead(value)) then addAbsent()
     else put(gathering().add(value))
+
+  /**
+   * The lead gate for this column, or null when this column is not gated. Resolved once, so later
+   * values do not look up the thread or compare the column name.
+   */
+  private def leadBound: TextLeadGate.Bound =
+    if !leadKnown then
+      leadKnown = true
+      leadGate = TextLeadGate.active match
+        case Some(spec) if spec.column == name => TextLeadGate.bind(spec)
+        case _ => null
+    leadGate
 
   private def gathering(): TextGather =
     if gather eq null then
