@@ -142,7 +142,6 @@ private[execution] object ColumnJoin:
       broadcast: Boolean,
       outer: Boolean,
       query: QueryContext,
-      deliver: Option[ColumnBatch => Unit] = None,
   ): (Vector[ColumnField], Seq[ColumnBatch]) =
     // The build side is the right input. Reserve its retained estimate for the call, so a
     /* `memoryLimitBytes` limit fails with MemoryLimitExceededException instead of unbounded
@@ -152,9 +151,7 @@ private[execution] object ColumnJoin:
         rightBatches,
       )
     query.memory.withReservation(estimate) {
-      val buckets = deliver match
-        case Some(take) => delivering(leftFields, rightFields, rightKey, take)
-        case None => bucketsOf(leftBatches, rightBatches, query)
+      val buckets = bucketsOf(leftBatches, rightBatches, query)
       if broadcast then
         if outer then
           WideJoin.broadcastLeftBatches(
@@ -259,121 +256,6 @@ private[execution] object ColumnJoin:
     val picked = keptPicked(fields, keep)
     out.map(batch => ColumnSlices.slice(picked.fields, picked.project(batch)))
 
-  /**
-   * The columns [[run]] emits. Empty when a side has no schema, which is the same failure `run`
-   * reports.
-   */
-  def outputFields(
-      left: Seq[Partition[?]],
-      right: Seq[Partition[?]],
-      leftKey: Int,
-      rightKey: Int,
-      keep: Option[Set[Int]],
-      others: Vector[(Int, Int)],
-  ): Vector[ColumnField] =
-    val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
-    val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
-    picked(keep, leftFields, rightFields, leftKey, rightKey, others, left, right) match
-      case Laid.Pruned(_, _, cols) => cols.fields
-      case Laid.Full(_, _, _, _, cols) => cols.fields
-
-  /**
-   * Joins like [[run]] and gives each non-empty output batch to `consume`. The batch is not kept,
-   * so a count can fold it and let it go. Buckets run one at a time: the join kernel retains
-   * whatever the bucket function returns, and a parallel sink would hold one batch per worker.
-   */
-  def each(
-      left: Seq[Partition[?]],
-      right: Seq[Partition[?]],
-      leftKey: Int,
-      rightKey: Int,
-      broadcast: Boolean,
-      outer: Boolean,
-      query: QueryContext,
-      keep: Option[Set[Int]] = None,
-      others: Vector[(Int, Int)] = Vector.empty,
-  )(consume: ColumnBatch => Unit): Unit =
-    val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
-    val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
-    val choice = picked(keep, leftFields, rightFields, leftKey, rightKey, others, left, right)
-    val _ = choice match
-      case laid: Laid.Pruned =>
-        joinBatches(
-          laid.plan.leftBatches,
-          laid.plan.rightBatches,
-          laid.plan.leftFields,
-          laid.plan.rightFields,
-          laid.plan.leftKey,
-          laid.plan.rightKey,
-          laid.others,
-          broadcast,
-          outer,
-          query,
-          Some(batch => consume(laid.picked.project(batch))),
-        )
-      case laid: Laid.Full =>
-        joinBatches(
-          laid.leftBatches,
-          laid.rightBatches,
-          laid.leftFields,
-          laid.rightFields,
-          leftKey,
-          rightKey,
-          others,
-          broadcast,
-          outer,
-          query,
-          Some(batch => consume(laid.picked.project(batch))),
-        )
-
-  /** What [[run]] and [[each]] join, and the columns the consumer reads. */
-  private def picked(
-      keep: Option[Set[Int]],
-      leftFields: Vector[ColumnField],
-      rightFields: Vector[ColumnField],
-      leftKey: Int,
-      rightKey: Int,
-      others: Vector[(Int, Int)],
-      left: Seq[Partition[?]],
-      right: Seq[Partition[?]],
-  ): Laid =
-    val leftBatches = ColumnSlices.batches(left)
-    val rightBatches = ColumnSlices.batches(right)
-    prunePlan(
-      keep,
-      leftFields,
-      rightFields,
-      leftKey,
-      rightKey,
-      others,
-      leftBatches,
-      rightBatches,
-    ) match
-      case Some(plan) =>
-        Laid.Pruned(
-          plan,
-          others.map((l, r) => (plan.keptLeft.indexOf(l), plan.keptRight.indexOf(r))),
-          compactPicked(plan, keep, leftFields, rightFields, rightKey),
-        )
-      case None =>
-        Laid.Full(
-          leftBatches,
-          rightBatches,
-          leftFields,
-          rightFields,
-          keptPicked(WideJoin.outputFields(leftFields, rightFields, rightKey), keep),
-        )
-
-  private enum Laid:
-    case Pruned(plan: PrunePlan, others: Vector[(Int, Int)], picked: Picked)
-    case Full(
-        leftBatches: Seq[ColumnBatch],
-        rightBatches: Seq[ColumnBatch],
-        leftFields: Vector[ColumnField],
-        rightFields: Vector[ColumnField],
-        picked: Picked,
-    )
-
   /** Columns a consumer reads, and how one join batch becomes that batch. */
   private final case class Picked(fields: Vector[ColumnField], project: ColumnBatch => ColumnBatch)
 
@@ -436,24 +318,6 @@ private[execution] object ColumnJoin:
         case None => throw new IllegalStateException(missing(ordinal))
     }.unzip
     new ColumnBatch(types, columns, batch.length)
-
-  /**
-   * One bucket at a time. [[WideJoin]] keeps the batch this returns, so the real rows go to `take`
-   * and the vector keeps a shared empty batch.
-   */
-  private def delivering(
-      leftFields: Vector[ColumnField],
-      rightFields: Vector[ColumnField],
-      rightKey: Int,
-      take: ColumnBatch => Unit,
-  ): WideJoin.BucketEval =
-    val blank = ColumnSlices.empty(WideJoin.outputFields(leftFields, rightFields, rightKey))
-    (ids, fn) =>
-      ids.map { id =>
-        val batch = fn(id)
-        if batch.length > 0 then take(batch)
-        blank
-      }
 
   /** A join of so few rows, and so few possible matches, ends before other threads could help. */
   private val FewRows = 4096L

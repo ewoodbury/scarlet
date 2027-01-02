@@ -1,0 +1,1 @@
+select max(s) m from (select sum(o_totalprice) over (partition by o_custkey order by o_orderdate, o_orderkey) s from orders) t

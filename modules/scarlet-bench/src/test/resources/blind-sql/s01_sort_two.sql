@@ -1,0 +1,1 @@
+select l_orderkey, l_linenumber from lineitem order by l_shipdate desc, l_extendedprice, l_orderkey, l_linenumber limit 100

@@ -97,9 +97,9 @@ private[execution] object TableScanProjection:
     case Rel.Union(left, right) =>
       columnsNeededLeaves(left, output) ++ columnsNeededLeaves(right, output)
     case Rel.Intersect(left, right, _) =>
-      allLeaves(left) ++ allLeaves(right)
+      columnsNeededLeaves(left, None) ++ columnsNeededLeaves(right, None)
     case Rel.Except(left, right, _) =>
-      allLeaves(left) ++ allLeaves(right)
+      columnsNeededLeaves(left, None) ++ columnsNeededLeaves(right, None)
     case Rel.Window(input, partitions, keys, calls, _) =>
       val width = widthOf(input)
       width match

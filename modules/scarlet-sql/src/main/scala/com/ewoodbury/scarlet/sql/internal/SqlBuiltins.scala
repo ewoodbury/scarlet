@@ -70,6 +70,8 @@ private[scarlet] object SqlBuiltins:
     "list_element",
     "list_extract",
     "list_has",
+    "list_pack",
+    "list_value",
     "listagg",
     "ln",
     "log",

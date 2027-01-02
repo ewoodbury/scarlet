@@ -1,0 +1,1 @@
+select n_name, p_brand, sum(l_quantity) q from lineitem join part on p_partkey = l_partkey join supplier on s_suppkey = l_suppkey join nation on n_nationkey = s_nationkey group by n_name, p_brand order by q desc, 1, 2 limit 20

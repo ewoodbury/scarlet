@@ -1,0 +1,1 @@
+select sum(l_extendedprice * (1 - l_discount) * (1 + l_tax) / (l_quantity + 1)) s from lineitem

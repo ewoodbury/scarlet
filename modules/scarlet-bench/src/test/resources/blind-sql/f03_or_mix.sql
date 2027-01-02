@@ -1,0 +1,1 @@
+select count(*) c from lineitem where (l_quantity < 5 and l_shipmode = 'RAIL') or (l_discount > 0.08 and l_shipinstruct = 'NONE') or l_tax = 0

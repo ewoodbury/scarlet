@@ -76,6 +76,7 @@ private[sql] object SqlExpr:
         binder(function) match
           case Some(bind) => bind(function, frame)
           case None => lengthOf(function, frame)
+      case array: ArrayConstructor => SqlList.bindLiteral(array, frame)
       case array: ArrayExpression => SqlNested.bindArray(array, frame)
       case get: RowGetExpression => SqlNested.bindField(get, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
@@ -175,6 +176,7 @@ private[sql] object SqlExpr:
     else if exactHost(function) then Some(replaceHost)
     else if SqlSubstring.mentioned(function) then Some(SqlSubstring.bind)
     else if SqlCoalesce.mentioned(function) then Some(SqlCoalesce.bind)
+    else if SqlList.mentioned(function) then Some(SqlList.bindFunction)
     else if SqlString.mentioned(function) then Some(SqlString.bind)
     else if SqlTextCall.mentioned(function) then Some(SqlTextCall.bind)
     else if SqlPosition.mentioned(function) then Some(SqlPosition.bind)

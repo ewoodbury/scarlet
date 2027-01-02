@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.{
   ChunkSpan,
   MemoryScope,
@@ -182,8 +183,19 @@ private[execution] object StreamedJoin:
       join: Tree.Join,
       build: Seq[Partition[ColumnSlice]],
       hashed: Reservation,
-  ): ChunkPipe =
-    val left = pipe.fields
+  ): ChunkPipe = probeOf(pipe.fields, join, build, hashed).after(pipe)
+
+  /** A right side that is hashed, and the columns that a probe of it gives. */
+  private[execution] final class Probe(probe: JoinProbe, fields: Vector[ColumnField]):
+    def after(pipe: ChunkPipe): ChunkPipe = pipe.probe(probe, fields)
+
+  /** Hashes `build`, for left rows that have the columns `left`. */
+  private[execution] def probeOf(
+      left: Vector[ColumnField],
+      join: Tree.Join,
+      build: Seq[Partition[ColumnSlice]],
+      hashed: Reservation,
+  ): Probe =
     val right = ColumnSlices.fields(build, "wide join right has no schema")
     val (fromLeft, rightOut) = kept(join, left.size, right.size)
     val probe = JoinProbe.of(
@@ -199,7 +211,7 @@ private[execution] object StreamedJoin:
       join.outer,
       exact = join.outer,
     )
-    pipe.probe(probe, fromLeft.flatMap(left.lift) ++ rightOut.flatMap(right.lift))
+    new Probe(probe, fromLeft.flatMap(left.lift) ++ rightOut.flatMap(right.lift))
 
   /**
    * The columns of the left and of the right side that `join` gives, by their ordinals there. The

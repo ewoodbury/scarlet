@@ -63,12 +63,24 @@ class TestSqlRelErrors1238 extends AnyFlatSpec with Matchers with SqlBatch:
     expectUser(thrown, "group keys must be different columns")
   }
 
-  it should "refuse a key that does not group as a user failure" in {
-    val thrown = the[IllegalArgumentException] thrownBy
-      SqlRel.group(rows, Vector(1), Vector(Measure.Sum(0)))
-    expectUser(
-      thrown,
-      "columns Vector(1) of Vector(Int32, Bool, Float64, Utf8) do not group",
+  it should "group a boolean key" in {
+    val found = SqlRel
+      .group(rows, Vector(1), Vector(Measure.Sum(0)))
+      .collect()
+      .toList
+      .map(_.cells)
+    val ordered = found.sortWith { (left, right) =>
+      val leftFlag = left.lift(0) match
+        case Some(Cell.Bool(flag)) => flag
+        case _ => true
+      val rightFlag = right.lift(0) match
+        case Some(Cell.Bool(flag)) => flag
+        case _ => true
+      !leftFlag && rightFlag
+    }
+    ordered shouldBe List(
+      Vector(Cell.Bool(false), Cell.Int64(1L), Cell.Int64(2L)),
+      Vector(Cell.Bool(true), Cell.Int64(2L), Cell.Int64(4L)),
     )
   }
 

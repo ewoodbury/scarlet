@@ -155,7 +155,7 @@ private[scarlet] object WideGroupSpread:
       values = Arrays.copyOf(values, values.length * 2)
       present = Arrays.copyOf(present, present.length * 2)
 
-  private final class Welford(groups: Int, sources: Int):
+  private[columnar] final class Welford(groups: Int, sources: Int):
     var counts: Array[Array[Long]] = Array.fill(sources)(new Array[Long](math.max(groups, 1)))
     var means: Array[Array[Double]] = Array.fill(sources)(new Array[Double](math.max(groups, 1)))
     var m2s: Array[Array[Double]] = Array.fill(sources)(new Array[Double](math.max(groups, 1)))
@@ -283,7 +283,7 @@ private[scarlet] object WideGroupSpread:
     case Measure.StdDev(_, _) | Measure.Variance(_, _) => true
     case _ => false
 
-  private def supportedMeasure(fields: Vector[ColumnField], measure: Measure): Boolean =
+  private[columnar] def supportedMeasure(fields: Vector[ColumnField], measure: Measure): Boolean =
     fields.lift(measure.source).exists { field =>
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
@@ -447,7 +447,7 @@ private[scarlet] object WideGroupSpread:
   private def sourcesOf(measures: Vector[Measure]): Array[Int] =
     measures.map(_.source).distinct.toArray
 
-  private def addColumn(
+  private[columnar] def addColumn(
       batch: ColumnBatch,
       ordinal: Int,
       group: Int,
@@ -483,7 +483,7 @@ private[scarlet] object WideGroupSpread:
           row += 1
       case other => throw new IllegalArgumentException(s"spread source $ordinal is $other")
 
-  private def addColumnByGroup(
+  private[columnar] def addColumnByGroup(
       batch: ColumnBatch,
       ordinal: Int,
       groupOf: Array[Int],

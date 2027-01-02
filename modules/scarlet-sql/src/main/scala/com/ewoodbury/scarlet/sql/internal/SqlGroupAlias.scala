@@ -23,6 +23,13 @@ private[sql] object SqlGroupAlias:
           case _ => expr
       case _ => expr
 
+  /**
+   * The select item a HAVING name means. Empty when the name is a column of the frame, so the
+   * column wins, or when no select item uses it. Two items with the name are refused.
+   */
+  def expression(name: String, plain: PlainSelect, frame: SqlConvert.Frame): Option[Expression] =
+    if !absent(name, frame) then None else byAlias(name, plain)
+
   private def nameOf(column: Column): Option[String] =
     val name = SqlNames.column(column)
     if name == null || name.isEmpty then None else Some(name)

@@ -110,6 +110,8 @@ class TestPairFilterScans
     val expected = (0 until rows by 2).map(key => key -> ((1, 2)))
 
     arm(threads = 1, partitions = 1)
+    // The first collect of a JVM publishes more batches, so it is not one of those compared.
+    val _ = joined.collect()
     val countedJoin = measure(joined.count())
     val plain = measure(joined.collect().toSeq)
     val collected = measure(filtered.collect().toSeq)

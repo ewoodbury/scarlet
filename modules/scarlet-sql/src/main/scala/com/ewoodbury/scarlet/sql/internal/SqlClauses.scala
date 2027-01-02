@@ -203,7 +203,8 @@ private[sql] object SqlClauses:
     Option(node.getColDataType).foreach(dataType)
 
   private def dataType(typ: ColDataType): Unit =
-    refuse(present(typ.getArrayData), "an array type")
+    val fixed = Option(typ.getArrayData).exists(dims => dims.asScala.exists(_ != null))
+    refuse(fixed, "a fixed-size array type")
     refuse(typ.getCharacterSet != null, "CHARACTER SET")
 
   private final class Selects(expressions: Expressions, buffer: java.lang.StringBuilder)

@@ -1,0 +1,1 @@
+select sum(sqrt(cast(l_extendedprice as double)) * ln(cast(l_quantity as double) + 1)) s from lineitem

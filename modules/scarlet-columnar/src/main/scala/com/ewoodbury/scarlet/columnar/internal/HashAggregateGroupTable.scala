@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.{MemoryScope, Reservation}
+
 /**
  * The one open-addressed table behind `HashAggregate`. Moved verbatim from `HashAggregate` so both
  * files stay under the line limit; first-seen order, growth and the cached dense sequence are
@@ -37,6 +39,17 @@ private[columnar] object HashAggregateGroupTable:
     private val hasCount: Boolean = aggs.count
     private val hasMin: Boolean = aggs.min
     private val hasMax: Boolean = aggs.max
+    private val held = new Reservation(MemoryScope.current)
+    noteHeld()
+
+    /** The bytes of the table arrays at the current capacity. */
+    private def tableBytes: Long =
+      keys.length * 4L + state.length.toLong + sums.length * 8L + counts.length * 8L +
+        mins.length * 4L + maxs.length * 4L + seen.length.toLong + slots.length * 4L +
+        cachedKeys.length * 4L + cachedSlots.length * 4L
+
+    /** Charges the account for the table at its current capacity, replacing any prior charge. */
+    private def noteHeld(): Unit = held.set(tableBytes)
 
     def currentCapacity: Int = capacity
 
@@ -204,11 +217,13 @@ private[columnar] object HashAggregateGroupTable:
           LogicalType.Int32 -> (Int32Column.of(outMaxs, valueValidity, rows): Column)
         },
       ).flatten
-      new ColumnBatch(
+      val batch = new ColumnBatch(
         LogicalType.Int32 +: measures.map(_._1),
         keyColumn +: measures.map(_._2),
         rows,
       )
+      held.set(0L)
+      batch
 
     /**
      * Drops every group this morsel inserted. Walking `slots` leaves the rest of the arrays alone.
@@ -232,6 +247,7 @@ private[columnar] object HashAggregateGroupTable:
       occupied = 0
       missing = 0
       dropCachedSequence()
+      noteHeld()
 
     private def dropCachedSequence(): Unit =
       cachedKeys = Array.emptyIntArray
@@ -283,6 +299,7 @@ private[columnar] object HashAggregateGroupTable:
         occupied += 1
         cursor += 1
       }
+      noteHeld()
 
     private def locate(key: Int): Int =
       var slot = ColumnHash.mix(key) & mask

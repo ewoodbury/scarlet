@@ -69,3 +69,12 @@ jobs:
           PROFILE_MATCH_GATE=1 PROFILE_PART=all PROFILE_SF=0.1 PROFILE_HITS=100000 \
           PROFILE_WARMUP=0 PROFILE_ROUNDS=1 PROFILE_DIR="$RUNNER_TEMP/profile-gate" \
           sbt -J-Xmx3g -batch "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.DuckDbProfile"
+
+      # Blind part (1591): real-world queries over TPC-H and hits at scale 0.1.
+      # Refusals are printed and counted, not gated; a wrong answer fails, and a
+      # ratio over blind-budget.txt fails only when all three measurements are over.
+      - name: Blind part
+        run: |
+          PROFILE_MATCH_GATE=1 PROFILE_PART=blind PROFILE_SF=0.1 PROFILE_HITS=100000 \
+          PROFILE_WARMUP=0 PROFILE_ROUNDS=3 PROFILE_BUDGET=1 PROFILE_DIR="$RUNNER_TEMP/profile-blind" \
+          sbt -J-Xmx3g -batch "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.DuckDbProfile"

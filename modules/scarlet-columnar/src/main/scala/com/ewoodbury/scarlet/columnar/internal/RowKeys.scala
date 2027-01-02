@@ -262,6 +262,18 @@ private[columnar] object RowKeys:
     }.sum
 
   def of(batches: IndexedSeq[ColumnBatch], keys: Vector[SortKey], parallelism: Int): RowKeys =
+    of(batches, keys, parallelism, Int.MaxValue)
+
+  /**
+   * The keys of `batches`. `limit` is how many rows a top-n keeps. Below the row count, a text key
+   * keeps its first bytes and is not ranked as a whole dictionary.
+   */
+  def of(
+      batches: IndexedSeq[ColumnBatch],
+      keys: Vector[SortKey],
+      parallelism: Int,
+      limit: Int,
+  ): RowKeys =
     val starts = batches.iterator.map(_.length).scanLeft(0)(Math.addExact(_, _)).toArray
     val rows = starts(batches.length)
     val fields = keys.iterator.flatMap { key =>
@@ -270,6 +282,7 @@ private[columnar] object RowKeys:
         starts,
         key,
         parallelism,
+        limit,
       ).fields
     }.toArray
     new RowKeys(fields, rows)
@@ -431,6 +444,7 @@ private[columnar] object RowKeys:
       starts: Array[Int],
       key: SortKey,
       parallelism: Int,
+      limit: Int,
   ):
     private val rows = starts(columns.length)
     private val workers = if rows < ParallelRows then 1 else math.max(parallelism, 1)
@@ -578,7 +592,8 @@ private[columnar] object RowKeys:
       val seen = new java.util.IdentityHashMap[Texts, Texts]
       val dictionaries = read.map(_.texts).filter(texts => seen.put(texts, texts) eq null)
       val entries = dictionaries.iterator.map(_.length.toLong).sum
-      if entries * RowsPerEntry <= rows then ranked(read, dictionaries)
+      // A top-n drops most rows from the first bytes, so it does not sort the dictionary.
+      if limit >= rows && entries * RowsPerEntry <= rows then ranked(read, dictionaries)
       else if read.length == 1 then prefixed(read(0).texts, read(0).codes)
       else
         val all = pick(read.map(_.texts), starts, (at, row) => read(at).codes(row))
@@ -662,7 +677,16 @@ private[columnar] object RowKeys:
 
     /** The first bytes of each text, and the texts themselves when one has more. */
     private def prefixed(all: Texts, codes: Array[Int]): Vector[Field] =
-      leads(row => all.lead(codes(row)), new TextRest(all, codes, present, key.descending))
+      val rest = new TextRest(all, codes, present, key.descending)
+      // One lead per dictionary entry, then a row reads that word. Identity codes stay per row.
+      if all.length > 0 && all.length < rows then
+        val cached = new Array[Long](all.length)
+        var entry = 0
+        while entry < all.length do
+          cached(entry) = all.lead(entry)
+          entry += 1
+        leads(row => cached(codes(row)), rest)
+      else leads(row => all.lead(codes(row)), rest)
 
     private def binaries: Vector[Field] =
       val read = columns.map {

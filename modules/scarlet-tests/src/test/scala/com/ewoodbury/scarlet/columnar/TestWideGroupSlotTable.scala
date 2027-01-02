@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import scala.reflect.ClassTag
-
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -447,51 +445,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     )
   }
 
-  // Independent model of the old hash-slot algorithm: cap 16, grow at 70% load before a probe,
-  // reinsert old slots in slot order, emit in slot order.
-  private def oldOrder[A: ClassTag](rows: Seq[A], hashOf: A => Int): Vector[A] =
-    var cap = 16
-    var table = new Array[Int](cap)
-    var hashes = new Array[Int](cap)
-    var stored = new Array[A](cap)
-    var size = 0
-    def grow(): Unit =
-      val oldCap = cap
-      val oldTable = table
-      val oldHashes = hashes
-      val oldStored = stored
-      cap *= 2
-      table = new Array[Int](cap)
-      hashes = new Array[Int](cap)
-      stored = new Array[A](cap)
-      var index = 0
-      while index < oldCap do
-        if oldTable(index) != 0 then
-          var at = oldHashes(index) & (cap - 1)
-          while table(at) != 0 do at = (at + 1) & (cap - 1)
-          table(at) = 1
-          hashes(at) = oldHashes(index)
-          stored(at) = oldStored(index)
-        index += 1
-    rows.foreach { key =>
-      val hash = hashOf(key)
-      if (size + 1) * 10 > cap * 7 then grow()
-      var index = hash & (cap - 1)
-      while table(index) != 0 && !(hashes(index) == hash && stored(index) == key) do
-        index = (index + 1) & (cap - 1)
-      if table(index) == 0 then
-        table(index) = 1
-        hashes(index) = hash
-        stored(index) = key
-        size += 1
-    }
-    (0 until cap).filter(i => table(i) != 0).map(i => stored(i)).toVector
-
-  private def mixed(text: String): Int =
-    val spread = text.hashCode * 0x9e3779b1
-    spread ^ (spread >>> 16)
-
-  "output order" should "match the old hash-slot order for a string key over several grows" in {
+  "output order" should "be that of the first rows for a string key over several grows" in {
     val fields = Vector(ColumnField("t", ColumnKind.Utf8), ColumnField("v", ColumnKind.Int32))
     val keys = (0 until 300).map(i => s"key-${(i * 37) % 300}").toVector
     val rows = keys.flatMap { key =>
@@ -501,10 +455,10 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
       )
     }
     val got = run(fields, Vector(0), Vector(Measure.Sum(1)), batchesOf(fields, rows, 50))
-    got.map(r => at(r, 0)) shouldBe oldOrder(keys, key => mixed(key)).map(k => Some(Val.Text(k)))
+    got.map(r => at(r, 0)) shouldBe keys.map(k => Some(Val.Text(k)))
   }
 
-  it should "match the old hash-slot order for an int and string key over several grows" in {
+  it should "be that of the first rows for an int and string key over several grows" in {
     val fields = Vector(
       ColumnField("k", ColumnKind.Int32),
       ColumnField("t", ColumnKind.Utf8),
@@ -514,11 +468,8 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     val rows = keys.map { (k, t) =>
       Vector[Option[Val]](Some(Val.Num(k)), Some(Val.Text(t)), Some(Val.Num(1)))
     }
-    val hashOf: ((Int, String)) => Int = { (k, t) =>
-      ColumnHash.mixLong(k.toLong) ^ Integer.rotateLeft(mixed(t), 13)
-    }
     val got = run(fields, Vector(0, 1), Vector(Measure.Sum(2)), batchesOf(fields, rows, 40))
-    got.map(r => (at(r, 0).get, at(r, 1).get)) shouldBe oldOrder(keys, hashOf).map { (k, t) =>
+    got.map(r => (at(r, 0).get, at(r, 1).get)) shouldBe keys.map { (k, t) =>
       (Val.Num(k.toLong), Val.Text(t))
     }
   }

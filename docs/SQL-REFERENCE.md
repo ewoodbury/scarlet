@@ -464,6 +464,10 @@ of DuckDB, and `TestSqlNestedAccess` compares them.
 | --- | --- |
 | `s.a`, `t.s.a`, `s.a.b` | a field of a struct, at any depth. Case does not matter in the name |
 | `s['a']`, `(expr).a`, `struct_extract(s, 'a')` | the same |
+| `[a, b]`, `ARRAY[a, b]`, `list_value(...)`, `list_pack(...)` | a list value (`SqlList.scala`, `TestSqlListCore1672`). Null elements keep their place; `[]` is empty; nested lists unify recursively. Numeric elements promote to one type (int and long to long, a float to float, a double to double, and a decimal holding an int at its scale) |
+| `CAST(s AS T[])`, `TRY_CAST(s AS T[])` | parse text in DuckDB's bracketed list form, including quoting and backslash escapes. A malformed list is a user error for `CAST` and null for `TRY_CAST`; a bad element in `TRY_CAST` is a null element |
+| `CAST(l AS VARCHAR)` | render a list in DuckDB's `[a, b]` form, quoting text elements when empty, `NULL`, padded with space, or holding a delimiter, bracket, brace, parenthesis, quote, backslash, colon, or equals sign |
+| `CAST(l AS T2[])` | cast every element between list element types, including nested lists; `CAST(l AS BIGINT[])`, `CAST(l AS VARCHAR[])` |
 | `l[i]`, `list_extract(l, i)`, `array_extract`, `list_element` | an element of a list. The first is 1 and the last is -1. A place outside the list is null |
 | `m[k]` | the value of a key of a map, or null when the map does not have it |
 | `len(l)`, `length(l)`, `array_length(l)` | how many elements a list has, as a `BIGINT` |
@@ -471,8 +475,11 @@ of DuckDB, and `TestSqlNestedAccess` compares them.
 | `list_contains(l, v)`, `list_has`, `array_contains`, `array_has` | whether an element equals `v`. Usable as a condition |
 
 These work in the select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, windows and
-subqueries. A key of `GROUP BY`, `ORDER BY`, `DISTINCT` or a join is one plain value, not a whole
-struct, list or map.
+subqueries. A list value also works as an arm of `CASE` and `COALESCE`; a list with an explicit
+`NULL` arm keeps the other arm's type. A key of `GROUP BY`, `ORDER BY`, `DISTINCT` or a join is one
+plain value, not a whole struct, list or map: whole-list comparison, grouping, ordering, `DISTINCT`
+and joins are still refused by name. A fixed-size array type such as `INT[2]` is refused by name
+(the cast handles `INT[]` only). A slice `l[1:2]` is refused.
 
 - A table name wins over a struct column of the same name, so `t.a` is column `a` of table `t`.
 - A column named by the parser's own words needs quotes: `s."inner"`.
@@ -567,6 +574,30 @@ The `tables` map keys name the `FROM` items, matched case-insensitively
 the statement body, and a derived table's alias is its name (`SqlWith.scala:18-36`,
 `SqlDerived.scala:25-34`). A pivot or `UNPIVOT` on a table or derived name names the node
 (`SqlConvert.scala:689-690`, `SqlDerived.scala:24`).
+
+An engine (`ScarletEngine.create()` or `javaapi.sql.Engine.create()`) also owns an internal
+in-memory catalog (`SqlCatalog.scala`, `EngineCatalog.scala`). Its statements run through the
+existing `engine.sql(statement, tables)` overloads with an empty caller map for catalog-only work:
+
+- `CREATE [OR REPLACE] [TEMP|TEMPORARY] TABLE [IF NOT EXISTS] t (col type [NULL|NOT NULL] [DEFAULT constant], ...)`
+- `CREATE [OR REPLACE] [TEMP|TEMPORARY] TABLE [IF NOT EXISTS] t [(col, ...)] AS SELECT ...`
+- `INSERT INTO t [(col, ...)] VALUES (...), (...)` and `INSERT INTO t [(col, ...)] SELECT ...`;
+  omitted columns take their default or `NULL`, `NOT NULL` is checked on every row, and casts use
+  the SQL cast rules
+- `DROP TABLE [IF EXISTS] t`
+
+Columns support the existing stored kinds; constraints other than `NULL`, `NOT NULL` and a constant
+`DEFAULT` (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`, generated columns and `COLLATE`), sized
+types, `LIKE`, indexes, `INSERT OR REPLACE`/conflict clauses and multiple-table drops are refused by
+name. A `TEMP` table lives in its own namespace and shadows a same-named main table. Writes return
+one BIGINT `Count` row for `INSERT` and CTAS, and an empty rows result for `CREATE TABLE` and
+`DROP TABLE`. Writes execute eagerly and atomically under one engine lock; a failed statement
+leaves the previous catalog snapshot untouched. Queries and prepared statements bind the catalog
+snapshot of their run, and prepared caches include the catalog version. Caller-supplied `tables`
+remain read-only; referencing a name present both there and in the catalog is a named ambiguity
+error, while an unused collision does not fail. Closing the engine clears the catalog and refuses
+later table statements. Stateless `Sql.run` and `Sql.prepare` remain stateless and refuse these
+statements, naming the engine requirement. `engine.explain` does not execute a write.
 
 ## explain
 

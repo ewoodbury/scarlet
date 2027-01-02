@@ -105,13 +105,13 @@ private[scarlet] object GroupList:
           display(at) = cell
           identity(at) = Decimal38.keyCell(value, scale)
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
-            Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _)) =>
+            Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _) | Cell.Bool(_)) =>
           display(at) = cell
           identity(at) = cell
         case other =>
           throw new IllegalArgumentException(
             s"group key $other is not int, long, string, decimal, date, timestamp, time, " +
-              "binary, or uuid",
+              "bool, binary, or uuid",
           )
       at += 1
     }
@@ -146,7 +146,7 @@ private[scarlet] object GroupList:
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
             ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-            ColumnKind.Uuid =>
+            ColumnKind.Uuid | ColumnKind.Bool =>
           true
         case _ => false
     }
