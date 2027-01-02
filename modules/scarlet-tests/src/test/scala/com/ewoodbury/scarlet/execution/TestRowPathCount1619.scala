@@ -115,7 +115,7 @@ class TestRowPathCount1619 extends AnyFunSuite with Matchers with BeforeAndAfter
         case QueryResult.Value(_, _) =>
           val explain = Sql.explain(sql, built(suite))
           Some(!explain.linesIterator.exists(_.trim == "path: columnar"))
-    catch case _: Throwable => None
+    catch case _: IllegalArgumentException => None
 
   private def suites: Vector[(String, Vector[(String, String)])] =
     Vector("tpch", "tpcds", "click", "blind").map { suite =>
