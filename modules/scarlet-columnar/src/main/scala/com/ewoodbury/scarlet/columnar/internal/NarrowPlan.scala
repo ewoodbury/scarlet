@@ -760,7 +760,7 @@ object NarrowPlan:
       case _ => false
 
     private def absentSource(reg: Int): Boolean = regs(reg) match
-      case Reg.Src(column, _, _) => !Validity.anySet(column.validity.words, column.length)
+      case Reg.Src(column, _, _) => !column.validity.anySet(column.length)
       case _ => false
 
     private def bind(s: State, r: Int, column: Column): Unit = column match
