@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable.{ArrayBuffer, ArrayDeque}
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.{Partition, SortKey, StreamedPartitions}
-import com.ewoodbury.scarlet.core.{ColumnField, MemoryLimitExceededException}
+import com.ewoodbury.scarlet.core.internal.{Partition, SortKey, StreamedPartitions, TextLeadGate}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, MemoryLimitExceededException}
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Tree}
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
@@ -37,7 +37,11 @@ private[execution] object StreamedSort:
     }
     found.zip(source(Tree.Chain(input, pieces.take(at)), query)).map {
       case ((keys, limit), (stream, before)) =>
-        val sorted = read(stream, before, keys, limit, query) { parts =>
+        // An offset still has to see the rows it skips, and a tiny budget must spill them.
+        val dropLead = pieces.lift(at + 1) match
+          case Some(Piece.Limit(_, skip)) => skip == 0
+          case _ => true
+        val sorted = read(stream, before, keys, limit, query, dropLead) { parts =>
           query.memory.holding(ExecutorBounded.batchesOf(parts)) {
             if limit == Int.MaxValue then ColumnSort.run(parts, keys, query)
             else ColumnSort.top(parts, keys, limit, query)
@@ -78,32 +82,148 @@ private[execution] object StreamedSort:
       keys: Vector[SortKey],
       limit: Int,
       query: QueryContext,
+      dropLead: Boolean = true,
   )(inMemory: Slices => A)(spilled: Sorted => A): A =
-    try
-      query.memory.holder { ahead =>
-        val rows = new Rows(stream, pieces, keys, limit, query, ahead)
-        try
-          val first = rows.piece()
-          if rows.cut || rows.more() then
-            val head = first.headOption.getOrElse(throw new IllegalStateException("no rows"))
-            val runs = Iterator.single(first).concat(rows.rest)
-            Right[Vector[ColumnSlice], A](
-              spilled(
-                new Sorted(
-                  head.fields,
-                  head.batch.schema,
-                  SortSpill.merged(runs.map(_.map(_.batch)), head.batch.schema, keys, limit, query),
+    def body: A =
+      try
+        query.memory.holder { ahead =>
+          val rows = new Rows(stream, pieces, keys, limit, query, ahead)
+          try
+            val first = rows.piece()
+            if rows.cut || rows.more() then
+              val head = first.headOption.getOrElse(throw new IllegalStateException("no rows"))
+              val runs = Iterator.single(first).concat(rows.rest)
+              Right[Vector[ColumnSlice], A](
+                spilled(
+                  new Sorted(
+                    head.fields,
+                    head.batch.schema,
+                    SortSpill
+                      .merged(runs.map(_.map(_.batch)), head.batch.schema, keys, limit, query),
+                  ),
                 ),
-              ),
-            )
-          else Left[Vector[ColumnSlice], A](first)
-        finally rows.close()
-      } match
-        case Right(done) => done
-        case Left(Vector()) =>
-          inMemory(Seq(Partition(Seq(ExecutorBounded.emptyOf(stream.schema, pieces)))))
-        case Left(slices) => inMemory(slices.map(slice => Partition(Seq(slice))))
-    finally stream.close()
+              )
+            else Left[Vector[ColumnSlice], A](first)
+          finally rows.close()
+        } match
+          case Right(done) => done
+          case Left(Vector()) =>
+            inMemory(Seq(Partition(Seq(ExecutorBounded.emptyOf(stream.schema, pieces)))))
+          case Left(slices) => inMemory(slices.map(slice => Partition(Seq(slice))))
+      finally stream.close()
+    if dropLead then
+      leadSpec(stream.schema, pieces, keys, limit) match
+        case Some(spec) => TextLeadGate.using(spec)(body)
+        case None => body
+    else body
+
+  /**
+   * Runs `body` while a top-n may drop values of its first key as a streamed scan is decoded.
+   * [[read]] does this when spill folds the sort into the scan. A scan decoded before the sort,
+   * which is the path with spill off, uses this so the same rows are dropped before their text is
+   * hashed.
+   */
+  def decoding[A](inputs: Seq[Partition[?]], pieces: Vector[Piece])(body: => A): A =
+    inputs match
+      case stream: StreamedPartitions =>
+        val at = pieces.indexWhere(piece => !alone(piece))
+        val top = pieces.lift(at) match
+          case Some(Piece.Top(keys, count)) if count > 0 =>
+            pieces.lift(at + 1) match
+              case Some(Piece.Limit(_, skip)) if skip > 0 => None
+              case _ => Some((keys, count))
+          case Some(Piece.Sort(keys)) =>
+            pieces.lift(at + 1) match
+              case Some(Piece.Limit(count, skip))
+                  if skip == 0 && count >= 0 && count < Int.MaxValue =>
+                Some((keys, count))
+              case _ => None
+          case _ => None
+        top match
+          case Some((keys, limit)) =>
+            leadSpec(stream.schema, pieces.take(at), keys, limit) match
+              case Some(spec) => TextLeadGate.using(spec)(body)
+              case None => body
+          case None => body
+      case _ => body
+
+  /**
+   * The first key, when a top-n can drop values of that column while they are decoded. A null
+   * sorts last unless `nullsFirst`, so a dropped value is absent only when nulls are last. A
+   * computed key has no column in the file.
+   */
+  private def leadSpec(
+      schema: Vector[ColumnField],
+      pieces: Vector[Piece],
+      keys: Vector[SortKey],
+      limit: Int,
+  ): Option[TextLeadGate.Spec] =
+    // A filter in front of the sort still needs rows a better lead would drop.
+    if limit <= 0 || limit > TextLeadGate.Most || hasFilter(pieces) then None
+    else
+      keys.headOption.filter(key => !key.nullsFirst) match
+        case None => None
+        case Some(key) =>
+          sourceOrdinal(schema.length, pieces, key.ordinal).flatMap { at =>
+            schema.lift(at).flatMap { field =>
+              field.kind match
+                case ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Int32 =>
+                  Some(new TextLeadGate.Spec(field.name, limit, key.descending))
+                case _ => None
+            }
+          }
+
+  /** Whether a narrow step in front of the sort drops rows. */
+  private def hasFilter(pieces: Vector[Piece]): Boolean =
+    pieces.exists {
+      case Piece.Narrow(steps) =>
+        steps.exists {
+          case Executor.Step.Filter(_, _) => true
+          case _ => false
+        }
+      case _ => false
+    }
+
+  /** The scan column `ordinal` names after `pieces`, or none when a step builds the key. */
+  private def sourceOrdinal(width: Int, pieces: Vector[Piece], ordinal: Int): Option[Int] =
+    val steps = Vector.newBuilder[Executor.Step]
+    var blocked = false
+    pieces.foreach {
+      case Piece.Narrow(found) => steps ++= found
+      case _ => blocked = true
+    }
+    if blocked then None else walkBack(steps.result(), width, ordinal)
+
+  private def walkBack(steps: Vector[Executor.Step], width: Int, ordinal: Int): Option[Int] =
+    val found = steps.toArray
+    val widths = new Array[Int](found.length + 1)
+    widths(0) = width
+    var at = 0
+    while at < found.length do
+      widths(at + 1) = found(at) match
+        case Executor.Step.Project(spec) => spec.length
+        case Executor.Step.Compute(_, _) => widths(at) + 1
+        case Executor.Step.Filter(_, _) => widths(at)
+      at += 1
+    columnBefore(found, widths, found.length - 1, ordinal)
+
+  private def columnBefore(
+      steps: Array[Executor.Step],
+      widths: Array[Int],
+      at: Int,
+      ordinal: Int,
+  ): Option[Int] =
+    if at < 0 then Some(ordinal)
+    else
+      steps(at) match
+        case Executor.Step.Project(spec) =>
+          spec.lift(ordinal) match
+            case Some((from, _)) => columnBefore(steps, widths, at - 1, from)
+            case None => None
+        case Executor.Step.Compute(_, _) =>
+          if ordinal >= widths(at) then None
+          else columnBefore(steps, widths, at - 1, ordinal)
+        case Executor.Step.Filter(_, _) => columnBefore(steps, widths, at - 1, ordinal)
 
   /** The rows of a scan in pieces that fit in memory while they are sorted. */
   private final class Rows(
