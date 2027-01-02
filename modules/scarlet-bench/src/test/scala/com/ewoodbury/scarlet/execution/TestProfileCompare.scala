@@ -2,6 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
+import scala.concurrent.duration.*
+
+import org.scalatest.concurrent.TimeLimits.failAfter
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -58,6 +61,16 @@ class TestProfileCompare extends AnyFlatSpec with Matchers:
     val duck = rows("a|10", "c|5")
     ProfileCompare.tieWindow(rows("a|10"), duck, countReference, 2, 1, 2, 0) shouldBe false
     ProfileCompare.tieWindow(rows("b|5", "a|10"), duck, countReference, 2, 1, 2, 0) shouldBe false
+  }
+
+  it should "validate a large all-tied cutoff quickly" in {
+    val tied = 200000
+    val reference = (0 until tied).toVector.map(i => Vector(s"r$i", "1", "1", "1"))
+    val first = reference.take(50).map(_.take(2))
+    val second = reference.slice(50000, 50050).map(_.take(2))
+    failAfter(10.seconds) {
+      ProfileCompare.tieWindow(first, second, reference, 2, 1, 50, 0) shouldBe true
+    }
   }
 
   it should "reject a worse secondary key even when the first key ties" in {

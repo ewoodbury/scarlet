@@ -20,13 +20,26 @@ private[execution] object ProfileCompare:
 
   private val Tolerance: BigDecimal = BigDecimal("1E-9")
 
+  private def canBeDate(text: String): Boolean =
+    text.length >= 8 && text.forall(ch => ch.isDigit || ch == '-' || ch == '+')
+
+  private def canBeNumber(text: String): Boolean =
+    val trimmed = text.trim
+    trimmed.nonEmpty && trimmed.forall(ch => ch.isDigit || "+-.eE".contains(ch))
+
+  private def canBeTimestamp(text: String): Boolean =
+    text.exists(ch => ch == ':' || ch == 'T' || ch == ' ')
+
   def normalizeCell(text: String): String =
-    Try(LocalDate.parse(text)).toOption match
-      case Some(day) => day.toEpochDay.toString
+    val day = if canBeDate(text) then Try(LocalDate.parse(text)).toOption else None
+    day match
+      case Some(parsed) => parsed.toEpochDay.toString
       case None =>
-        Try(BigDecimal(text)).toOption match
-          case Some(number) => number.bigDecimal.stripTrailingZeros.toPlainString
-          case None => timestampMicros(text).getOrElse(text)
+        val number =
+          if canBeNumber(text) then Try(BigDecimal(text)).toOption else None
+        number match
+          case Some(parsed) => parsed.bigDecimal.stripTrailingZeros.toPlainString
+          case None => if canBeTimestamp(text) then timestampMicros(text).getOrElse(text) else text
 
   private def timestampMicros(text: String): Option[String] =
     val iso = text.trim.replace(' ', 'T')
@@ -57,8 +70,9 @@ private[execution] object ProfileCompare:
       trimmed.equalsIgnoreCase("infinity") || trimmed.equalsIgnoreCase("+inf") ||
       trimmed.equalsIgnoreCase("-inf") || trimmed.equalsIgnoreCase("+infinity") ||
       trimmed.equalsIgnoreCase("-infinity") then None
-    else if Try(LocalDate.parse(trimmed)).isSuccess then None
-    else Try(BigDecimal(trimmed)).toOption
+    else if canBeDate(trimmed) && Try(LocalDate.parse(trimmed)).isSuccess then None
+    else if canBeNumber(trimmed) then Try(BigDecimal(trimmed)).toOption
+    else None
 
   def rowAgree(left: Vector[String], right: Vector[String]): Boolean =
     left.length == right.length && left.zip(right).forall((a, b) => cellsAgree(a, b))
@@ -346,6 +360,65 @@ private[execution] object ProfileCompare:
       else assign(row, owner, Set.empty).exists(next => loop(row + 1, next))
     rows.length <= pool.length && loop(0, Vector.fill(pool.length)(-1))
 
+  /**
+   * Injective matching on the first `width` cells. An exact normalized match uses a hash index, so
+   * an all-tied ORDER BY LIMIT group is linear in its size; tolerance or short rows fall back to
+   * [[matchesInjective]] on the projected rows.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  private def matchesInjectiveProjected(
+      rows: Vector[Vector[String]],
+      pool: Vector[Vector[String]],
+      width: Int,
+  ): Boolean =
+    if rows.length > pool.length then false
+    else if width <= 0 || rows.exists(_.length < width) || pool.exists(_.length < width) then false
+    else
+      val available = new java.util.HashMap[Vector[String], Integer]()
+      var p = 0
+      while p < pool.length do
+        val key = exactKey(pool(p), width)
+        val current = available.get(key)
+        available.put(key, if current == null then 1 else current.intValue + 1)
+        p += 1
+      var matched = 0
+      var r = 0
+      while r < rows.length do
+        val key = exactKey(rows(r), width)
+        val current = available.get(key)
+        if current != null && current.intValue > 0 then
+          available.put(key, current.intValue - 1)
+          matched += 1
+        r += 1
+      if matched == rows.length then true
+      else
+        val projectedRows = rows.map(_.take(width))
+        val projectedPool = pool.map(_.take(width))
+        matchesInjective(projectedRows, projectedPool)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  private def exactKey(row: Vector[String], width: Int): Vector[String] =
+    val out = new Array[String](width)
+    var index = 0
+    while index < width do
+      out(index) = normalizeCell(row(index))
+      index += 1
+    out.toVector
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+  private def keyCellsAgree(
+      left: Vector[String],
+      right: Vector[String],
+      width: Int,
+      keyCount: Int,
+  ): Boolean =
+    var index = 0
+    var same = true
+    while index < keyCount && same do
+      same = cellsAgree(left(width + index), right(width + index))
+      index += 1
+    same
+
   private final case class Group(rows: Vector[Vector[String]], required: Int, full: Boolean)
 
   /**
@@ -356,6 +429,13 @@ private[execution] object ProfileCompare:
    * contributes exactly its overlap count, chosen from that group; each result must be ordered
    * by group; matching is injective, so duplicates cannot reuse one reference row.
    */
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Var",
+      "org.wartremover.warts.SeqApply",
+      "org.wartremover.warts.MutableDataStructures",
+    ),
+  )
   def tieWindow(
       left: Vector[Vector[String]],
       right: Vector[Vector[String]],
@@ -368,17 +448,25 @@ private[execution] object ProfileCompare:
     if limit <= 0 || offset < 0 || keyCount <= 0 || width <= 0 then false
     else if reference.exists(_.length < width + keyCount) then false
     else
-      val keysOf = (row: Vector[String]) => row.slice(width, width + keyCount)
-      // Group boundaries first, then slice: appending a row to a Vector group in a fold
-      // copies the whole tie group per row, which is quadratic on a large tie.
-      val groupStarts = reference.zipWithIndex.foldLeft((Vector(0), Option.empty[Vector[String]])) {
-        case ((acc, previous), (row, index)) =>
-          if previous.isEmpty then (acc, Some(keysOf(row)))
-          else if rowAgree(previous.get, keysOf(row)) then (acc, previous)
-          else (acc :+ index, Some(keysOf(row)))
-      }._1
-      val groups = groupStarts.zipWithIndex.map { case (start, at) =>
-        reference.slice(start, groupStarts.lift(at + 1).getOrElse(reference.length))
+      // Group boundaries first, comparing key cells in place: slicing every reference row and
+      // copying the whole tie group per fold step is quadratic on a large tie.
+      val boundaries = Vector.newBuilder[Int]
+      boundaries += 0
+      var hasPrevious = false
+      var previousRow = Vector.empty[String]
+      var at = 0
+      while at < reference.length do
+        val row = reference(at)
+        if hasPrevious && !keyCellsAgree(previousRow, row, width, keyCount) then
+          boundaries += at
+          previousRow = row
+        else if !hasPrevious then
+          hasPrevious = true
+          previousRow = row
+        at += 1
+      val groupStarts = boundaries.result()
+      val groups = groupStarts.zipWithIndex.map { case (start, groupAt) =>
+        reference.slice(start, groupStarts.lift(groupAt + 1).getOrElse(reference.length))
       }
       val starts = groups.scanLeft(0)((sum, group) => sum + group.length)
       val total = starts.lastOption.getOrElse(0)
@@ -388,9 +476,7 @@ private[execution] object ProfileCompare:
         val from = math.max(starts.lift(g).getOrElse(0), offset)
         val until = math.min(starts.lift(g + 1).getOrElse(0), end)
         val overlap = math.max(0, until - from)
-        Option.when(overlap > 0)(
-          Group(group.map(_.take(width)), overlap, overlap == group.length),
-        )
+        Option.when(overlap > 0)(Group(group, overlap, overlap == group.length))
       }
       def valid(result: Vector[Vector[String]]): Boolean =
         result.length == expected && active.map(_.required).sum == expected && {
@@ -399,9 +485,10 @@ private[execution] object ProfileCompare:
             val segment =
               result.slice(bounds.lift(g).getOrElse(0), bounds.lift(g + 1).getOrElse(0))
             if group.full then
-              segment.length == group.rows.length && matchesInjective(segment, group.rows) &&
-              matchesInjective(group.rows, segment)
-            else matchesInjective(segment, group.rows)
+              segment.length == group.rows.length &&
+              matchesInjectiveProjected(segment, group.rows, width) &&
+              matchesInjectiveProjected(group.rows, segment, width)
+            else matchesInjectiveProjected(segment, group.rows, width)
           }
         }
       valid(left) && valid(right)
