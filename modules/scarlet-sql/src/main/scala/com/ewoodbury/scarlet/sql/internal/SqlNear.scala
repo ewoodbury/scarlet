@@ -1,11 +1,17 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import com.ewoodbury.scarlet.core.ColumnField
+
 /**
  * Near-name hints for unknown columns and tables. A name within edit distance two of a known one,
  * or a prefix of it, is probably a typo; the message says so, and lists the columns when there are
  * ten or fewer. Distant names keep the plain message.
  */
 private[sql] object SqlNear:
+
+  /** The `missingColumn` message for a name looked up in a row shape. */
+  def missingColumn(name: String, fields: Vector[ColumnField]): String =
+    missingColumn(name, fields.map(_.name))
 
   def missingColumn(name: String, candidates: Seq[String]): String =
     near(name, candidates) match

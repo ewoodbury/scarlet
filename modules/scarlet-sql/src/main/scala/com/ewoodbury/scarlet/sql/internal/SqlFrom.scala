@@ -730,21 +730,18 @@ private[sql] object SqlFrom:
             case more if more.size > 1 =>
               throw ScarletFailure.user(s"column $name is on both sides of the join")
             case _ =>
+              val fields = SqlConvert.fieldsOf(chain.frame.rows)
               keptPlace(chain, column) match
                 case Some(ordinal) => Some((true, ordinal))
-                case None =>
-                  throw ScarletFailure.user(
-                    SqlNear.missingColumn(name, SqlConvert.fieldsOf(chain.frame.rows).map(_.name)),
-                  )
+                case None => throw ScarletFailure.user(SqlNear.missingColumn(name, fields))
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
     val name = SqlNames.column(column)
     if name == null then SqlConvert.unsupported(column)
     else
+      val fields = SqlConvert.fieldsOf(chain.frame.rows)
       ordinalNamed(chain, side, name).getOrElse(
-        throw ScarletFailure.user(
-          SqlNear.missingColumn(name, SqlConvert.fieldsOf(chain.frame.rows).map(_.name)),
-        ),
+        throw ScarletFailure.user(SqlNear.missingColumn(name, fields)),
       )
 
   private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
@@ -756,7 +753,7 @@ private[sql] object SqlFrom:
   private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
     val name = SqlNames.column(column)
     val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-    if found < 0 then throw ScarletFailure.user(SqlNear.missingColumn(name, fields.map(_.name)))
+    if found < 0 then throw ScarletFailure.user(SqlNear.missingColumn(name, fields))
     else found
 
   private[sql] def hasJoins(plain: PlainSelect): Boolean =
@@ -776,12 +773,6 @@ private[sql] object SqlFrom:
         "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
           s"a text, a binary, or a uuid, found $leftKind and $rightKind",
       )
-
-  private[sql] def existsFrame(
-      exists: ExistsExpression,
-      frame: SqlConvert.Frame,
-      negated: Boolean,
-  ): SqlConvert.Frame = SqlExists.existsFrame(exists, frame, negated)
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>
