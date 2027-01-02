@@ -88,7 +88,8 @@ private[parquet] object ParquetChunkFold:
           val held = new Reservation(MemoryScope.current)
           try
             val state = newState()
-            val gather = new ChunkGather((columns, span) => consume(state, columns, span))
+            val gather =
+              new ChunkGather((columns, span) => consume(state, columns, span), held.add)
             val consumer = new DecodedChunkConsumer:
               override def onChunk(
                   columns: Array[ReusableChunk],
